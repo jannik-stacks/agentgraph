@@ -81,6 +81,14 @@ it('fails the load on a request with two handlers', async () => {
   );
 });
 
+it('offers github.openPr and the github key with ensure on steps', async () => {
+  const loaded = await readPlugins([github()]);
+  expect(Object.keys(loaded.tools)).toEqual(['github.openPr']);
+  expect(Schema.decodeUnknownSync(loaded.keys.step!.github!.schema)({ ensure: ['openPr'] })).toEqual({
+    ensure: ['openPr'],
+  });
+});
+
 it('loads settings under a hyphenated plugin name', async () => {
   const loaded = await readCheckedPlugins([search('pr-img')], { 'pr-img': { limit: 10 } });
   expect(loaded.tools.issues!.context({ data: '/unused', env: {} }).settings).toEqual({ limit: 10 });
