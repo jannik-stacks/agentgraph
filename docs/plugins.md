@@ -79,7 +79,7 @@ steps:
   y: { agent: a }
 ```
 
-The first block is in `settings.yaml`. The second is frontmatter for a workflow with agent `a`. A plugin's `key` declares the schema for `plugins.<name>` at all three levels. Hooks and tools get the blocks merged field by field as `key`: a step field wins over the workflow field, which wins over `settings.yaml`. A list or other non-object value replaces the wider one whole. Step `x` gets 2, step `y` gets 4, and a workflow without an override gets 6. A claim of a key other than the plugin name sits at the top level, as `limits-max` does in `settings.yaml`. A plugin can separately declare `settingsSchema` for graph settings available as `context.settings`. A plugin with neither schema accepts only empty settings. <!-- code: tests/keys.test.ts src/plugin.ts#readPlugins src/keys.ts#readKey src/run/events.ts#readHooks src/run/execute.ts#openSession -->
+The first block is in `settings.yaml`. The second is frontmatter for a workflow with agent `a`. A plugin's `key` declares the schema for `plugins.<name>` at all three levels. Hooks and tools get the closest whole block as `key`. Step `x` gets 2, step `y` gets 4, and a workflow without an override gets 6. A claim of a key other than the plugin name sits at the top level, as `limits-max` does in `settings.yaml`. A plugin can separately declare `settingsSchema` for graph settings available as `context.settings`. A plugin with neither schema accepts only empty settings. <!-- code: tests/keys.test.ts src/plugin.ts#readPlugins src/keys.ts#readKey src/run/events.ts#readHooks src/run/execute.ts#openSession -->
 
 ```ts
 claims: [{ at: 'on', key: 'schedule', schema: Schedule }],
