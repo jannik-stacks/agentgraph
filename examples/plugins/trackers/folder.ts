@@ -15,7 +15,8 @@ import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach } from '../../../src/plugin.ts';
+import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
@@ -102,7 +103,31 @@ const takeStarts = definePlugin({
         const dir = join(files.dir, i.name);
         const folder = makeFolder(tracker);
         const read = (n: number) => Effect.runPromise(folder.read(n));
-        const starts = { call, log, instance: i, write: writeFolder(tracker.dir), read, self: async () => me };
+        const write = writeFolder(tracker.dir);
+        const command = async (m: Event) => {
+          const c = m.comment!;
+          const branch = (await read(m.issue)).pull?.branch;
+          const asked = await call(ReadComment, {
+            instance: i.name,
+            subject: String(m.issue),
+            body: c.body,
+            actor: m.actor,
+            comment: c.id,
+            at: c.at || m.at,
+            ...(c.under && { under: c.under }),
+            ...(branch && { branch }),
+          }).catch((e: unknown): { command?: string; refused?: string } | undefined => {
+            if (!(e instanceof Refused)) throw e;
+            return e.busy ? undefined : {};
+          });
+          if (!asked) return false;
+          if (asked.refused)
+            await write(m.issue, { kind: 'comment', body: asked.refused }).catch((e: Error) =>
+              log(`${i.name} #${m.issue} refusal: ${e.message}`)
+            );
+          return asked.command !== undefined || asked.refused !== undefined || undefined;
+        };
+        const starts = { call, log, instance: i, write, read, self: async () => me, command };
         const sweep = () =>
           void call(engine.deliverEvents, { instance: i.name, events: [], sweep: true }).catch((e: Error) =>
             log(`${i.name}: ${e.message}`)

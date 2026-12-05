@@ -33,6 +33,7 @@ type Starts = Pick<RequestContext<unknown>, 'call' | 'log'> & {
   write: Write;
   read: (issue: number) => Promise<Issue>;
   self: () => Promise<string>;
+  command?: (m: Event) => Promise<boolean | undefined>;
 };
 
 const usualMoves: Partial<Record<Event['kind'], Move>> = {
@@ -138,7 +139,10 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[], t
   const moved = isMove(m) ? await takeMove(starts, m, events) : [];
   if (moved === false && !starting.length) return false;
   if (moved && isRemark(m) && (m.kind !== 'changes_requested' || moved.every(isRunDone)))
-    return events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) || tellOwner(starts, m);
+    return (
+      events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) ||
+      ((await starts.command?.(m)) ?? tellOwner(starts, m))
+    );
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));

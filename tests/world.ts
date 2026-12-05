@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
+import { comments } from '../examples/plugins/comments.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
@@ -141,7 +142,7 @@ export const takeStarts = async (
   run: ReturnType<typeof services>['run'],
   graph: Graph
 ) => {
-  const { instancesChanged } = await readPlugins([folder()]);
+  const { instancesChanged } = await readPlugins([folder(), comments()]);
   const name = basename(dirname(where.data));
   await makePluginFiles(where.data, 'folder').write(`${name}/cursor`, '2000-01-01T00:00:00.000Z');
   const watching = makeWatchHost();
