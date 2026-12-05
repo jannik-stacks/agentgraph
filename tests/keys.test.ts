@@ -43,7 +43,7 @@ describe('plugin keys', () => {
     expect(readKey(found.keys, 'limits-max', { workflow: 'w', step: 'x' })).toEqual({ 'usd-per-run': 20 });
   });
 
-  it('reads the nearest key without a host cap', () => {
+  it('merges the key blocks field by field, the nearest field first', () => {
     const keys: GraphKeys = [
       { at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { limits: { usd: 5, minutes: 9 } } } },
       { at: 'workflow', name: 'w', path: 'workflows/w.md', blocks: { plugins: { limits: { usd: 4 } } } },
@@ -54,7 +54,7 @@ describe('plugin keys', () => {
       readKey(keys, 'limits', { workflow: 'w', step: 'test' }),
       readKey(keys, 'limits', { workflow: 'other', step: 'build' }),
       readKey(keys, 'bench', { workflow: 'w', step: 'build' }),
-    ]).toEqual([{ usd: 30 }, { usd: 4 }, { usd: 5, minutes: 9 }, undefined]);
+    ]).toEqual([{ usd: 30, minutes: 9 }, { usd: 4, minutes: 9 }, { usd: 5, minutes: 9 }, undefined]);
   });
 
   it('refuses a key no listed plugin claims, a bad value and a bare plugin key', async () => {

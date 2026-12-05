@@ -130,7 +130,7 @@ Both reviews name `implement` because they share its checkout and must follow it
 
 ## Limits on an issue
 
-The `limits` plugin starts with the nearest `plugins.limits` block. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above `limits-max` in `settings.yaml` make the run wait. Without `limits-max`, any trusted `usd-per-run` label counts, and `minutes` stays at most the engine command timeout. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts src/keys.ts#readKey -->
+The `limits` plugin starts with the `plugins.limits` blocks merged field by field, the step's fields first. Its default `usd-per-run` is 10. Its `minutes` defaults to the engine command timeout. A trusted label such as `agent:usd-per-run:5` or `agent:minutes:20` replaces that value. The plugin records the value and who set the label. Duplicate or invalid labels and values above `limits-max` in `settings.yaml` make the run wait. Without `limits-max`, any trusted `usd-per-run` label counts, and `minutes` stays at most the engine command timeout. <!-- code: src/plugins/limits.ts#readLimits src/plugins/limits.ts src/keys.ts#readKey -->
 
 Spending above the limit makes the run wait. Spending exactly the limit still passes. A timeout needs a higher minute limit. Change the label or `limits-max` as the recorded reason directs. A call queued for the run, such as `agi answer` on its issue, clears the wait once the new values pass. A trusted label change on the issue wakes the run with `wakeRun` from the tracker pass, and the wait clears once the new values pass. [Session hooks and totals](plugins.md#reactive-totals) <!-- code: src/plugins/limits.ts#formatRaise src/run/events.ts#readClearingEvent src/run/steps.ts#runSteps src/plugins/starts.ts#takeStartEvents -->
 
@@ -146,7 +146,7 @@ Run states are `running`, `waiting`, `done` and `stopped`. When a run starts or 
 
 ## Required outcomes
 
-A step can require what it must leave behind on the tracker. `ensure: [openPr]` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` makes the tracker open a pull request from the run branch when the step passes and the agent did not ask for one with its `openPr` tool. Give the step's agent `returns: [push]` so the step passes without a `pull_request` proposal. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#ensureOutcomes -->
+A step can require what it must leave behind on the tracker. `ensure` under `plugins.github` or `plugins.folder` on the step, the workflow or in `settings.yaml` lists `openPr`, `comment` or `label`. When the step passes, `openPr` opens a pull request from the run branch if the agent did not call its `openPr` tool. `comment` posts the step's report as a comment on the issue if the agent did not call `comment`. `label` has no text to fall back on, so the plugin only logs a step that made no `label` call. Give the step's agent `returns: [push]` so the step passes without a `pull_request` proposal. A write that fails stays in the plugin folder and is tried again on the tracker's next poll. See [tools](plugins.md#tools). <!-- code: src/plugins/outcomes.ts#ensureOutcomes -->
 
 ## Order and limits
 

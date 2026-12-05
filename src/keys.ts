@@ -114,6 +114,10 @@ export const readKey = (
   name: string,
   at: { workflow?: string | undefined; step?: string | undefined }
 ) =>
-  (at.step === undefined ? undefined : readClaim(keys, 'step', at.workflow ?? '', name, at.step)) ??
-  readClaim(keys, 'workflow', at.workflow ?? '', name) ??
-  readClaim(keys, 'settings', '', name);
+  [
+    readClaim(keys, 'settings', '', name),
+    readClaim(keys, 'workflow', at.workflow ?? '', name),
+    at.step === undefined ? undefined : readClaim(keys, 'step', at.workflow ?? '', name, at.step),
+  ].reduce((wider, closer) =>
+    closer === undefined ? wider : isRecord(wider) && isRecord(closer) ? { ...wider, ...closer } : closer
+  );
