@@ -193,6 +193,20 @@ describe('coworker', () => {
   };
   const greet = [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)];
 
+  it('queue: a comment made while the session works applies once the try ends, as an answer would', async () => {
+    const where = world();
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const bye = async () => {
+      say(where, comment(7, 'ana', true, '/agent say bye too', later(1)));
+      await takeStarts(where, services(where, []).run, small);
+    };
+    const { specs, go } = during(where, bye, [asks, greet]);
+    const done = await go(flow);
+    expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
+    expect(specs).toHaveLength(2);
+    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
+  });
+
   const serving = async (
     where: ReturnType<typeof world>,
     test: (call: ReturnType<typeof callAs>) => Promise<void>,

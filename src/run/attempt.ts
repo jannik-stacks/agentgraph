@@ -498,7 +498,7 @@ export const runAttempt = (
       const session = alone ? tried.sessions[step.name] : undefined;
       const late = session && (yield* readEventOutcome(graph, w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
-      if (late) {
+      if (late && !late.events.every(m => m.comment?.id)) {
         const steer = `${formatCalls('', late.events)}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
         yield* writeTakenEvents(tried, late.events);
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
