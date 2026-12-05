@@ -255,6 +255,20 @@ it('refuses a start from a plugin, naming the instance and the plugin, until the
   ]);
 });
 
+it('takes a start from the tracker plugin during its own first instances.changed', async () => {
+  const where = world();
+  const { watching, name, serving, hook } = serveBare(where);
+  const start = () => callAs('folder')(engine.startRun, { instance: name, workflow: 'issue', subject: '7' });
+  const early = await start().then(
+    () => 'started',
+    (e: { reason?: string }) => e.reason
+  );
+  hook.resolve();
+  await serving;
+  await watching.stop();
+  expect(early).toBe('start changed no run');
+});
+
 it('fails the instance start while the tracker cannot give back its runs, and restores on the next try', async () => {
   const where = world();
   writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');

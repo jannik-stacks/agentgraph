@@ -90,7 +90,7 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     return found[0];
   };
   const drive = async (i: ServedInstance, instruction: Instruction) => {
-    if (i.unready !== undefined)
+    if (i.unready !== undefined && !('source' in instruction && instruction.source.origin === i.tracker))
       throw new Refused({ reason: `instance ${i.name} is not ready yet: ${i.unready}`, busy: true });
     const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
       throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
