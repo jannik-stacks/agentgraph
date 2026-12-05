@@ -10,7 +10,10 @@ import { Checkout, CommandLimits, Positive, ResourceUsage, Run, SandboxError, St
 export const Status = Schema.Literals(issueStatuses);
 
 const { TaggedError: makeErrorClass } = Schema;
-export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String }) {
+export class Refused extends makeErrorClass<Refused>()('Refused', {
+  reason: Schema.String,
+  busy: Schema.optionalKey(Schema.Literal(true)),
+}) {
   override get message() {
     return this.reason;
   }

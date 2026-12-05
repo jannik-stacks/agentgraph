@@ -56,7 +56,7 @@ const findPullOwner = (graph: Graph, issue: number) =>
     return owner ? readIssueNumber(owner.subject) : issue;
   });
 
-const refuse = (why: string) => new TrackerError({ message: why });
+const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });
 
 const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
   Effect.gen(function* () {
@@ -101,7 +101,7 @@ const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
-    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} takes no answer now`);
+    if (run.status === 'waiting' && run.waiting && !human) return yield* refuse(`run ${run.id} takes no answer now`, true);
     if (!isRunDone(run)) return undefined;
     if (!isAnsweredBy(w, run, call)) return yield* refuse(`nothing can answer run ${run.id}`);
     yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) }, meta);
@@ -186,5 +186,5 @@ export const runGatedInstruction = (
         ? yield* findPullOwner(graph, given)
         : given;
     const driven = runInstruction(graph, call, meta, queue);
-    return yield* issue === undefined ? driven : getGate(gates, issue).withPermits(1)(driven);
+    return yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
   });

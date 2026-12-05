@@ -424,6 +424,7 @@ export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError',
   status: Schema.optionalKey(Schema.Number),
   message: Schema.String,
   moved: Schema.optionalKey(Schema.Literal(true)),
+  busy: Schema.optionalKey(Schema.Literal(true)),
 }) {}
 
 export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {

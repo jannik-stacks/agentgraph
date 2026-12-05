@@ -117,9 +117,10 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
       (e: unknown) => {
         if (!(e instanceof Refused)) throw e;
+        return e.busy && 'busy';
       }
     );
-    if (!sent && !isRunDone(r)) return false;
+    if (sent === 'busy' || (!sent && !isRunDone(r))) return false;
     if (!sent) continue;
     const react = { kind: 'react', comment: c.id, ...(c.path !== undefined && { review: true }) } as const;
     await write(m.issue, react)

@@ -68,8 +68,8 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     return found[0];
   };
   const drive = async (i: ServedInstance, instruction: Instruction) => {
-    const [run] = await i.drive(instruction).catch((e: Error) => {
-      throw new Refused({ reason: e.message });
+    const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
+      throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
     });
     i.sweep();
     if (run && isOnSubject(run)) return view(i, run);

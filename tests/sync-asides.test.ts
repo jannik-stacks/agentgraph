@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Semaphore } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runInstruction } from '../src/run/instruction.ts';
+import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -280,6 +280,25 @@ describe('syncIssue', () => {
     await run(syncIssue(merging, { issue: 7 }));
     await run(syncIssue(merging, { issue: 7 }));
     expect(specs).toHaveLength(1);
+  });
+
+  it('queues a comment for a waiting run while a sweep holds its issue', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
+    const held = new Map([[7, Semaphore.makeUnsafe(0)]]);
+    const queued = await run(runGatedInstruction(merging, said, held, undefined, true).pipe(Effect.timeout('5 seconds')));
+    expect(queued.map(r => r.id)).toEqual(['run-7']);
+  });
+
+  it('refuses a comment as busy while the run waits on something other than a person', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'implement', waiting: { on: 'engine' } })))));
+    const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
+    const refused = await run(Effect.flip(runInstruction(merging, said, undefined, true)));
+    expect(refused).toMatchObject({ busy: true });
   });
 
   it('runs a step fresh with its full prompt once its kept session fails to resume, and traces why', async () => {
