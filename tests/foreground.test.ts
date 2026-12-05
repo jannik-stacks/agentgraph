@@ -111,4 +111,9 @@ describe('a foreground drive with its tracker served', () => {
     }, 300);
     expect(stored).toMatchObject({ step: 'merge', status: 'done' });
   });
+
+  it('keeps the runs of every drive when a later drive changes nothing', async () => {
+    const { runs } = await driveWaiting(async n => (n < 2 ? pass().catch(() => undefined) : undefined));
+    expect(runs?.map(r => [r.id, r.status])).toEqual([['run-7', 'done']]);
+  });
 });

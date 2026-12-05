@@ -46,7 +46,7 @@ export const runServed = async (
         due = undefined;
         await watching.serve(served);
         await stop();
-        if (!commanded && due === undefined) return driven.at(-1);
+        if (!commanded && due === undefined) return [...new Map(driven.flat().map(r => [r.id, r])).values()];
         if (!commanded) await sleep(Math.max(0, due! - Date.now()));
       }
       await watching.serve(served);
