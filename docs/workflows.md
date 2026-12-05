@@ -28,8 +28,9 @@ At this HEAD, the starter workflow accepts a label or a comment. The implementor
 | `dispatch`      | `defaults`         | A step proposes a child run.                                                                                                  |
 | `closed`        | `github`, `folder` | An issue a run worked on closes, also through a merged pull request. The tracker starts the workflow on that issue.           |
 | `conflict`      | `defaults`         | The engine starts a conflict workflow.                                                                                        |
+| `archived`      | engine             | A run on the issue is archived. The engine starts the workflow on that issue.                                                 |
 
-An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/starts.ts#takeStartEvents -->
+An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/plugin.ts#readPlugins src/shipped.json src/plugins/defaults.ts#defaults src/plugins/starts.ts#takeStartEvents -->
 
 The selected tracker alone reads events. Other plugins start runs with the `startRun` [engine command](plugins.md#engine-commands). A live run on the issue refuses the start. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#makeEngine src/run/start.ts#findUndispatchable -->
 
@@ -151,7 +152,7 @@ Commands and sessions take separate slots. Waiting or ended runs doing work have
 
 ## Retros
 
-A retro is an ordinary workflow. Its `on` says when it runs, after each close or on a schedule.
+A retro is an ordinary workflow. Its `on` says when it runs: after each close, after each archive, or on a schedule.
 
 ```yaml
 on: closed
@@ -162,5 +163,7 @@ steps:
 ```yaml
 on: { schedule: { every: 48h, issue: 12 } }
 ```
+
+`archived` starts the workflow once per archive of an ended run, through `archiveRun` or `agi archive`. A repeated archive starts nothing; an unarchive and a new archive start it again. The start text names the run and how it ended. <!-- code: src/run/instruction.ts#archiveRun -->
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
