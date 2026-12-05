@@ -284,7 +284,10 @@ export default definePlugin({
     );
     expect(results).toEqual([
       expect.objectContaining({ content: [{ type: 'text', text: 'key [redacted]' }], isError: false }),
-      expect.objectContaining({ content: [{ type: 'text', text: expect.stringMatching(/bad \[redacted\]$/) }], isError: true }),
+      expect.objectContaining({
+        content: [{ type: 'text', text: expect.stringMatching(/bad \[redacted\]$/) }],
+        isError: true,
+      }),
     ]);
     expect(JSON.stringify(readTrace(where.data, 'tool-probe'))).not.toContain(probeKey);
   });
