@@ -49,7 +49,6 @@ it('rebuilds a parked run from the tracker after the data folder is lost, and go
   mkdirSync(where.data);
   say(where, comment(7, 'morgan', true, '/agent hello', '2099-01-01T00:00:01.000Z'));
   const { specs, run } = services(where, [asks('c', 'Which file?')]);
-  await run(scanIssuesAndRunningRuns(graph));
   await takeStarts(where, run, graph);
   await run(scanIssuesAndRunningRuns(graph));
 
@@ -82,7 +81,7 @@ it('skips a given record that does not decode, and replaces a stored one that do
     [`${parked.id}/run.json`]: JSON.stringify({ ...parked, tries: -1 }),
   });
   const { specs, run } = services(where, []);
-  await run(scanIssuesAndRunningRuns(graph));
+  await takeStarts(where, run, graph);
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([runs.map(r => [r.id, r.status, r.tries]), specs.length]).toEqual([[[parked.id, 'waiting', 0]], 0]);
 });
@@ -118,7 +117,7 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
   rmSync(where.data, { recursive: true });
   mkdirSync(where.data);
   const { specs, run } = services(where, []);
-  await run(scanIssuesAndRunningRuns(graph));
+  await takeStarts(where, run, graph);
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([
     published.map(r => [r.id, r.waiting]).toSorted(),

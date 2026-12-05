@@ -12,14 +12,7 @@ import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeArchive } from './archive.ts';
 import { pickMovedRun, writeRun } from './settle.ts';
-import {
-  findResumedStart,
-  restoreRuns,
-  findUndispatchable,
-  pickCallRun,
-  queueVerbCall,
-  startProposedRun,
-} from './start.ts';
+import { findResumedStart, findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
 import { findCallEvents, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
 import { formatCause, isOnSubject, type Run, type RunRecord, type StoreError, TrackerError } from '../types.ts';
 import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
@@ -82,7 +75,6 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     if (bad !== undefined) return yield* refuse(`start file ${bad} is not a plain relative path`);
     if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > maxPluginFileBytes)
       return yield* refuse(`start files are over ${maxPluginFileBytes} bytes`);
-    if (!(yield* restoreRuns)) return yield* refuse('the tracker could not give back its runs');
     const { text } = call.input;
     const w = graph.workflows[call.workflow];
     const runs = yield* Effect.flatMap(Store, s => s.list());

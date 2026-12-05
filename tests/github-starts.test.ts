@@ -163,6 +163,7 @@ describe('github starts', () => {
           started.push([workflow, subject]),
           { ...work, id: `run-${started.length}`, workflow, subject: makeIssueSubject(Number(subject)) }
         ),
+        restoreRuns: () => undefined,
         writeTrace: ({ id, data }: { id: string; data: unknown }) => (traced.push([id, data]), { at: '' }),
       });
       rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });

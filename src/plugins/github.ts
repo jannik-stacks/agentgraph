@@ -36,7 +36,7 @@ import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
 import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
-import { settledLookbackMs, takeStartEvents } from './starts.ts';
+import { makeRestorer, settledLookbackMs, takeStartEvents } from './starts.ts';
 import { pickReadyEvents, pollEach } from './poll.ts';
 import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
@@ -1568,7 +1568,9 @@ export const github = ({
             read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
+          const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
           const read = async (since: string) => {
+            await restore();
             try {
               const found = await Effect.runPromise(
                 readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
@@ -1649,7 +1651,6 @@ export const github = ({
               try: () => readIssueStatus(run, { plugin: 'github', call, open: openStatus }),
               catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
             }),
-          restore: (_, host) => readGithub(host).reads.restore,
           tracker: (_, host) => {
             const { app, fork } = readApp(host.repo);
             return Effect.succeed({

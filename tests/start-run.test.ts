@@ -1,9 +1,9 @@
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { Store, fileStore } from '../src/store.ts';
+import { Store, fileStore, startRun } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, type Workflow } from '../src/workflow.ts';
-import { startProposedRun, startRun } from '../src/run/start.ts';
+import { startProposedRun } from '../src/run/start.ts';
 import { tmp, makeIssueSubject } from './kit.ts';
 import { StoreError } from '../src/types.ts';
 import { Subjects } from '../src/subjects.ts';

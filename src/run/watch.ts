@@ -6,7 +6,7 @@ import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
-import { fileStore, Store } from '../store.ts';
+import { fileStore, startRun, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
@@ -121,6 +121,16 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
       const start = { verb: 'start', workflow, issue: Number(subject), input, ...readCallTime(at, key) };
       return call(i, caller, start, actor);
+    }),
+    ...makeHandler(engine.restoreRuns, async ({ instance, runs }) => {
+      const i = listServed().find(s => s.name === instance);
+      if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
+      const store = readStore(i);
+      await Effect.runPromise(
+        Effect.flatMap(store.listRecords(), kept =>
+          kept.length ? Effect.void : Effect.forEach(runs, run => startRun({ ...run, sessions: {} }))
+        ).pipe(Effect.provideService(Store, store))
+      );
     }),
     ...change(engine.tellRun, 'answer'),
     ...change(engine.endSession, 'cancel'),

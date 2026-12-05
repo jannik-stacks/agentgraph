@@ -1,10 +1,10 @@
 import { Effect } from 'effect';
 import { type Graph } from '../folder.ts';
 import { type VerbCall } from '../event.ts';
-import { readLockedRun, Store } from '../store.ts';
+import { readLockedRun, startRun, Store } from '../store.ts';
 import { begin, isRunDone } from '../workflow.ts';
 import { findCommandRefusal } from '../verbs.ts';
-import { queueVerbCall, startRun } from './start.ts';
+import { queueVerbCall } from './start.ts';
 import { writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isOnSubject, type Run, TrackerError } from '../types.ts';

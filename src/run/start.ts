@@ -1,6 +1,6 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { findSubjects, readSubject, RestoreRuns, Subjects, writeSubject } from '../subjects.ts';
+import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import {
   type Applied,
@@ -11,7 +11,7 @@ import {
   readIssueNumber,
   type Subject,
 } from '../event.ts';
-import { Store } from '../store.ts';
+import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
@@ -19,7 +19,7 @@ import { findAnsweredKey, findAppliedBefore, getOperationKey, writeOnce, useRunL
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
-import { type Run, type RunRecord, type TrackerError } from '../types.ts';
+import { type Run, type TrackerError } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,
@@ -28,37 +28,6 @@ export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: st
 });
 
 export type IssueProposal = Extract<AgentProposal, { kind: 'issue' }>;
-
-export const startRun = <A extends RunRecord, E = never, R = never>(
-  run: A,
-  ready: (run: A) => Effect.Effect<A, E, R> = Effect.succeed
-) =>
-  Effect.gen(function* () {
-    const store = yield* Store;
-    const locked = yield* store.lock(run.id).pipe(
-      Effect.as(true),
-      Effect.catchIf(
-        e => e.cause instanceof LockHeldError,
-        () => Effect.succeed(false)
-      )
-    );
-    if (!locked) return;
-    if (yield* store.getRecord(run.id)) return;
-    yield* store.put(run);
-    const first = yield* ready(run);
-    if (first !== run) yield* store.put(first);
-    return first;
-  }).pipe(Effect.scoped);
-
-export const restoreRuns = Effect.gen(function* () {
-  const subjects = yield* Subjects;
-  if (!subjects.handles(RestoreRuns) || (yield* Effect.flatMap(Store, s => s.listRecords())).length) return [];
-  const given = yield* subjects
-    .send(RestoreRuns, undefined)
-    .pipe(Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning('restore runs', e), undefined)));
-  for (const run of given ?? []) yield* startRun({ ...run, sessions: {} });
-  return given;
-});
 
 export const isPart = (p: IssueProposal): p is Extract<IssueProposal, { relation: 'part' }> => p.relation === 'part';
 

@@ -12,7 +12,7 @@ import {
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
-import { Store, readLockedRun } from '../store.ts';
+import { Store, readLockedRun, startRun } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   begin,
@@ -41,7 +41,7 @@ import {
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
+import { findResumedStart, formatSettled, makeRunStart, queueVerbCall } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
@@ -85,7 +85,6 @@ const readSync = (
     meta?: Run['meta'];
     fork?: DriveFork | undefined;
     calls?: readonly VerbCall[];
-    starts?: boolean;
   } = {}
 ) =>
   Effect.gen(function* () {
@@ -515,7 +514,7 @@ export const syncIssue = (
     const s = yield* readSync(graph, options);
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
-    if (options?.starts !== false) yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
+    yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
     const listed = (yield* s.store.list()).filter(s.mine);

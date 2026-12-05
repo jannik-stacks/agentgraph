@@ -5,7 +5,17 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, CommandLimits, Flag, Positive, ResourceUsage, Run, SandboxError, StopReason } from './types.ts';
+import {
+  Checkout,
+  Checkpoint,
+  CommandLimits,
+  Flag,
+  Positive,
+  ResourceUsage,
+  Run,
+  SandboxError,
+  StopReason,
+} from './types.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {
@@ -210,6 +220,10 @@ export const engine = {
       ...Step,
     },
     success: RunView,
+    error: Refused,
+  }),
+  restoreRuns: Rpc.make('runs.restore', {
+    payload: { instance: Schema.String, runs: Schema.Array(Checkpoint) },
     error: Refused,
   }),
   tellRun: changeRun('run.tell', {

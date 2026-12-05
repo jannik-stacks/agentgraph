@@ -5,7 +5,6 @@ import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
 import { Store } from '../store.ts';
-import { restoreRuns } from './start.ts';
 import { startArchivedRuns } from './archive.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
@@ -19,7 +18,6 @@ export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) =>
 const readIssueScan = (graph: Graph, fork?: DriveFork) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
-    const given = yield* restoreRuns;
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       subjects.find({ state: 'open' }),
       Duration.infinity
@@ -37,7 +35,6 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
         marked: true,
         meta,
         fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
-        starts: given !== undefined,
       }).pipe(
         Effect.provideService(Subjects, {
           ...subjects,

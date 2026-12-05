@@ -32,7 +32,7 @@ import {
 import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
-import { takeStartEvents } from '../../../src/plugins/starts.ts';
+import { makeRestorer, takeStartEvents } from '../../../src/plugins/starts.ts';
 import {
   type SetHeader,
   type SetStatus,
@@ -174,8 +174,10 @@ const takeStarts = definePlugin({
           return asked.command !== undefined || asked.refused !== undefined || undefined;
         };
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
+        const restore = makeRestorer(starts, () => Effect.runPromise(folder.restore));
         let first = true;
         const poll = async (since: string) => {
+          await restore();
           await writeWantedLabels(dir, openStatus(i)!);
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
@@ -813,7 +815,6 @@ export const folder = () => ({
           try: () => readIssueStatus(run, { plugin: 'folder', call, open: openStatus }),
           catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
         }),
-      restore: (_, { tracker }) => makeFolder(tracker).restore,
       reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
       mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
       exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),

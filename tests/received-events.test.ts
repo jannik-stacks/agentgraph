@@ -2,8 +2,8 @@ import { makeCliCall } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
-import { Store, fileStore } from '../src/store.ts';
-import { queueVerbCall, startRun } from '../src/run/start.ts';
+import { Store, fileStore, startRun } from '../src/store.ts';
+import { queueVerbCall } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';

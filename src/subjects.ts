@@ -5,7 +5,7 @@ import type { RequestHost } from './define.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { Proposal } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
-import { Checkout, Checkpoint, TrackerError } from './types.ts';
+import { Checkout, TrackerError } from './types.ts';
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
@@ -62,8 +62,6 @@ export const FindWrite = Rpc.make('subject.findWrite', {
   success: Schema.UndefinedOr(Applied),
   error: TrackerError,
 });
-
-export const RestoreRuns = Rpc.make('runs.restore', { success: Schema.Array(Checkpoint), error: TrackerError });
 
 export const onBranch = { branch: Schema.optionalKey(Schema.String) };
 

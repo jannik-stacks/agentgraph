@@ -310,3 +310,24 @@ export const pruneLogs = async (dir: string, apply = false) => {
   }
   return unused;
 };
+
+export const startRun = <A extends RunRecord, E = never, R = never>(
+  run: A,
+  ready: (run: A) => Effect.Effect<A, E, R> = Effect.succeed
+) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const locked = yield* store.lock(run.id).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        e => e.cause instanceof LockHeldError,
+        () => Effect.succeed(false)
+      )
+    );
+    if (!locked) return;
+    if (yield* store.getRecord(run.id)) return;
+    yield* store.put(run);
+    const first = yield* ready(run);
+    if (first !== run) yield* store.put(first);
+    return first;
+  }).pipe(Effect.scoped);

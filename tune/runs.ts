@@ -4,9 +4,8 @@ import { Effect } from 'effect';
 import { writeRunLabels } from '../src/labels.ts';
 import { readBenchRun } from '../bench/runs.ts';
 import { getRunOrigin } from '../src/meta.ts';
-import { startRun } from '../src/run/start.ts';
 import { getRounded, sum } from '../src/stats.ts';
-import { fileStore, readChecksSync, Store } from '../src/store.ts';
+import { fileStore, readChecksSync, startRun, Store } from '../src/store.ts';
 import { type CheckResult, type RunRecord } from '../src/types.ts';
 
 export type Split = 'mine' | 'fit' | 'validate' | 'test';

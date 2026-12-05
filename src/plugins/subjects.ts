@@ -11,7 +11,6 @@ import {
   ReadCheckoutToken,
   ReadSubject,
   ReadTracker,
-  RestoreRuns,
   SubjectClose,
   type SubjectFilter,
   WriteSubject,
@@ -49,7 +48,6 @@ const open = {
   token: ReadCheckoutToken,
   tracker: ReadTracker,
   notes: ReadTrackerNotes,
-  restore: RestoreRuns,
 };
 
 type Handlers<T, H> = {

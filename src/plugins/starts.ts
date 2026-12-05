@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Schema } from 'effect';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from '../proposal.ts';
-import type { Run } from '../types.ts';
+import type { Checkpoint, Run } from '../types.ts';
 import { unmarkedNote } from '../verbs.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
@@ -247,3 +247,15 @@ export const takeStartEvents = (
       take: m => takeEvent(starts, m, events),
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
+
+export const makeRestorer = (
+  { call, instance }: Pick<Starts, 'call' | 'instance'>,
+  read: () => Promise<readonly (typeof Checkpoint.Type)[]>
+) => {
+  let given = false;
+  return async () => {
+    if (given) return;
+    await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
+    given = true;
+  };
+};
