@@ -12,11 +12,11 @@ import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
 import { makeProductionLayers, type makeTrackerSetup, passed, readAllSettings } from './services.ts';
-import { Store } from './store.ts';
+import { Store, StoreError } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
-import { type Run, type RunRecord, StoreError } from './types.ts';
+import { type Run, type RunRecord } from './types.ts';
 
 const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');

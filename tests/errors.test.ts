@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { StoreError } from '../src/types.ts';
+import { StoreError } from '../src/store.ts';
 import { SandboxError } from '../src/exec.ts';
 
 it.each([

@@ -1,5 +1,13 @@
 import { getSha } from './hash.ts';
-import { parseJson, parseJsonlRows, readDirOrEmpty, readJsonlRows, readOrUndefined, whyNotJson } from './read.ts';
+import {
+  formatCause,
+  parseJson,
+  parseJsonlRows,
+  readDirOrEmpty,
+  readJsonlRows,
+  readOrUndefined,
+  whyNotJson,
+} from './read.ts';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -16,20 +24,21 @@ import { open, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gunzip, gzip, zstdCompress, zstdDecompress } from 'node:zlib';
-import { Context, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
+import { Context, Data, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
 import { PluginMetadata, getRunOrigin } from './meta.ts';
-import {
-  CheckEntry,
-  type StoredLog,
-  type Run,
-  RunRecord,
-  StoreError,
-  Trace,
-  type InstanceHost,
-  isOnSubject,
-} from './types.ts';
+import { type Check } from './schemas.ts';
+import type { Event } from './event.ts';
+import type { TrackerError } from './subjects.ts';
+import { CheckEntry, type StoredLog, type Run, RunRecord, Trace, isOnSubject } from './types.ts';
+
+export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
+  override get message() {
+    const cause = formatCause(this.cause);
+    return cause.startsWith(this.path) ? cause : `${this.path}: ${cause}`;
+  }
+}
 
 const changes = (before: RunRecord | undefined, next: RunRecord): Trace | undefined => {
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(next)])] as (keyof RunRecord)[];
@@ -333,3 +342,19 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
     if (first !== run) yield* store.put(first);
     return first;
   }).pipe(Effect.scoped);
+
+export type InstanceHost = {
+  readonly data: string;
+  readonly checks?: Readonly<Record<string, Check & { version: string }>>;
+  readonly store: {
+    getRecord: (id: string) => Effect.Effect<RunRecord | undefined, StoreError>;
+    list: (filter?: Partial<Pick<Run, 'workflow' | 'subject' | 'status'>>) => Effect.Effect<Run[], StoreError>;
+    listRecords: (filter?: Parameters<InstanceHost['store']['list']>[0]) => Effect.Effect<RunRecord[], StoreError>;
+    read: (id: string, from?: number) => Stream.Stream<Trace, StoreError>;
+    readChecks: (id: string) => Effect.Effect<CheckEntry[], StoreError>;
+    readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
+  };
+  readonly tracker: {
+    readEvents: (cursor: string) => Effect.Effect<Event[], TrackerError>;
+  };
+};

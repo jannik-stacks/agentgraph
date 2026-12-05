@@ -1,7 +1,6 @@
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { Rpc } from 'effect/rpc';
-import type { Rpc as RpcType } from 'effect/rpc';
+import { Rpc, type Rpc as RpcType } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
 import { getEvents, type IssueWithPull } from '../context.ts';
 import { type Applied, type Event, findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
@@ -9,9 +8,9 @@ import { getSha } from '../hash.ts';
 import type { Proposal } from '../proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, RunView } from '../requests.ts';
-import type { SubjectFilter } from '../subjects.ts';
+import { type SubjectFilter, TrackerError } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
-import { Checkpoint, formatReason, TrackerError } from '../types.ts';
+import { Checkpoint, formatReason } from '../types.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 

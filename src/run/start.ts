@@ -1,6 +1,6 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
+import { findSubjects, readSubject, Subjects, writeSubject, type TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, formatParagraphs } from '../workflow.ts';
 import {
   type Applied,
@@ -20,7 +20,7 @@ import { findAppliedBefore, getOperationKey, writeOnce, useRunLink } from './set
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
-import { type Run, type TrackerError } from '../types.ts';
+import { type Run } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,

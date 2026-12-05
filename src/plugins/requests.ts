@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { Event } from '../event.ts';
-import { TrackerError } from '../types.ts';
+import { TrackerError } from '../subjects.ts';
 import * as github from './github/requests.ts';
 
 export { engine } from '../requests.ts';

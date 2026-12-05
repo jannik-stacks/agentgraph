@@ -11,8 +11,8 @@ import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
 import { parseProposals, proposalExamples } from './attempt.ts';
 import { createIssues } from './start.ts';
 import type { AgentProposal, Proposal } from '../proposal.ts';
-import { SessionStop, type Run, type StoreError } from '../types.ts';
-import { Store } from '../store.ts';
+import { SessionStop, type Run } from '../types.ts';
+import { type StoreError, Store } from '../store.ts';
 
 const shapes: Partial<Record<AgentProposal['kind'], string>> = {
   comment: proposalExamples.comment.split('\n')[0]!.replace(/}$/, ',"under":"<id of the comment you answer>"}'),

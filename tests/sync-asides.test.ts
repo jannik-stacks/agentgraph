@@ -11,7 +11,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject, Subjects, WriteSubject, TrackerError } from '../src/subjects.ts';
 import { reply, start, wrote, makeCliCall, makeTell, wrapRequest, readSubjectEvents } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -36,7 +36,7 @@ import { small, merging, waiting } from './tick-fixtures.ts';
 const ask = (text: string, at: string) =>
   runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
 import { type Agent } from '../src/schemas.ts';
-import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
+import { type SessionEvent, type SessionSpec } from '../src/types.ts';
 import { SandboxError } from '../src/exec.ts';
 
 describe('syncIssue', () => {

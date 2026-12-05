@@ -2,7 +2,7 @@ import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
-import { Result, Schema } from 'effect';
+import { Formatter, Result, Schema } from 'effect';
 
 export const readDirOrEmpty = (dir: string) => readDirEntriesOrEmpty(dir).map(e => e.name);
 
@@ -113,4 +113,15 @@ export const writeFileUnder = async (root: string, path: string, text: string) =
   await mkdir(dirname(file), { recursive: true });
   await writeFile(`${file}.${process.pid}.tmp`, text);
   await rename(`${file}.${process.pid}.tmp`, file);
+};
+
+export const formatCause = (cause: unknown): string => {
+  try {
+    if (cause instanceof Error) return cause.message;
+    if (typeof cause === 'string') return cause;
+    const util = globalThis.process?.getBuiltinModule?.('node:util');
+    return util ? util.inspect(cause, { depth: 2 }) : Formatter.format(cause);
+  } catch {
+    return 'an unprintable value';
+  }
 };

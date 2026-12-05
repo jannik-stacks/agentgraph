@@ -5,12 +5,12 @@ import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
-import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { findSubjects, readSubject, Subjects, writeProposal } from './subjects.ts';
+import { fileStore, getRecordPath, pruneLogs, Store, type InstanceHost } from './store.ts';
+import { findSubjects, readSubject, Subjects, writeProposal, TrackerError } from './subjects.ts';
 import { ReadEvents } from './plugins/requests.ts';
 import { PullRead, runPullRequest } from './trackers.ts';
 import { findCheckVerdicts } from './trace.ts';
-import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
+import { type Run, type RunRecord } from './types.ts';
 
 export const readEngineErrors = (data: string, runs: readonly Run[]) =>
   runs.flatMap(run =>

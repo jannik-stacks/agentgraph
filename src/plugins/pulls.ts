@@ -3,8 +3,7 @@ import { Rpc } from 'effect/rpc';
 import { Comment, type Event, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
-import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose } from '../subjects.ts';
-import { TrackerError } from '../types.ts';
+import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose, TrackerError } from '../subjects.ts';
 
 export const PullRead = Rpc.make('pull.read', {
   payload: onBranch,

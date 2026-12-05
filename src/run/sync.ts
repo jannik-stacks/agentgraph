@@ -1,5 +1,5 @@
 import { Effect, Schema, Stream } from 'effect';
-import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
+import { findSubjects, readSubject, Subjects, writeSubject, TrackerError } from '../subjects.ts';
 import {
   type Event,
   type VerbCall,
@@ -13,7 +13,7 @@ import {
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
-import { Store, readLockedRun, startRun } from '../store.ts';
+import { Store, readLockedRun, startRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   begin,
@@ -46,7 +46,7 @@ import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
-import { type Outcome, type Run, type StoreError, type Trace, TrackerError } from '../types.ts';
+import { type Outcome, type Run, type Trace } from '../types.ts';
 
 export const parseRunMeta = (meta: Run['meta']) =>
   Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(

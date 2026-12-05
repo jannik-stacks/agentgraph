@@ -2,10 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { Context, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
+import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
 import { Proposal } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
-import { Checkout, TrackerError } from './types.ts';
+import { Checkout } from './types.ts';
+
+const { TaggedError: makeErrorClass } = Schema;
+export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
+  status: Schema.optionalKey(Schema.Number),
+  message: Schema.String,
+  moved: Flag,
+  busy: Flag,
+}) {}
 
 export const ReadSubject = Rpc.make('subject.read', {
   success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),

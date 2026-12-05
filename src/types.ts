@@ -1,4 +1,4 @@
-import { Data, type Effect, Formatter, Schema, type Stream, Struct, type Types } from 'effect';
+import { Data, Schema, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText } from './proposal.ts';
@@ -139,8 +139,6 @@ export type RunRecord = Types.Mutable<typeof RunRecord.Type>;
 export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run is R & Pick<Run, 'subject'> =>
   run.subject !== undefined;
 
-const { TaggedError: makeErrorClass } = Schema;
-
 export const Checkout = Schema.Struct({
   dir: Schema.String,
   base: Schema.mutableKey(Schema.String),
@@ -155,17 +153,6 @@ export type Checkout = typeof Checkout.Type & {
   env?: Extract<Trace, { env: unknown }>['env'];
   written?: () => Promise<number | undefined>;
   image?: { id: string; packages: Record<string, string> };
-};
-
-export const formatCause = (cause: unknown): string => {
-  try {
-    if (cause instanceof Error) return cause.message;
-    if (typeof cause === 'string') return cause;
-    const util = globalThis.process?.getBuiltinModule?.('node:util');
-    return util ? util.inspect(cause, { depth: 2 }) : Formatter.format(cause);
-  } catch {
-    return 'an unprintable value';
-  }
 };
 
 export const SessionSpec = Schema.Struct({
@@ -322,36 +309,6 @@ export type CheckEntry = typeof CheckEntry.Type;
 
 export const TimelineLine = Schema.Union([Trace, CheckEntry]);
 export type TimelineLine = typeof TimelineLine.Type;
-
-export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
-  status: Schema.optionalKey(Schema.Number),
-  message: Schema.String,
-  moved: Flag,
-  busy: Flag,
-}) {}
-
-export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
-  override get message() {
-    const cause = formatCause(this.cause);
-    return cause.startsWith(this.path) ? cause : `${this.path}: ${cause}`;
-  }
-}
-
-export type InstanceHost = {
-  readonly data: string;
-  readonly checks?: Readonly<Record<string, Check & { version: string }>>;
-  readonly store: {
-    getRecord: (id: string) => Effect.Effect<RunRecord | undefined, StoreError>;
-    list: (filter?: Partial<Pick<Run, 'workflow' | 'subject' | 'status'>>) => Effect.Effect<Run[], StoreError>;
-    listRecords: (filter?: Parameters<InstanceHost['store']['list']>[0]) => Effect.Effect<RunRecord[], StoreError>;
-    read: (id: string, from?: number) => Stream.Stream<Trace, StoreError>;
-    readChecks: (id: string) => Effect.Effect<CheckEntry[], StoreError>;
-    readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
-  };
-  readonly tracker: {
-    readEvents: (cursor: string) => Effect.Effect<Event[], TrackerError>;
-  };
-};
 
 export const formatReason = ({ reason, waiting }: Pick<Run, 'reason' | 'waiting'>) =>
   waiting && 'id' in waiting

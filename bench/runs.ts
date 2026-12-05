@@ -5,7 +5,7 @@ import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '..
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
 import { findCheckFields, type ResultSheet } from '../src/results.ts';
-import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
+import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic, type InstanceHost } from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
 import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
 import { Effect, Option, Schema } from 'effect';
@@ -14,7 +14,7 @@ import { writeImportedRun } from '../bin/instance.ts';
 import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
 import type * as MainModule from '../src/main.ts';
 import { PluginMetadata } from '../src/meta.ts';
-import { type CheckEntry, type InstanceHost, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type RunRecord } from '../src/types.ts';
 
 export const BenchRun = Schema.Struct({
   case: Schema.String,

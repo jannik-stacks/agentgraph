@@ -10,6 +10,7 @@ import {
   SubjectClose,
   type Subjects,
   writeSubject,
+  type TrackerError,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
 import { comments } from '../examples/plugins/comments.ts';
@@ -27,7 +28,7 @@ import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.t
 import { readPlugins } from '../src/plugin.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
-import { type SessionEvent, type TrackerError } from '../src/types.ts';
+import { type SessionEvent } from '../src/types.ts';
 import { SandboxError } from '../src/exec.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');

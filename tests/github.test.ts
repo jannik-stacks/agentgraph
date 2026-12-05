@@ -18,12 +18,13 @@ import {
   runSubjectRequest,
   Subjects,
   FindWrite,
+  TrackerError,
 } from '../src/subjects.ts';
 import { SetHeader, SetStatus } from '../src/plugins/status.ts';
 import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, readConfiguredPlugins, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
-import { type Checkout, TrackerError } from '../src/types.ts';
+import { type Checkout } from '../src/types.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,

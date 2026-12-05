@@ -6,7 +6,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject, Subjects } from '../src/subjects.ts';
+import { readSubject, Subjects, TrackerError } from '../src/subjects.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -36,7 +36,7 @@ import {
   takeStarts,
 } from './world.ts';
 import { writeRun } from '../src/run/settle.ts';
-import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
+import { type SessionEvent, type SessionSpec } from '../src/types.ts';
 
 describe('coworker', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });

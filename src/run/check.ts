@@ -4,7 +4,7 @@ import { Effect, Stream, Result } from 'effect';
 import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
-import { Store } from '../store.ts';
+import { Store, type StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Step, type Workflow, getStepReturns, formatParagraphs } from '../workflow.ts';
@@ -25,10 +25,9 @@ import {
   type Run,
   type RunRecord,
   SessionStop,
-  type StoreError,
-  type TrackerError,
   type Trace,
 } from '../types.ts';
+import { type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
 const getTraceFiles = (dir: string) => ({

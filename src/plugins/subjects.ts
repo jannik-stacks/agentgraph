@@ -14,8 +14,8 @@ import {
   SubjectClose,
   type SubjectFilter,
   WriteSubject,
+  TrackerError,
 } from '../subjects.ts';
-import { TrackerError } from '../types.ts';
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';

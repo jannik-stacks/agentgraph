@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Rpc } from 'effect/rpc';
-import { readSubject, findSubjects, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject, findSubjects, Subjects, WriteSubject, TrackerError } from '../src/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -28,7 +28,7 @@ import {
   syncWithStarts,
 } from './world.ts';
 import { type SandboxCommand } from '../src/exec.ts';
-import { type Run, type SessionEvent, TrackerError } from '../src/types.ts';
+import { type Run, type SessionEvent } from '../src/types.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });
 

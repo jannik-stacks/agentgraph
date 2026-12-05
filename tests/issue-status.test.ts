@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
-import { TrackerError } from '../src/types.ts';
+import { TrackerError } from '../src/subjects.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { fakeCall, issuePath, makeIssueSubject, makeRun, makeTestHookContext } from './kit.ts';
 import { world } from './world.ts';

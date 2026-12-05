@@ -26,8 +26,8 @@ import {
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import { readSubject } from '../subjects.ts';
-import { Store } from '../store.ts';
+import { readSubject, type TrackerError } from '../subjects.ts';
+import { Store, type StoreError } from '../store.ts';
 import { type Applied, type Event, findMergeRefusal } from '../event.ts';
 import {
   pickNewest,
@@ -71,8 +71,6 @@ import {
   type Run,
   type NewsCursor,
   SessionStop,
-  type StoreError,
-  type TrackerError,
 } from '../types.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 
