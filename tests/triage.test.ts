@@ -776,6 +776,27 @@ describe('/agent after a close or merge', () => {
     const { value } = await run(where, [filed], scanIssuesAndRunningRuns(graph));
     expect(value.map(r => [r.workflow, readIssueNumber(r.subject), r.status])).toEqual([['router', 2, 'done']]);
   });
+
+  it('hands a command said before the merge to the router once the merge ends the run', async () => {
+    const where = world();
+    openPull(where, 2, 'agentgraph/1');
+    await putRun(where, {
+      ...begin(graph.workflows.issue!, { id: 'issue-1', subject: makeIssueSubject(1), started: at(0) }),
+      step: 'merge',
+      status: 'waiting',
+    });
+    sayOn(where, command(2, '/agent file a follow-up for the docs', 5));
+    sayOn(where, { issue: 2, kind: 'merged', actor: 'morgan', trusted: true, at: at(6) });
+    sayOn(where, { issue: 1, kind: 'closed', actor: 'morgan', trusted: true, at: at(6) });
+    shut(where, 1, 'closed');
+    shut(where, 2, 'merged');
+    const { value } = await run(where, [filed], scanIssuesAndRunningRuns(graph));
+    expect(value.map(r => [r.workflow, readIssueNumber(r.subject), r.status]).toSorted()).toEqual([
+      ['issue', 1, 'done'],
+      ['router', 2, 'done'],
+    ]);
+    expect(value.find(r => r.workflow === 'router')!.replyTo).toEqual([{ issue: 2 }]);
+  });
 });
 
 describe('router input', () => {
