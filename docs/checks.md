@@ -46,7 +46,7 @@ A check on an issue receives read-only trace files. The transcript includes prom
 
 ## End checks
 
-Workflow-level checks accept `info` and `warn`. The engine reopens the saved change in a temporary checkout. A check with `reads: traces` can inspect the trace without a saved change. The engine records `na` with a reason if a required change or session trace is missing. End checks leave the run's status in place. [Check records](runs.md#the-check-record). <!-- code: src/run/check.ts#runChecksOnEndedRun src/workflow.ts#transition src/folder.ts#loadGraph -->
+Workflow-level checks accept `info` and `warn`. The engine reopens the saved change in a temporary checkout. A check with `reads: traces` can inspect the trace without a saved change. The engine records `na` with a reason if a required change or session trace is missing. The proposals and drafts files hold what the last attempt froze before its step checks, kept in the run folder as `frozen/<attempt>.json`. A check fails with `the last attempt froze no proposals or drafts` when an earlier attempt froze some and the last one did not. End checks leave the run's status in place. [Check records](runs.md#the-check-record). <!-- code: src/run/check.ts#runChecksOnEndedRun src/workflow.ts#transition src/folder.ts#loadGraph -->
 
 `agi check <name>... --runs` checks ended runs. Filter with `--workflow` or `--issue`. The engine skips a check if its current version already has a summary at or after run end. It keeps `info`, runs other modes as `warn` and marks the result `later`. <!-- code: src/run/check.ts#runLaterChecks bin/run.ts -->
 

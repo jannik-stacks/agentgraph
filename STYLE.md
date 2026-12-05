@@ -174,8 +174,6 @@ one without that check.
   and the other built-ins read in `agentgraph.config.ts` the way Vite's `vue()` does. The auth names
   are also the values of `AGENTGRAPH_AUTH`. The harness schema helper `some` reads as
   `some(Str, 'type', 'id')`, a list of optional fields. `bin/style.mjs` exempts these names.
-- **The public `tool()` helper keeps the AI SDK name:** plugin files use the same spelling as the
-  SDK definition it delegates to. `bin/style.mjs` exempts this helper.
 
 ## Commits
 

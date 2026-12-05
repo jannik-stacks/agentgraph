@@ -34,7 +34,6 @@ const exempt = new Set([
   'local',
   'box',
   'some',
-  'tool',
 ]);
 const marked = /^\s*UNEXPECTED: /;
 const directive = /^\s*(oxlint-|eslint-|@ts-|@vite-ignore\s*$|\*?\s*@(internal|public)\s*$)/;
