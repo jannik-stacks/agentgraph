@@ -53,4 +53,15 @@ describe('writeIssueStatus', () => {
     expect(sent).toEqual([]);
   });
 
+  it('leaves runs of a deleted workflow out of the status and the checkpoints', async () => {
+    const gone = view('old', { workflow: 'gone', status: 'waiting', step: 'ask', reason: 'Which?' });
+    delete (gone as Partial<View>).steps;
+    const done = view('new', { started: 'z', ended: 'z' });
+    const { sent, write } = fake(() => [gone, done]);
+    await write(done);
+    expect(sent).toEqual([
+      ['status', 'done'],
+      ['header', 7, ['new']],
+    ]);
+  });
 });

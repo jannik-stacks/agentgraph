@@ -206,7 +206,7 @@ type Open = {
 
 const readIssueState = async (run: View, { plugin, call, open }: Open) => {
   const instance = (await call(engine.readInstances, undefined)).find(i => i.name === run.instance);
-  const isQuiet = (r: View) => instance?.on[r.workflow]?.conflict !== undefined;
+  const isQuiet = (r: View) => !r.steps || instance?.on[r.workflow]?.conflict !== undefined;
   const tracker = instance && run.subject.plugin === plugin && !isQuiet(run) ? open(instance) : undefined;
   if (!instance || !tracker) return undefined;
   const listed = await call(engine.listRuns, { instance: instance.name, subject: run.subject.id });
