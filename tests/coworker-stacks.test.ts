@@ -15,7 +15,6 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { type Run, type SessionEvent, type SessionSpec, type Trace, SandboxError } from '../src/types.ts';
 
 const land = (where: ReturnType<typeof world>, head: string, squash: (clone: string) => void) => {
@@ -103,7 +102,7 @@ describe('stacks', () => {
     const where = world();
     const { head } = parent(where);
     const { specs, run } = services(where, [child()]);
-    const parked = await run(runSteps(flow, run9(), merging));
+    const parked = await run(driveStored(flow, run9(), merging));
     expect(parked).toMatchObject({
       step: 'merge',
       status: 'waiting',
@@ -122,7 +121,7 @@ describe('stacks', () => {
     const where = world();
     parent(where);
     const { specs, run } = services(where, [child()]);
-    const parked = await run(runSteps(flow, run9(), { ...merging, stacks: false }));
+    const parked = await run(driveStored(flow, run9(), { ...merging, stacks: false }));
     expect(parked.stackBase).toBeUndefined();
     expect(specs[0]!.prompt).toContain('pull requests go into main.');
     const pr = pr10(where);
@@ -140,7 +139,7 @@ describe('stacks', () => {
     ]);
     const parked = await first.run(
       Effect.gen(function* () {
-        const waiting = yield* runSteps(flow, run9(), merging);
+        const waiting = yield* driveStored(flow, run9(), merging);
         return yield* driveStored(flow, { ...waiting, step: 'implement', status: 'running' }, merging);
       })
     );
@@ -160,7 +159,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     await run(syncIssue(merging, { issue: 9 }));
     expect(readTrace(where.data, 'run-9').some(t => 'applied' in t && t.applied.proposal.kind === 'rebase')).toBe(
@@ -177,7 +176,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child()]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     await run(syncIssue(merging, { issue: 9 }));
     expect(git(where.origin, 'rev-parse', 'agentgraph/9~1')).toBe(moved);
@@ -194,7 +193,7 @@ describe('stacks', () => {
   it('traces a sandbox start error while following a stacked branch', async () => {
     const where = world();
     const { move } = parent(where);
-    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    await services(where, [child()]).run(driveStored(flow, run9(), merging));
     move('more.txt', 'more\n');
     let first = true;
     const sandbox = Layer.effect(
@@ -235,7 +234,7 @@ describe('stacks', () => {
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), reason: 'Which one?' })));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('more.txt', 'more\n');
@@ -264,7 +263,7 @@ describe('stacks', () => {
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     move('more.txt', 'more\n');
     for (let i = 0; i < 6; i++) await run(syncIssue(merging, { issue: 9 }));
     expect(
@@ -276,7 +275,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
     const pull = pr10(where).pull;
     await run(syncIssue(merging, { issue: 9 }));
@@ -294,7 +293,7 @@ describe('stacks', () => {
   it('leaves a follow to the next pass when the branch tip moves between the read and the run lock', async () => {
     const where = world();
     const { move } = parent(where);
-    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    await services(where, [child()]).run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
     const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
@@ -329,7 +328,7 @@ describe('stacks', () => {
   it('follows a branch moved by hand on the next pass without a tracker edit', async () => {
     const where = world();
     const { move } = parent(where);
-    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    await services(where, [child()]).run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     const tip = git(where.origin, 'rev-parse', 'agentgraph/9');
     const edited = git(where.origin, 'commit-tree', `${tip}^{tree}`, '-p', tip, '-m', 'Edit by hand');
@@ -343,7 +342,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     const moved = move('hello.txt', 'hi\n');
     await run(syncIssue(merging, { issue: 9 }));
@@ -358,7 +357,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const conflicted = move('hello.txt', 'hi\n');
     const rebases = () =>
       readTrace(where.data, 'run-9').filter(t => 'applied' in t && t.applied.proposal.kind === 'rebase');
@@ -379,12 +378,12 @@ describe('stacks', () => {
   it('rebases a restarted run whose branch still sits on an old head of #8', async () => {
     const where = world();
     const { move } = parent(where);
-    await services(where, [child()]).run(runSteps(flow, run9(), merging));
+    await services(where, [child()]).run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...saved(where), status: 'stopped' })));
     const again = await run(
-      runSteps(
+      driveStored(
         flow,
         begin(flow, { id: 'run-9b', subject: makeIssueSubject(9), started: '2026-10-16T00:00:02.000Z' }),
         merging
@@ -400,7 +399,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child()]);
-    const parked = await run(runSteps(flow, run9(), merging));
+    const parked = await run(driveStored(flow, run9(), merging));
     const moved = move('more.txt', 'more\n');
     await run(Effect.flatMap(Store, s => s.put({ ...parked, stackBase: { ...parked.stackBase!, sha: moved } })));
     await run(syncIssue(merging, { issue: 9 }));
@@ -413,7 +412,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child('hello and bye\n', 'hello.txt')]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const moved = move('hello.txt', 'hi\n');
     await run(syncIssue(merging, { issue: 9 }));
     expect(saved(where).reason).toContain('could not follow');
@@ -431,7 +430,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const first = services(where, [child('hello and bye\n', 'hello.txt')]);
-    const parked = await first.run(runSteps(flow, run9(), merging));
+    const parked = await first.run(driveStored(flow, run9(), merging));
     move('hello.txt', 'hi\n');
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     await run(Effect.flatMap(Store, s => s.put({ ...parked, step: 'implement', status: 'running' })));
@@ -449,7 +448,7 @@ describe('stacks', () => {
     const where = world();
     const { move } = parent(where);
     const { run } = services(where, [child()]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const head = move('more.txt', 'more\n');
     await run(syncIssue(merging, { issue: 9 }));
     const main = land(where, head, clone => {
@@ -486,7 +485,7 @@ describe('stacks', () => {
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), replaySession([child()]));
     const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Sandbox | Session>) =>
       Effect.runPromise(effect.pipe(Effect.provide(layer)));
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     rejected = false;
     const main = land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hello\n'));
     await run(syncIssue(merging, { issue: 9 }));
@@ -508,7 +507,7 @@ describe('stacks', () => {
       child('hello and bye\n', 'hello.txt'),
       [start('a'), reply({ kind: 'ask', question: 'Which side?' })],
     ]);
-    await run(runSteps(flow, run9(), merging));
+    await run(driveStored(flow, run9(), merging));
     const before = git(where.origin, 'rev-parse', 'agentgraph/9');
     land(where, head, clone => writeFileSync(join(clone, 'hello.txt'), 'hi\n'));
     await run(syncIssue(merging, { issue: 9 }));

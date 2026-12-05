@@ -14,10 +14,9 @@ import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
-import { runSteps } from '../src/run/steps.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
-import { readTrace, say, services, world } from './world.ts';
+import { readTrace, say, services, world, driveStored } from './world.ts';
 import { addTestHook, reply, start } from './fixtures.ts';
 import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
@@ -273,7 +272,7 @@ describe('engine commands', () => {
         queueVerbCall(begun, stop)
       )
     );
-    const ended = await run(runSteps(flow, begun, merging));
+    const ended = await run(driveStored(flow, begun, merging));
     expect([ended.status, ended.ended]).toEqual(['stopped', at]);
   });
 
@@ -291,7 +290,7 @@ describe('engine commands', () => {
         queueVerbCall(begun, stop)
       )
     );
-    const ended = await run(runSteps(flow, begun, merging));
+    const ended = await run(driveStored(flow, begun, merging));
     expect([ended.status, ended.reason]).toEqual(['stopped', 'not now']);
   });
 

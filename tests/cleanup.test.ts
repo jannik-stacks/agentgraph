@@ -22,10 +22,9 @@ import { Store } from '../src/store.ts';
 import { findSubjects, Subjects } from '../src/subjects.ts';
 import { type Issue, readIssueNumber } from '../src/event.ts';
 import type { Checkout, Run, StoreError, TrackerError } from '../src/types.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { fresh, graph, removeIdle, say, services, world } from './world.ts';
+import { fresh, graph, removeIdle, say, services, world, driveStored } from './world.ts';
 
 const setup = () => {
   const where = world();
@@ -599,7 +598,7 @@ describe('landed checkout cleanup', () => {
     const engine = services(run, []);
     const begun = { ...fresh(), step: 'work' };
     await engine.run(Effect.flatMap(Store, s => s.put(begun)));
-    const ended = await engine.run(runSteps(flow, begun, selected));
+    const ended = await engine.run(driveStored(flow, begun, selected));
     expect(ended.status).toBe('done');
     expect(ended.checkout).toEqual({ branch: resolvedBranch, base: resolvedBase });
     const path = getCheckoutPaths(run.data, 'checkout').dir;

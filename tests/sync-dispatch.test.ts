@@ -30,7 +30,6 @@ import {
   takeStarts,
   syncWithStarts,
 } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 import { type Run, type SessionSpec, type Trace } from '../src/types.ts';
@@ -100,7 +99,7 @@ describe('syncIssue', () => {
       })
     ).pipe(Layer.provide(Layer.mergeAll(base, turns)));
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit).pipe(
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit).pipe(
         Effect.provide(Layer.mergeAll(base, session))
       )
     );
@@ -250,7 +249,7 @@ describe('syncIssue', () => {
     const kept = 'refs/agentgraph/runs/run-7';
     const [asked, , saved] = await run(
       Effect.gen(function* () {
-        const asked = yield* runSteps(
+        const asked = yield* driveStored(
           flow,
           begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           small
@@ -293,7 +292,7 @@ describe('syncIssue', () => {
         : []),
     ]);
     const parked = await first.run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
     );
     const seed = join(where.root, 'seed');
     git(seed, 'fetch', '-q', where.origin, 'agentgraph/7');
@@ -328,7 +327,7 @@ describe('syncIssue', () => {
     ]);
     const [done, issue] = await run(
       Effect.gen(function* () {
-        const asked = yield* runSteps(
+        const asked = yield* driveStored(
           flow,
           {
             ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),

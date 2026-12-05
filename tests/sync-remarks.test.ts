@@ -11,7 +11,6 @@ import { Session } from '../src/session.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { reply, start, wrote, wrapRequest } from './fixtures.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
   readPendingKeys as readPending,
@@ -24,6 +23,7 @@ import {
   push,
   pullRequest,
   syncWithStarts,
+  driveStored,
 } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -612,7 +612,7 @@ describe('a plain comment on the pull request of a run', () => {
     };
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     await run(
-      Effect.updateService(runSteps(flow, begun, merging), Session, s => ({
+      Effect.updateService(driveStored(flow, begun, merging), Session, s => ({
         open: (spec: Parameters<typeof s.open>[0]) => (speak(), s.open(spec)),
       }))
     );
@@ -1105,7 +1105,7 @@ describe('a plain comment on the pull request of a run', () => {
       started: '2026-10-16T00:00:01.000Z',
     });
     const done = await run(
-      Effect.updateService(runSteps(bare.workflows.issue, begun, bare), Session, s => ({
+      Effect.updateService(driveStored(bare.workflows.issue, begun, bare), Session, s => ({
         open: (spec: Parameters<typeof s.open>[0]) => (
           say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
           s.open(spec)
@@ -1398,7 +1398,7 @@ describe('a plain comment on the pull request of a run', () => {
       started: '2026-10-16T00:00:01.000Z',
     });
     await run(
-      Effect.updateService(runSteps(bare.workflows.issue, begun, bare), Session, s => ({
+      Effect.updateService(driveStored(bare.workflows.issue, begun, bare), Session, s => ({
         open: (spec: Parameters<typeof s.open>[0]) => (
           say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
           s.open(spec)
@@ -1529,7 +1529,7 @@ describe('a plain comment on the pull request of a run', () => {
     pullRequest(where);
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const asking = await run(
-      Effect.updateService(runSteps(flow, begun, merging), Session, s => ({
+      Effect.updateService(driveStored(flow, begun, merging), Session, s => ({
         open: (spec: Parameters<typeof s.open>[0]) => (
           say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
           s.open(spec)

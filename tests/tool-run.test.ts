@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runSteps } from '../src/run/steps.ts';
 
 import { Session } from '../src/session.ts';
 import { fileStore, startRun } from '../src/store.ts';
@@ -15,7 +14,7 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { addTestHook, reply, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
-import { readTrace, world } from './world.ts';
+import { readTrace, world, driveStored } from './world.ts';
 import { readSubject } from '../src/subjects.ts';
 import { type SessionSpec } from '../src/types.ts';
 import type { Graph } from '../src/folder.ts';
@@ -89,7 +88,7 @@ export default makePlugin({
       },
     });
     const done = await Effect.runPromise(
-      runSteps(
+      driveStored(
         workflow,
         begin(workflow, { id: 'tool-run', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
         graph
@@ -199,7 +198,7 @@ export default makePlugin({
         ),
     });
     await Effect.runPromise(
-      runSteps(
+      driveStored(
         workflow,
         begin(workflow, { id: 'tool-subject', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
         graph
@@ -272,7 +271,7 @@ export default makePlugin({
     const run = begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const done = await Effect.runPromise(
       startRun(run, r => Effect.as(runStatusHooks(graph, r), r)).pipe(
-        Effect.andThen(runSteps(workflow, run, graph)),
+        Effect.andThen(driveStored(workflow, run, graph)),
         Effect.provide(layer)
       )
     );

@@ -27,7 +27,6 @@ import {
   comment,
   syncWithStarts,
 } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { type SandboxCommand, type Run, type SessionEvent, TrackerError } from '../src/types.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });
@@ -87,7 +86,7 @@ describe('a run branch that moved', () => {
             reason: 'Waiting',
           })
         );
-        const parked = yield* runSteps(
+        const parked = yield* driveStored(
           flow,
           begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           kit
@@ -125,7 +124,7 @@ describe('a run branch that moved', () => {
     ]);
     const issue = await run(
       Effect.gen(function* () {
-        const asked = yield* runSteps(
+        const asked = yield* driveStored(
           flow,
           begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           small
@@ -177,7 +176,7 @@ describe('a run branch that moved', () => {
     );
     const [done, issues] = await Effect.runPromise(
       Effect.gen(function* () {
-        const parked = yield* runSteps(
+        const parked = yield* driveStored(
           flow,
           begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
           small
@@ -230,7 +229,7 @@ describe('a run branch that moved', () => {
       replaySession([[start('a'), wrote('hello.txt', 'hi'), reply(push, pull)]])
     );
     const done = await Effect.runPromise(
-      runSteps(
+      driveStored(
         checked,
         begin(checked, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
         kit
@@ -254,7 +253,7 @@ describe('a run branch that moved', () => {
     const fragment = '{"at":"unfinished';
     writeFileSync(path, partial ? good + fragment : good.trimEnd());
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    const done = await run(runSteps(flow, current, small));
+    const done = await run(driveStored(flow, current, small));
     expect(done.status).toBe('done');
     expect(readTrace(where.data, 'run-7').some(t => 'outcome' in t)).toBe(true);
     const fragments = readdirSync(join(where.data, 'run-7')).filter(name => name.endsWith('.partial'));
@@ -287,7 +286,7 @@ describe('a run branch that moved', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(current)).pipe(Effect.provide(fileStore(where.data))));
     appendFileSync(join(where.data, 'run-7', 'trace.jsonl'), 'broken record\n');
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    await expect(run(runSteps(flow, current, small))).rejects.toThrow(
+    await expect(run(driveStored(flow, current, small))).rejects.toThrow(
       `${join(where.data, 'run-7', 'trace.jsonl')}:2: Expected a valid JSON string`
     );
   });
@@ -303,7 +302,7 @@ describe('a run branch that moved', () => {
       feedback: 'Use blue',
       answers: [{ question: 'Which color?', answer: 'Use blue' }],
     };
-    const done = await run(runSteps(flow, current, small));
+    const done = await run(driveStored(flow, current, small));
     expect(done.status).toBe('done');
     expect(specs).toHaveLength(2);
     expect(specs[1]!.resume).toBeUndefined();
@@ -325,7 +324,7 @@ describe('a run branch that moved', () => {
         [start('a'), reply({ kind: 'ask', question: 'Please have a maintainer push the workflow.' })],
       ]);
       const done = await run(
-        runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+        driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
       );
       expect(done.status).toBe('waiting');
       expect(specs[1]!.prompt).toContain('.github/workflows/socket.yml');
@@ -353,7 +352,7 @@ describe('a run branch that moved', () => {
       [start('a'), wrote('other.txt', 'other\n'), reply(push, pull)],
     ]);
     const done = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     const applied = readTrace(where.data, 'run-7').flatMap(t =>
       'applied' in t && t.applied.proposal.kind === 'push' ? [t.applied] : []
@@ -394,7 +393,7 @@ describe('a run branch that moved', () => {
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), replaySession(turns));
     const drive = (replyTo?: Run['replyTo']) =>
       Effect.runPromise(
-        runSteps(
+        driveStored(
           flow,
           {
             ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),

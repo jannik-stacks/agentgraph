@@ -28,8 +28,8 @@ import {
   comment,
   syncWithStarts,
   takeStarts,
+  driveStored,
 } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
 
@@ -83,7 +83,7 @@ describe('syncIssue', () => {
       ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
       step: 'merge',
     };
-    const parked = await run(runSteps(flow, start, merging));
+    const parked = await run(driveStored(flow, start, merging));
     expect(parked).toMatchObject({ step: 'merge', status: 'waiting' });
     expect(parked.reason).toMatch(/^No pull request is open for branch /);
     expect(specs).toHaveLength(0);
@@ -116,7 +116,7 @@ describe('syncIssue', () => {
     );
     const layer = Layer.mergeAll(failing, fileStore(where.data), hostSandbox(where.origin), recording);
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started });
-    const parked = await Effect.runPromise(runSteps(flow, begun, small).pipe(Effect.provide(layer)));
+    const parked = await Effect.runPromise(driveStored(flow, begun, small).pipe(Effect.provide(layer)));
     const issue = await Effect.runPromise(readSubject(7).pipe(Effect.provide(layer)));
     expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'a']);
     expect(parked).toMatchObject({ step: 'implement', status: 'waiting', retried: true });

@@ -9,14 +9,13 @@ import { startOnClose } from '../src/plugins/closed.ts';
 import { github } from '../src/plugins/github.ts';
 import schedule from '../src/plugins/schedule.ts';
 import { runInstruction } from '../src/run/instruction.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { readSubject } from '../src/subjects.ts';
 import { Store } from '../src/store.ts';
 import { isOnSubject, type Run } from '../src/types.ts';
 import { begin, type Problem } from '../src/workflow.ts';
 import { makeCliCall, makeTestGraph, reply, start } from './fixtures.ts';
 import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';
-import { bodies, closing, say, services, takeStarts, world } from './world.ts';
+import { bodies, closing, say, services, takeStarts, world, driveStored } from './world.ts';
 
 const small = makeTestGraph('graph');
 type Watched = { name: string; on: Record<string, Record<string, unknown>>; dir: string };
@@ -88,7 +87,7 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
   await pass(engine, instance, [shut]);
   expect(started.map(r => [r.workflow, r.subject.id])).toEqual([['retro', '7']]);
   const before = bodies(await run(readSubject(7)));
-  const ended = await run(runSteps(retro, started[0]!, graph));
+  const ended = await run(driveStored(retro, started[0]!, graph));
   expect(ended.status).toBe('done');
   expect(specs[0]!.prompt).toContain('#7 closed. Run run-7 of issue ended done.');
   expect([bodies(await run(readSubject(7))), findStatus(where.tracker, 7)]).toEqual([before, 'done']);

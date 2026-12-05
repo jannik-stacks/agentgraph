@@ -8,7 +8,6 @@ import { Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { runGatedInstruction } from '../src/run/instruction.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -28,6 +27,7 @@ import {
   takeStarts,
   world,
   makeTestEvent,
+  driveStored,
 } from './world.ts';
 import { type SessionSpec } from '../src/types.ts';
 
@@ -491,7 +491,7 @@ describe('loop drives', () => {
     const steps = [flow.steps[0]!, { ...flow.steps[0]!, name: 'second' }];
     const run = { ...fresh(), step: 'second' };
     await Effect.runPromise(
-      runSteps({ ...flow, steps }, run, { ...small, workflows: { issue: { ...flow, steps } } }).pipe(
+      driveStored({ ...flow, steps }, run, { ...small, workflows: { issue: { ...flow, steps } } }).pipe(
         Effect.provide(
           Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), hostSandbox(where.origin), session)
         )

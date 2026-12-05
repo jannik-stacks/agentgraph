@@ -4,7 +4,6 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Effect } from 'effect';
 import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend, runSessionHooks } from '../src/run/events.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -137,7 +136,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
   it('parks the run mid-session and writes nothing after the crossing line', async () => {
     const where = world();
     const { specs, run } = services(where, [long]);
-    const waited = await run(runSteps(w, fresh(), capped));
+    const waited = await run(driveStored(w, fresh(), capped));
     expect(waited).toMatchObject({ status: 'waiting', step: 'triage', waiting: { on: 'limits' } });
     const trace = readTrace(where.data, 'run-7');
     const events = trace.flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
@@ -168,7 +167,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const where = world();
     const { calls, hooked } = counting('stop');
     const { run } = services(where, [long]);
-    const stopped = await run(runSteps(w, fresh(), hooked));
+    const stopped = await run(driveStored(w, fresh(), hooked));
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'spent 0.6' });
     expect(calls).toEqual([0, 0, 0.6, 0.6]);
   });
@@ -177,7 +176,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const where = world();
     const { calls, hooked } = counting(undefined);
     const { run } = services(where, [long, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
-    await run(runSteps(w, fresh(), hooked));
+    await run(driveStored(w, fresh(), hooked));
     const events = readTrace(where.data, 'run-7').flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
     expect(events.filter(e => e === 'usage')).toHaveLength(3);
     expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
@@ -256,7 +255,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
       instancesChanged: { overrun: more => registry.instancesChanged.overrun!({ data: where.data, env: {}, ...more }) },
       drive: instruction => run(runInstruction(hooked, instruction, undefined, true)),
     });
-    await run(runSteps(w, fresh(), hooked));
+    await run(driveStored(w, fresh(), hooked));
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(8) })));
     await watching.stop();
     expect(runs.map(r => [r.workflow, r.parent])).toEqual([['followup', 'overrun']]);
@@ -265,7 +264,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
   it('keeps counting after a restart from the stored total', async () => {
     const where = world();
     const { run } = services(where, [long]);
-    await run(runSteps(w, fresh(), capped));
+    await run(driveStored(w, fresh(), capped));
     const totals = join(where.data, 'run-7', 'totals');
     const name = readdirSync(totals).find(f => readFileSync(join(totals, f), 'utf8').includes('"usd"'))!;
     const saved = JSON.parse(readFileSync(join(totals, name), 'utf8'));
@@ -332,7 +331,7 @@ describe('run changes', () => {
       name: 'order',
       on: { status: ({ run }: { run: { step: string } }) => void order.push(`status ${run.step}`) },
     });
-    await run(runSteps(w, fresh(), seen));
+    await run(driveStored(w, fresh(), seen));
     expect(calls.map(c => c.step)).toContain('implement');
     expect(order.indexOf('status implement')).toBeGreaterThan(order.indexOf('session 1'));
     expect(order.indexOf('status implement')).toBeLessThan(order.indexOf('session 2'));
@@ -427,7 +426,12 @@ describe('run changes', () => {
       on: { session: ({ run }: { run: unknown }) => void seen.push(run) },
     });
     const { run } = services(where, []);
-    await run(runSessionHooks(hooked, fresh(), {}));
+    await run(
+      Effect.andThen(
+        Effect.flatMap(Store, s => s.put(fresh())),
+        runSessionHooks(hooked, fresh(), {})
+      )
+    );
     expect(seen).toEqual([{ id: 'run-7', instance: basename(dirname(where.data)) }]);
   });
 

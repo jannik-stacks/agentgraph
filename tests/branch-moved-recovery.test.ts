@@ -12,7 +12,6 @@ import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { type SessionEvent } from '../src/types.ts';
 
 describe('a run branch that moved', () => {
@@ -31,7 +30,7 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
       ]);
       const parked = await first.run(
-        runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+        driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
       );
       const mover = join(where.root, 'mover');
       git(where.root, 'clone', '-q', where.origin, mover);
@@ -92,9 +91,11 @@ describe('a run branch that moved', () => {
       ])
     );
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
-        Effect.provide(layer)
-      )
+      driveStored(
+        flow,
+        begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+        small
+      ).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'failed')).toEqual([]);
@@ -111,7 +112,7 @@ describe('a run branch that moved', () => {
       [start('a'), wrote('pending.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
     ]);
     const parked = await first.run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     git(seed, 'checkout', '-q', '--detach', git(where.origin, 'rev-parse', 'main'));
     writeFileSync(join(seed, 'other.txt'), 'upstream\n');
@@ -143,7 +144,7 @@ describe('a run branch that moved', () => {
       [start('a'), wrote('pending.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
     ]);
     const parked = await first.run(
-      runSteps(
+      driveStored(
         flow,
         { ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), tries },
         small
@@ -200,7 +201,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'Use my own branch?' })],
     ]);
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(git(where.origin, 'rev-parse', branch)).toBe(before);
     expect(
@@ -222,7 +223,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'My own PR?' })],
     ]);
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect((await run(readSubject(8))).state).toBe('open');
     expect(
@@ -238,7 +239,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'Which pull request?' })],
     ]);
     const asked = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Which pull request?' });
     expect(specs[1]!.prompt).toContain("merge #99 is not from this run's branch agentgraph/7");
@@ -254,7 +255,7 @@ describe('a run branch that moved', () => {
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'merge', number: 8, head: 'own' })]]);
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect((await run(readSubject(8))).state).toBe('merged');
   });
@@ -273,7 +274,7 @@ describe('a run branch that moved', () => {
       }
     );
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(git(where.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/agentgraph/7')).toBe('');
   });
@@ -292,7 +293,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'Try later?' })],
     ]);
     const done = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(git(where.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/agentgraph/7')).toBe('');
     expect(done).toMatchObject({ status: 'waiting', reason: 'Try later?', tries: 0 });
@@ -324,7 +325,7 @@ describe('a run branch that moved', () => {
       }
     );
     const done = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(replayed).toBe(true);
     expect(done).toMatchObject({ status: 'done', tries: 0 });

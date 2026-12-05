@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
@@ -16,7 +15,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
-import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world } from './world.ts';
+import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world, driveStored } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import type { SessionSpec } from '../src/types.ts';
 
@@ -141,7 +140,11 @@ describe('the stop paths', () => {
     const { run } = services(where, [[start('router'), reply(makeTell(7, ':stop not needed', ['issue', 'router']))]]);
     await run(waiting(where));
     await run(
-      runSteps(router, begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }), kit)
+      driveStored(
+        router,
+        begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started }),
+        kit
+      )
     );
     await syncWithStarts(where, run, kit, { issue: 7 });
     expect(await stopped(where, run)).toEqual(['stopped', ['not needed']]);
@@ -166,14 +169,14 @@ describe('a tell queued twice', () => {
     const { run } = services(where, [told, told]);
     await run(waiting(where));
     const begun = begin(router, { id: 'router-7', subject: makeIssueSubject(7), started: fresh().started });
-    await run(runSteps(router, begun, kit));
+    await run(driveStored(router, begun, kit));
     const path = join(where.data, 'router-7', 'trace.jsonl');
     const kept = readFileSync(path, 'utf8')
       .split('\n')
       .filter(line => !line.includes('"applied"'));
     writeFileSync(path, kept.join('\n'));
     await run(Effect.flatMap(Store, s => s.put(begun)));
-    await run(runSteps(router, begun, kit));
+    await run(driveStored(router, begun, kit));
     expect(tells(where.data)).toHaveLength(1);
   });
 

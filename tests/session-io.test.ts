@@ -6,10 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { startProposedRun } from '../src/run/start.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runSteps } from '../src/run/steps.ts';
 import { readFileUnder } from '../src/read.ts';
 import { makeCliCall, reply, result, start } from './fixtures.ts';
-import { fresh, graph, readChecks, readTrace, services, w, world } from './world.ts';
+import { fresh, graph, readChecks, readTrace, services, w, world, driveStored } from './world.ts';
 import type { SessionSpec } from '../src/types.ts';
 import { makeIssueSubject } from './kit.ts';
 
@@ -42,7 +41,7 @@ describe('session input and output', () => {
         if (seen.length === 2) writeFileSync(join(spec.output!, 'notes.txt'), 'kept\n');
       }
     );
-    const asked = await run(runSteps(w, fresh(), graph));
+    const asked = await run(driveStored(w, fresh(), graph));
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Which greeting?' });
     expect(seen.map(s => s.files)).toEqual([
       expect.arrayContaining(['files', 'issue.md', 'news.md']),
@@ -67,7 +66,7 @@ describe('session input and output', () => {
       [[start('t1'), reply(ask('From the reply?'))]],
       plantOnce(output => writeFileSync(join(output, 'result.json'), JSON.stringify([ask('From the file?')])))
     );
-    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'From the file?' });
+    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'From the file?' });
   });
 
   it.each([
@@ -97,7 +96,7 @@ describe('session input and output', () => {
       [[start('t1'), reply(ask('Ignored'))]],
       plantOnce(output => plant(output, outside))
     );
-    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({
+    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({
       status: 'waiting',
       reason: expect.stringMatching(problem),
     });
@@ -122,7 +121,7 @@ describe('session input and output', () => {
         execFileSync('mkfifo', [join(output, 'pipe')]);
       })
     );
-    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'Done?' });
+    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({ status: 'waiting', reason: 'Done?' });
     expect(readdirSync(outputs[0]!, { recursive: true }).sort()).toEqual(['notes', 'notes/a.txt']);
   });
 
@@ -140,7 +139,7 @@ describe('session input and output', () => {
       })
     );
     const problem = '/output held over 64 MiB, so the engine dropped it; keep session output under 64 MiB';
-    expect(await run(runSteps(w, fresh(), graph))).toMatchObject({
+    expect(await run(driveStored(w, fresh(), graph))).toMatchObject({
       status: 'waiting',
       reason: expect.stringContaining(problem),
     });
