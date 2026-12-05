@@ -13,7 +13,7 @@ import { Struct } from 'effect';
 import { formatRedactedText } from './context.ts';
 import { isRecord } from './meta.ts';
 import type { PluginHost, readPlugins, ToolContext } from './plugin.ts';
-import { type SessionEvent } from './types.ts';
+import { type SessionEvent } from './schemas.ts';
 
 export const readRequestBody = async (request: AsyncIterable<Buffer>, limit = 65_536) => {
   const chunks: Buffer[] = [];

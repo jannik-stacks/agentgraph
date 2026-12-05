@@ -12,7 +12,7 @@ import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 
 describe('a run branch that moved', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });

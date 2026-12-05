@@ -10,7 +10,7 @@ import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
 describe('the human verbs on a tracker folder', () => {

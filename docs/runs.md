@@ -82,7 +82,7 @@ The engine locks a run for its first save. The store checks record schemas on re
 | `tried`, `handled`                  | Failed aside attempts and completed handling or refusals.                                                                                          |
 | `plugin`, `data`                    | A line a plugin wrote with `writeTrace`. `data` is the plugin's own JSON.                                                                          |
 
-The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/types.ts#Trace src/types.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
+The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/types.ts#Trace src/schemas.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
 
 ## Totals
 

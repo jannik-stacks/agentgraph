@@ -1,9 +1,18 @@
-import { Data, Schema, Struct, type Types } from 'effect';
+import { Schema, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { OptionalText } from './proposal.ts';
-import { Check, NonNegativeInt, Positive, Strings } from './schemas.ts';
-import { CommandLimits, Flag, ResourceUsage } from './exec.ts';
+import {
+  NonNegativeInt,
+  Positive,
+  SavedSession,
+  SessionEnd,
+  SessionEvent,
+  SessionSpec,
+  StopReason,
+  Strings,
+} from './schemas.ts';
+import { Flag, ResourceUsage } from './exec.ts';
 
 const Waiting = Schema.optionalKey(
   Schema.Union([
@@ -43,16 +52,6 @@ export const Outcome = Schema.Union([
   Schema.Struct({ kind: Schema.Literal('stop'), why: Schema.String, restarted: Flag }),
 ]);
 export type Outcome = typeof Outcome.Type;
-
-export const NewsCursor = Schema.Struct({ at: Schema.String, base: OptionalText });
-export type NewsCursor = Types.Mutable<typeof NewsCursor.Type>;
-const SavedSession = Schema.Struct({
-  id: Schema.String,
-  home: Schema.String,
-  harness: Schema.optionalKey(Schema.String),
-  same: Schema.optionalKey(Schema.Literal(true)),
-  newsCursor: Schema.optionalKey(NewsCursor),
-});
 
 export const Checkpoint = Schema.Struct({
   subject: Subject,
@@ -155,83 +154,6 @@ export type Checkout = typeof Checkout.Type & {
   image?: { id: string; packages: Record<string, string> };
 };
 
-export const SessionSpec = Schema.Struct({
-  mcp: Schema.optionalKey(
-    Schema.Struct({ url: Schema.String, host: Schema.String, secret: Schema.String, tools: Strings })
-  ),
-  harness: Schema.String,
-  model: OptionalText,
-  system: Schema.String,
-  prompt: Schema.String,
-  dir: Schema.String,
-  base: OptionalText,
-  tools: Strings,
-  read: Schema.optionalKey(Strings),
-  input: OptionalText,
-  output: OptionalText,
-  agent: Schema.String,
-  check: OptionalText,
-  returns: Check.fields.returns,
-  minutes: Schema.Number,
-  resume: Schema.optionalKey(SavedSession),
-  fork: Flag,
-  limits: Schema.optionalKey(CommandLimits),
-});
-export type SessionSpec = Types.Mutable<typeof SessionSpec.Type>;
-
-const End = Schema.Struct({
-  type: Schema.Literal('end'),
-  final: Schema.String,
-  ended: Schema.Literals(['stop', 'cap', 'error']),
-  exit: Schema.Number,
-  provider: OptionalText,
-  used: ResourceUsage,
-});
-
-export const SessionEvent = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal('start'),
-    session: Schema.String,
-    harness: OptionalText,
-    provider: OptionalText,
-    model: Schema.String,
-    home: Schema.String,
-  }),
-  Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
-  Schema.Struct({ type: Schema.Literal('thinking'), text: Schema.String }),
-  Schema.Struct({
-    type: Schema.Literal('tool'),
-    id: Schema.String,
-    name: Schema.String,
-    input: Schema.Unknown,
-    output: OptionalText,
-    ok: Schema.optionalKey(Schema.Boolean),
-    exit: Schema.optionalKey(Schema.Number),
-    denied: Flag,
-    ms: Schema.optionalKey(Schema.Number),
-  }),
-  // UNEXPECTED: `input` counts every input token, cache reads and writes among them.
-  Schema.Struct({
-    type: Schema.Literal('usage'),
-    input: Schema.Number,
-    output: Schema.Number,
-    cacheRead: Schema.optionalKey(Schema.Number),
-    cacheWrite: Schema.optionalKey(Schema.Number),
-    usd: Schema.optionalKey(Schema.Number),
-    unpriced: OptionalText,
-    model: OptionalText,
-  }),
-  End,
-]);
-export type SessionEvent = typeof SessionEvent.Type;
-
-export const StopReason = Schema.Literals(['timeout', 'stalled', 'budget', 'provider', 'login', 'human', 'sandbox']);
-
-export class SessionStop extends Data.TaggedError('SessionStop')<{
-  reason: typeof StopReason.Type;
-  detail?: string;
-}> {}
-
 const LineFields = { at: Schema.String, step: Schema.String };
 
 export const Trace = Schema.Union([
@@ -253,7 +175,7 @@ export const Trace = Schema.Union([
       resumed: Schema.Boolean,
       dropped: OptionalText,
       aside: Flag,
-      ended: Schema.Union([End.fields.ended, StopReason]),
+      ended: Schema.Union([SessionEnd.fields.ended, StopReason]),
       exit: Schema.optionalKey(Schema.Number),
       usd: Schema.Number,
       unpriced: OptionalText,

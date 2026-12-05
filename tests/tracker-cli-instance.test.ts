@@ -30,7 +30,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
-import { type RunRecord, type SessionEvent } from '../src/types.ts';
+import { type RunRecord } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects } from '../src/subjects.ts';
@@ -217,7 +218,6 @@ await Promise.all(Array.from({ length: 50 }, (_, i) => writeTimelineEvent(proces
         '--input-type=module',
         '-e',
         `import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
 import { runLocked } from ${tracker};
 const dir = process.argv[1];
 await runLocked(dir, async () => {

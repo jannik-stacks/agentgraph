@@ -17,7 +17,7 @@ import { replaySession } from './doubles/session.ts';
 import { makeCliCall, makeTell, reply, start } from './fixtures.ts';
 import { closing, comment, fresh, readTrace, say, services, syncWithStarts, world, driveStored } from './world.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
-import type { SessionSpec } from '../src/types.ts';
+import type { SessionSpec } from '../src/schemas.ts';
 
 const asks = (id: string) => [start(id), reply({ kind: 'ask', question: 'Continue?' })];
 

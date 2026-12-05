@@ -63,15 +63,8 @@ import {
   writeProposals,
   useRunLink,
 } from './settle.ts';
-import {
-  formatReason,
-  type CheckResult,
-  type Checkout,
-  type Outcome,
-  type Run,
-  type NewsCursor,
-  SessionStop,
-} from '../types.ts';
+import { formatReason, type CheckResult, type Checkout, type Outcome, type Run } from '../types.ts';
+import { type NewsCursor, SessionStop } from '../schemas.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const decodeProposal = Schema.decodeUnknownResult(AgentProposal, { onExcessProperty: 'error' });

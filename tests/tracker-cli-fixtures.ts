@@ -28,7 +28,7 @@ import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.t
 import { readPlugins } from '../src/plugin.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 import { SandboxError } from '../src/exec.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');

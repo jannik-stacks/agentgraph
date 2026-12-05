@@ -9,7 +9,7 @@ import { runStepChecks } from '../src/run/check.ts';
 import { readFileUnder } from '../src/read.ts';
 import { makeCliCall, reply, result, start } from './fixtures.ts';
 import { fresh, graph, readChecks, readTrace, services, w, world, driveStored } from './world.ts';
-import type { SessionSpec } from '../src/types.ts';
+import type { SessionSpec } from '../src/schemas.ts';
 import { makeIssueSubject } from './kit.ts';
 
 const ask = (question: string) => ({ kind: 'ask', question });

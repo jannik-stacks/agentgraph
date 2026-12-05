@@ -35,8 +35,7 @@ import { small, merging, waiting } from './tick-fixtures.ts';
 
 const ask = (text: string, at: string) =>
   runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
-import { type Agent } from '../src/schemas.ts';
-import { type SessionEvent, type SessionSpec } from '../src/types.ts';
+import type { Agent, SessionEvent, SessionSpec } from '../src/schemas.ts';
 import { SandboxError } from '../src/exec.ts';
 
 describe('syncIssue', () => {

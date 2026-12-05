@@ -12,7 +12,7 @@ import { getListPriceUsd, type Prices, readPrices } from './prices.ts';
 import { Session } from './session.ts';
 import { formatRedactedText } from './context.ts';
 import { type SandboxCommand, type CommandExit, type SandboxError } from './exec.ts';
-import { type SessionEvent, type SessionSpec, SessionStop } from './types.ts';
+import { type SessionEvent, type SessionSpec, SessionStop } from './schemas.ts';
 
 export type HarnessStreamPart =
   | { type: 'session'; id: string; model?: string }

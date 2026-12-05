@@ -30,7 +30,7 @@ import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const hooks = (

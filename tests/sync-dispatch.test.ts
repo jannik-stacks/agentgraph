@@ -32,7 +32,8 @@ import {
 } from './world.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
-import { type Run, type SessionSpec, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/types.ts';
+import { type SessionSpec } from '../src/schemas.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 
 describe('syncIssue', () => {

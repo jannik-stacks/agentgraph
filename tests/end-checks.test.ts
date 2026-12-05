@@ -13,8 +13,8 @@ import { runEndChecks } from '../src/run/settle.ts';
 import { fresh, graph, pullRequest, say, services, readChecks, w, world, syncWithStarts, takeStarts } from './world.ts';
 import { runLaterChecks, runStepChecks } from '../src/run/check.ts';
 import { issuePath, makeIssueSubject } from './kit.ts';
-import { type Check } from '../src/schemas.ts';
-import { type Run, type SessionEvent } from '../src/types.ts';
+import type { Check, SessionEvent } from '../src/schemas.ts';
+import { type Run } from '../src/types.ts';
 
 const ending = (checks: Record<string, Partial<Check>>): Graph => ({
   ...graph,

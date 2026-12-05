@@ -7,7 +7,7 @@ import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph, result, start, stop } from './fixtures.ts';
-import type { SessionSpec } from '../src/types.ts';
+import type { SessionSpec } from '../src/schemas.ts';
 import { git, makeIssueSubject } from './kit.ts';
 import { runStepChecks } from '../src/run/check.ts';
 

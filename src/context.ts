@@ -2,7 +2,8 @@ import { formatSpend } from './trace.ts';
 import { type Event, type Issue, type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatParagraphs, formatOutcomeDetail } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
-import { type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
+import { type CheckEntry, type Run, type Trace } from './types.ts';
+import { type NewsCursor } from './schemas.ts';
 
 export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
 

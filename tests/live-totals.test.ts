@@ -8,7 +8,7 @@ import { readRunSpend, runSessionHooks } from '../src/run/events.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
-import type { SessionEvent } from '../src/types.ts';
+import type { SessionEvent } from '../src/schemas.ts';
 import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { driveStored, fresh, graph, readTrace, services, w, world } from './world.ts';
 import { readPlugins } from '../src/plugin.ts';

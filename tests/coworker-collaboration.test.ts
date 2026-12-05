@@ -36,7 +36,7 @@ import {
   takeStarts,
 } from './world.ts';
 import { writeRun } from '../src/run/settle.ts';
-import { type SessionEvent, type SessionSpec } from '../src/types.ts';
+import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 
 describe('coworker', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });

@@ -9,7 +9,7 @@ import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
 import { readSubject, writeSubject } from '../src/subjects.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { SessionStop } from '../src/types.ts';
+import { SessionStop } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
 import { readClearingEvent } from '../src/run/events.ts';

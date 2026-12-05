@@ -29,7 +29,7 @@ import {
   makeTestEvent,
   driveStored,
 } from './world.ts';
-import { type SessionSpec } from '../src/types.ts';
+import { type SessionSpec } from '../src/schemas.ts';
 
 const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
 const flow = {

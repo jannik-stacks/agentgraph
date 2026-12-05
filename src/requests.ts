@@ -5,8 +5,8 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, Checkpoint, Run, StopReason } from './types.ts';
-import { Positive } from './schemas.ts';
+import { Checkout, Checkpoint, Run } from './types.ts';
+import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
