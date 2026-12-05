@@ -41,7 +41,7 @@ import {
   findUnansweredCalls,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
-import { callStatusHooks } from './live.ts';
+import { runStatusHooks } from './live.ts';
 import { findResumedStart, formatSettled, makeRunStart, queueVerbCall, startRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
@@ -294,7 +294,12 @@ const answerRuns = (s: SyncState) =>
           if (!settled) return;
           if ('failed' in settled && took.every(isCommentCall)) return;
           if ('failed' in settled) {
-            const parked = { ...settled.run, waiting: { on: 'engine' }, retried: true, reason: settled.failed } as const;
+            const parked = {
+              ...settled.run,
+              waiting: { on: 'engine' },
+              retried: true,
+              reason: settled.failed,
+            } as const;
             return yield* writeRun(graph, run.retried ? parked : { ...settled.run, retried: true });
           }
           const next = transition(w, settled.run, settled.outcome ?? outcome);
@@ -348,7 +353,7 @@ const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, 
     const run = yield* startRun(begun, run =>
       Effect.andThen(
         writeReceivedEvents(run, [], run.started),
-        Effect.andThen(callStatusHooks(graph, run), m ? Effect.as(s.writeCallLine(run, m), run) : Effect.succeed(run))
+        Effect.andThen(runStatusHooks(graph, run), m ? Effect.as(s.writeCallLine(run, m), run) : Effect.succeed(run))
       )
     );
     if (run) s.touched.push(run);

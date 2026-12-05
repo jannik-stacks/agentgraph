@@ -18,16 +18,16 @@ export default definePlugin({
 });
 ```
 
-This plugin logs issue status changes and how many runs are live. Its settings are `plugins: { notes: { prefix: status } }` in `settings.yaml`. `keys` declares schemas. `hooks` contains functions keyed by request name. `call(request, input)` sends a request to the plugin that answers it, or a command to the engine. <!-- code: src/define.ts#definePlugin src/define.ts#RequestContext src/requests.ts#sent src/run/events.ts#runHooks -->
+This plugin logs each run change and how many runs are live. Its settings are `plugins: { notes: { prefix: status } }` in `settings.yaml`. `keys` declares schemas. `hooks` contains functions keyed by request name. `call(request, input)` sends a request to the plugin that answers it, or a command to the engine. <!-- code: src/define.ts#definePlugin src/define.ts#RequestContext src/requests.ts#sent src/run/live.ts#runStatusHooks -->
 
-| Hook or field                | Input                                                                  | Result                                                                          |
-| ---------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances. | No result. The hook does one pass and starts or stops the plugin's own loop.    |
-| `hooks['session.checked']`   | Labels, events, spend, command timeout and optional timeout stop.      | `SessionResult`: optional metadata, timeout, cost note, call and measure watch. |
-| `hooks['status.changed']`    | `{ from?: Status, to: Status }`.                                       | No result.                                                                      |
-| `handles`                    | A list of `Rpc.make` request contracts.                                | Each request has a function under its tag in `hooks`.                           |
+| Hook or field                | Input                                                                       | Result                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances.      | No result. The hook does one pass and starts or stops the plugin's own loop.    |
+| `hooks['session.checked']`   | Labels, events, spend, command timeout and optional timeout stop.           | `SessionResult`: optional metadata, timeout, cost note, call and measure watch. |
+| `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` on each run write.              | Optional `{ watch }`; the hook runs again when its pass flips.                  |
+| `handles`                    | A list of `Rpc.make` request contracts.                                     | Each request has a function under its tag in `hooks`.                           |
 
-These hooks run in the engine process or in a plugin group. See [instances](#instances), [engine commands](#engine-commands) and [planned changes](#planned-changes). <!-- code: src/requests.ts#InstancesChanged src/requests.ts#SessionChecked src/requests.ts#SessionResult src/requests.ts#StatusChanged src/define.ts#definePlugin src/plugins/schedule.ts src/serve.ts#startGroup -->
+These hooks run in the engine process or in a plugin group. See [instances](#instances), [engine commands](#engine-commands) and [planned changes](#planned-changes). <!-- code: src/requests.ts#InstancesChanged src/requests.ts#SessionChecked src/requests.ts#SessionResult src/requests.ts#StatusChanged src/requests.ts#RunView src/define.ts#definePlugin src/plugins/schedule.ts src/serve.ts#startGroup -->
 
 [Plugin examples](plugin-examples.md) shows one small plugin for each of hooks, triggers, runners, trackers, pages and CLI verbs.
 
@@ -97,12 +97,12 @@ Host values such as `github({ listen: { port: 5188 } })` are config arguments. T
 
 | Hook      | When it runs                                                                                                                                | Reply                                                                    |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `status`  | The displayed issue status changes                                                                                                          | Optional `meta`. The `board` plugin maps status to project field values. |
+| `status`  | A run is written, or a returned watch flips                                                                                                 | Optional `watch`. The `board` plugin maps issue status to field values.  |
 | `session` | Before and between attempts, at session start, on a pass condition change, after a timeout or a trusted event for a run waiting on a plugin | Optional `meta`, `minutes`, `costNote`, `call` and `watch`.              |
 
 For example, `plugins: { board: { project: acme/3, fields: { Status: { working: In progress, done: Done } } } }` sets two field values. An unmapped status clears the field. GitHub needs project write access. <!-- code: src/plugins/board.ts#Settings src/plugins/github.ts#readProjectToken -->
 
-Hooks run one at a time with a 30-second timeout per call. On status or admission, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. A plugin keeps any data it wants in its files folder, `<data>/plugins/<name>`, in whatever form suits it; data that follows an issue across runs is keyed by the hook's `subject`. <!-- code: src/run/events.ts#runHooks src/run/events.ts#callHook src/plugin.ts#makePluginFiles -->
+Hooks run one at a time with a 30-second timeout per call. On a session hook, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. A plugin keeps any data it wants in its files folder, `<data>/plugins/<name>`, in whatever form suits it; data that follows an issue across runs is keyed by the run's `subject`. <!-- code: src/run/live.ts#runStatusHooks src/run/events.ts#runHook src/plugin.ts#makePluginFiles -->
 
 A failed status hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why` and an optional `reason`, such as `budget` from the `limits` plugin. A call stops a running session with its `reason`, or `stalled` without one. On `budget` the engine applies the call instead of retrying the step, and an aside refuses its comments. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/run/live.ts#startSessionWatch src/verbs.ts#verbTable -->
 

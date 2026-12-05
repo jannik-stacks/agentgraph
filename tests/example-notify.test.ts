@@ -4,12 +4,20 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { type HookContext, readPlugins } from '../src/plugin.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import { definePlugin, type HookContext, readPlugins } from '../src/plugin.ts';
+import { ReadStatus } from '../src/plugins/status.ts';
+import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
+
+let shown: string | undefined;
+const tracker = definePlugin({
+  name: 'tracker',
+  handles: [ReadStatus],
+  hooks: { 'subject.status': async () => shown as never },
+});
 
 const notify = async (settings: object, statuses: string[]) => {
   const registry = await readPlugins(
-    [],
+    [tracker],
     { './notify.ts': settings },
     { dir: join(import.meta.dirname, '../examples/plugins') }
   );
@@ -18,7 +26,11 @@ const notify = async (settings: object, statuses: string[]) => {
     ...makeTestHookContext(),
     ...registry.contexts[plugin]!({ data: tmp('notify'), env: {} }),
   }))('notify', binding) as HookContext<unknown>;
-  for (const to of statuses) await registry.hooks[0]!.status!({ run: 'run-7', repo: 'acme/app', to }, context);
+  const run = { ...makeRun({ id: 'run-7' }), subject: makeIssueSubject(7), instance: 'app' };
+  for (const to of statuses) {
+    shown = to;
+    await registry.hooks.find(h => h.plugin === 'notify')!.status!({ run }, context);
+  }
 };
 
 const posted: { type: string | undefined; text: string }[] = [];

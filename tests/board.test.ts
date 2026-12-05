@@ -18,7 +18,11 @@ const settings = {
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
 
 let shown: string | undefined;
-const tracker = definePlugin({ name: 'tracker', handles: [ReadStatus], hooks: { 'subject.status': async () => shown as never } });
+const tracker = definePlugin({
+  name: 'tracker',
+  handles: [ReadStatus],
+  hooks: { 'subject.status': async () => shown as never },
+});
 
 const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
@@ -36,7 +40,9 @@ const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [
 
 const change = (to: string, status = 'waiting') => {
   shown = to;
-  return { run: { ...makeRun({ id: 'run-7', status: status as 'waiting' }), subject: makeIssueSubject(7), instance: 'app' } };
+  return {
+    run: { ...makeRun({ id: 'run-7', status: status as 'waiting' }), subject: makeIssueSubject(7), instance: 'app' },
+  };
 };
 
 describe('the board plugin', () => {
@@ -141,7 +147,9 @@ describe('definePlugin', () => {
   it('refuses an invalid payload before the hook runs', async () => {
     let ran = false;
     const plugin = definePlugin({ name: 'strict', hooks: { 'status.changed': async () => void (ran = true) } });
-    const failed = await plugin.on!.status!(change('done', 'bogus'), makeTestHookContext()).catch((e: Error) => e.message);
+    const failed = await plugin.on!.status!(change('done', 'bogus'), makeTestHookContext()).catch(
+      (e: Error) => e.message
+    );
     expect([ran, failed]).toEqual([
       false,
       expect.stringMatching(/the payload does not match the request: Expected "running" \| /),

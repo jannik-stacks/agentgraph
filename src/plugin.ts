@@ -134,7 +134,6 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
   'login.check': env.AGENTGRAPH_AUTH || 'token',
 });
 
-
 export type HookContext<S = undefined, K = undefined> = Omit<ToolContext<S, K>, 'readFile' | 'abortSignal'> &
   Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'meta' | 'write'> & {
     readonly meta: { readonly read: () => JsonValue | undefined };

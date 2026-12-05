@@ -4,11 +4,11 @@ import type { Graph } from '../folder.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { sent } from '../requests.ts';
-import { listenTrace, Store } from '../store.ts';
+import { startTraceWatch, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { type Run, SessionStop, type StoreError } from '../types.ts';
-import { callHook, readHooks, runSessionHooks } from './events.ts';
-import { findServedInstance, viewRun } from './watch.ts';
+import { runHook, readHooks, runSessionHooks } from './events.ts';
+import { findServedInstance, makeRunView } from './watch.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
   Effect.gen(function* () {
@@ -24,7 +24,7 @@ const isPassing = (w: Watch, value: Record<string, unknown>) => findMismatch(w.p
 type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
 const watched = new Map<string, Watched>();
 
-export const callStatusHooks = (
+export const runStatusHooks = (
   graph: Graph,
   run: Run,
   from?: { status: Run['status']; step: string },
@@ -43,12 +43,19 @@ export const callStatusHooks = (
       tracker: tracker.plugin,
       ...(tracker.dir !== undefined && { dir: tracker.dir }),
     });
-    const input = { run: yield* viewRun(served, run), ...(from && { from }) };
+    const input = { run: yield* makeRunView(served, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
     watched.set(runDir, held);
     for (const hook of yield* readHooks(graph)) {
       if (!hook.status || (only !== undefined && hook.plugin !== only)) continue;
-      const answer = yield* callHook(hook, run, sent['status.changed'].request.successSchema, hook.status, [], input).pipe(
+      const answer = yield* runHook(
+        hook,
+        run,
+        sent['status.changed'].request.successSchema,
+        hook.status,
+        [],
+        input
+      ).pipe(
         Effect.map(result => ({ result })),
         Effect.catch(e => Effect.as(Effect.logWarning(`status hook of plugin ${hook.plugin} for run ${run.id}`, e), {}))
       );
@@ -62,7 +69,7 @@ export const callStatusHooks = (
     }
     if (held.size === 0) return;
     const context = yield* Effect.context<Store | Subjects>();
-    listenTrace(runDir, () =>
+    startTraceWatch(runDir, () =>
       foldWatches(graph, run.id, held).pipe(
         Effect.provide(context),
         Effect.catch(e => Effect.logWarning(`watches of run ${run.id}`, e))
@@ -80,7 +87,7 @@ const foldWatches = (graph: Graph, id: string, held: Watched) =>
       w.passing = !w.passing;
       yield* writeTotal(runDir, w.total);
       const run = yield* store.get(id);
-      if (run) yield* callStatusHooks(graph, run, { status: run.status, step: run.step }, plugin);
+      if (run) yield* runStatusHooks(graph, run, { status: run.status, step: run.step }, plugin);
     }
   });
 

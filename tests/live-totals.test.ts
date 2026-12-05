@@ -6,7 +6,7 @@ import { readTotal } from '../src/run/totals.ts';
 import { makeNextValue, spendMeasures } from '../src/result.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { readRunSpend } from '../src/run/events.ts';
-import { callStatusHooks } from '../src/run/live.ts';
+import { runStatusHooks } from '../src/run/live.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import type { SessionEvent } from '../src/types.ts';
@@ -305,7 +305,7 @@ describe('run changes', () => {
     const { run } = services(where, []);
     const stored = fresh();
     await run(Effect.flatMap(Store, s => s.put(stored)));
-    await run(callStatusHooks(hooked, stored));
+    await run(runStatusHooks(hooked, stored));
     const at = new Date().toISOString();
     for (const usd of [0.1, 0.2, 0.3])
       await run(Effect.flatMap(Store, s => s.trace(stored.id, { at, step: stored.step, sessionEvent: usage(usd) })));

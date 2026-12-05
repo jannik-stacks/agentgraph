@@ -89,7 +89,7 @@ export class Store extends Context.Service<
 
 const traceListeners = new Map<string, () => Effect.Effect<void>>();
 
-export const listenTrace = (runDir: string, listener: () => Effect.Effect<void>) =>
+export const startTraceWatch = (runDir: string, listener: () => Effect.Effect<void>) =>
   void traceListeners.set(runDir, listener);
 
 export const readLockedRun = (id: string) =>

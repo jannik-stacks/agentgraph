@@ -96,7 +96,12 @@ async function* mapItems(
   }
 }
 
-const Spend = Schema.Struct({ usd: Schema.Finite, input: Schema.Finite, output: Schema.Finite, unpriced: OptionalText });
+const Spend = Schema.Struct({
+  usd: Schema.Finite,
+  input: Schema.Finite,
+  output: Schema.Finite,
+  unpriced: OptionalText,
+});
 
 export const RunView = Run.mapFields(f => ({
   ...Struct.omit(f, ['meta']),

@@ -28,7 +28,9 @@ export const SetHeader = Rpc.make('subject.setHeader', {
   error: TrackerError,
 });
 
-export const StatusSettings = Schema.Struct({ status: Schema.optionalKey(Schema.Union([Schema.Literal(false), Names])) });
+export const StatusSettings = Schema.Struct({
+  status: Schema.optionalKey(Schema.Union([Schema.Literal(false), Names])),
+});
 
 type View = typeof RunView.Type;
 type Instance = RpcType.Success<typeof engine.readInstances>[number];
@@ -151,7 +153,10 @@ const readIssueWithPull = (tracker: StatusTracker, run: View) =>
     return { issue, ...(pull !== undefined && { pull: yield* tracker.read(pull) }) };
   });
 
-const Labels = Schema.Record(Schema.String, Schema.Struct({ shown: Schema.optionalKey(Status), wanted: SetStatus.payloadSchema }));
+const Labels = Schema.Record(
+  Schema.String,
+  Schema.Struct({ shown: Schema.optionalKey(Status), wanted: SetStatus.payloadSchema })
+);
 const labelsPath = 'labels.json';
 const readLabels = async (dir: string) =>
   Schema.decodeUnknownSync(Labels)(JSON.parse((await readFileUnder(dir, labelsPath).catch(() => undefined)) ?? '{}'));
@@ -159,7 +164,10 @@ const readLabels = async (dir: string) =>
 const locks = new Map<string, Promise<unknown>>();
 const lock = <A>(key: string, run: () => Promise<A>) => {
   const next = (locks.get(key) ?? Promise.resolve()).then(run, run);
-  locks.set(key, next.catch(() => {}));
+  locks.set(
+    key,
+    next.catch(() => {})
+  );
   return next;
 };
 
@@ -178,12 +186,16 @@ const writeLabel = (dir: string, tracker: StatusTracker, n: number, wanted: RpcT
     await writeFileUnder(dir, labelsPath, JSON.stringify({ ...labels, [n]: entry }));
   });
 
-export const retryLabels = async (dir: string, tracker: StatusTracker) => {
+export const writeWantedLabels = async (dir: string, tracker: StatusTracker) => {
   for (const [n, { shown, wanted }] of Object.entries(await readLabels(dir)))
     if (shown !== wanted.to) await writeLabel(dir, tracker, Number(n), wanted);
 };
 
-type Open = { plugin: string; call: RequestContext<unknown>['call']; open: (instance: Instance) => StatusTracker | undefined };
+type Open = {
+  plugin: string;
+  call: RequestContext<unknown>['call'];
+  open: (instance: Instance) => StatusTracker | undefined;
+};
 
 const readIssueState = async (run: View, { plugin, call, open }: Open) => {
   const instance = (await call(engine.readInstances, undefined)).find(i => i.name === run.instance);
@@ -204,7 +216,9 @@ export const writeIssueStatus = async (
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
   const n = Number(run.subject.id);
-  const state = await readIssueState(run, context).catch((e: unknown) => void context.log(`status of run ${run.id}: ${String(e)}`));
+  const state = await readIssueState(run, context).catch(
+    (e: unknown) => void context.log(`status of run ${run.id}: ${String(e)}`)
+  );
   if (!state) return;
   const { instance, tracker, runs, t, pulled, to } = state;
   const dir = join(context.files.dir, instance.name);
@@ -217,7 +231,9 @@ export const writeIssueStatus = async (
         const thread = (t.pull ?? t.issue).number;
         const session = run.sessions[run.step]?.id;
         const answered = run.answers?.filter(a => !a.retried).length ?? 0;
-        const operation = getSha(JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds]));
+        const operation = getSha(
+          JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds])
+        );
         for (const { body } of proposeQuestion(undefined, run, t, runs, tracker.studio))
           yield* tracker.comment(thread, body, { run: run.id, step: run.step, ...(session && { session }), operation });
         const pull = t.pull ?? (t.issue.pull ? t.issue : undefined);
@@ -260,7 +276,10 @@ export const ReadStatus = Rpc.make('subject.status', {
 
 const shownPath = 'shown.json';
 
-export const readChangedStatus = async (run: View, { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>) => {
+export const readChangedStatus = async (
+  run: View,
+  { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>
+) => {
   const to = await call(ReadStatus, { run });
   const key = `${run.instance}#${run.subject.id}`;
   const shown = Schema.decodeUnknownSync(Schema.Record(Schema.String, Status))(

@@ -38,7 +38,7 @@ import {
   type SetStatus,
   type StatusTracker,
   StatusSettings,
-  retryLabels,
+  writeWantedLabels,
   readIssueStatus,
   writeIssueStatus,
 } from '../../../src/plugins/status.ts';
@@ -160,7 +160,7 @@ const takeStarts = definePlugin({
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
         let first = true;
         const poll = async (since: string) => {
-          await retryLabels(dir, openStatus(i)!);
+          await writeWantedLabels(dir, openStatus(i)!);
           const found = await Effect.runPromise(folder.events(since));
           const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
           first = false;

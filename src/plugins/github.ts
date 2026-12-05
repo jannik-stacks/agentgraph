@@ -44,7 +44,15 @@ import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from '../proposal.ts';
 import { type Checkout, Checkpoint, TrackerError } from '../types.ts';
 import { type FindWrite, type SubjectFilter, type WriteSubject } from '../subjects.ts';
-import { type SetHeader, type SetStatus, type StatusTracker, StatusSettings, readIssueStatus, retryLabels, writeIssueStatus } from './status.ts';
+import {
+  type SetHeader,
+  type SetStatus,
+  type StatusTracker,
+  StatusSettings,
+  readIssueStatus,
+  writeWantedLabels,
+  writeIssueStatus,
+} from './status.ts';
 import {
   formatWithheldNote,
   isBotLogin,
@@ -1560,7 +1568,7 @@ export const github = ({
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
           const read = async (since: string) => {
-            await retryLabels(dir, openStatus(i));
+            await writeWantedLabels(dir, openStatus(i));
             const found = await Effect.runPromise(readGithub(host).reads.readEvents(since, findTriggerProjects(i.on)));
             const events = await pickHeld(dir, found, files.dir);
             await takeStartEvents(starts, events, { dir, since });

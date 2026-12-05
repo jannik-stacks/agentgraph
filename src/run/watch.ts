@@ -3,7 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
-import type { VerbCall } from '../event.ts';
+import type { Instruction, VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
@@ -11,7 +11,6 @@ import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
-import type { Instruction } from './instruction.ts';
 
 export type ServedInstance = {
   name: string;
@@ -37,7 +36,7 @@ const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provid
 
 const served = new Map<string, ServedInstance>();
 
-export const viewRun = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
+export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
   Effect.gen(function* () {
     const w = i.graph.workflows[run.workflow];
     const branch = formatRunBranch(w, run);
@@ -69,7 +68,7 @@ export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) =
 };
 
 const makeEngine = (listServed: () => ServedInstance[]) => {
-  const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(viewRun(i, run));
+  const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(makeRunView(i, run));
   const listNamed = (instance?: string) => listServed().filter(i => (instance ?? i.name) === i.name);
   const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
     const found = (

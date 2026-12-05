@@ -607,7 +607,11 @@ describe('drive', () => {
       ['pull_request', landed('implement', 'i1')],
     ]);
     const review = (await run(findSubjects({}))).find(t => t.pull)!;
-    const raw = execFileSync('grep', ['-rhoE', 'agentgraph run=run-7 [^>]*', dirname(issuePath(where.tracker, review.number))]);
+    const raw = execFileSync('grep', [
+      '-rhoE',
+      'agentgraph run=run-7 [^>]*',
+      dirname(issuePath(where.tracker, review.number)),
+    ]);
     expect(String(raw).trim().split('\n')).toEqual([
       expect.stringMatching(/^agentgraph run=run-7 step=implement session=i1 operation=\w+ at=\S+ --$/),
       expect.stringMatching(/^agentgraph run=run-7 step=implement session=i1 operation=\w+ at=\S+ --$/),
@@ -888,10 +892,12 @@ describe('drive', () => {
       [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
       judged,
     ]);
-    await run(runSteps(w, fresh(), {
-      ...graph,
-      keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { folder: { status } } } }],
-    }));
+    await run(
+      runSteps(w, fresh(), {
+        ...graph,
+        keys: [{ at: 'settings', name: '', path: 'settings.yaml', blocks: { plugins: { folder: { status } } } }],
+      })
+    );
     expect(findStatus(where.tracker, 7)).toBe(folder);
   });
 

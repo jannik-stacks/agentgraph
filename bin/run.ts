@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { isRunOn, readIssueNumber } from '../src/event.ts';
+import { type Instruction, isRunOn, readIssueNumber } from '../src/event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from '../src/settings.ts';
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,7 +22,6 @@ import { readArgs } from './cli.ts';
 import { makeInstanceHost, readEngineErrors, runLocalActions } from '../src/engine.ts';
 import { PullExport, runPullRequest } from '../src/plugins/pulls.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
-import { type Instruction } from '../src/run/instruction.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';

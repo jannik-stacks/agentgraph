@@ -65,7 +65,7 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 | Reopen the issue                          | Start a run for each workflow whose trigger label was on the issue before the reopen.        |
 | Approve or merge, request changes         | Pass a human wait, or send the change back. See [review events](#review-events).             |
 
-Plain trusted comments answer the run. Other verbs reach the engine as calls from the CLI or from a plugin that calls an [engine command](plugins.md#engine-commands). The [comments example](plugin-examples.md#comments) turns `/agent:restart` into `restartRun`. Hints name the `agi` command. <!-- code: src/context.ts#proposeQuestion examples/plugins/comments.ts#comments -->
+Plain trusted comments answer the run. Other verbs reach the engine as calls from the CLI or from a plugin that calls an [engine command](plugins.md#engine-commands). The [comments example](plugin-examples.md#comments) turns `/agent:restart` into `restartRun`. Hints name the `agi` command. <!-- code: src/plugins/status.ts#proposeQuestion examples/plugins/comments.ts#comments -->
 
 A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/starts.ts#takeStartEvents -->
 
@@ -142,7 +142,7 @@ The base update supplies commits, diffs and linked issues and pull requests. Scr
 
 ## Status on the issue
 
-Run states are `running`, `waiting`, `done` and `stopped`. For an issue, the engine gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A router run sets the ended status only when the issue has no other run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. `status: false` disables the display. <!-- code: src/event.ts#issueStatuses src/context.ts#findIssueStatus src/context.ts#formatStatusHeader src/run/settle.ts#writeStatus -->
+Run states are `running`, `waiting`, `done` and `stopped`. On each run write, before the next step starts, the engine calls `status.changed` with the run view and the old status and step, and the tracker plugin maps the runs of an issue to an issue status. It gives `needs-answer` priority over `needs-review`, then `working`, then the newest ended run. A router run sets the ended status only when the issue has no other run. A question or engine error needs an answer. A human wait with a pull request needs review. The status header follows work to its pull request. GitHub uses labels such as `agent:working`. The folder tracker uses directories. Label names sit under `plugins.github.status` or `plugins.folder.status`, and `status: false` there disables the display. A label write that fails is written again on the plugin's next poll. <!-- code: src/plugins/status.ts#issueStatuses src/plugins/status.ts#findIssueStatus src/plugins/status.ts#formatStatusHeader src/plugins/status.ts#writeIssueStatus src/run/settle.ts#writeRun src/run/live.ts#runStatusHooks -->
 
 ## Order and limits
 

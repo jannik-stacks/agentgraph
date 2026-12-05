@@ -1,11 +1,10 @@
-import { isRunOn } from './event.ts';
+import { type Instruction, isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
-import type { Instruction } from './run/instruction.ts';
 import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
 import { findSubjects, readSubject, Subjects, writeProposal } from './subjects.ts';
 import { ReadEvents } from './plugins/subjects.ts';
@@ -14,9 +13,11 @@ import { findCheckVerdicts } from './trace.ts';
 import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
 
 export const readEngineErrors = (data: string, runs: readonly Run[]) =>
-  runs
-    .filter(run => run.status === 'waiting' && run.retried)
-    .flatMap(run => [`cause    ${run.reason ?? 'not traced'}`, `trace    ${getRecordPath(data, run.id, 'trace')}`]);
+  runs.flatMap(run =>
+    run.status === 'waiting' && run.retried
+      ? [`cause    ${run.reason ?? 'not traced'}`, `trace    ${getRecordPath(data, run.id, 'trace')}`]
+      : []
+  );
 
 export const makeInstanceHost = (
   config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },

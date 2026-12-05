@@ -236,7 +236,7 @@ export const readRunSpend = (id: string) =>
     }))
   );
 
-export const callHook = <A, I>(
+export const runHook = <A, I>(
   hook: {
     context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => HookContext<unknown, unknown>;
   },
@@ -271,7 +271,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
-      const { patch, run: next } = yield* callHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
+      const { patch, run: next } = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
         Effect.flatMap(patch => Effect.map(applyPatch(hook.plugin, current, patch), run => ({ patch, run }))),
         Effect.catch(e => {
           const why = `the ${hook.plugin} plugin failed: ${formatCause(e)}`;

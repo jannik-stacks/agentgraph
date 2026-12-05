@@ -15,7 +15,7 @@ import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } 
 import { folder, writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
-import { type Instruction } from '../src/run/instruction.ts';
+import { type Instruction } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { Sandbox } from '../src/sandbox.ts';

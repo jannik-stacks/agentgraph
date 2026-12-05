@@ -3,7 +3,6 @@ import { FieldProposal, OptionalText, Proposal } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
-
 export const labelPrefix = 'agent:';
 
 export const Subject = Schema.Struct({ plugin: Schema.String, id: Schema.String });
@@ -99,6 +98,8 @@ export const VerbCall = Schema.Struct({
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type VerbCall = typeof VerbCall.Type;
+
+export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
 
 export const Applied = Schema.Struct({
   operation: OptionalText,

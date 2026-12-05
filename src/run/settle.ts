@@ -11,7 +11,7 @@ import { type Applied, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { formatEventKey, getReplyKey, findUnansweredCalls } from './events.ts';
-import { callStatusHooks } from './live.ts';
+import { runStatusHooks } from './live.ts';
 import type { Checkout, Run, StoreError, TrackerError } from '../types.ts';
 
 export const useRunLink =
@@ -53,14 +53,13 @@ export const writeRun = (graph: Graph, given: Run) =>
       ...(isRunDone(given) && !given.ended && { ended: new Date().toISOString() }),
       ...(pending && { pendingComments: true as const }),
     };
-    if (!before || before.status !== run.status || before.step !== run.step)
-      yield* callStatusHooks(graph, run, before && { status: before.status, step: before.step });
+    yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
     yield* store.put(run);
     return run;
   }).pipe(useRunLink(given));
 
 export const pickMovedRun = (current: Run, moved: Run) => {
-  const { waiting: _waiting, retried: _retried, ...rest } = moved;
+  const { waiting: _waiting, retried: _retried, reason: _reason, ...rest } = moved;
   return isParked(current) && isParked(moved) ? rest : moved;
 };
 

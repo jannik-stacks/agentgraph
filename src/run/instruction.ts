@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Effect, type Semaphore } from 'effect';
 import { findSubjects, readSubject } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
-import { type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
+import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
@@ -26,8 +26,6 @@ import { isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 import { findRunPull } from './pull/branch.ts';
 import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
-
-export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
 
 const resumeRun = (graph: Graph, id: string) =>
   Effect.gen(function* () {

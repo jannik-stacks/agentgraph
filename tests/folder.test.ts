@@ -407,7 +407,9 @@ describe('loadGraph', () => {
     );
     expect(set.trust).toEqual(['ana', 'bob']);
     const moved = await Effect.runPromise(
-      Effect.flip(readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings))
+      Effect.flip(
+        readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings)
+      )
     );
     expect(String(moved)).toContain('status: is unexpected, no listed plugin claims it');
     const unset = await Effect.runPromise(loadShippedGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));

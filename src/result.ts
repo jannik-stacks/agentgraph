@@ -31,11 +31,14 @@ export const ResultType = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.Literals(['usd', 'minutes', 'seconds', 'tokens', 'share'])),
 }).check(
-  Schema.makeFilter(t => {
-    const type = t.type === 'integer' ? 'number' : t.type;
-    const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
-    return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
-  })
+  Schema.makeFilter(
+    t => {
+      const type = t.type === 'integer' ? 'number' : t.type;
+      const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
+      return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
+    },
+    { representation: { id: 'result-type-applies', payload: appliesTo } }
+  )
 );
 
 export type Result = Record<string, unknown>;
