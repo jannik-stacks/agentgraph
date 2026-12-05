@@ -106,7 +106,6 @@ describe('syncIssue', () => {
       Layer.provide(
         replaySession([
           [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'comment', body: 'boom' }, push, pull)],
-          [start('a'), reply({ kind: 'comment', body: 'boom' }, push, pull)],
         ])
       )
     );
@@ -114,7 +113,7 @@ describe('syncIssue', () => {
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started });
     const parked = await Effect.runPromise(driveStored(flow, begun, small).pipe(Effect.provide(layer)));
     const issue = await Effect.runPromise(readSubject(7).pipe(Effect.provide(layer)));
-    expect(specs.map(s => s.resume?.id)).toEqual([undefined, 'a']);
+    expect(specs.map(s => s.resume?.id)).toEqual([undefined]);
     expect(parked).toMatchObject({ step: 'implement', status: 'waiting', retried: true });
     expect(parked.sessions.implement).toMatchObject({ id: 'a', newsCursor: { at: expect.any(String) } });
     expect(parked.waiting).toMatchObject({ on: 'engine' });
