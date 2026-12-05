@@ -30,7 +30,7 @@ import {
   makeStatusLabel,
   removeRunLink,
 } from './posts.ts';
-import { definePlugin, makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, reviewTriggers } from './defaults.ts';
@@ -1541,7 +1541,9 @@ export const github = ({
             const events = await pickHeld(dir, found, files.dir);
             await takeStartEvents(starts, events, { dir, since });
           };
-          return [dir, () => ({ read, everyMs: i.every * 60_000 })] as const;
+          const from = async () =>
+            (await call(engine.listRuns, { instance: i.name, live: true })).map(r => r.started).toSorted()[0];
+          return [dir, () => ({ read, from, everyMs: i.every * 60_000 })] as const;
         });
         if (instances.length) await openWebhook(log);
         else {

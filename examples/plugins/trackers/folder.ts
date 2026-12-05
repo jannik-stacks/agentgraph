@@ -15,7 +15,7 @@ import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { definePlugin, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
@@ -138,7 +138,9 @@ const takeStarts = definePlugin({
           await takeStartEvents(starts, events, { dir, since });
         };
         const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
-        return [[dir, () => ({ read: poll, everyMs: 60_000, watch })] as const];
+        const from = async () =>
+          (await call(engine.listRuns, { instance: i.name, live: true })).map(r => r.started).toSorted()[0];
+        return [[dir, () => ({ read: poll, from, everyMs: 60_000, watch })] as const];
       });
       return { due: (await pollEach(files.dir, new Map(open))).due };
     },

@@ -41,6 +41,22 @@ describe('pollEvery', () => {
     expect(reads).toHaveLength(2);
   });
 
+  it('reads back to the time a poll gives when it has no cursor, and from its cursor after that', async () => {
+    const reads: string[] = [];
+    const oldest = '2026-10-01T00:00:00.000Z';
+    const poll = pollEvery(tmp(), async since => reads.push(since), {
+      everyMs: 3_600_000,
+      gapMs: 5,
+      lookbackMs: 1000,
+      from: async () => oldest,
+    });
+    await vi.waitFor(() => expect(reads).toHaveLength(1));
+    poll.poke();
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    await poll.stop();
+    expect([reads[0], Date.parse(reads[1]!) > Date.now() - 60_000]).toEqual(['2026-09-30T23:59:59.000Z', true]);
+  });
+
   const said = (n: number, issue: number, ago: number): Event => {
     const at = new Date(Date.now() - ago).toISOString();
     const comment = { id: `m${n}`, author: 'morgan', body: `note ${n}`, at };

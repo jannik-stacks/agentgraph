@@ -75,29 +75,41 @@ export const pickReadyEvents = (
     return ready.toSorted((a, b) => at(a) - at(b));
   });
 
-export const readSince = async (dir: string, read: (since: string) => Promise<unknown>, lookbackMs = fiveMinutes) => {
+export const readSince = async (
+  dir: string,
+  read: (since: string) => Promise<unknown>,
+  lookbackMs = fiveMinutes,
+  from?: () => Promise<string | undefined>
+) => {
   const start = Date.now();
-  const cursor = (await readFileUnder(dir, 'cursor'))?.trim() || new Date(start - lookbackMs).toISOString();
+  const cursor =
+    (await readFileUnder(dir, 'cursor'))?.trim() || (await from?.()) || new Date(start - lookbackMs).toISOString();
   await read(new Date(Date.parse(cursor) - lookbackMs).toISOString());
   await writeFileUnder(dir, 'cursor', new Date(start).toISOString());
 };
 
 /**
  * Calls `read(since)` every `everyMs`, with `since` at the `cursor` file under `dir` minus `lookbackMs`, then moves
- * the cursor to the start of that read. The first read starts twice `lookbackMs` back. After a poke it reads again
+ * the cursor to the start of that read. Without a cursor it reads from the time `from` gives, else twice
+ * `lookbackMs` back. After a poke it reads again
  * once `gapMs` passed since the last read, and it reads when the events `pickReadyEvents` holds in `dir` are due.
  * `first` settles once the first read ended.
  */
 export const pollEvery = (
   dir: string,
   read: (since: string) => Promise<unknown>,
-  { everyMs, lookbackMs = fiveMinutes, gapMs = 1000 }: { everyMs: number; lookbackMs?: number; gapMs?: number }
+  {
+    everyMs,
+    lookbackMs = fiveMinutes,
+    gapMs = 1000,
+    from,
+  }: { everyMs: number; lookbackMs?: number; gapMs?: number; from?: () => Promise<string | undefined> }
 ) => {
   let last = -Infinity;
   const pass = async (signal: AbortSignal) => {
     if (!(await sleep(Math.max(0, last + gapMs - Date.now()), true, { signal }).catch(() => false))) return 0;
     const start = (last = Date.now());
-    await readSince(dir, read, lookbackMs).catch((e: Error) => console.error(`poll ${dir}: ${e.message}`));
+    await readSince(dir, read, lookbackMs, from).catch((e: Error) => console.error(`poll ${dir}: ${e.message}`));
     const due = parseHeld(await readFileUnder(dir, heldPath).catch(() => undefined)).due ?? Infinity;
     return Math.max(gapMs, Math.min(start + everyMs, due) - Date.now());
   };
