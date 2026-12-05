@@ -112,6 +112,7 @@ describe('folder watch', () => {
     const started: string[] = [];
     const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     defineFakeEngine({
+      restoreRuns: () => ({ needed: false }),
       listRuns: () => [],
       startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...work, workflow }),
     });
@@ -146,6 +147,7 @@ describe('folder watch', () => {
     const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const woken: string[] = [];
     defineFakeEngine({
+      restoreRuns: () => ({ needed: false }),
       listRuns: () => [{ ...work, status: 'waiting' }],
       wakeRun: ({ id }: { id: string }) => (woken.push(id), work),
     });
@@ -172,6 +174,7 @@ describe('folder watch', () => {
     const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const woken: string[] = [];
     defineFakeEngine({
+      restoreRuns: () => ({ needed: false }),
       listRuns: () => [{ ...work, status: 'waiting' }],
       wakeRun: ({ id }: { id: string }) => (woken.push(id), work),
     });
@@ -208,6 +211,7 @@ describe('folder watch', () => {
     appendIssueAt(issuePath(dir, 7, 'events.jsonl'), `${JSON.stringify(label)}\n`);
     const started: string[] = [];
     defineFakeEngine({
+      restoreRuns: ({ runs }: { runs?: unknown[] }) => ({ needed: !runs }),
       listRuns: () => [],
       startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...kept, workflow }),
     });
@@ -227,6 +231,7 @@ describe('folder watch', () => {
     const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const started: string[] = [];
     defineFakeEngine({
+      restoreRuns: () => ({ needed: false }),
       listRuns: () => [],
       startRun: ({ workflow }: { workflow: string }) => (started.push(workflow), { ...work, workflow }),
     });
@@ -262,6 +267,7 @@ describe('folder watch', () => {
       const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
       const started: string[] = [];
       defineFakeEngine({
+        restoreRuns: () => ({ needed: false }),
         listRuns: () => [work],
         startRun: ({ workflow }: { workflow: string }) => (
           started.push(workflow),

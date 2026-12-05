@@ -1569,7 +1569,9 @@ export const github = ({
             read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
-          restores.push(makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore)));
+          let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
+          const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
+          restores.push(makeRestorer(starts, readKept));
           const read = async (since: string) => {
             try {
               const found = await Effect.runPromise(
@@ -1584,7 +1586,7 @@ export const github = ({
           const from = async () =>
             [
               ...(await call(engine.listRuns, { instance: i.name, live: true })),
-              ...(await Effect.runPromise(readGithub(host).reads.restore).catch((e: Error) => {
+              ...(await readKept().catch((e: Error) => {
                 log(`${i.name} restore: ${e.message}`);
                 return [];
               })),

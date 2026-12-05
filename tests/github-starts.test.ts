@@ -231,7 +231,7 @@ describe('github starts', () => {
       AGENTGRAPH_TEST_LISTEN: String(await findFreePort()),
     };
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-    defineFakeEngine({ listRuns: () => [] });
+    defineFakeEngine({ listRuns: () => [], restoreRuns: () => ({ needed: false }) });
     rmSync(join(Effect.runSync(readDataDir), 'plugins', 'github'), { recursive: true, force: true });
     vi.resetModules();
     const registry = await readPlugins([(await import('./fixtures/remote/github.ts')).default]);

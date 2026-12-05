@@ -175,7 +175,9 @@ const takeStarts = definePlugin({
           return asked.command !== undefined || asked.refused !== undefined || undefined;
         };
         const starts = { call, log, instance: i, write, read, self: async () => me, command };
-        restores.push(makeRestorer(starts, () => Effect.runPromise(folder.restore)));
+        let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
+        const readKept = () => (kept ??= Effect.runPromise(folder.restore));
+        restores.push(makeRestorer(starts, readKept));
         let first = true;
         const poll = async (since: string) => {
           await writeWantedLabels(dir, openStatus(i)!);
@@ -207,7 +209,7 @@ const takeStarts = definePlugin({
         const from = async () =>
           [
             ...(await call(engine.listRuns, { instance: i.name, live: true })),
-            ...(await Effect.runPromise(folder.restore).catch((e: Error) => (log(`${i.name} restore: ${e.message}`), []))),
+            ...(await readKept().catch((e: Error) => (log(`${i.name} restore: ${e.message}`), []))),
           ]
             .filter(r => r.status === 'running' || r.status === 'waiting')
             .map(r => r.started)
