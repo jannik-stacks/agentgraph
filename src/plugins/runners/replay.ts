@@ -47,7 +47,7 @@ const findFinalBlock = (reply: string) => {
   let last: { from: number; to: number } | undefined;
   for (const [i, line] of lines.entries()) {
     if (!open) {
-      const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      const m = /^ {0,3}(`{3,}|~{3,})(.*?)\r?$/.exec(line);
       if (m) open = { fence: m[1]!, info: m[2]!.trim(), at: i };
       else if (line.trim()) last = undefined;
       continue;

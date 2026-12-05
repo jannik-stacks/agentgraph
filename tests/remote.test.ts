@@ -438,4 +438,11 @@ describe('block replay', () => {
   it('takes only the final top-level tools block and leaves it out of the reply', async () => {
     expect(await Effect.runPromise(take('Done.\n\n~~~ tools\n[]\n~~~\n  \n'))).toEqual({ refused: [], reply: 'Done.' });
   });
+
+  it('takes a final tools block with CRLF line ends', async () => {
+    expect(await Effect.runPromise(take('Done.\r\n\r\n```tools\r\n[]\r\n```\r\n'))).toEqual({
+      refused: [],
+      reply: 'Done.',
+    });
+  });
 });
