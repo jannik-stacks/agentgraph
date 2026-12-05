@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { Record, Schema, type SchemaAST, Struct } from 'effect';
+import { Effect, Record, Redacted, Schema, type SchemaAST, Struct } from 'effect';
 import type { definePlugin, RequestHook, RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
-import { parseJson } from '../read.ts';
+import { readPluginEnv } from '../plugin.ts';
+import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { type Handle, readDigest, readRequest, runRequest, sent } from '../requests.ts';
 import {
   CallContext,
@@ -88,17 +89,24 @@ const serveGroup = async (modules: string[]) => {
   const requests = plugins.flatMap((plugin, i) => {
     const schema = plugin.settingsSchema as Schema.Codec<unknown, unknown> | undefined;
     const decoded = schema && Schema.decodeUnknownSync(schema)(placed[i]!.settings, { onExcessProperty: 'error' });
+    const env = Record.map(Effect.runSync(Effect.orDie(readPluginEnv(plugin.env ?? []))), value =>
+      Redacted.make(value)
+    );
     const openHost = (headers: Readonly<Record<string, string>>, signal: AbortSignal): RequestHost => {
       const context = parseJson(CallContext, headers[contextHeader] ?? '', `plugin ${plugin.name} call`);
       const call = { [callHeader]: headers[callHeader] ?? '' };
       return {
         ...Struct.pick(context, ['caller', 'operation', 'key', 'repo', 'tracker']),
         subject: context.subject ?? undefined,
-        files: { dir: placed[i]!.files },
+        files: {
+          dir: placed[i]!.files,
+          read: path => readFileUnder(placed[i]!.files, path),
+          write: (path, text) => writeFileUnder(placed[i]!.files, path, text),
+        },
         log: line => console.error(`${plugin.name}: ${line}`),
         signal,
         settings: decoded,
-        env: {},
+        env,
         claim: (at, name, key, step) =>
           engine.call('claim', { at, name, key, ...(step !== undefined && { step }) }, call, signal),
         call: ((request, input) =>

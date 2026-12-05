@@ -1,6 +1,7 @@
 import { Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
+import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { makeSubjectsLayer, WriteSubject, writeSubject } from '../src/subjects.ts';
@@ -28,7 +29,7 @@ const makeTracker = (write: Write) => {
       makeDispatch(table, () => ({
         settings: undefined,
         env: {},
-        files: { dir: '/unused' },
+        files: makePluginFiles('/unused', 'memo'),
         log: () => {},
         tracker,
         signal: new AbortController().signal,
@@ -86,7 +87,7 @@ it('refuses a checkout in a write a plugin sends', async () => {
   const host = makeDispatch(table, () => ({
     settings: undefined,
     env: {},
-    files: { dir: '/unused' },
+    files: makePluginFiles('/unused', 'memo'),
     log: () => {},
     signal: new AbortController().signal,
   }));

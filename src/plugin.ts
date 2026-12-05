@@ -32,11 +32,7 @@ import type { Rpc } from 'effect/rpc';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
 
-export type PluginFiles = {
-  dir: string;
-  read: (path: string) => Promise<string | undefined>;
-  write: (path: string, text: string) => Promise<void>;
-};
+export type PluginFiles = RequestHost['files'];
 
 export type PluginContext<S = undefined> = {
   readonly settings: S;

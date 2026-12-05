@@ -52,13 +52,20 @@ type PluginTool<I, C> = {
   input: Schema.Codec<I, unknown>;
   run: (
     input: I,
-    context: C & { run: typeof RunView.Type; session: string } & Pick<RequestHost, 'readFile'>
+    context: C & { run: typeof RunView.Type; session: string } & Pick<
+        RequestHost,
+        'env' | 'files' | 'repo' | 'readFile'
+      >
   ) => Promise<unknown>;
 };
 
-export type RequestHost = Omit<RequestContext<unknown>, 'keys'> & {
+export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'files'> & {
   settings: unknown;
   env: Readonly<Record<string, Redacted.Redacted>>;
+  files: RequestContext<unknown>['files'] & {
+    read: (path: string) => Promise<string | undefined>;
+    write: (path: string, text: string) => Promise<void>;
+  };
 } & Partial<{
     send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
     repo: string;
@@ -127,6 +134,7 @@ export const definePlugin = <
 >(
   plugin: {
     name: string;
+    env?: readonly string[];
     handles?: H;
     hooks?: RequestHooks<K, Requests & { [C in H[number] as C['_tag']]: C }>;
     tools?: { [N in keyof T]: PluginTool<T[N], RequestContext<K>> };
@@ -194,7 +202,7 @@ export const definePlugin = <
             ...context,
             run: { ...Struct.omit(run, ['attempt']), ...(attempt !== undefined && { attempt }) },
             session,
-            ...(host.readFile && { readFile: host.readFile }),
+            ...Struct.pick(host, ['env', 'files', 'repo', 'readFile']),
           });
         },
         async () => {}
@@ -205,6 +213,7 @@ export const definePlugin = <
   ).flat();
   return {
     name,
+    ...(plugin.env && { env: plugin.env }),
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),

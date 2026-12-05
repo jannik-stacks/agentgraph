@@ -1,9 +1,10 @@
-import { Schema } from 'effect';
+import { Redacted, Schema } from 'effect';
 import { definePlugin } from '@jannik-stacks/agi/plugins';
 import { readTrackerKey } from '../../../src/plugins/outcomes.ts';
 
 export default definePlugin({
   name: 'tooled',
+  env: ['TOOLED_KEY'],
   tools: {
     shout: {
       description: 'Shout the text',
@@ -24,6 +25,14 @@ export default definePlugin({
       description: 'Name the attempt and session of the call',
       input: Schema.Struct({}),
       run: async (_, { run, session }) => `${run.attempt} ${session}`,
+    },
+    stored: {
+      description: 'Keep a note and read it back with the repo and key',
+      input: Schema.Struct({}),
+      run: async (_, { files, repo, env }) => {
+        await files.write('note.txt', 'kept');
+        return [await files.read('note.txt'), repo, env.TOOLED_KEY && Redacted.value(env.TOOLED_KEY)];
+      },
     },
   },
 });

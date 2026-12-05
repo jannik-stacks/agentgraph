@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -42,8 +42,8 @@ const readMarker = async (path: string, text = 'true') => {
   return readFileSync(path, 'utf8');
 };
 
-const openTooled = async (run: object) => {
-  const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+const openTooled = async (run: object, container: object | true = true) => {
+  const registry = await readPlugins([], { './tooled.ts': { container } }, { dir, launch: makeProcessArgs });
   const host = registry.openRequests('tooled', { data, env: {} });
   const asked: unknown[] = [];
   const send: typeof host.send = async (tag, digest, input, signal) => {
@@ -238,6 +238,24 @@ describe('a plugin listed with container', () => {
     const bound = registry.tools['tooled.bound']!;
     await expect(bound.call({ id: 'r1', attempt: 'a1', session: 's1', input: {} }, host)).resolves.toBe('a1 s1');
     await expect(bound.call({ id: 'r1', session: 's2', input: {} }, host)).resolves.toBe('undefined s2');
+  });
+
+  it('gives a served tool its declared env, the repo and its own files', async () => {
+    const secret = join(tmp('serve-env'), 'key');
+    writeFileSync(secret, 'from-file');
+    process.env.TOOLED_KEY_FILE = secret;
+    try {
+      const { registry, host } = await openTooled(
+        { ...view, subject: { plugin: 'folder', id: '7' }, started: '2026-12-05T00:00:00.000Z' },
+        { environment: ['TOOLED_KEY_FILE'] }
+      );
+      const stored = registry.tools['tooled.stored']!;
+      await expect(stored.call({ id: 'r1', session: 's1', input: {} }, { ...host, repo: 'acme/app' })).resolves.toEqual(
+        ['kept', 'acme/app', 'from-file']
+      );
+    } finally {
+      delete process.env.TOOLED_KEY_FILE;
+    }
   });
 
   it('reads its own tracker key at settings, workflow and step the same served and in process', async () => {

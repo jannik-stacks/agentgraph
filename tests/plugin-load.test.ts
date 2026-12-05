@@ -1,9 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Schema } from 'effect';
-import { definePlugin, FindSubjects, readPlugins, type HookContext, type PluginHost } from '../src/plugin.ts';
-import { writeFileUnder } from '../src/read.ts';
+import { Effect, Redacted, Schema } from 'effect';
+import {
+  definePlugin,
+  FindSubjects,
+  readPluginHost,
+  readPlugins,
+  type HookContext,
+  type PluginHost,
+} from '../src/plugin.ts';
 import { engine, type PluginRequest } from '../src/requests.ts';
 import { limits } from '../src/plugins/index.ts';
 import peek from './fixtures/remote/peek.ts';
@@ -11,7 +17,9 @@ import { makeIssueSubject, makeRun, makeTestHookContext, makeTestTracker, tmp } 
 
 const saved = { ...process.env };
 const data = join(tmp('plugin-load'), 'engine-data');
-Object.assign(process.env, { PEEK_KEY: 'granted', AGENTGRAPH_DATA: data });
+const secret = join(tmp('plugin-load-env'), 'key');
+writeFileSync(secret, 'from-file');
+Object.assign(process.env, { PEEK_KEY: 'granted', LOOK_KEY_FILE: secret, AGENTGRAPH_DATA: data });
 const host: PluginHost = { data, env: process.env };
 afterAll(() => {
   process.env = saved;
@@ -25,22 +33,29 @@ describe('a plugin listed in the process', () => {
     expect(Object.keys(registry.contexts.peek!(host).env)).toEqual(['PEEK_KEY']);
   });
 
-  it('runs a tool in its own folder with the requests of the engine', async () => {
+  it('runs a tool with its declared env, the repo, its own files and the requests of the engine', async () => {
     const look = definePlugin({
       name: 'look',
+      env: ['LOOK_KEY'],
       tools: {
         look: {
           description: 'Look',
           input: Schema.Struct({ query: Schema.String }),
-          run: async ({ query }, { files, call }) => {
-            await writeFileUnder(files.dir, 'seen.txt', 'seen');
-            return (await call(FindSubjects, { query })).map(found => found.number);
+          run: async ({ query }, { files, call, env, repo }) => {
+            await files.write('seen.txt', 'seen');
+            return {
+              found: (await call(FindSubjects, { query })).map(found => found.number),
+              read: await files.read('seen.txt'),
+              repo,
+              key: env.LOOK_KEY && Redacted.value(env.LOOK_KEY),
+            };
           },
         },
       },
     });
     const registry = await readPlugins([look, makeTestTracker('alpha', 4)]);
-    const opened = registry.openRequests('look', { ...host, repo: 'acme/app', tracker: { plugin: 'alpha' } });
+    const loaded = Effect.runSync(Effect.orDie(readPluginHost(registry.env)));
+    const opened = registry.openRequests('look', { ...loaded, repo: 'acme/app', tracker: { plugin: 'alpha' } });
     const run = makeRun({ id: 'r1', subject: makeIssueSubject(4), started: '2026-12-05T00:00:00.000Z' });
     const call = (async (request: PluginRequest, input: never) =>
       request === engine.readRun ? { run } : opened.call(request, input)) as typeof opened.call;
@@ -51,7 +66,7 @@ describe('a plugin listed in the process', () => {
         call,
       }
     );
-    expect(found).toEqual([4]);
+    expect(found).toEqual({ found: [4], read: 'seen', repo: 'acme/app', key: 'from-file' });
     expect(readFileSync(join(data, 'plugins', 'look', 'seen.txt'), 'utf8')).toBe('seen');
   });
 
