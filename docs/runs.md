@@ -55,7 +55,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 | `graph`, `graphTree`, `versions`                       | Last graph hash, starting graph tree, engine version and optional config hash, Docker image ID and harness versions.                                                                                                                                                     |
 | `started`, `ended`, `pendingChecks`, `pendingComments` | Timestamps, remaining [end checks](checks.md#end-checks) and told comments an ended run has not handled yet.                                                                                                                                                             |
 | `archived`, `pendingStarts`                            | Time the run was archived, and the `on: archived` workflows this archive has not started yet. Commands on an archived run are refused.                                                                                                                                   |
-| `meta`                                                 | Public [metadata](#metadata) by owner.                                                                                                                                                                                                                                   |
+| `meta`                                                 | Public [metadata](#metadata) the caller supplied when the run started.                                                                                                                                                                                                   |
 
 The engine locks a run for its first save. The store checks record schemas on read. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/types.ts#Run src/run/start.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
 
@@ -65,7 +65,7 @@ The engine locks a run for its first save. The store checks record schemas on re
 
 ## Metadata
 
-`meta.engine.origin` records the originating `plugin`, `version`, `job` and JSON `input`. The store fixes it at creation. Accepted continuation input can set `meta.engine.continued` with the time of acceptance. The engine accepts metadata on `start` and `instruct`. Each owner has 8 KiB and the whole record has 32 KiB, with a nesting depth limit of 32. Store only public data. Studio can expose it. <!-- code: src/meta.ts#PluginMetadata src/meta.ts#makeContinuedMeta src/store.ts#fileStore src/main.ts#start src/run/instruction.ts#runInstruction bin/results.ts#readRunResults -->
+`meta.engine.origin` records the originating `plugin`, `version`, `job` and JSON `input`. The store fixes it at creation. The engine takes metadata when a run starts. Plugins do not write run metadata; they keep their own data in their files folder. Each owner has 8 KiB and the whole record has 32 KiB, with a nesting depth limit of 32. Store only public data. Studio can expose it. <!-- code: src/meta.ts#PluginMetadata src/store.ts#fileStore src/main.ts#start src/run/instruction.ts#runInstruction bin/results.ts#readRunResults -->
 
 ## Run labels
 
