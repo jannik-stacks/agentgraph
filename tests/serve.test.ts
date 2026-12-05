@@ -187,6 +187,20 @@ describe('a plugin listed with container', () => {
     expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({ said: 'wire' });
   });
 
+  it('lists the tools of a served plugin by qualified name and calls them over the wire', async () => {
+    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const shout = registry.tools['tooled.shout']!;
+    expect([shout.plugin, shout.tool.description]).toEqual(['tooled', 'Shout the text']);
+    const host = registry.openRequests('tooled', { data, env: {} });
+    const context = { ...registry.contexts.tooled!({ data, env: {} }), ...host, repo: 'r', key: undefined };
+    await expect(
+      shout.tool.execute!({ text: 'hi' }, { toolCallId: 'c', messages: [], context: { ...context, run: 'missing' } })
+    ).rejects.toThrow('no run missing');
+    await expect(
+      shout.tool.execute!({ text: 1 }, { toolCallId: 'c', messages: [], context: { ...context, run: 'missing' } })
+    ).rejects.toThrow('tooled.shout: Expected string');
+  });
+
   it('reads the settings key of a plugin keyed by its path under its name', () => {
     const keys: GraphKeys = [];
     splitKeys(

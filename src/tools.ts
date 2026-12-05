@@ -9,6 +9,7 @@ import {
   ListToolsRequestSchema,
   type CallToolRequest,
 } from '@modelcontextprotocol/sdk/types.js';
+import { Struct } from 'effect';
 import { formatRedactedText } from './context.ts';
 import { isRecord } from './meta.ts';
 import type { PluginHost, readPlugins, ToolContext } from './plugin.ts';
@@ -117,7 +118,7 @@ const makeFiles = (
 export const startTools = async (
   tools: Awaited<ReturnType<typeof readPlugins>>['tools'],
   context: Pick<ToolContext<unknown>, 'repo' | 'run' | 'tracker'> & {
-    call: (plugin: string) => ToolContext<unknown>['call'];
+    open: (plugin: string) => Pick<ToolContext<unknown>, 'call' | 'send'>;
     host: PluginHost;
     key?: (plugin: string) => unknown;
   },
@@ -266,7 +267,7 @@ export const startTools = async (
               repo: context.repo,
               ...(context.run !== undefined && { run: context.run }),
               ...(context.tracker && { tracker: context.tracker }),
-              call: context.call(entry.plugin),
+              ...Struct.pick(context.open(entry.plugin), ['call', 'send']),
               readFile: (ref: string) => track(calls, files.read(ref, controller.signal)),
             },
           });

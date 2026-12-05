@@ -25,6 +25,7 @@ import {
   ReadCredential,
   type Requests,
   RunCommand,
+  runRequest,
   type SessionResult,
 } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
@@ -76,7 +77,7 @@ export type ToolContext<S = undefined, K = undefined> = PluginContext<S> & {
   readonly run?: string;
   readonly tracker?: RequestHost['tracker'];
   readonly readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-} & Pick<RequestHost, 'call'> &
+} & Pick<RequestHost, 'call' | 'send'> &
   Pick<ToolExecutionOptions<unknown>, 'abortSignal'>;
 
 export { PositiveInt } from './event.ts';
@@ -454,7 +455,7 @@ export const readPlugins = async (
           execute: async (input, { context: c, abortSignal }) => {
             if (!c.run) throw new Error(`${qualified} needs a run`);
             const host = {
-              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'repo']),
+              ...Struct.pick(c, ['settings', 'env', 'files', 'log', 'call', 'send', 'repo']),
               ...(c.tracker && { tracker: c.tracker }),
               caller: 'engine',
               subject: undefined,
@@ -462,7 +463,9 @@ export const readPlugins = async (
               key: readKey(c.key),
               signal: abortSignal ?? new AbortController().signal,
             };
-            return called!.hook({ id: c.run, tool, input }, host);
+            return runRequest(qualified, CallTool, 'encode', { id: c.run, tool, input }, payload =>
+              called!.hook(payload, host)
+            );
           },
         }),
         plugin: name,

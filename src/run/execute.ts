@@ -254,13 +254,13 @@ const openSession = <A, R>(
                   repo: graph.repo,
                   ...(bound && { run: bound.id }),
                   tracker: subjects.value.tracker,
-                  call: plugin =>
+                  open: plugin =>
                     graph.registry.openRequests(
                       plugin,
                       { ...host!, repo: graph.repo, tracker: subjects.value.tracker },
                       undefined,
                       bound?.subject
-                    ).call,
+                    ),
                   host: host!,
                   key: plugin => readKey(graph.keys, plugin, { workflow, step }),
                 },

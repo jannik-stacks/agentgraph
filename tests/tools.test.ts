@@ -92,7 +92,7 @@ const open = async (
   const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
   const endpoint = await startRegistered(
     { issues: { tool: tool({ inputSchema, execute }), context: () => makeTestContext({}), plugin: 'issues' } },
-    { repo: 'owner/repo', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+    { repo: 'owner/repo', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
     event => {
       trace.push(event);
     },
@@ -237,7 +237,7 @@ it('rejects the wrong session path and peers outside its allowed subnet', async 
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+    { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
     () => {},
     {
       host: '127.0.0.1',
@@ -268,7 +268,7 @@ it('does not expose errors thrown by its trace sink', async () => {
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+    { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
     () => {
       throw new Error(credential);
     }
@@ -300,7 +300,7 @@ it('bounds and scrubs descriptions, schemas and large trace inputs', async () =>
     inputSchema: jsonSchema({ type: 'object', properties: { query: { type: 'string', default: credential } } }),
     execute: async () => 'ok',
   });
-  const context = { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } };
+  const context = { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } };
   const endpoint = await startRegistered(
     { issues: { tool: definition, context: () => makeTestContext({}), plugin: 'issues' } },
     context,
@@ -372,7 +372,7 @@ it.each(['', '0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0'])(
     await expect(
       startRegistered(
         definitions,
-        { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+        { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
         () => {},
         {
           host,
@@ -448,7 +448,7 @@ it('finishes cancellation tracing before closing without waiting for native work
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+    { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
     async () => {
       recorded();
       await gate;
@@ -707,7 +707,7 @@ it('waits for detached file-read traces before closing the session', async () =>
         plugin: 'issues',
       },
     },
-    { repo: 'o/r', call: () => async () => [] as never, host: { data: '/unused', env: {} } },
+    { repo: 'o/r', open: () => ({ call: async () => [] as never }), host: { data: '/unused', env: {} } },
     async event => {
       if (event.name === 'file_read') {
         recorded();
