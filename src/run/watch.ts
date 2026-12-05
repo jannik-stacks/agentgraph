@@ -52,6 +52,9 @@ export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' 
   }).pipe(Effect.provide(fileStore(i.data)));
 
 const unserved = new WeakSet<ServedInstance>();
+const dropUnserved = (i: Pick<ServedInstance, 'name' | 'data'>) => {
+  for (const [key, s] of served) if (unserved.has(s) && (s.name === i.name || s.data === i.data)) served.delete(key);
+};
 
 export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
   const known = [...served.values()].find(s => s.data === i.data && !unserved.has(s));
@@ -64,6 +67,7 @@ export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) =
     },
   };
   unserved.add(local);
+  dropUnserved(i);
   served.set(i.data, local);
   return local;
 };
@@ -195,7 +199,7 @@ export const makeWatchHost = () => {
   const unserve = (i: ServedInstance) => (served.get(i.name) === i && served.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
-      served.delete(i.data);
+      dropUnserved(i);
       served.set(i.name, i);
       mine.add(i);
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
