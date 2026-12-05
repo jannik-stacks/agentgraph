@@ -158,9 +158,9 @@ export const takeEachOnce = <T extends { at: string }>(
       (await readFileUnder(dir, 'taken.json')) ?? '{"taken":{},"waiting":[]}'
     );
     const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
-    const offered = [...new Map([...items, ...state.waiting].map(m => [key(m), m])).values()].toSorted(
-      (a, b) => Date.parse(a.at) - Date.parse(b.at)
-    );
+    const held = new Map(state.waiting.map(m => [key(m), m]));
+    for (const m of items) held.set(key(m), { ...held.get(key(m)), ...m });
+    const offered = [...held.values()].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const keys = new Set(offered.map(key));
     for (const [k, t] of Object.entries(state.taken))
       if (Date.parse(t.at) < Date.parse(since) && !keys.has(k)) delete state.taken[k];

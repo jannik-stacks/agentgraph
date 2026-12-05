@@ -52,6 +52,16 @@ describe('takeEachOnce', () => {
     ]);
   });
 
+  it('offers the newest read of a waiting item, so an edit while it waits is seen', async () => {
+    const dir = tmp('take');
+    const first = said(1, 2000);
+    await take(dir, [first], async () => false);
+    const bodies: string[] = [];
+    const edited = { ...first, comment: { id: 'm1', author: 'morgan', body: 'edited', at: first.at } };
+    await take(dir, [edited], async m => (bodies.push(m.comment?.body ?? ''), true));
+    expect(bodies).toEqual(['edited']);
+  });
+
   it('forgets a taken key older than since once no call offers it', async () => {
     const dir = tmp('take');
     await take(dir, [said(0, 3_600_000), said(9, 1000)], async () => true);

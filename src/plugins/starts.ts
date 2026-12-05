@@ -205,9 +205,10 @@ export const takeStartEvents = (
 ) =>
   takeEachOnce(
     join(dir, 'starts'),
-    events
-      .filter(isOffered)
-      .map(m => (m.kind === 'changes_requested' ? { ...m, notes: events.filter(l => isLineNote(l, m, '')) } : m)),
+    events.filter(isOffered).map(m => {
+      const notes = m.kind === 'changes_requested' ? events.filter(l => isLineNote(l, m, '')) : [];
+      return notes.length ? { ...m, notes } : m;
+    }),
     {
       since,
       key: formatKey,
