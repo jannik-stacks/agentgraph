@@ -1,13 +1,6 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { IssueProposal, Proposal } from '../proposal.ts';
-import {
-  currentRunLinkRef,
-  CreateSubjects,
-  findSubjects,
-  readSubject,
-  runSubjectRequest,
-  Subjects,
-} from '../subjects.ts';
+import { CreateSubjects, findSubjects, readSubject, runSubjectRequest, Subjects } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import {
   type Applied,
@@ -23,7 +16,7 @@ import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { getOperationKey, readApplied, useRunLink, writeApplied } from './settle.ts';
+import { getOperationKey, runBatch, useRunLink } from './settle.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
@@ -47,16 +40,8 @@ export const createSubjects = (graph: Graph, w: Workflow, run: Run, proposals: I
         ? getSha(JSON.stringify([run.id, answers(proposal), 'issue', ahead(proposal, i)]))
         : getOperationKey(run, n, proposal, `file:${i}`),
     }));
-    const traced = (yield* readApplied(run)).filter(a => a.ok && a.operation);
-    const { applied, start, error } = yield* runSubjectRequest(CreateSubjects, n, {
-      writes,
-      traced,
-      link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step },
-    });
-    const settled = yield* Effect.forEach(applied, a =>
-      !a.operation || traced.some(t => t.operation === a.operation)
-        ? Effect.succeed(a)
-        : writeApplied(run, a.issue ?? n, a.operation, a)
+    const { applied, start, error } = yield* runBatch(run, writes, batch =>
+      runSubjectRequest(CreateSubjects, n, batch)
     );
     if (error) return yield* error;
     const { tracker } = yield* Subjects;
@@ -64,7 +49,7 @@ export const createSubjects = (graph: Graph, w: Workflow, run: Run, proposals: I
       yield* startRun(begin(w, makeRunStart(w, makeSubject(tracker, k), new Date().toISOString())), r =>
         Effect.as(runStatusHooks(graph, r), r)
       );
-    return settled;
+    return applied;
   }).pipe(useRunLink(run));
 
 export const readFiledIssues = (source: number) =>

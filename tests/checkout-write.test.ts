@@ -123,6 +123,7 @@ const settle = async (
   const { applied, error } = await Effect.runPromise(
     runSubjectRequest(SettleSubject, 7, {
       writes: writes.map((proposal, i) => ({ proposal, operation: `op${i}` })),
+      traced: [],
       link,
       ...more,
     }).pipe(Effect.provide(layer))
@@ -193,7 +194,7 @@ it('returns the post an operation already landed instead of writing it again', a
     Effect.succeed(operation === 'op0' ? { proposal, ok: true, url: 'u1' } : undefined)
   );
   expect(sent).toEqual([]);
-  expect(applied).toEqual([{ proposal, ok: true, url: 'u1', issue: 7 }]);
+  expect(applied).toEqual([{ proposal, ok: true, url: 'u1', issue: 7, operation: 'op0' }]);
 });
 
 it('hands back the writes that landed before one failed, with its error', async () => {
@@ -203,19 +204,25 @@ it('hands back the writes that landed before one failed, with its error', async 
     { kind: 'label', add: ['x'] },
   ]);
   expect(sent.map(s => s.proposal)).toEqual([{ kind: 'comment', body: 'Done.' }]);
-  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7 }]);
+  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7, operation: 'op0' }]);
   expect(error?.message).toBe('down');
 });
 
 it('places a retried batch as the first try did and skips the writes that already landed', async () => {
-  const landed = { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, ok: true, issue: 8 } as const;
+  const landed = {
+    proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' },
+    ok: true,
+    issue: 8,
+    operation: 'op0',
+  } as const;
   const layer = makeTracker(({ proposal }, host) => Effect.succeed({ proposal, ok: true, id: host.subject.id }));
   const { applied } = await Effect.runPromise(
     runSubjectRequest(SettleSubject, 7, {
       writes: [
-        { proposal: landed.proposal, operation: 'op0', applied: landed },
+        { proposal: landed.proposal, operation: 'op0' },
         { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op1' },
       ],
+      traced: [landed],
       link,
       replyTo: [
         { issue: 8, under: 'r1' },
@@ -225,7 +232,7 @@ it('places a retried batch as the first try did and skips the writes that alread
   );
   expect(applied).toEqual([
     landed,
-    { proposal: { kind: 'comment', body: 'Done.', under: 'r1' }, ok: true, id: '8', issue: 8 },
+    { proposal: { kind: 'comment', body: 'Done.', under: 'r1' }, ok: true, id: '8', issue: 8, operation: 'op1' },
   ]);
 });
 
@@ -240,10 +247,11 @@ it('hands back the writes that landed before a write threw', async () => {
         { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op0' },
         { proposal: { kind: 'comment', body: 'throw' }, operation: 'op1' },
       ],
+      traced: [],
       link,
     }).pipe(Effect.provide(layer))
   );
-  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7 }]);
+  expect(applied).toEqual([{ proposal: { kind: 'comment', body: 'Done.' }, ok: true, issue: 7, operation: 'op0' }]);
   expect(error?.message).toBe('thrown');
 });
 
@@ -263,6 +271,7 @@ it('refuses a settle a plugin sends', async () => {
   await expect(
     host('hook', binding).call(SettleSubject, {
       writes: [{ proposal, operation: 'forged' }],
+      traced: [],
       link,
       pushed: { ...pushed, ok: true },
     })
@@ -277,7 +286,9 @@ it('reconciles only writes that carry an operation marker', async () => {
   await Effect.runPromise(writeSubject(7, proposal).pipe(Effect.provide(layer)));
   expect(found).toEqual([]);
   await Effect.runPromise(
-    runSubjectRequest(SettleSubject, 7, { writes: [{ proposal, operation: 'op0' }], link }).pipe(Effect.provide(layer))
+    runSubjectRequest(SettleSubject, 7, { writes: [{ proposal, operation: 'op0' }], traced: [], link }).pipe(
+      Effect.provide(layer)
+    )
   );
   expect(found).toEqual(['op0']);
 });
@@ -302,18 +313,23 @@ const part = (title: string, size: 'M' | 'XL', more: object = {}) => ({
 const file = async (
   writes: Parameters<typeof runSubjectRequest<typeof CreateSubjects>>[2]['writes'],
   traced: Applied[] = [],
-  listed = [open(7, 'Issue 7')]
+  listed = [open(7, 'Issue 7')],
+  { posted = {}, refuse }: { posted?: Record<string, Applied>; refuse?: string } = {}
 ) => {
   const sent: { subject: string; operation: string; proposal: Proposal }[] = [];
-  let next = 20;
+  let next = 20 + traced.filter(a => a.proposal.kind === 'issue').length;
   const layer = makeTracker(
     ({ proposal }, host) => {
       sent.push({ subject: host.subject.id, operation: host.operation, proposal });
+      if ('title' in proposal && proposal.title === refuse)
+        return Effect.succeed({ proposal, ok: false, reason: 'no' });
       return Effect.succeed({ proposal, ok: true, id: String(proposal.kind === 'issue' ? next++ : 99) });
     },
     {
       read: (_, { subject }) => Effect.succeed({ ...open(Number(subject.id), 'Issue'), events: [] }),
       find: () => Effect.succeed(listed),
+      findWrite: ({ proposal }, { operation }) =>
+        Effect.succeed(proposal.kind === 'issue' ? posted[operation] : undefined),
     }
   );
   const result = await Effect.runPromise(
@@ -331,7 +347,7 @@ it('files each part once, links it by position, posts the split under its own op
   expect(first.sent.map(s => [s.subject, s.operation, s.proposal.kind])).toEqual([
     ['7', 'op0', 'issue'],
     ['7', 'op1', 'issue'],
-    ['7', expect.stringMatching(/^[0-9a-f]{64}$/), 'comment'],
+    ['7', expect.stringMatching(/^op0-[0-9a-f]{16}$/), 'comment'],
   ]);
   expect(first.sent[1]!.proposal).toMatchObject({
     parent: 7,
@@ -392,4 +408,30 @@ it('refuses a filing a plugin sends', async () => {
       link,
     })
   ).rejects.toThrow('only the engine sends');
+});
+
+it('finds a follow-up a crashed filing already posted instead of commenting it on itself', async () => {
+  const follow = { kind: 'issue' as const, relation: 'follow-up' as const, title: 'Tidy', body: '## Done when\nTidy' };
+  const filed: Applied = { proposal: { kind: 'issue', title: 'Tidy', body: 'x' }, ok: true, id: '20' };
+  const listed = [open(7, 'Issue 7'), open(20, 'Tidy', ['follow-up'], 'Tidy.\n\nFound while working on #7')];
+  const replay = await file([{ proposal: follow, operation: 'op0' }], [], listed, { posted: { op0: filed } });
+  expect(replay.sent).toEqual([]);
+  expect(replay.applied).toEqual([{ ...filed, operation: 'op0', issue: 7 }]);
+});
+
+it('posts the split again when a retry files a part that failed before', async () => {
+  const writes = [
+    { proposal: part('A', 'M'), operation: 'op0' },
+    { proposal: part('B', 'M'), operation: 'op1' },
+  ];
+  const first = await file(writes, [], undefined, { refuse: 'B' });
+  expect(first.sent.at(-1)!.proposal).toMatchObject({ body: 'Split into:\n\n- [ ] #20' });
+  const again = await file(
+    writes,
+    first.applied.filter(a => a.ok)
+  );
+  expect(again.sent.map(s => s.proposal)).toMatchObject([
+    { title: 'B' },
+    { body: 'Split into:\n\n- [ ] #20\n- [ ] #21' },
+  ]);
 });

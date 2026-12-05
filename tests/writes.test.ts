@@ -74,7 +74,14 @@ const recordSettles = (published?: string) => {
     const settle = payload as Rpc.Payload<typeof SettleSubject>;
     settles.push(settle);
     return Effect.succeed({
-      applied: settle.writes.map((w): Applied => w.applied ?? { proposal: w.proposal, ok: true }),
+      applied: settle.writes.map(
+        (w): Applied =>
+          settle.traced.find(a => a.operation === w.operation) ?? {
+            proposal: w.proposal,
+            ok: true,
+            operation: w.operation,
+          }
+      ),
     });
   };
   const layer = Layer.succeed(Subjects, {
@@ -121,7 +128,9 @@ test('a retried batch sends every write for placement and marks the ones that la
       Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
     )
   );
-  expect(settles[0]!.writes.map(w => [w.proposal, w.operation, !!w.applied])).toEqual([
+  expect(
+    settles[0]!.writes.map(w => [w.proposal, w.operation, settles[0]!.traced.some(a => a.operation === w.operation)])
+  ).toEqual([
     [reply, traced, true],
     [done, getOperationKey(run, 7, done, 'land:1'), false],
   ]);
@@ -153,4 +162,17 @@ test('a batch without a push publishes nothing to open a pull request from', asy
   const { settles, ran } = land(branched(), [done]);
   await ran;
   expect(settles[0]!.pushed).toEqual({ branch: 'agentgraph/7', base: 'main', ok: true });
+});
+
+test('a batch carries only the recorded outcomes of its own operations', async () => {
+  const run = branched();
+  const first = land(run, [done]);
+  await first.ran;
+  const { settles, layer } = recordSettles();
+  await Effect.runPromise(
+    writeProposals(run, [reply], 8, { work: work(), tree: 't1' }).pipe(
+      Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
+    )
+  );
+  expect(settles[0]!.traced).toEqual([]);
 });

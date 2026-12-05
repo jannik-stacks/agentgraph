@@ -94,7 +94,7 @@ export const whyUnsettled = (p: Proposal, pushed?: typeof PushReceipt.Type) => {
 
 const settleWrites =
   (write: WriteHandler) =>
-  ({ writes, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>, host: SubjectHost) =>
+  ({ writes, traced, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>, host: SubjectHost) =>
     Effect.gen(function* () {
       const placed = pickCommentPlaces(
         { subject: host.subject, ...(replyTo && { replyTo }) },
@@ -104,14 +104,15 @@ const settleWrites =
       );
       const applied: Applied[] = [];
       for (const [i, [issue, p]] of placed.entries()) {
-        const { operation, applied: landed } = writes[i]!;
+        const { operation } = writes[i]!;
+        const landed = traced.find(a => a.operation === operation);
         if (landed) {
           applied.push(landed);
           continue;
         }
         const reason = whyUnsettled(p, pushed);
         if (reason) {
-          applied.push({ proposal: p, ok: false, reason, issue });
+          applied.push({ proposal: p, ok: false, reason, issue, operation });
           continue;
         }
         const proposal = pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
@@ -121,7 +122,7 @@ const settleWrites =
         );
         if (Result.isFailure(written)) return { applied, error: written.failure };
         const { checkout: _checkout, ...done } = written.success;
-        applied.push({ ...done, issue });
+        applied.push({ ...done, issue, operation });
       }
       return { applied };
     });
@@ -164,7 +165,7 @@ const createIssues =
       const open = new Set(listed.map(t => t.title.trim().toLowerCase()));
       const landed = new Map(traced.flatMap(a => (a.ok && a.operation ? [[a.operation, a] as const] : [])));
       const cached = yield* Effect.forEach(writes, ({ proposal: p, operation }) =>
-        landed.has(operation) || !isPart(p) || !findWrite
+        landed.has(operation) || !findWrite
           ? Effect.succeed(landed.get(operation))
           : findWrite({ proposal: { kind: 'issue', title: p.title, body: p.body } }, on(n, operation))
       );
@@ -232,7 +233,7 @@ const createIssues =
       }
       const parts = numbers.filter((_, i) => isPart(writes[i]!.proposal));
       if (parts.length === 0) return { applied, start: [] };
-      const operation = getSha(JSON.stringify([...writes.map(w => w.operation), 'summary']));
+      const operation = `${writes[0]!.operation}-${getSha(JSON.stringify(parts), 16)}`;
       const summary = landed.has(operation)
         ? Result.succeed(landed.get(operation)!)
         : yield* post(

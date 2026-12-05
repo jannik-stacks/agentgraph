@@ -68,9 +68,8 @@ export const WriteSubject = Rpc.make('subject.write', {
 
 export const SettleSubject = Rpc.make('subject.settle', {
   payload: {
-    writes: Schema.Array(
-      Schema.Struct({ proposal: Proposal, operation: Schema.String, applied: Schema.optionalKey(Applied) })
-    ),
+    writes: Schema.Array(Schema.Struct({ proposal: Proposal, operation: Schema.String })),
+    traced: Schema.Array(Applied),
     link: RunLink,
     replyTo: Checkpoint.fields.replyTo,
     to: Schema.optionalKey(PositiveInt),

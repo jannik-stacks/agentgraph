@@ -13,7 +13,7 @@ import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import type { Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { type Applied, findAnsweredKey, readIssueNumber } from '../event.ts';
+import { type Applied, findAnsweredKey, readIssueNumber, type RunLink } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { getReplyKey, findUnansweredCalls } from './events.ts';
@@ -91,7 +91,7 @@ export const getOperationKey = (run: Run, issue: number, proposal: Proposal, slo
     ])
   );
 
-export const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
+const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
   Effect.flatMap(Store, store => {
     const recorded = { ...applied, operation: key, issue };
     return Effect.as(
@@ -119,6 +119,25 @@ export const writeOnce = (
     if (before) return before;
     const marked = Effect.updateService(write, currentRunLinkRef, link => link && { ...link, operation: key });
     return yield* writeApplied(run, issue, key, yield* marked);
+  });
+
+export const runBatch = <W extends { operation: string }, A extends { applied: readonly Applied[] }, E, R>(
+  run: Run,
+  writes: readonly W[],
+  send: (batch: { writes: readonly W[]; traced: Applied[]; link: RunLink }) => Effect.Effect<A, E, R>
+) =>
+  Effect.gen(function* () {
+    const traced = (yield* readApplied(run)).filter(
+      a => a.ok && writes.some(w => a.operation?.startsWith(w.operation))
+    );
+    const sent = yield* send({ writes, traced, link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step } });
+    const n = readIssueNumber(run.subject);
+    const applied = yield* Effect.forEach(sent.applied, a =>
+      !a.operation || traced.some(t => t.operation === a.operation)
+        ? Effect.succeed(a)
+        : writeApplied(run, a.issue ?? n, a.operation, a)
+    );
+    return { ...sent, applied };
   });
 
 export const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
@@ -150,29 +169,26 @@ export const writeProposals = (
         pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
       );
     }
-    const traced = yield* readApplied(run);
     const writes = proposals
       .filter(p => p.kind !== 'push')
-      .map((proposal, i) => {
-        const operation = checkout
+      .map((proposal, i) => ({
+        proposal,
+        operation: checkout
           ? getOperationKey(run, n, proposal, `land:${pushes.length + i}`)
-          : getReplyKey(run.id, findAnsweredKey(run, 'under' in proposal ? proposal.under : undefined));
-        const applied = traced.findLast(a => a.operation === operation && a.ok);
-        return { proposal, operation, ...(applied && { applied }) };
-      });
-    const { applied, error } =
+          : getReplyKey(run.id, findAnsweredKey(run, 'under' in proposal ? proposal.under : undefined)),
+      }));
+    const receipt = checkout && makePushReceipt(run, yield* readApplied(run), pushed);
+    const { applied: settled, error } =
       writes.length > 0
-        ? yield* runSubjectRequest(SettleSubject, n, {
-            writes,
-            link: (yield* currentRunLinkRef) ?? { run: run.id, step: run.step },
-            ...(run.replyTo && { replyTo: run.replyTo }),
-            ...(to !== undefined && { to }),
-            ...(checkout ? { pushed: makePushReceipt(run, traced, pushed) } : { aside: true }),
-          })
+        ? yield* runBatch(run, writes, batch =>
+            runSubjectRequest(SettleSubject, n, {
+              ...batch,
+              ...(run.replyTo && { replyTo: run.replyTo }),
+              ...(to !== undefined && { to }),
+              ...(receipt ? { pushed: receipt } : { aside: true }),
+            })
+          )
         : { applied: [] };
-    const settled = yield* Effect.forEach(applied, (a, i) =>
-      writes[i]!.applied ? Effect.succeed(a) : writeApplied(run, a.issue ?? n, writes[i]!.operation, a)
-    );
     const failed = thrown ?? error;
     if (failed) return yield* failed;
     return [...pushed, ...settled];
