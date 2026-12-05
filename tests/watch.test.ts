@@ -11,7 +11,7 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { callAs } from './kit.ts';
 import { makeTestEvent } from './world.ts';
 
-const graph = { workflows: {} };
+const graph = { workflows: {}, agents: {} };
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
 

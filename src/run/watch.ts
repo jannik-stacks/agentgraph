@@ -10,7 +10,7 @@ import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
 import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
-import { pickTriggerSettings } from './events.ts';
+import { findRouter, pickTriggerSettings } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 import type { Instruction } from './instruction.ts';
 
@@ -22,7 +22,7 @@ export type ServedInstance = {
   readEvents: (since: string) => Promise<Event[]>;
   instancesChanged?: Record<string, (more: { instances: ReturnType<typeof readOn>[] }) => Promise<unknown>>;
   tracker: string;
-  graph: Pick<Graph, 'workflows' | 'commands' | 'trust'>;
+  graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
   lap: () => void;
@@ -32,6 +32,8 @@ export type ServedInstance = {
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
   on: pickTriggerSettings(graph),
+  ...(graph.commands && { commands: graph.commands }),
+  ...(findRouter(graph) && { router: findRouter(graph)!.name }),
   tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
 });
 

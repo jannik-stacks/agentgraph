@@ -117,7 +117,7 @@ export const readContinuedRun = (run: Run, events: Event[]) =>
     return accepted ? { ...run, meta: makeContinuedMeta(run.meta, accepted.meta, accepted.at) } : run;
   });
 
-export const findRouter = (graph: Graph) =>
+export const findRouter = (graph: Pick<Graph, 'workflows' | 'agents'>) =>
   Object.values(graph.workflows).find(
     w => w.on.issue_comment && w.steps.some(s => getStepReturns(s, graph.agents).includes('tell'))
   );

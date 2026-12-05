@@ -145,6 +145,8 @@ const ServedInstances = Schema.Array(
     every: Schema.Number,
     data: Schema.String,
     on: OnBlocks,
+    commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    router: OptionalText,
     tracker: Schema.optionalKey(TrackerBinding),
   })
 );
