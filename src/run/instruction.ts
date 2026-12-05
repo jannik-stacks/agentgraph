@@ -9,7 +9,7 @@ import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
 import { isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
-import { writeMovedStatus } from './settle.ts';
+import { writeMovedStatus, writeStatus } from './settle.ts';
 import {
   findResumedStart,
   restoreRuns,
@@ -95,7 +95,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     );
     yield* writeReceivedEvents(child, [], child.started);
     if (text) yield* queueVerbCall(child, { ...traced, at: child.started }, meta.meta);
-    return [child];
+    return [yield* writeStatus(w!, child, graph)];
   });
 
 const tellRun = (graph: Graph, call: VerbCall, meta?: Run['meta']) =>

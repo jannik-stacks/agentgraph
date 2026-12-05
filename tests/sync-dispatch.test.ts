@@ -169,20 +169,20 @@ describe('syncIssue', () => {
     expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
   });
 
-  it('keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
+  it('refreshes the status header and keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     expect((await syncWithStarts(where, run, small)).map(r => r.status)).toEqual(['done']);
     const header = () => readFileSync(issuePath(where.tracker, 8), 'utf8').match(/\n> ※ .*/)?.[0];
     expect(header()).toBe('\n> ※ Done');
-    const later = new Date(Date.now() + 1000).toISOString();
-    where.human('/agent once more', later);
+    where.human('/agent once more', '2026-10-17T00:00:00.000Z');
     await syncWithStarts(where, run, small, { fork: () => Effect.void });
     const picked = (await run(Effect.flatMap(Store, store => store.list()))).find(r => r.status !== 'done');
     expect(picked).toMatchObject({ status: 'running', step: 'implement' });
-    await run(writeSubject(7, { kind: 'react', comment: later }));
-    await run(writeSubject(7, { kind: 'react', comment: later }));
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later}\n`);
+    expect(header()).toBe('\n> ※ Working on implement');
+    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
+    await run(writeSubject(7, { kind: 'react', comment: '2026-10-17T00:00:00.000Z' }));
+    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes 2026-10-17T00:00:00.000Z\n');
   });
 
   it('begins a run from a trusted command, drives it, and begins again only on a new command', async () => {
