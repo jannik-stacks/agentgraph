@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -380,12 +380,17 @@ export default definePlugin({
       return readChecks(where.data, id).flatMap(e => (e.later ? [e.check] : []));
     };
     const trace = () => readTrace(where.data, id);
-    const startAnother = () =>
+    const aside = () =>
       appendFileSync(
         join(where.data, id, 'trace.jsonl'),
         JSON.stringify({ ...trace().find(t => 'prompt' in t), at: new Date().toISOString() }) + '\n'
       );
-    return { done, listed, called, opened, issue, asked, events, retry, later, trace, startAnother };
+    const frozen = (attempt: string) => join(where.data, id, 'frozen', `${attempt}.json`);
+    const setRun = (fields: object) => {
+      const path = join(where.data, id, 'run.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), ...fields }));
+    };
+    return { done, listed, called, opened, issue, asked, events, retry, later, trace, aside, frozen, setRun };
   };
 
   it('opens the pull request the agent asked for with folder_openPr once the step passes', async () => {
@@ -484,21 +489,45 @@ export default definePlugin({
     expect(called.filter(c => c.check)).toMatchObject([{ check: 'judged', isError: false }]);
   });
 
-  it('keeps a frozen snapshot out of the trace and refuses to mix it into a later attempt', async () => {
-    const { done, later, trace, startAnother } = await runOpening(
-      'tool-stale',
-      '  implement: { agent: implementor, checks: [drafted] }',
+  const runDrafting = (id: string, after = '') =>
+    runOpening(
+      id,
+      `  implement: { agent: implementor, checks: [drafted] }${after}`,
       [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
       ['folder.comment'],
       '',
       { 'checks/drafted.md': '---\nrun: grep -q Added "$AGENTGRAPH_DRAFTS"\nmode: block\n---\n' }
     );
-    expect(done).toMatchObject({ status: 'done' });
-    expect(trace().flatMap(t => ('frozen' in t ? [t.frozen] : []))).toEqual([{ attempt: expect.any(String) }]);
-    startAnother();
-    expect(await later(['drafted'])).toMatchObject([
-      { check: 'drafted', pass: false, findings: 'the last attempt froze no proposals or drafts' },
-    ]);
+  const stale = 'the checked attempt froze no proposals or drafts, an earlier attempt did';
+
+  it('keeps a private snapshot per attempt out of the trace and valid after a later aside', async () => {
+    const { done, later, trace, aside, frozen } = await runDrafting('tool-aside');
+    expect(done).toMatchObject({ status: 'done', attempt: expect.any(String) });
+    expect(statSync(frozen(done!.attempt!)).mode & 0o777).toBe(0o600);
+    expect(trace().some(t => 'frozen' in t)).toBe(false);
+    aside();
+    expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: true }]);
+  });
+
+  it('reads the snapshot of the attempt on the run record and keeps the earlier one after a restart', async () => {
+    const { done, later, frozen, setRun } = await runDrafting('tool-restart');
+    setRun({ attempt: 'second' });
+    writeFileSync(
+      frozen('second'),
+      JSON.stringify({ proposals: [], drafts: [{ plugin: 'folder', draft: { body: 'Nothing.' } }] })
+    );
+    const [checked] = await later(['drafted']);
+    expect(checked).toMatchObject({ check: 'drafted', pass: false });
+    expect(checked!.findings).not.toBe(stale);
+    expect(existsSync(frozen(done!.attempt!))).toBe(true);
+  });
+
+  it('gives no earlier snapshot to checks on an attempt that failed before any session', async () => {
+    const { done, later, setRun } = await runDrafting('tool-shell', '\n  build: { run: exit 1 }');
+    expect(done).toMatchObject({ step: 'build', status: 'waiting' });
+    expect(done).not.toHaveProperty('attempt');
+    setRun({ status: 'stopped', ended: new Date().toISOString() });
+    expect(await later(['drafted'])).toMatchObject([{ check: 'drafted', pass: false, findings: stale }]);
   });
 
   it('lands the drafts of a step once when a status hook fails on that step and is asked again', async () => {

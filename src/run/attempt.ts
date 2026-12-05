@@ -548,10 +548,9 @@ export const runAttempt = (
     if (!answered && run.attempt) {
       const path = getFrozenPath(store.getRunDir(run.id), run.attempt);
       yield* Effect.try({
-        try: () => writeFileAtomic(path, { proposals: world, drafts }),
+        try: () => writeFileAtomic(path, { proposals: world, drafts }, { mode: 0o600 }),
         catch: cause => new StoreError({ path, cause }),
       });
-      yield* store.trace(run.id, { at: new Date().toISOString(), step: step.name, frozen: { attempt: run.attempt } });
     }
     const checked = answered
       ? { outcome: { kind: 'pass' } as const }

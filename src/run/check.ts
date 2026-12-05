@@ -1,5 +1,6 @@
-import { join } from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { Effect, Schema, Stream, Result } from 'effect';
 import {
   type Result as ResultValue,
@@ -43,15 +44,15 @@ const getTraceFiles = (dir: string) => ({
 
 export const getFrozenPath = (runDir: string, attempt: string) => join(runDir, 'frozen', `${attempt}.json`);
 
-const readFrozen = (runDir: string, lines: readonly Trace[]) => {
-  const last = lines.findLastIndex(t => 'frozen' in t);
-  const line = lines[last];
-  if (!line || !('frozen' in line)) return Effect.succeed({ proposals: [], drafts: [] });
-  if (lines.slice(last).some(t => 'prompt' in t))
-    return Effect.succeed({ findings: 'the last attempt froze no proposals or drafts' });
-  const path = getFrozenPath(runDir, line.frozen.attempt);
+const readFrozen = (runDir: string, attempt: string | undefined) => {
+  const path = getFrozenPath(runDir, attempt ?? '');
   return Effect.tryPromise({
-    try: async () => Schema.decodeUnknownSync(Frozen)(JSON.parse(await readFile(path, 'utf8'))),
+    try: async () => {
+      if (attempt && existsSync(path)) return Schema.decodeUnknownSync(Frozen)(JSON.parse(await readFile(path, 'utf8')));
+      if (existsSync(dirname(path)) && (await readdir(dirname(path))).length > 0)
+        return { findings: 'the checked attempt froze no proposals or drafts, an earlier attempt did' };
+      return { proposals: [], drafts: [] };
+    },
     catch: cause => new StoreError({ path, cause }),
   });
 };
@@ -449,7 +450,7 @@ export const runChecksOnEndedRun = (
     const reply =
       lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
       '';
-    const frozen = yield* readFrozen(store.getRunDir(run.id), lines);
+    const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
     const snapshot = 'findings' in frozen ? { proposals: [], drafts: [] } : frozen;
     const opened = {
       traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, snapshot))),

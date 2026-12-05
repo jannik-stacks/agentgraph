@@ -187,7 +187,6 @@ export const Trace = Schema.Union([
   }),
   Schema.Struct({ ...LineFields, applied: Applied }),
   Schema.Struct({ ...LineFields, plugin: Schema.NonEmptyString, data: JsonValue }),
-  Schema.Struct({ ...LineFields, frozen: Schema.Struct({ attempt: Schema.String }) }),
   Schema.Struct({
     ...LineFields,
     outcome: Outcome,
