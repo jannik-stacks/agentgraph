@@ -173,11 +173,13 @@ describe('pull request moves', () => {
     const view = { ...run, status: live ? ('waiting' as const) : ('done' as const), branch: 'agentgraph/7' };
     const calls: unknown[][] = [];
     const ats: string[] = [];
+    const keys: string[] = [];
     const record =
       (name: string) =>
-      async ({ at, ...input }: { at: string; id: string }) => {
+      async ({ at, key, ...input }: { at: string; key: string; id: string }) => {
         calls.push([name, input]);
         ats.push(at);
+        keys.push(key);
         if (refuse === true || refuse === input.id)
           throw new Refused({ reason: 'no', ...(busy && { busy: true as const }) });
         return view;
@@ -203,6 +205,7 @@ describe('pull request moves', () => {
     return {
       calls,
       ats,
+      keys,
       written,
       waiting: JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).waiting,
     };
@@ -239,6 +242,13 @@ describe('pull request moves', () => {
     ]);
     expect(calls).toEqual([1, 2, 3].map(() => ['moveRun', { ...id, move: 'pass' }]));
     expect(written).toEqual([[7, { kind: 'react' }]]);
+  });
+
+  it('names each event by its own key, and a comment by its comment', async () => {
+    const approved = event('approved', { id: 'a' });
+    const merged = event('merged', { id: 'b', at: approved.at });
+    expect((await takeMoves([approved, merged])).keys).toEqual(['7:approved:a', '7:merged:b']);
+    expect((await takeMoves([event('comment', review('also this', 'c'))], { live: false })).keys).toEqual(['7:c']);
   });
 
   it('stops on a close, and not on the close of a merged pull request', async () => {

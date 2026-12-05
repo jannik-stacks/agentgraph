@@ -155,11 +155,11 @@ describe('github starts', () => {
       defineFakeEngine({
         listRuns: ({ subject }: { subject?: string }) =>
           subject === undefined ? [work, build] : subject === '8' ? [work] : subject === '3' ? [build] : [],
-        stopRun: ({ at: _, ...input }: { at: string }) => (
+        stopRun: ({ at: _, key: __, ...input }: { at: string; key: string }) => (
           moved.push(['stopRun', input]),
           Object.assign(build, { status: 'stopped' })
         ),
-        moveRun: ({ at: _, ...input }: { at: string }) => (moved.push(['moveRun', input]), build),
+        moveRun: ({ at: _, key: __, ...input }: { at: string; key: string }) => (moved.push(['moveRun', input]), build),
         startRun: ({ workflow, subject }: { workflow: string; subject: string }) => (
           started.push([workflow, subject]),
           { ...work, id: `run-${started.length}`, workflow, subject: makeIssueSubject(Number(subject)) }

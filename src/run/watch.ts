@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
-import { getSha } from '../hash.ts';
 import { defineEngine } from '../dispatch.ts';
 import { type Event, readIssueNumber, type VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
@@ -89,12 +88,12 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     });
   const change = (request: PluginRequest, verb: string) =>
     makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
-      const { id, instance, subject, at, actor, ...input } = payload as typeof payload & Record<string, string>;
+      const { id, instance, subject, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
       const issue = readIssueNumber({ plugin: caller, id: subject ?? '' });
       const from = {
         ...(issue > 0 && Number.isInteger(issue) && { issue }),
-        ...(at && { at, id: getSha(JSON.stringify([caller, id, verb, at, input])) }),
-        ...(input.comment && { id: `${subject}:${input.comment}` }),
+        ...(at && { at }),
+        ...(key && { id: key }),
       };
       return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
     });

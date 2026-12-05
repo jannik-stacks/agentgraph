@@ -182,7 +182,7 @@ describe('engine commands', () => {
     ]);
   });
 
-  it('moves a run once when the same move for the same event comes again', async () => {
+  it('moves a run once per event key, and once for each distinct event at the same time', async () => {
     const where = world();
     const { run } = services(where, []);
     const flow = merging.workflows.issue;
@@ -213,13 +213,22 @@ describe('engine commands', () => {
       sweep: () => {},
     });
     const move = { id: 'run-7', subject: '7', at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
-    await callAs('github')(engine.moveRun, move);
-    await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
-    await callAs('github')(engine.moveRun, move);
+    const moveTwice = async (keys: [string, string]) => {
+      await callAs('github')(engine.moveRun, { ...move, key: keys[0] });
+      await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
+      await callAs('github')(engine.moveRun, { ...move, key: keys[1] });
+      await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
+      const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
+      return [stored?.step, stored?.status];
+    };
+    const once = await moveTwice(['7:approved:a', '7:approved:a']);
+    await run(Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, step: 'review' }))));
+    const both = await moveTwice(['7:approved:b', '7:merged:c']);
     await watching.stop();
-    await run(syncIssue(twice, { issue: 7, marked: true }).pipe(Effect.ignore));
-    const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([stored?.step, stored?.status]).toEqual(['merge', 'waiting']);
+    expect([once, both]).toEqual([
+      ['merge', 'waiting'],
+      ['merge', 'done'],
+    ]);
   });
 
   it('ends a run stopped before its step at the time of the event behind the stop', async () => {

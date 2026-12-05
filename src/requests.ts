@@ -164,6 +164,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
       subject: Schema.optionalKey(Schema.NonEmptyString),
       at: Schema.optionalKey(Time),
       actor: OptionalText,
+      key: OptionalText,
       ...input,
     },
     success: SentRun,

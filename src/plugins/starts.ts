@@ -71,7 +71,7 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
     const notes = (m.notes ?? []).filter(l => l.at > since);
     const why = [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes.map(formatLineNote)].join('\n');
-    const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at, actor: m.actor };
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at: m.at, actor: m.actor, key: formatKey(m) };
     const moved = await (
       move === 'none'
         ? Promise.resolve(undefined)
@@ -111,7 +111,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   for (const r of owners) {
     if (r.status === 'running') return false;
     if (isRunDone(r) && Date.parse(m.at) < Date.now() - settledLookbackMs) continue;
-    const id = { id: r.id, instance: i.name, subject: String(m.issue), at, actor: m.actor };
+    const id = { id: r.id, instance: i.name, subject: String(m.issue), at, actor: m.actor, key: `${m.issue}:${c.id}` };
     const under = c.path === undefined ? c.under : (c.under ?? c.id);
     const text = c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`;
     const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
