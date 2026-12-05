@@ -24,7 +24,7 @@ This plugin logs each run change and how many runs are live. Its settings are `p
 | ---------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `hooks['instances.changed']` | `{ instances: { name, data, on, tracker? }[] }`, the served instances.      | No result. The hook does one pass and starts or stops the plugin's own loop.    |
 | `hooks['session.checked']`   | Labels, events, spend, command timeout and optional timeout stop.           | `SessionResult`: optional metadata, timeout, cost note, call and measure watch. |
-| `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` on each run write.              | Optional `{ watch }`; the hook runs again when its pass flips.                  |
+| `hooks['status.changed']`    | `{ run: RunView, from?: { status, step } }` after a run changes.            | Optional `{ watch }`; the hook runs again when its pass flips.                  |
 | `handles`                    | A list of `Rpc.make` request contracts.                                     | Each request has a function under its tag in `hooks`.                           |
 
 These hooks run in the engine process or in a plugin group. See [instances](#instances), [engine commands](#engine-commands) and [planned changes](#planned-changes). <!-- code: src/requests.ts#InstancesChanged src/requests.ts#SessionChecked src/requests.ts#SessionResult src/requests.ts#StatusChanged src/requests.ts#RunView src/define.ts#definePlugin src/plugins/schedule.ts src/serve.ts#startGroup -->
@@ -104,7 +104,7 @@ For example, `plugins: { board: { project: acme/3, fields: { Status: { working: 
 
 Hooks run one at a time with a 30-second timeout per call. On a session hook, returned `meta` replaces the plugin's entry for that run. Read it with `meta.read()`. A plugin keeps any data it wants in its files folder, `<data>/plugins/<name>`, in whatever form suits it; data that follows an issue across runs is keyed by the run's `subject`. <!-- code: src/run/live.ts#runStatusHooks src/run/events.ts#runHook src/plugin.ts#makePluginFiles -->
 
-A failed status hook logs a warning. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why` and an optional `reason`, such as `budget` from the `limits` plugin. A call stops a running session with its `reason`, or `stalled` without one. On `budget` the engine applies the call instead of retrying the step, and an aside refuses its comments. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/run/live.ts#startSessionWatch src/verbs.ts#verbTable -->
+A failed status hook logs a warning, and the next sync calls it again. A failed session hook requests a wait. The lowest returned `minutes` and last returned `call` win. The call takes a nonempty `input.why` and an optional `reason`, such as `budget` from the `limits` plugin. A call stops a running session with its `reason`, or `stalled` without one. On `budget` the engine applies the call instead of retrying the step, and an aside refuses its comments. A wait names the plugin and reason. A stop ends the run. A cancel asks how to continue. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/run/live.ts#startSessionWatch src/verbs.ts#verbTable -->
 
 ## Reactive totals
 
