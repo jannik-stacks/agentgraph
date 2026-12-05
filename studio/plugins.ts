@@ -27,7 +27,7 @@ import {
 
 const manifest = 'virtual:agentgraph-pages';
 
-type StudioPage = {
+export type StudioPage = {
   name: string;
   title: string;
   view: 'results' | 'bench' | 'data';
