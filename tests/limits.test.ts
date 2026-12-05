@@ -5,7 +5,7 @@ import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { Effect, Layer, Stream } from 'effect';
+import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { HookContext } from '../src/plugin.ts';
 import { readSubject, writeSubject } from '../src/subjects.ts';
@@ -236,9 +236,18 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       hostSandbox(where.origin),
       late
     );
-    const drive = (r: Parameters<typeof driveStored>[1], h: Graph) =>
-      Effect.runPromise(driveStored(w, r, h).pipe(Effect.provide(layer)));
-    return { seen, drive, layer };
+    const provide = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof layer>>) =>
+      Effect.runPromise(
+        effect.pipe(
+          Effect.provide(layer),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
+          )
+        )
+      );
+    const drive = (r: Parameters<typeof driveStored>[1], h: Graph) => provide(driveStored(w, r, h));
+    return { seen, drive, provide };
   };
   const withHook = (h: Graph, hook: { name: string; on: object }) => addTestHook(h, hook);
 
@@ -334,7 +343,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
 
   it('lets no repo plugin clear a wait made by limits or raise its timeout', async () => {
     const where = world();
-    const { drive, layer } = timingOut(where);
+    const { drive, provide } = timingOut(where);
     const raiser = { name: 'raiser', on: { session: () => ({ minutes: 99 }) } };
     const timed = withHook(withLimits(graph, { 'usd-per-run': 0.4 }, { minutes: 5 }), raiser);
     const waited = await drive(fresh(), timed);
@@ -347,7 +356,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       at: '2026-11-11T10:00:00.000Z',
       comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
     });
-    const cleared = await Effect.runPromise(readClearingEvent(timed, w, waited, [said]).pipe(Effect.provide(layer)));
+    const cleared = await provide(readClearingEvent(timed, w, waited, [said]));
     expect(cleared).toBeUndefined();
   });
 });
