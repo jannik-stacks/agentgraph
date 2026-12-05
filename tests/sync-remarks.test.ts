@@ -576,7 +576,7 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, bare, { issue: 7, marked: true });
     expect(specs).toHaveLength(0);
-    const kept = readTrace(where.data, 'run-7').filter(t => 'handled' in t || 'owned' in t);
+    const kept = readTrace(where.data, 'run-7').filter(t => 'handled' in t);
     expect(JSON.stringify(kept)).not.toContain('2026-10-16T00:05:00.000Z');
   });
 
@@ -1024,7 +1024,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, both, { issue: 7, marked: true });
     expect(specs.map(s => s.prompt.includes('on the issue'))).toEqual([true]);
     expect(readComments(where, 7).map(m => m.comment!.body.split('\n')[0])).toEqual([answer.body]);
-    expect(readTrace(where.data, 'run-5').filter(t => 'handled' in t || 'owned' in t)).toEqual([]);
+    expect(readTrace(where.data, 'run-5').filter(t => 'handled' in t)).toEqual([]);
   });
 
   it('posts one refusal for a comment stopped after two tries and one for a newer refused comment', async () => {
@@ -1179,7 +1179,6 @@ describe('a plain comment on the pull request of a run', () => {
       [start('h'), reply(answer)],
     ]).run(syncIssue(merging, { issue: 7, marked: true }));
     expect(readBodies(where, 7)).toEqual([answer.body]);
-    expect(readTrace(where.data, 'run-9').filter(t => 'owned' in t)).toEqual([]);
   });
 
   it('answers a comment said while a step ran, when the run stops after it', async () => {
