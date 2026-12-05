@@ -1519,7 +1519,8 @@ const openStatus = (i: Pick<RequestHost, 'repo' | 'tracker'>): StatusTracker => 
       Effect.gen(function* () {
         const proposal: Proposal = { kind: 'comment', body };
         const at = { ...on(n), operation: link.operation };
-        if (!(yield* writes.findWrite({ proposal }, at))) yield* writes.write({ proposal, link }, at);
+        if (!(yield* writes.findWrite({ proposal }, at))) return yield* writes.write({ proposal, link }, at);
+        return undefined;
       }),
     ...(studio && { studio }),
   };

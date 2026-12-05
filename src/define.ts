@@ -30,6 +30,7 @@ export type RequestContext<K> = Binding & {
   meta: { read(): unknown };
   log(line: string): void;
   signal: AbortSignal;
+  tracker?: typeof TrackerBinding.Type;
 };
 
 type RequestHooks<K, T> = {
@@ -47,7 +48,6 @@ export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'meta'> & {
 } & Partial<{
     send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
     repo: string;
-    tracker: typeof TrackerBinding.Type;
     key: unknown;
     meta: RequestContext<unknown>['meta'];
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
@@ -102,7 +102,7 @@ export const definePlugin = <
   for (const request of declared.keys())
     if (!Object.hasOwn(given, request)) throw new Error(`plugin ${name} lists ${request} in handles without a hook`);
   const open = async (host: RequestHost, tag?: string) => ({
-    ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'log', 'signal', 'call']),
+    ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'log', 'signal', 'call', 'tracker']),
     meta: { read: () => host.meta?.read() },
     keys: Record.fromEntries(
       await Promise.all(

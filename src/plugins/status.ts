@@ -4,14 +4,15 @@ import { Rpc } from 'effect/rpc';
 import type { Rpc as RpcType } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
 import { getEvents, type IssueWithPull } from '../context.ts';
-import { findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
+import { type Applied, type Event, findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
 import { getSha } from '../hash.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, RunView } from '../requests.ts';
 import type { SubjectFilter } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
 import { Checkpoint, formatReason, TrackerError } from '../types.ts';
-import { formatParagraphs } from '../workflow.ts';
+import { makeCallEvent } from '../verbs.ts';
+import { formatParagraphs, formatTemplate } from '../workflow.ts';
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export const Status = Schema.Literals(issueStatuses);
@@ -40,7 +41,7 @@ export type StatusTracker = {
   find: (filter: SubjectFilter) => Sent<Issue[]>;
   setStatus: (n: number, payload: RpcType.Payload<typeof SetStatus>) => Sent;
   setHeader: (n: number, payload: RpcType.Payload<typeof SetHeader>) => Sent;
-  comment: (n: number, body: string, link: RunLink & { operation: string }) => Sent;
+  comment: (n: number, body: string, link: RunLink & { operation: string }) => Sent<Applied | undefined>;
   studio?: string;
 };
 
@@ -141,16 +142,22 @@ export const formatStatusHeader = (
 
 const isDone = (r: View) => r.status === 'done' || r.status === 'stopped';
 
-const readIssueWithPull = (tracker: StatusTracker, run: View) =>
+const readIssueWithPull = (tracker: StatusTracker, run: View, template: string | undefined, typed: Event[]) =>
   Effect.gen(function* () {
     const n = Number(run.subject.id);
     const issue = yield* tracker.read(n);
+    const branch = run.checkout?.branch ?? (template === undefined ? undefined : formatTemplate(template, issue));
     const pull = issue.pull
       ? undefined
-      : run.branch === undefined
+      : branch === undefined
         ? run.replyTo?.find(s => s.issue !== n)?.issue
-        : findBranchPull(yield* tracker.find(isDone(run) ? {} : { state: 'open' }), run.branch)?.number;
-    return { issue, ...(pull !== undefined && { pull: yield* tracker.read(pull) }) };
+        : findBranchPull(yield* tracker.find(isDone(run) ? {} : { state: 'open' }), branch)?.number;
+    const review = pull === undefined ? undefined : yield* tracker.read(pull);
+    const add = (t: IssueWithPull['issue']) => ({
+      ...t,
+      events: [...t.events, ...typed.filter(m => (m.issue === review?.number) === (t === review))],
+    });
+    return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
 const Labels = Schema.Record(
@@ -204,7 +211,9 @@ const readIssueState = async (run: View, { plugin, call, open }: Open) => {
   if (!instance || !tracker) return undefined;
   const listed = await call(engine.listRuns, { instance: instance.name, subject: run.subject.id });
   const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
-  const t = await Effect.runPromise(readIssueWithPull(tracker, run));
+  const calls = await call(engine.listCalls, { id: run.id, instance: instance.name }).catch(() => []);
+  const typed = calls.flatMap(c => (c.source.origin === 'run' ? [] : [makeCallEvent(c)]));
+  const t = await Effect.runPromise(readIssueWithPull(tracker, run, instance.branches?.[run.workflow], typed));
   const pulled = (t.pull ?? t.issue.pull) !== undefined;
   return { instance, tracker, runs, t, pulled, to: findIssueStatus(runs, pulled, instance.router)! };
 };
@@ -234,8 +243,19 @@ export const writeIssueStatus = async (
         const operation = getSha(
           JSON.stringify([run.id, run.step, 'question', formatReason(run), answered, run.rounds])
         );
-        for (const { body } of proposeQuestion(undefined, run, t, runs, tracker.studio))
-          yield* tracker.comment(thread, body, { run: run.id, step: run.step, ...(session && { session }), operation });
+        for (const { body } of proposeQuestion(undefined, run, t, runs, tracker.studio)) {
+          const link = { run: run.id, step: run.step, ...(session && { session }), operation };
+          const applied = yield* tracker.comment(thread, body, link);
+          const line = applied && {
+            id: run.id,
+            instance: instance.name,
+            applied: { ...applied, operation, issue: thread },
+          };
+          if (line)
+            yield* Effect.tryPromise(() => context.call(engine.writeTrace, line)).pipe(
+              Effect.catch(e => Effect.logWarning(`question trace of run ${run.id}`, e))
+            );
+        }
         const pull = t.pull ?? (t.issue.pull ? t.issue : undefined);
         const header = formatStatusHeader(
           runs,

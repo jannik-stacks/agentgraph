@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect, Struct } from 'effect';
+import { Effect, Stream, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
@@ -8,7 +8,7 @@ import type { Graph } from '../folder.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
-import { isRunDone } from '../workflow.ts';
+import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, pickTriggerSettings, readRunSpend } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 
@@ -29,6 +29,7 @@ const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   on: pickTriggerSettings(graph),
   ...(graph.commands && { commands: graph.commands }),
   ...(findRouter(graph) && { router: findRouter(graph)!.name }),
+  branches: readBranchTemplates(graph.workflows),
   tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
 });
 
@@ -130,12 +131,18 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       const { i, run } = await findRun(given);
       return { run: await view(i, run) };
     }),
-    ...makeHandler(engine.writeTrace, async ({ id, instance, data }, { caller }) => {
-      if (Buffer.byteLength(JSON.stringify(data)) > 16_384)
+    ...makeHandler(engine.listCalls, async given => {
+      const { i } = await findRun(given);
+      const trace = await Effect.runPromise(Stream.runCollect(readStore(i).read(given.id)));
+      return trace.flatMap(t => ('call' in t ? [t.call] : []));
+    }),
+    ...makeHandler(engine.writeTrace, async ({ id, instance, ...line }, { caller }) => {
+      if (Buffer.byteLength(JSON.stringify(line)) > 16_384)
         throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
       const { i, run } = await findRun({ id, instance });
       const at = new Date().toISOString();
-      await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, plugin: caller, data }));
+      const written = 'applied' in line ? line : { plugin: caller, data: line.data };
+      await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, ...written }));
       return { at };
     }),
     ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>

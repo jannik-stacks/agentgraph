@@ -85,7 +85,8 @@ export const judged: SessionEvent[] = [
 export const services = (
   where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'>,
   turns: SessionEvent[][],
-  opened: (spec: SessionSpec) => unknown = () => undefined
+  opened: (spec: SessionSpec) => unknown = () => undefined,
+  as?: string
 ) => {
   const specs: SessionSpec[] = [];
   const commands: SandboxCommand[] = [];
@@ -123,7 +124,7 @@ export const services = (
         ),
       ].reduce((service, wrap) => wrap(service), s)
     )
-  ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
+  ).pipe(Layer.provide(makeFolderLayer(where.tracker, as)));
   const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
   const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(

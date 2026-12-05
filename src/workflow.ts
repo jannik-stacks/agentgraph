@@ -386,6 +386,9 @@ export const findTrustedLabel = (events: readonly Event[], label: string) => {
   return last?.kind === 'label' && last.trusted ? last : undefined;
 };
 
+export const readBranchTemplates = (workflows: Record<string, Pick<Workflow, 'branch'>>) =>
+  Object.fromEntries(Object.entries(workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : [])));
+
 export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));
 

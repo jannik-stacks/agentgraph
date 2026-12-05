@@ -36,6 +36,7 @@ import {
   takeStarts,
 } from './world.ts';
 import { runSteps } from '../src/run/steps.ts';
+import { writeRun } from '../src/run/settle.ts';
 import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
 
 describe('coworker', () => {
@@ -657,6 +658,65 @@ describe('coworker', () => {
     await run(runSteps(flow, begun(), small));
     const issue = bodies(await run(readSubject(7)));
     expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
+  });
+
+  it('names the last typed caller in the question', async () => {
+    const where = world();
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    const at = new Date().toISOString();
+    const source = { origin: 'cli', actor: 'ana', trusted: true };
+    const call = { id: 'call-ana', verb: 'start', workflow: 'issue', issue: 7, at, input: { text: 'Hi' }, source };
+    await run(
+      Effect.flatMap(Store, s => Effect.andThen(s.put(begun()), s.trace('run-7', { at, step: 'implement', call })))
+    );
+    await run(runSteps(flow, begun(), small));
+    const issue = bodies(await run(readSubject(7)));
+    expect(issue.filter(b => b.includes(replyHint))).toEqual([`@ana Hello or hi?\n\n${replyHint}`]);
+  });
+
+  it('writes the question it posts to the run trace', async () => {
+    const where = world();
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    await run(runSteps(flow, begun(), small));
+    const posted = readTrace(where.data, 'run-7').flatMap(t =>
+      'applied' in t && t.applied.proposal.kind === 'comment'
+        ? [[t.applied.proposal.body, t.applied.issue, t.applied.ok]]
+        : []
+    );
+    expect(posted).toContainEqual([`@morgan Hello or hi?\n\n${replyHint}`, 7, true]);
+  });
+
+  it('posts the question as the author the folder tracker writes as', async () => {
+    const where = world();
+    const { run } = services(
+      where,
+      [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]],
+      undefined,
+      'keeper'
+    );
+    await run(runSteps(flow, begun(), small));
+    const asked = (await run(readSubject(7))).events.find(m => m.comment?.body.includes(replyHint));
+    expect(asked?.comment?.author).toBe('keeper');
+  });
+
+  it('finds the pull request of a branch template that names the parent issue', async () => {
+    const where = world();
+    writeIssueAt(
+      issuePath(where.tracker, 7),
+      '---\ntitle: Child\nstate: open\nauthor: morgan\nparent: 3\n---\n\nhello\n'
+    );
+    writeIssueAt(
+      issuePath(where.tracker, 8),
+      '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+    );
+    writeIssueAt(
+      issuePath(where.tracker, 8, 'pull.json'),
+      JSON.stringify({ branch: 'agentgraph/3-7', base: 'main', head: 'x', baseSha: 'b1' })
+    );
+    const graph = { ...small, workflows: { issue: { ...flow, branch: 'agentgraph/{parent}-{issue}' } } };
+    const { run } = services(where, []);
+    await run(writeRun(graph, { ...begun(), status: 'waiting' }));
+    expect(findStatus(where.tracker, 7)).toBe('needs-review');
   });
 
   it('asks the next question in a new comment after an answer', async () => {

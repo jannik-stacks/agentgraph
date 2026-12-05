@@ -7,7 +7,7 @@ import { readDataDir } from '../plugin.ts';
 import { Store } from '../store.ts';
 import { restoreRuns } from './start.ts';
 import { startArchivedRuns } from './archive.ts';
-import { isRunDone } from '../workflow.ts';
+import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
 import type { Run, StoreError, TrackerError } from '../types.ts';
 
@@ -75,9 +75,8 @@ export const scanIssuesAndRunningRuns = (
     const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
       concurrency: graph.limits.parallel,
     })).flat();
-    const branches = Object.entries(graph.workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : []));
     yield* Effect.flatMap(Effect.zip(Sandbox, readDataDir), ([s, data]) =>
-      s.removeIdleBranches({ data, branches: Object.fromEntries(branches), fetched })
+      s.removeIdleBranches({ data, branches: readBranchTemplates(graph.workflows), fetched })
     ).pipe(Effect.catch(e => Effect.logWarning('branch cleanup', e)));
     return changed;
   });

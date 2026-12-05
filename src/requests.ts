@@ -1,6 +1,6 @@
 import { Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Event, PositiveInt, type Subject } from './event.ts';
+import { Applied, Event, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
@@ -164,6 +164,7 @@ const ServedInstances = Schema.Array(
     on: OnBlocks,
     commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     router: OptionalText,
+    branches: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     tracker: Schema.optionalKey(TrackerBinding),
   })
 );
@@ -225,8 +226,12 @@ export const engine = {
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  listCalls: Rpc.make('call.list', { payload: RunId, success: Schema.Array(VerbCall), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
-    payload: { ...RunId, data: JsonValue },
+    payload: Schema.Union([
+      Schema.Struct({ ...RunId, data: JsonValue }),
+      Schema.Struct({ ...RunId, applied: Applied }),
+    ]),
     success: Schema.Struct({ at: Schema.String }),
     error: Refused,
   }),

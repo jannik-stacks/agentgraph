@@ -113,7 +113,8 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
       Effect.gen(function* () {
         const proposal: Proposal = { kind: 'comment', body };
         const at = { ...on(n), operation: link.operation };
-        if (!(yield* folder.findWrite({ proposal }, at))) yield* folder.write({ proposal, link }, at);
+        if (!(yield* folder.findWrite({ proposal }, at))) return yield* folder.write({ proposal, link }, at);
+        return undefined;
       }),
   };
 };
@@ -122,8 +123,15 @@ const takeStarts = definePlugin({
   name: 'folder',
   keys: { folder: { at: ['settings'], schema: StatusSettings } },
   hooks: {
-    'status.changed': async ({ run }, { call, files, log, keys }) =>
-      writeIssueStatus(run, { plugin: 'folder', call, files, log, settings: keys.folder, open: openStatus }),
+    'status.changed': async ({ run }, { call, files, log, keys, tracker }) =>
+      writeIssueStatus(run, {
+        plugin: 'folder',
+        call,
+        files,
+        log,
+        settings: keys.folder,
+        open: i => openStatus({ tracker: i.tracker && { ...i.tracker, ...(tracker?.as && { as: tracker.as }) } }),
+      }),
     'instances.changed': async ({ instances }, { call, files, log }) => {
       const open = instances.flatMap(i => {
         const tracker = i.tracker?.dir ? { ...i.tracker, dir: i.tracker.dir } : undefined;
