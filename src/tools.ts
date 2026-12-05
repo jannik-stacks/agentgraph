@@ -246,6 +246,7 @@ export const startTools = async (
       try {
         if (!Object.hasOwn(tools, name)) throw new Error(`unknown tool ${name}`);
         if (running.size >= 4) throw new Error('tool concurrency limit reached');
+        if (Buffer.byteLength(JSON.stringify(input)) > 16_384) throw new Error('tool input exceeds 16384 bytes');
         controller.signal.throwIfAborted();
         const entry = tools[name]!;
         const execution = Promise.resolve().then(() => {
