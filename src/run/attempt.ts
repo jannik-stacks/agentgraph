@@ -499,8 +499,9 @@ export const runAttempt = (
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
       const steering = late ? late.events.filter(m => !m.comment?.id) : [];
       if (steering.length) {
-        const steer = `${formatCalls('', steering)}\n\nTake this into account before you finish.`;
+        const steer = `${formatCalls('', steering)}\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.`;
         yield* writeTakenEvents(tried, steering);
+        yield* store.put((tried = { ...tried, attempt: randomUUID() }));
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, { step: step.name, text: r.final, refused: r.refused });
@@ -562,8 +563,8 @@ export const runAttempt = (
       return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
     if ('outcome' in verdict) return done(verdict.outcome, tried);
     const { world, back, problems, answered } = verdict;
-    if (run.attempt) {
-      const path = getFrozenPath(store.getRunDir(run.id), run.attempt);
+    if (tried.attempt) {
+      const path = getFrozenPath(store.getRunDir(run.id), tried.attempt);
       yield* Effect.try({
         try: () => writeFileAtomic(path, { proposals: world, drafts }, { mode: 0o600 }),
         catch: cause => new StoreError({ path, cause }),

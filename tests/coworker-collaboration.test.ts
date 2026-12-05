@@ -260,8 +260,17 @@ describe('coworker', () => {
       expect(specs).toHaveLength(2);
       expect(specs[1]!.resume?.id).toBe('a');
       expect(specs[1]!.prompt).toBe(
-        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account before you finish.'
+        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.'
       );
+    });
+  });
+
+  it('steer: drops the calls of the turn before the steering and keeps only the corrected set', () => {
+    const where = world();
+    return serving(where, async call => {
+      const asked = [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+      const { go } = during(where, () => call(engine.tellRun, told), [asked, [start('a'), reply(push, pull)]]);
+      expect(await go(flow)).toMatchObject({ status: 'done' });
     });
   });
 
