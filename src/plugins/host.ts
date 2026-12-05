@@ -99,7 +99,8 @@ const serveGroup = async (modules: string[]) => {
         signal,
         settings: decoded,
         env: {},
-        claim: async (_at, _name, key) => context.claims[key],
+        claim: (at, name, key, step) =>
+          engine.call('claim', { at, name, key, ...(step !== undefined && { step }) }, call, signal),
         call: ((request, input) =>
           runRequest(`${request._tag} from plugin ${plugin.name}`, request, 'encode', input, encoded =>
             engine.call(

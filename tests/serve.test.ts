@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
+import { readTrackerKey } from '../src/plugins/outcomes.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
@@ -225,6 +226,38 @@ describe('a plugin listed with container', () => {
     );
     await expect(where).resolves.toBe('other r1 on #7');
     expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
+  });
+
+  it('reads its own tracker key at settings, workflow and step the same served and in process', async () => {
+    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const host = registry.openRequests('tooled', { data, env: {} });
+    const subject = { plugin: 'folder', id: '7' };
+    const run = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
+    const view = { ...run, subject, started: '2026-12-05T00:00:00.000Z', instance: 'main' };
+    const send: typeof host.send = async (tag, digest, input, signal) =>
+      tag === 'run.read' ? { run: view } : host.send!(tag, digest, input, signal);
+    const blocks: Record<string, object> = {
+      'settings//': { status: { done: 'shipped' }, ensure: ['label'] },
+      'workflow/issue/': { ensure: ['openPr'] },
+      'step/issue/a': { ensure: ['comment'] },
+    };
+    const claim = async (at: string, name: string, key: string, step?: string) =>
+      key === 'tooled' ? blocks[`${at}/${name}/${step ?? ''}`] : undefined;
+    const context = {
+      ...registry.contexts.tooled!({ data, env: {} }),
+      ...host,
+      send,
+      claim,
+      repo: 'r',
+      key: undefined,
+    };
+    const served = await registry.tools['tooled.keyed']!.tool.execute!(
+      {},
+      { toolCallId: 'c', messages: [], context: { ...context, run: { id: 'r1', instance: 'main' }, subject } }
+    );
+    const local = await readTrackerKey('tooled', view as never, claim);
+    expect(local).toEqual({ status: { done: 'shipped' }, ensure: ['comment'] });
+    expect(served).toEqual(local);
   });
 
   it('reads the settings key of a plugin keyed by its path under its name', () => {

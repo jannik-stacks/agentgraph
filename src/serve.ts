@@ -27,7 +27,7 @@ import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import type { RequestHook, RequestHost } from './define.ts';
 import { Subject } from './event.ts';
-import { keyLocations } from './keys.ts';
+import { type KeyLocation, keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
 import { Handle, readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
@@ -76,7 +76,6 @@ export const CallContext = Schema.Struct({
   repo: Schema.optionalKey(Schema.String),
   tracker: Schema.optionalKey(TrackerBinding),
   key: Schema.optionalKey(Schema.Unknown),
-  claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 
 export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS'];
@@ -293,7 +292,7 @@ type GroupSpec = {
   stopMs: number;
 };
 
-export const callRoutes = { call: {}, 'call.stream': { stream: true } } as const;
+export const callRoutes = { call: {}, 'call.stream': { stream: true }, claim: {} } as const;
 
 const openGroup = async (
   spec: GroupSpec,
@@ -370,7 +369,11 @@ const openGroup = async (
         throw error instanceof Refused ? new RequestFailure(error.reason, Schema.encodeSync(Refused)(error)) : error;
       });
     };
-    const called = makeWireHandler(Record.map(callRoutes, route => ({ ...route, run })));
+    const claim = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const { at, name, key, step } = payload as Record<'name' | 'key', string> & { at: KeyLocation; step?: string };
+      return calls.get(headers[callHeader] ?? '')?.claim?.(at, name, key, step);
+    };
+    const called = makeWireHandler({ call: { run }, 'call.stream': { stream: true, run }, claim: { run: claim } });
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
     const crashed = exited.then(() => running.has(sockets));
@@ -388,7 +391,6 @@ const makeServedPlugin = (
   { name, handles, settings, claims }: typeof PluginDescription.Type,
   connect: () => Promise<ServedGroup>
 ) => {
-  const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
   let last: { instances: unknown[] } | undefined;
   const send =
     (tag: string): RequestHook =>
@@ -404,9 +406,6 @@ const makeServedPlugin = (
         ...Struct.pick(host, ['caller', 'operation', 'repo', 'tracker']),
         subject: host.subject ?? null,
         key: host.key,
-        claims: Record.fromEntries(
-          await Promise.all(keys.map(async key => [key, await host.claim?.('settings', '', key)] as const))
-        ),
       };
       const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
       return group.call(`${name}/${tag}`, payload, headers, host.signal, () => group.calls.delete(call));
