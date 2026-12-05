@@ -1,4 +1,6 @@
-import { Option, Predicate, Schema } from 'effect';
+import { Option, Predicate, Schema, type Types } from 'effect';
+import { Flag } from './exec.ts';
+import { OptionalText } from './proposal.ts';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
 
@@ -191,3 +193,16 @@ export const readScriptResult = (output: string) =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject))(output.trim().split('\n').at(-1) ?? '')
   );
+
+export const CheckResult = Schema.Struct({
+  check: Schema.String,
+  pass: Schema.Boolean,
+  value: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  share: Schema.optionalKey(Schema.Number),
+  empty: Flag,
+  na: Flag,
+  findings: OptionalText,
+  ms: Schema.Number,
+});
+
+export type CheckResult = Types.Mutable<typeof CheckResult.Type>;

@@ -1,7 +1,14 @@
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import { Effect, Stream, Result } from 'effect';
-import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
+import {
+  type Result as ResultValue,
+  defaultReturns,
+  findMismatch,
+  defaultPass,
+  readScriptResult,
+  type CheckResult,
+} from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { Store, type StoreError } from '../store.ts';
@@ -17,15 +24,7 @@ import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import { type Check, SessionStop } from '../schemas.ts';
-import {
-  type CheckEntry,
-  type CheckResult,
-  type Checkout,
-  type Outcome,
-  type Run,
-  type RunRecord,
-  type Trace,
-} from '../types.ts';
+import { type CheckEntry, type Checkout, type Outcome, type Run, type RunRecord, type Trace } from '../types.ts';
 import { type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 

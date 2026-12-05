@@ -4,14 +4,8 @@ import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
 import { formatOutcomeDetail } from '../../../src/workflow.ts';
-import {
-  type CheckResult,
-  type Outcome,
-  type RunRecord,
-  type TimelineLine,
-  type Trace,
-  isOnSubject,
-} from '../../../src/types.ts';
+import { type CheckResult } from '../../../src/result.ts';
+import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/types.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6

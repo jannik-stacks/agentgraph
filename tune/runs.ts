@@ -6,7 +6,8 @@ import { readBenchRun } from '../bench/runs.ts';
 import { getRunOrigin } from '../src/meta.ts';
 import { getRounded, sum } from '../src/stats.ts';
 import { fileStore, readChecksSync, startRun, Store } from '../src/store.ts';
-import { type CheckResult, type RunRecord } from '../src/types.ts';
+import { type CheckResult } from '../src/result.ts';
+import { type RunRecord } from '../src/types.ts';
 
 export type Split = 'mine' | 'fit' | 'validate' | 'test';
 export type Flip = 'up' | 'down' | 'win' | 'loss';

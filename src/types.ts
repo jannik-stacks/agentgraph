@@ -13,6 +13,7 @@ import {
   Strings,
 } from './schemas.ts';
 import { Flag, ResourceUsage } from './exec.ts';
+import { CheckResult } from './result.ts';
 
 const Waiting = Schema.optionalKey(
   Schema.Union([
@@ -21,18 +22,6 @@ const Waiting = Schema.optionalKey(
     Schema.Struct({ on: Schema.String.check(Schema.isPattern(ownerPattern)), why: Schema.String }),
   ])
 );
-
-export const CheckResult = Schema.Struct({
-  check: Schema.String,
-  pass: Schema.Boolean,
-  value: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  share: Schema.optionalKey(Schema.Number),
-  empty: Flag,
-  na: Flag,
-  findings: OptionalText,
-  ms: Schema.Number,
-});
-export type CheckResult = Types.Mutable<typeof CheckResult.Type>;
 
 export const Outcome = Schema.Union([
   Schema.Struct({

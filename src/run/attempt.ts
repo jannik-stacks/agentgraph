@@ -63,7 +63,8 @@ import {
   writeProposals,
   useRunLink,
 } from './settle.ts';
-import { formatReason, type CheckResult, type Checkout, type Outcome, type Run } from '../types.ts';
+import { formatReason, type Checkout, type Outcome, type Run } from '../types.ts';
+import { type CheckResult } from '../result.ts';
 import { type NewsCursor, SessionStop } from '../schemas.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 

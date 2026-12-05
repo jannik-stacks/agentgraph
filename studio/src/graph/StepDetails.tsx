@@ -9,7 +9,8 @@ import { makeRunLink } from '../runs/trace.ts';
 import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
 import { checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
-import { type CheckResult, type TimelineLine, type Trace } from '../../../src/types.ts';
+import { type CheckResult } from '../../../src/result.ts';
+import { type TimelineLine, type Trace } from '../../../src/types.ts';
 
 const Prompt = ({ title, text }: { title: string; text: string }) => (
   <Section title={title}>
