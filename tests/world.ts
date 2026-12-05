@@ -122,16 +122,27 @@ export const services = (
     )
   ).pipe(Layer.provide(makeFolderLayer(where.tracker, as)));
   const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
-  const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
-    Effect.runPromise(
+  const started: Promise<unknown>[] = [];
+  const ended = new AbortController();
+  onTestFinished(async () => {
+    const settled = Promise.allSettled(started);
+    ended.abort();
+    await settled;
+  });
+  const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) => {
+    const ran = Effect.runPromise(
       effect.pipe(
         Effect.provide(layer),
         Effect.provideService(
           ConfigProvider.ConfigProvider,
           ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
         )
-      )
+      ),
+      { signal: ended.signal }
     );
+    started.push(ran);
+    return ran;
+  };
   return { specs, commands, order, marks, run };
 };
 
