@@ -165,6 +165,32 @@ describe('folder watch', () => {
     expect(woken).toEqual(['work']);
   });
 
+  it('wakes the live run of an issue a plain edit of its text touched, without an event or a sweep', async () => {
+    const dir = tmp('tracker-edit');
+    const file = issuePath(dir, 7);
+    writeIssueAt(file, '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
+    const work = makeRun({ id: 'work', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+    const woken: string[] = [];
+    defineFakeEngine({
+      listRuns: () => [{ ...work, status: 'waiting' }],
+      wakeRun: ({ id }: { id: string }) => (woken.push(id), work),
+    });
+    rmSync(join(Effect.runSync(readDataDir), 'plugins', 'folder'), { recursive: true, force: true });
+    const registry = await readPlugins([shipped]);
+    const host = { data: tmp('tracker-edit-data'), env: {} };
+    const instances = [{ name: 'a', repo: dir, every: 60, data: 'data', on: {}, tracker: { plugin: 'folder', dir } }];
+    const serve = (list: typeof instances) => registry.instancesChanged.folder!({ ...host, instances: list });
+    await serve(instances);
+    await serve([]);
+    const quiet = [...woken];
+    writeFileSync(file, readFileSync(file, 'utf8').replace('Hello', 'Hello\n\nDepends on #5'));
+    await serve(instances);
+    await serve([]);
+    await serve(instances);
+    await serve([]);
+    expect([quiet, woken]).toEqual([[], ['work']]);
+  });
+
   it('catches up after downtime from its own cursor and starts a missed label once', async () => {
     const dir = tmp('tracker-catch-up');
     writeIssueAt(issuePath(dir, 7), '---\ntitle: Greet\nstate: open\nauthor: morgan\nlabels: []\n---\nHello\n');
