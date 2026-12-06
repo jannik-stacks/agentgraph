@@ -2,6 +2,7 @@ import { Effect, Schema, Stream } from 'effect';
 import {
   FindHolds,
   findSubjects,
+  makeOpenListing,
   readNeededSubjects,
   readSubject,
   Subjects,
@@ -93,10 +94,11 @@ const readSync = (
     meta?: Run['meta'];
     fork?: DriveFork | undefined;
     calls?: readonly VerbCall[];
+    listing?: ReturnType<typeof findSubjects>;
   } = {}
 ) =>
   Effect.gen(function* () {
-    const { issue: only, marked = false, meta, fork, calls = [] } = options;
+    const { issue: only, marked = false, meta, fork, calls = [], listing } = options;
     const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
     const { tracker } = yield* Subjects;
@@ -105,7 +107,7 @@ const readSync = (
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
-    const issues = yield* findSubjects({ state: 'open' });
+    const issues = yield* listing!;
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
       r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, false))
@@ -127,6 +129,7 @@ const readSync = (
       all,
       runs,
       issues,
+      listing,
       touched,
       events: latest.filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
@@ -496,15 +499,19 @@ const driveRunningRuns = (s: SyncState, all: Run[], listed: readonly Run[]) =>
     );
     const running = live.filter(r => !hold(r)).toSorted((a, b) => a.started.localeCompare(b.started));
     return yield* runEach(s, running, r =>
-      runSteps(graph.workflows[r.workflow]!, r, graph, Effect.succeed(issues)).pipe(Effect.catch(logged(r)))
+      runSteps(graph.workflows[r.workflow]!, r, graph, s.listing).pipe(Effect.catch(logged(r)))
     );
   });
 
 export const syncIssue = (
   graph: Graph,
-  options?: Parameters<typeof readSync>[1]
+  options: Parameters<typeof readSync>[1] = {}
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    if (!options.listing) {
+      const { listing, cached } = yield* makeOpenListing();
+      return yield* Effect.provideService(syncIssue(graph, { ...options, listing }), Subjects, cached);
+    }
     const s = yield* readSync(graph, options);
     yield* answerRuns(s);
     yield* wakeParentRuns(s);

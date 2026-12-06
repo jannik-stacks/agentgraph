@@ -1,6 +1,6 @@
-import { Cache, Duration, Effect, Schema, Semaphore } from 'effect';
-import { SettleSubject, Subjects, type TrackerError } from '../subjects.ts';
-import { Applied, makeSubject, readIssueNumber } from '../event.ts';
+import { Cache, Effect, Semaphore } from 'effect';
+import { makeOpenListing, Subjects, type TrackerError } from '../subjects.ts';
+import { makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
@@ -18,15 +18,13 @@ export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) =>
 const readIssueScan = (graph: Graph, fork?: DriveFork) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
-    const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-      subjects.find({ state: 'open' }),
-      Duration.infinity
-    );
-    const listed = yield* listing;
-    const fetched = [...listed];
+    const fetched: Effect.Success<ReturnType<typeof subjects.find>> = [];
     const readFresh = (n: number) =>
       subjects.read(makeSubject(subjects.tracker, n)).pipe(Effect.tap(t => Effect.sync(() => fetched.push(t))));
     const closed = yield* Cache.make({ lookup: readFresh, capacity: Number.MAX_SAFE_INTEGER });
+    const { listing, cached } = yield* makeOpenListing(Cache.invalidateAll(closed));
+    const listed = yield* listing;
+    fetched.unshift(...listed);
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
     const look = (n: number, meta?: Run['meta']) =>
@@ -34,18 +32,11 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
         issue: n,
         marked: true,
         meta,
-        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
+        listing,
+        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, cached))),
       }).pipe(
         Effect.provideService(Subjects, {
-          ...subjects,
-          send: (request, payload, subject, operation) =>
-            Effect.tap(subjects.send(request, payload, subject, operation), a =>
-              [a, ...(Schema.is(SettleSubject.successSchema)(a) ? a.applied : [])].some(
-                w => Schema.is(Applied)(w) && w.ok
-              )
-                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
-                : Effect.void
-            ),
+          ...cached,
           read: subject =>
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>

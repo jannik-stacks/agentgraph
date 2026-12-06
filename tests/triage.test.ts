@@ -16,7 +16,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects, readSubject, writeSubject, type Subjects, type TrackerError } from '../src/subjects.ts';
+import { findSubjects, readSubject, writeSubject, Subjects, type TrackerError } from '../src/subjects.ts';
 import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -630,6 +630,52 @@ describe('dispatch', () => {
     const counted = syncIssue(graph).pipe(Effect.provide(spySubjects(tag => void asked.push(tag))));
     await run(where, [turn(makeTell(1, ':stop not needed'))], counted);
     expect(asked.filter(tag => tag === 'subjects.find').length).toBe(2);
+  });
+
+  it('tells the owner of a pull request opened by a write earlier in the same pass', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [7, 'morgan'],
+    ]);
+    const owner = {
+      ...begin(graph.workflows.issue!, { id: 'issue-7', subject: makeIssueSubject(7), started: at(0) }),
+      step: 'merge',
+      status: 'waiting' as const,
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(owner)).pipe(Effect.provide(fileStore(where.data))));
+    mention(where, '/agent say hello');
+    appendIssueAt(
+      issuePath(where.tracker, 2, 'events.jsonl'),
+      `${JSON.stringify(makeTestEvent({ issue: 2, kind: 'comment', actor: 'morgan', trusted: true, at: at(2), comment: { id: 'c2', author: 'morgan', body: '/agent stop the pull request', at: at(2) } }))}\n`
+    );
+    const openPull = () => {
+      writeIssueAt(
+        issuePath(where.tracker, 8),
+        '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+      );
+      writeIssueAt(
+        issuePath(where.tracker, 8, 'pull.json'),
+        JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'x', baseSha: 'b1' })
+      );
+    };
+    const openOnWrite = Layer.effect(
+      Subjects,
+      Effect.map(Subjects, s =>
+        Subjects.of({
+          ...s,
+          send: (request, payload, subject, operation) =>
+            Effect.tap(s.send(request, payload, subject, operation), landed =>
+              Effect.sync(() => JSON.stringify(landed).includes('"ok":true') && openPull())
+            ),
+        })
+      )
+    );
+    const one = { ...graph, limits: { ...graph.limits, parallel: 1 } };
+    const turns = [turn({ kind: 'comment', body: 'Hello.' }), turn(makeTell(8, ':stop not needed', ['issue']))];
+    await run(where, turns, syncIssue(one).pipe(Effect.provide(openOnWrite)));
+    expect(readTrace(where.data, 'issue-7').flatMap(t => ('call' in t ? [t.call.verb] : []))).toEqual(['stop']);
   });
 
   it('refuses a tell where no run is live', async () => {

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema, Struct } from 'effect';
+import { Context, Duration, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Flag } from './exec.ts';
@@ -278,6 +278,22 @@ export const readNeededSubjects = <A extends object, E, R>(
     }
   });
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
+
+export const makeOpenListing = (landed: Effect.Effect<void> = Effect.void) =>
+  Effect.gen(function* () {
+    const subjects = yield* Subjects;
+    const [listing, drop] = yield* Effect.cachedInvalidateWithTTL(subjects.find({ state: 'open' }), Duration.infinity);
+    const cached = Subjects.of({
+      ...subjects,
+      send: (request, payload, subject, operation) =>
+        Effect.tap(subjects.send(request, payload, subject, operation), a =>
+          [a, ...(Schema.is(SettleSubject.successSchema)(a) ? a.applied : [])].some(w => Schema.is(Applied)(w) && w.ok)
+            ? Effect.andThen(drop, landed)
+            : Effect.void
+        ),
+    });
+    return { listing, cached };
+  });
 
 export const writeSubject = (issue: number, proposal: typeof Draft.Type, work?: Checkout) =>
   Effect.flatMap(currentRunLinkRef, link => {
