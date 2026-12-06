@@ -139,7 +139,7 @@ it('rechecks refusal before review catch-up checks out a workspace', async () =>
   const waited = await run(Effect.flatMap(Store, s => s.get(initial.id)));
   expect([waited?.status, waited?.waiting, waited?.feedback, waited?.checkout, specs.length]).toEqual([
     'waiting',
-    { why: 'blocked' },
+    undefined,
     'keep',
     undefined,
     0,
@@ -147,6 +147,7 @@ it('rechecks refusal before review catch-up checks out a workspace', async () =>
 });
 
 it.each([
+  { step: 'merge' },
   { reason: 'Which file?' },
   { reason: '' },
   { waiting: { on: 'run' as const, id: 'child' }, reason: 'Child is working' },

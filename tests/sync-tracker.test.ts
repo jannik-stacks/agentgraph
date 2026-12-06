@@ -154,6 +154,7 @@ const setup = (sessions: number, holdSweep = false) => {
             at: '2026-10-16T00:01:00.000Z',
           })
     );
+    writeIssueAt(issuePath(where.tracker, 9, 'labels.json'), JSON.stringify(kind === 'label' ? ['ready'] : []));
   };
   return {
     where,

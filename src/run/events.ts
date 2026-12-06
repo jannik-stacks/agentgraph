@@ -1,5 +1,5 @@
 import type { Rpc } from 'effect/rpc';
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, Option, Schema, Stream, Struct } from 'effect';
 import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
 import { type RequestHost, readPluginHost } from '../plugin.ts';
 import { type Requests, SessionResult } from '../requests.ts';
@@ -13,6 +13,7 @@ import {
   getEvents,
   type IssueWithPull,
   readSubject,
+  ReadSubject,
   Subjects,
   writeSubject,
   type TrackerError,
@@ -226,16 +227,19 @@ type SessionFacts = Pick<Rpc.Payload<Requests['session.checked']>, 'labels' | 'e
 
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
-    const { minutes: _minutes, costNote: _costNote, ...rest } = run;
+    const current: Run = Struct.omit(run, ['minutes', 'costNote']);
     const { name: instance } = yield* findRunInstance(graph, run.id);
     const spend = yield* readRunSpend(run.id);
     const hookInput = { ...input, spend, minutes: graph.limits.minutes, run: { id: run.id, instance } };
-    const current: Run = rest;
     let call: NonNullable<NonNullable<typeof SessionResult.Type>['call']> | undefined;
     const waits: string[] = [];
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
-      if (!hook.session) continue;
+      if (
+        !hook.session ||
+        (hook.plugin !== run.subject.plugin && graph.registry.handlers.has(`${hook.plugin}/${ReadSubject._tag}`))
+      )
+        continue;
       const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
         Effect.catch(e =>
           Effect.succeed<typeof SessionResult.Type>({
@@ -243,10 +247,8 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
           })
         )
       );
-      Object.assign(current, {
-        ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
-        ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
-      });
+      if (patch?.minutes !== undefined) current.minutes = Math.min(patch.minutes, current.minutes ?? Infinity);
+      if (patch?.costNote !== undefined) current.costNote = patch.costNote;
       if (patch?.wait !== undefined) waits.push(patch.wait);
       if (patch?.call) call = patch.call;
       if (patch?.watch) watches[hook.plugin] = patch.watch;

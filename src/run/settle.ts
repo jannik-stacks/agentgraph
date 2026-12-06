@@ -73,19 +73,19 @@ export const writeRun = (graph: Graph, given: Run, publish = false) =>
 export const runAdmission = (graph: Graph, run: Run, input: Parameters<typeof runSessionHooks>[2] = {}) =>
   Effect.gen(function* () {
     const checked = yield* runSessionHooks(graph, run, input);
-    const w = graph.workflows[run.workflow]!;
+    const isHuman = graph.workflows[run.workflow]!.steps.some(s => s.name === run.step && isHumanWaitStep(s));
     let next = checked.run;
-    const isHeld = next.status === 'waiting' && (next.waiting ? 'on' in next.waiting : next.reason !== undefined);
-    if (checked.wait !== undefined && !isRunDone(next) && !isHeld)
+    const isHeld = next.waiting ? 'on' in next.waiting : next.reason !== undefined || isHuman;
+    if (checked.wait !== undefined && !isRunDone(next) && !(next.status === 'waiting' && isHeld))
       next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
     else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
       const { waiting: _, ...rest } = next;
-      next = { ...rest, status: isHumanWaitStep(w.steps.find(s => s.name === next.step)!) ? 'waiting' : 'running' };
+      next = { ...rest, status: isHuman ? 'waiting' : 'running' };
     }
     const call = checked.wait === undefined || checked.call?.verb === 'stop' ? checked.call : undefined;
     const outcome = call && verbTable[call.verb].apply(next, call.input);
     if (outcome) {
-      next = transition(w, next, outcome);
+      next = transition(graph.workflows[run.workflow]!, next, outcome);
       yield* (yield* Store).trace(run.id, makeOutcomeLine(run.step, outcome, next));
     }
     return { run: yield* writeRun(graph, next), why: checked.wait ?? checked.call?.input.why };

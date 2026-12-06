@@ -303,7 +303,7 @@ describe('drive', () => {
 
   it('writes a board field through the github plugin', async () => {
     const where = world();
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    const { run, specs } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
     const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
     const registry = await readPlugins([folder(), board(), github()], settings);
@@ -327,6 +327,7 @@ describe('drive', () => {
       )
     );
     expect(fields.at(-1)).toEqual([7, { kind: 'field', project: 'acme/3', field: 'Status', value: 'Stuck' }]);
+    expect(specs).toHaveLength(1);
   });
 
   it('stamps the image and the harness versions it holds', async () => {

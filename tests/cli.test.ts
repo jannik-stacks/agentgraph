@@ -143,6 +143,7 @@ describe('agi arguments', () => {
       },
     ],
     [['show', '--read-only', '1'], { verb: 'show', rest: ['1'], values: { 'read-only': true } }],
+    [['check'], { verb: 'check', rest: [] }],
     [['check', '--runs', '1'], { verb: 'check', rest: ['1'], values: { runs: true } }],
     [['export', '--save', '0'], { verb: 'export', rest: ['0'], values: { save: true } }],
     [['loop', '--once', '--once'], { verb: 'loop', values: { once: true } }],
@@ -170,7 +171,7 @@ describe('agi arguments', () => {
     [['loop', '--no-once']],
     [['show', '--read-only=no']],
     [['--no-read-only', 'show']],
-    [['check']],
+    [['check', '--meta', 'm.json']],
     [['show', '--forge', 'f']],
   ])('refuses %j with exit 2', async argv => {
     expect(await quietly(argv)).toBe(2);

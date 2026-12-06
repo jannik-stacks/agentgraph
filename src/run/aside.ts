@@ -47,7 +47,6 @@ const runAsideSession = (
     const aside = first?.input.comment ? { issue: first.on ?? first.issue ?? 0, comment: first.input.comment } : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
     const refused = new Set(['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])]);
-    const tools = open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
         runSession(
@@ -56,7 +55,7 @@ const runAsideSession = (
           step.name,
           {
             ...spec,
-            tools,
+            tools: open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools,
             limits: { ...graph.limits, ...to.limits },
             prompt,
             ...(resume && { resume }),
@@ -121,8 +120,7 @@ export const runAside = (
     if (!found) return { run, why: `no step of ${w.name} answers comments` };
     const { labels, events } = yield* readSubject(run.subject);
     const hooked = yield* runAdmission(makeRunGraph(graph, run), run, { labels, events });
-    const why = hooked.why;
-    if (why !== undefined) return { run: hooked.run, why };
+    if (hooked.why !== undefined) return { run: hooked.run, why: hooked.why };
     const woken = yield* wake(hooked.run);
     return yield* runAsideSession(w, found, woken, makeRunGraph(graph, woken), remarks, pr).pipe(
       Effect.catch((e): Effect.Effect<{ run: Run; why: string } | { run: Run; failed: string }, StoreError> =>
