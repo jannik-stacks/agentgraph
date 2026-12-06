@@ -1,17 +1,8 @@
 import { Schema, Struct, type Types } from 'effect';
-import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
+import { Applied, NonNegativeInt, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
 import { Control, Draft, OptionalText, Push } from './proposal.ts';
-import {
-  NonNegativeInt,
-  Positive,
-  SavedSession,
-  SessionEnd,
-  SessionEvent,
-  SessionSpec,
-  StopReason,
-  Strings,
-} from './schemas.ts';
+import { Positive, SavedSession, SessionEnd, SessionEvent, SessionSpec, StopReason, Strings } from './schemas.ts';
 import { Flag, ResourceUsage } from './exec.ts';
 import { CheckResult } from './result.ts';
 

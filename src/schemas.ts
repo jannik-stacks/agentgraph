@@ -4,8 +4,6 @@ import { PositiveInt } from './event.ts';
 import { OptionalText } from './proposal.ts';
 import { CheckMode, ResultType } from './result.ts';
 
-export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-
 export const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 export const Strings = Schema.mutable(Schema.Array(Schema.String));

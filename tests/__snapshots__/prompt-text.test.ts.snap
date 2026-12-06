@@ -47,6 +47,35 @@ People may comment while you work: /input/news.md holds what is new. Read it bef
 Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself."
 `;
 
+exports[`prompt text > asks with the start an archived run queued 1`] = `
+"## What you were asked
+
+@engine: Run run-7 of issue was archived. It ended done.
+
+You are implement.
+
+A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Timeline
+
+@morgan: /agent
+
+Work on the branch agentgraph/7; pull requests go into main.
+
+When you stop, the engine checks the change: types runs \`! grep -q TODO hello.txt\`, review.
+
+Use /scratch for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.
+
+People may comment while you work: /input/news.md holds what is new. Read it before you finish.
+
+Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself."
+`;
+
 exports[`prompt text > gives every brief of a fan-out the same context, together and per item 1`] = `
 [
   "A maintainer says \`/agent\` on an issue. The triager replies with a scoped task and acceptance

@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { Effect } from 'effect';
+import { startArchivedRuns } from '../src/run/archive.ts';
+import { Store } from '../src/store.ts';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { begin, transition, type Step } from '../src/workflow.ts';
@@ -171,5 +174,18 @@ describe('prompt text', { timeout: 30_000 }, () => {
     };
     await services(moved, []).run(syncIssue(merging({ checks: ['copy'] }, catching)));
     expect([shown(where, tried), shown(moved, readFileSync(caught, 'utf8'))]).toMatchSnapshot();
+  });
+
+  it('asks with the start an archived run queued', async () => {
+    const where = world();
+    const retro = { ...flow, name: 'retro', on: { archived: {} } };
+    const g = { ...small, workflows: { ...small.workflows, retro } };
+    const { specs, run } = services(where, [asks('a')]);
+    const ended = { ...begun(), status: 'done' as const, ended: at(2), archived: at(3), pendingStarts: ['retro'] };
+    await run(Effect.flatMap(Store, s => s.put(ended)));
+    await run(startArchivedRuns(g, [ended]));
+    const [child] = (await run(Effect.flatMap(Store, s => s.list()))).filter(r => r.workflow === 'retro');
+    await run(driveStored(retro, child!, g));
+    expect(shown(where, specs[0]!.prompt)).toMatchSnapshot();
   });
 });

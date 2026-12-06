@@ -1,9 +1,8 @@
 import { Effect, Layer, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
-import { PositiveInt, Event, Issue, VerbCall } from './event.ts';
+import { NonNegativeInt, PositiveInt, Event, Issue, VerbCall } from './event.ts';
 import { ResultSheet } from './results.ts';
-import { NonNegativeInt } from './schemas.ts';
 import { Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });

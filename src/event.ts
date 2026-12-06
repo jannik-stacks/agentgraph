@@ -2,6 +2,7 @@ import { Schema, type Types } from 'effect';
 import { Draft, OptionalText } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
+export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const labelPrefix = 'agent:';
 
@@ -59,7 +60,7 @@ export type EventCall = typeof EventCall.Type;
 export const Event = Schema.Struct({
   source: Schema.optionalKey(Schema.String),
   id: Schema.String,
-  issue: PositiveInt,
+  issue: NonNegativeInt,
   kind: Schema.Literals([
     'comment',
     'approved',
