@@ -961,7 +961,7 @@ describe('a pass', () => {
     expect({
       finds: asked.filter(tag => tag === 'subjects.find').length,
       reads: asked.filter(tag => tag === 'subject.read').length,
-    }).toEqual({ finds: 1, reads: 10 });
+    }).toEqual({ finds: 3, reads: 10 });
   });
 });
 

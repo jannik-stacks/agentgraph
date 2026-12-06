@@ -1,5 +1,5 @@
 import { Cache, Duration, Effect, Schema, Semaphore } from 'effect';
-import { Subjects, type TrackerError } from '../subjects.ts';
+import { SettleSubject, Subjects, type TrackerError } from '../subjects.ts';
 import { Applied, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -40,9 +40,9 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
           ...subjects,
           send: (request, payload, subject, operation) =>
             Effect.tap(subjects.send(request, payload, subject, operation), a =>
-              Schema.is(Applied)(a) &&
-              a.ok &&
-              ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+              [a, ...(Schema.is(SettleSubject.successSchema)(a) ? a.applied : [])].some(
+                w => Schema.is(Applied)(w) && w.ok
+              )
                 ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
                 : Effect.void
             ),
