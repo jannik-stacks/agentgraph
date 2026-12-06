@@ -134,6 +134,7 @@ export const FreezeDrafts = Rpc.make('drafts.freeze', {
     ensure: Flag,
     aside: Schema.optionalKey(Schema.String),
     frozen: Schema.optionalKey(Frozen.fields.drafts),
+    position: Schema.optionalKey(Schema.Int),
     tools: Schema.optionalKey(Schema.Array(Schema.String)),
     replying: Flag,
     held: Flag,

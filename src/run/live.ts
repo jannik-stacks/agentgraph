@@ -36,7 +36,7 @@ export const readRunView = (graph: Graph, run: Run) =>
 export const runDraftHooks = (
   graph: Graph,
   run: Run,
-  facts: Omit<Rpc.Payload<typeof FreezeDrafts>, 'run' | 'frozen'> = {}
+  facts: Omit<Rpc.Payload<typeof FreezeDrafts>, 'run' | 'frozen' | 'position'> = {}
 ) =>
   Effect.gen(function* () {
     const view = yield* readRunView(graph, run);
@@ -53,8 +53,10 @@ export const runDraftHooks = (
         return yield* makeInfraError(`drafts of plugin ${hook.plugin}: only the subject's plugin gives a verdict`);
       taken.set(hook, drafts);
     }
-    const owner = hooks.find(h => h.plugin === run.subject.plugin);
-    const own = owner && (yield* freeze(owner, { ...facts, run: view, frozen: listFrozen() }));
+    const at = hooks.findIndex(h => h.plugin === run.subject.plugin);
+    const owner = hooks[at];
+    const position = hooks.slice(0, at).flatMap(h => taken.get(h) ?? []).length;
+    const own = owner && (yield* freeze(owner, { ...facts, run: view, frozen: listFrozen(), position }));
     if (!owner || !own?.verdict || !own.plan)
       return yield* makeInfraError(`drafts of plugin ${run.subject.plugin}: no verdict or plan`);
     taken.set(owner, own.drafts);

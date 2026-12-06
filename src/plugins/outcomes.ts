@@ -306,7 +306,8 @@ export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>,
   const opened = run.attempt ? await findTracker(run, c) : undefined;
   const drafts = await takeOwnDrafts(run, c, opened, input.ensure);
   if (!input.frozen) return { drafts };
-  const drafted = [...input.frozen.map(d => d.draft), ...drafts].filter(Schema.is(Drafted));
+  const frozen = input.frozen.map(d => d.draft);
+  const drafted = frozen.toSpliced(input.position ?? frozen.length, 0, ...drafts).filter(Schema.is(Drafted));
   const pull =
     opened && run.branch && drafted.some(p => p.kind === 'merge')
       ? (await findPr(opened.tracker, run.branch))?.number

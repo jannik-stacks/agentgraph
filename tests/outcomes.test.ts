@@ -126,6 +126,29 @@ describe('outcome tools', () => {
     expect(await w.take(tried('a1'))).toEqual([]);
   });
 
+  it("plans the subject plugin's drafts at its registry place among the other plugins' drafts", async () => {
+    const w = makeWorld();
+    const r = placed('implement');
+    const part = (title: string, more = {}) => ({
+      kind: 'issue',
+      relation: 'part',
+      title,
+      body: done,
+      size: 'S',
+      ...more,
+    });
+    w.keep({ kind: 'label', add: ['x'] }, part('A'));
+    const frozen = [
+      { plugin: 'aux', draft: { kind: 'label', remove: ['x'] } },
+      { plugin: 'aux', draft: part('B', { depends_on: [1] }) },
+    ];
+    const plan = async (position: number) =>
+      (await takeOutcomeDrafts({ run: r, frozen, position }, w.context)).plan!.map(p => p.proposal);
+    const [remove, b] = frozen.map(d => d.draft);
+    expect(await plan(0)).toEqual([{ kind: 'label', add: ['x'] }, remove, part('A'), b]);
+    expect(await plan(2)).toEqual([remove, { kind: 'label', add: ['x'] }, b, part('A')]);
+  });
+
   it('gives a verdict only as the subject plugin, and carries a stored draft it cannot write', async () => {
     const w = makeWorld();
     w.keep({ kind: 'comment', body: 'Hi' }, { kind: 'label', add: 5 });
