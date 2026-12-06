@@ -46,6 +46,7 @@ import {
   syncWithStarts,
   takeStarts,
   readTrace,
+  failing,
 } from './world.ts';
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
@@ -329,6 +330,39 @@ describe('syncIssue', () => {
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
     expect(specs[0]!.prompt).toContain('When it does not ask for work, answer it with comments only');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('No PR yet.');
+  });
+
+  it('pins a comments-only answer and lands it on a replay as an answer, without another session', async () => {
+    const where = world();
+    const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'No PR yet.' })]]);
+    const done = begin(issue, {
+      id: 'issue-7-done',
+      subject: makeIssueSubject(7),
+      started: '2026-10-16T00:00:01.000Z',
+    });
+    await run(Effect.flatMap(Store, s => s.put({ ...done, status: 'done' })));
+    const twice = {
+      ...small,
+      workflows: { issue: { ...issue, steps: [...issue.steps, { ...issue.steps[0]!, name: 'again' }] } },
+    };
+    where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
+    const id = 'issue-7-20261016000005000';
+    const pins: unknown[] = [];
+    const once = (p: Proposal) => {
+      if (p.kind !== 'comment' || pins.length) return false;
+      pins.push(JSON.parse(readFileSync(join(where.data, id, 'run.json'), 'utf8')).passed);
+      return true;
+    };
+    const touched = await run(
+      failing(
+        Effect.promise(() => syncWithStarts(where, run, twice)),
+        once
+      )
+    );
+    expect(pins).toMatchObject([{ answered: true }]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([[id, 'done']]);
+    expect(specs).toHaveLength(1);
+    expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8').split('No PR yet.')).toHaveLength(2);
   });
 
   it('ends a run a comment started without writing when the agent calls no tool', async () => {

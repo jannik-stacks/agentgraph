@@ -771,13 +771,20 @@ describe('drive', () => {
     expect(said.filter(b => b.includes('npm registry'))).toHaveLength(1);
   });
 
-  it('parks a quiet run whose agent says the runner blocks it, so a person can resume it', async () => {
+  it.each([
+    ['', []],
+    [', also over a back the step may not propose', [{ kind: 'back', why: 'redo' }]],
+  ])('parks a quiet run whose agent says the runner blocks it, so a person can resume it%s', async (_, back) => {
     const where = world();
     const quiet = { ...w, on: { ...w.on, conflict: {} } };
-    const stuck = [start('t'), reply({ kind: 'ask', runner: 'the npm registry is blocked' })];
+    const stuck = [start('t'), reply(...back, { kind: 'ask', runner: 'the npm registry is blocked' })];
     const { specs, run } = services(where, [stuck, stuck]);
     const parked = await run(driveStored(quiet, fresh(), graph));
-    expect([specs.length, isParked(parked)]).toEqual([2, true]);
+    expect([specs.length, isParked(parked), parked.reason]).toEqual([
+      2,
+      true,
+      'SandboxError: the agent is blocked: the npm registry is blocked',
+    ]);
   });
 
   it('opens one session over all items when a step fans out past 20', async () => {
