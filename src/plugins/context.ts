@@ -139,7 +139,7 @@ const formatBaseGain = ({ base, from, onto, log, diff, issues, tried }: Gain) =>
   const pick = (numbers: number[]) => {
     const wanted = [...new Set(numbers)].slice(0, 10);
     return {
-      need: wanted.filter(n => !tried.includes(n)),
+      need: wanted.filter(n => n > 0 && !tried.includes(n)),
       found: wanted.flatMap(n => issues.filter(t => t.number === n)),
     };
   };

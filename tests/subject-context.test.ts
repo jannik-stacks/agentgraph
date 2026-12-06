@@ -20,10 +20,11 @@ const issue = (number: number, body: string, pull = false) => ({
 });
 const handlers = makeSubjectHandlers({});
 const work = { dir: '/w', base: 'b1', git: { GIT_DIR: '/w', GIT_WORK_TREE: '/w' }, input: '/in' } as Checkout;
-const sandbox = Layer.succeed(Sandbox, {
-  readLog: () => Effect.succeed('fix (#21)\nfeat (#22)'),
-  readDiff: () => Effect.succeed(''),
-} as never);
+const makeSandbox = (log: string) =>
+  Layer.succeed(Sandbox, { readLog: () => Effect.succeed(log), readDiff: () => Effect.succeed('') } as never);
+const sandbox = makeSandbox('fix (#21)\nfeat (#22)');
+const sendToHandlers = ((request: { _tag: string }, payload: unknown, subject: unknown) =>
+  Effect.promise(() => handlers[request._tag]!.hook(payload, { subject } as RequestHost))) as never;
 
 it('reads each referenced subject once through the engine read cache over two renders, leaving out a failed read', async () => {
   const raw: number[] = [];
@@ -41,8 +42,7 @@ it('reads each referenced subject once through the engine read cache over two re
       const subjects = Subjects.of({
         tracker: { plugin: 'memo' },
         handles: () => true,
-        send: ((request: { _tag: string }, payload: unknown, subject: unknown) =>
-          Effect.promise(() => handlers[request._tag]!.hook(payload, { subject } as RequestHost))) as never,
+        send: sendToHandlers,
         read: subject => Cache.get(cache, Number(subject.id)),
         find: () => Effect.die('unused'),
       });
@@ -57,4 +57,28 @@ it('reads each referenced subject once through the engine read cache over two re
   expect(rendered[0]).toContain('### #21 Subject 21 (pull request)');
   expect(rendered[0]).toContain('### #20 Subject 20 (issue)');
   expect(rendered[0]).not.toContain('#22 Subject');
+});
+
+it('leaves out #0 in the log and in a closing line instead of asking for it', async () => {
+  const raw: number[] = [];
+  const gain = await Effect.runPromise(
+    readBaseGain({ plugin: 'memo', id: '7' }, work, 'main', 'a'.repeat(40), 'b'.repeat(40)).pipe(
+      Effect.provideService(
+        Subjects,
+        Subjects.of({
+          tracker: { plugin: 'memo' },
+          handles: () => true,
+          send: sendToHandlers,
+          read: subject => {
+            raw.push(Number(subject.id));
+            return Effect.succeed(issue(21, 'Closes #0', true));
+          },
+          find: () => Effect.die('unused'),
+        })
+      ),
+      Effect.provide(makeSandbox('fix (#0)\nfeat (#21)'))
+    )
+  );
+  expect(raw).toEqual([21]);
+  expect(gain).toContain('### #21 Subject 21 (pull request)');
 });
