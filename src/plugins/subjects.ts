@@ -28,6 +28,8 @@ import { ReadEvents } from './requests.ts';
 import { ReadSubjectView } from './subjects/requests.ts';
 import { PlaceCall } from './place/requests.ts';
 import { pickCallOwner } from './place/owner.ts';
+import { PickStart } from './start/requests.ts';
+import { pickStart } from './start/label.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -62,6 +64,7 @@ const scoped = {
   close: SubjectClose,
   base: ReadBase,
   place: PlaceCall,
+  start: PickStart,
 };
 const open = {
   find: FindSubjects,
@@ -346,7 +349,7 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view' | 'place'> & {
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view' | 'place' | 'start'> & {
   write?: WriteHandler;
   base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
 } & Handlers<Omit<typeof open, 'held'>, RequestHost>;
@@ -406,6 +409,7 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
           );
         })),
     place: pickCallOwner,
+    start: pickStart,
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {

@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { findBranchPull, PositiveInt, readIssueNumber, type Event, type Issue } from './event.ts';
+import { findBranchPull, PositiveInt, readIssueNumber, type Issue } from './event.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
 import { formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
@@ -376,11 +376,6 @@ export function makeRunWithFreshRound(w: Workflow, run: Run): Run {
   if (run.status !== 'waiting' || !step || !isHumanWaitStep(step) || cap === undefined || taken < cap) return run;
   return { ...run, rounds: { ...run.rounds, [run.step]: taken - 1 } };
 }
-
-export const findTrustedLabel = (events: readonly Event[], label: string) => {
-  const last = events.filter(m => (m.kind === 'label' || m.kind === 'unlabel') && m.label === label).at(-1);
-  return last?.kind === 'label' && last.trusted ? last : undefined;
-};
 
 export const readBranchTemplates = (workflows: Record<string, Pick<Workflow, 'branch'>>) =>
   Object.fromEntries(Object.entries(workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : [])));

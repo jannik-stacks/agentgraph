@@ -4,7 +4,7 @@ import { findMismatch, spendMeasures } from '../result.ts';
 import { definePlugin, engine } from '../plugin.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { formatSpend } from '../trace.ts';
-import { findTrustedLabel } from '../workflow.ts';
+import { findTrustedLabel } from './start/label.ts';
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 

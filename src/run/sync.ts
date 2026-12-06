@@ -5,6 +5,7 @@ import {
   makeOpenListing,
   readNeededSubjects,
   readSubject,
+  runSubjectRequest,
   Subjects,
   writeSubject,
   TrackerError,
@@ -17,7 +18,6 @@ import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   findRunPull,
-  findTrustedLabel,
   formatRunBranch,
   makeRunWithFreshRound,
   transition,
@@ -38,11 +38,13 @@ import {
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
+  pickTriggerSettings,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runUnaskedStatusHooks } from './live.ts';
 import { findResumedStart, startPendingRun, queueVerbCall, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
+import { PickStart } from '../plugins/start/requests.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, type Trace } from '../types.ts';
@@ -347,13 +349,9 @@ const startUnmarkedRun = (s: SyncState) =>
     const { graph, only } = s;
     if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r))) return;
     if (s.touched.some(r => isRunOn(r, only))) return;
-    const w = yield* Effect.map(
-      readSubject(only),
-      t =>
-        Object.values(graph.workflows).find(w => w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label)) ??
-        s.triggered[0]
-    );
-    if (w) yield* startSyncRun(s, w, only, new Date().toISOString());
+    const { events } = yield* readSubject(only);
+    const { workflow } = yield* runSubjectRequest(PickStart, only, { events, on: pickTriggerSettings(graph) });
+    if (workflow) yield* startSyncRun(s, graph.workflows[workflow]!, only, new Date().toISOString());
   });
 
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
