@@ -248,7 +248,7 @@ const asideIssueKeys = [
   'b3a4a57f750dec28489a1c576f040058cc959f6fc0af518bc10b96ec392bb904',
   'eff27ad45e5df1fcb8aa681de720845ca8956657fe3adaefcc5129d16fb4aeba',
   '9bcbf643f7af0fd59280896cfd10ec8ea49115026628a53ee62558032170af70',
-];
+] as const;
 
 test('an aside lands its follow-up issues and replies under the keys they had before', async () => {
   const run = fresh();

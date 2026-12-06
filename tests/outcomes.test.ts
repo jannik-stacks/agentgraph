@@ -303,7 +303,7 @@ describe('outcome tools', () => {
       ],
     });
     const { plan } = await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context);
-    expect(plan!.map(p => [p.answers, p.operation])).toEqual([
+    expect(plan!.map(p => [p.answers, 'operation' in p ? p.operation : undefined])).toEqual([
       ['8:e2', undefined],
       ['8:e2', 'dc4b5357ffc0ebd4ba2f6a82e030ae13c218782a2cd8286f60e0fb4316d1be0b'],
       ['8:e2', '08315a379d8c46857eee1eed5146697a98b8d93b274003010946c3b25ce9f2d8'],
