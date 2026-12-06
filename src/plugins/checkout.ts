@@ -101,10 +101,9 @@ export const pickCheckout = (
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
     const earlier = run?.checkout || !named ? undefined : (before?.checkout?.branch ?? named);
-    const [decided] = tried;
-    const pull = earlier && decided === undefined ? findBranchPull(yield* findPulls(earlier), earlier) : undefined;
-    const closed = decided ?? (pull?.state === 'closed' ? pull.number : undefined);
-    if (closed !== undefined && decided === undefined) return { need: [closed] as const };
+    const [closed] = tried;
+    const pull = earlier && closed === undefined ? findBranchPull(yield* findPulls(earlier), earlier) : undefined;
+    if (pull?.state === 'closed') return { need: [pull.number] as const };
     let fresh: string | undefined;
     if (closed !== undefined && named) {
       const last = taken.at(-1);
