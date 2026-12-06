@@ -91,7 +91,6 @@ const recordSettles = (published?: string) => {
     send,
     read: () => Effect.die('unused'),
     find: () => Effect.die('unused'),
-    base: Effect.die('unused'),
   } as never as Subjects['Service']);
   return { settles, layer };
 };

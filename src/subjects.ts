@@ -87,7 +87,29 @@ export const FindSubjects = Rpc.make('subjects.find', {
   error: TrackerError,
 });
 
-export const ReadBase = Rpc.make('checkout.base', { success: Schema.String, error: TrackerError });
+export const ReadBase = Rpc.make('checkout.base', {
+  payload: {
+    instance: Schema.String,
+    workflow: Schema.String,
+    run: Schema.String,
+    stacks: Schema.Boolean,
+    template: OptionalText,
+    base: OptionalText,
+    issue: Issue,
+    listing: Schema.optionalKey(Schema.Array(Issue)),
+    runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))),
+    taken: Schema.Array(Schema.String),
+  },
+  success: Schema.Struct({
+    base: Schema.String,
+    ref: Schema.String,
+    branch: OptionalText,
+    fresh: Flag,
+    stackBase: Run.fields.stackBase,
+    feedback: OptionalText,
+  }),
+  error: TrackerError,
+});
 
 export const CheckoutCredential = Schema.Struct({
   url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s"]+\/$/)),
@@ -173,7 +195,6 @@ export class Subjects extends Context.Service<
     handles: (request: PluginRequest) => boolean;
     read: (subject: Subject) => Sent<typeof ReadSubject>;
     find: (filter: SubjectFilter) => Sent<typeof FindSubjects>;
-    base: Sent<typeof ReadBase>;
     tracker: NonNullable<RequestHost['tracker']>;
   }
 >()('agentgraph/Subjects') {}
@@ -201,7 +222,6 @@ export const makeSubjectsLayer = (
       handles,
       read: subject => send(ReadSubject, undefined, subject),
       find: filter => send(FindSubjects, filter),
-      base: send(ReadBase, undefined),
     })
   );
 };
@@ -219,7 +239,6 @@ export const readContext = (subject: Subject, payload: Rpc.Payload<typeof ReadCo
 export const readSubject = (n: Subject | number) =>
   Effect.flatMap(Subjects, s => s.read(typeof n === 'number' ? makeSubject(s.tracker, n) : n));
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
-export const readCheckoutBase = Effect.flatMap(Subjects, s => s.base);
 
 export const writeSubject = (issue: number, proposal: typeof Draft.Type, work?: Checkout) =>
   Effect.flatMap(currentRunLinkRef, link => {

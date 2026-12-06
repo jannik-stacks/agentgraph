@@ -27,6 +27,7 @@ import { ReadEvents } from './requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
+import { pickCheckout } from './checkout.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
@@ -55,11 +56,11 @@ const scoped = {
   mergePull: PullMerge,
   exportPull: PullExport,
   close: SubjectClose,
+  base: ReadBase,
 };
 const open = {
   find: FindSubjects,
   events: ReadEvents,
-  base: ReadBase,
   token: ReadCheckoutToken,
   tracker: ReadTracker,
   notes: ReadTrackerNotes,
@@ -330,8 +331,9 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write'> & {
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base'> & {
   write?: WriteHandler;
+  base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
 } & Handlers<typeof open, RequestHost>;
 
 const sayLocally =
@@ -352,15 +354,24 @@ const sayLocally =
 export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const write = given.write && given.findWrite ? findWriteFirst(given.write, given.findWrite) : given.write;
   const caught = write && catchWrite(write);
-  const { read, find, tracker } = given;
+  const { read, find, tracker, base } = given;
+  const readOn = (host: SubjectHost) => (n: number) =>
+    read
+      ? read(undefined, { ...host, subject: makeSubject(host.subject, n) })
+      : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }));
   const handlers = {
     ...given,
+    base:
+      base &&
+      find &&
+      ((payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
+        pickCheckout(payload, host.subject.id, {
+          read: readOn(host),
+          find: branch => find({ branch }, host),
+          base: base(undefined, host),
+        })),
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
-      formatSubjectContext(payload, host.subject.id, n =>
-        read
-          ? read(undefined, { ...host, subject: makeSubject(host.subject, n) })
-          : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }))
-      ),
+      formatSubjectContext(payload, host.subject.id, readOn(host)),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),

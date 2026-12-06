@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Struct } from 'effect';
-import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import { type Event, type Issue } from '../event.ts';
+import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store, type StoreError } from '../store.ts';
-import { findSubjects, readCheckoutBase, readSubject, type Subjects, type TrackerError } from '../subjects.ts';
+import { getRunInstance, Store, type StoreError } from '../store.ts';
+import {
+  findSubjects,
+  ReadBase,
+  readSubject,
+  runSubjectRequest,
+  type Subjects,
+  type TrackerError,
+} from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
@@ -12,9 +19,7 @@ import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
 import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts';
-import { readOwnBranch } from './pull/closed.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
-import { findStackBase } from './pull/branch.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run } from '../types.ts';
@@ -56,25 +61,40 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         return outcome !== undefined;
       });
     const walk = Effect.gen(function* () {
-      const base = w.base ?? (yield* readCheckoutBase);
       const issue = yield* readSubject(run.subject);
       current = yield* writeRun(graph, { ...current, title: issue.title, body: issue.body, graph: graph.sha });
-      const stacked =
-        graph.stacks &&
-        !current.stackBase &&
-        issue.stacksOn !== undefined &&
-        findStackBase(w, issue.stacksOn, yield* findSubjects({ state: 'open' }));
-      if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
-      const { own, ...closed } = yield* readOwnBranch(w, current, w.branch && formatTemplate(w.branch, issue));
-      current = { ...current, ...closed };
-      const ref =
-        (own && issue.pull?.branch === own && issue.pull.base) ||
-        ((issue.state === 'open' ? issue.pull?.branch : undefined) ??
-          current.stackBase?.branch ??
-          formatTemplate(base, issue));
+      const sandbox = yield* Sandbox;
+      const runs = yield* store.list();
+      const listing = graph.stacks && !current.stackBase ? yield* findSubjects({ state: 'open' }) : undefined;
+      const taken: string[] = [];
+      const prepare = Effect.suspend(() =>
+        runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
+          instance: getRunInstance(store.getRunDir(run.id)),
+          workflow: w.name,
+          run: run.id,
+          stacks: !!graph.stacks,
+          ...(w.branch !== undefined && { template: w.branch }),
+          ...(w.base !== undefined && { base: w.base }),
+          issue,
+          ...(listing && { listing }),
+          runs,
+          taken,
+        })
+      );
+      let prepared = yield* prepare;
+      while (
+        prepared.fresh &&
+        prepared.branch &&
+        (yield* Effect.isSuccess(sandbox.readHead({ ref: prepared.branch })))
+      ) {
+        taken.push(prepared.branch);
+        prepared = yield* prepare;
+      }
+      const { base, ref, branch: own, stackBase, feedback } = prepared;
+      if (stackBase && !current.stackBase) yield* store.put((current = { ...current, stackBase }));
+      current = { ...current, ...(feedback !== undefined && { feedback }) };
       yield* store.put((current = { ...current, checkout: { base: ref, ...(own && { branch: own }) } }));
       const readonly = w.steps.every(s => 'agent' in s.does && graph.agents[s.does.agent]?.readonly);
-      const sandbox = yield* Sandbox;
       const made = yield* sandbox
         .checkout({ run: run.id, from: ref, ...(own && { branch: own }) }, { ...graph, readonly })
         .pipe(waitForSlot(graph, 'parallel'));

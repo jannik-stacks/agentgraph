@@ -38,16 +38,6 @@ const readNewestBranch = <B extends string | undefined>(
     return { run, branch, pulls: branch === undefined ? [] : yield* findSubjects({ branch }) };
   });
 
-export const readEarlierBranch = (w: Workflow, run: Run, named: string) =>
-  Effect.map(
-    readNewestBranch(
-      readIssueNumber(run.subject),
-      r => r.workflow === w.name && r.id !== run.id && r.started < run.started && !!r.checkout?.branch,
-      before => before?.checkout?.branch ?? named
-    ),
-    ({ run: before, branch, pulls }) => ({ before, branch, pull: findBranchPull(pulls, branch) })
-  );
-
 export const findStackBase = (w: Workflow, stacksOn: number, open: Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
   const pull = on?.pull ? on : findRunPull(w, {}, open, stacksOn);

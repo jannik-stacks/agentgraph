@@ -28,17 +28,6 @@ export const startParts = (graph: Graph, w: Workflow, start: readonly { issue: n
     })
   );
 
-export const formatSettled = (run: Run) =>
-  `${run.workflow} on #${run.subject.id} ${
-    run.status === 'done'
-      ? 'is done'
-      : run.status === 'stopped'
-        ? `stopped: ${run.reason}`
-        : run.reason
-          ? `asks: ${run.reason}`
-          : 'waits for review'
-  }`;
-
 export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,

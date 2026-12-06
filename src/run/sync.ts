@@ -23,6 +23,7 @@ import {
   type Workflow,
   isHumanWaitStep,
   isRunDone,
+  formatSettled,
 } from '../workflow.ts';
 import { isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
@@ -41,7 +42,7 @@ import {
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, formatSettled, makeRunStart, queueVerbCall } from './start.ts';
+import { findResumedStart, makeRunStart, queueVerbCall } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';

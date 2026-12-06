@@ -37,6 +37,17 @@ export const getStepTools = (step: Step, agents: Record<string, Pick<Agent, 'too
     'agent' in does ? (agents[does.agent]?.tools ?? []) : 'run' in does ? does.tools : []
   );
 
+export const formatSettled = (run: Run) =>
+  `${run.workflow} on #${run.subject.id} ${
+    run.status === 'done'
+      ? 'is done'
+      : run.status === 'stopped'
+        ? `stopped: ${run.reason}`
+        : run.reason
+          ? `asks: ${run.reason}`
+          : 'waits for review'
+  }`;
+
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
 export const StepFile = Schema.Struct({
