@@ -59,6 +59,9 @@ describe('what the base gained', () => {
     expect(judge).toContain('Drop the hex helpers (pull request)');
     expect(judge).toContain('+export const hex = 1');
     expect(judge).toContain('## This change');
+    expect(
+      specs.map(s => s.prompt.replaceAll(where.root, '<root>').replace(/\b[0-9a-f]{7,40}\b/g, '<sha>'))
+    ).toMatchSnapshot();
     expect(session).toMatch(
       /^the merge step sent this back: upstream: diff --git a\/hex.ts b\/hex.ts\nhello.txt still calls fromHex/
     );

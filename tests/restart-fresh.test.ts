@@ -50,5 +50,6 @@ describe('restart after a closed pull request', () => {
     ]);
     expect(specs[0]!.prompt).toContain('Pull request #8 from agentgraph/7 was closed without merging');
     expect(specs[0]!.prompt).toContain('Work on the branch agentgraph/7-2');
+    expect(specs[0]!.prompt.replaceAll(where.root, '<root>')).toMatchSnapshot();
   });
 });

@@ -1,0 +1,173 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a plain comment on the pull request of a run > answers a comment on the issue of an ended run without a pull request 1`] = `
+"A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Timeline
+
+@morgan: /agent
+
+@morgan: the 0x prefixing has to be consistent across helpers
+
+@morgan: the 0x prefixing has to be consistent across helpers
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+A person said this on #7:
+
+id 7:2026-10-16T00:05:00.000Z, @morgan: the 0x prefixing has to be consistent across helpers
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is the base branch; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+The run has ended, so code can no longer change from here.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why."
+`;
+
+exports[`a plain comment on the pull request of a run > retries the comments of a failed aside and leaves a newer comment to the next aside 1`] = `
+[
+  "A person said this on #7 or its pull request #8 while the run waits at merge:
+
+id 8:r-2026-10-16T00:00:05.000Z, @morgan: hello.txt:1: first A
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+id 8:r-2026-10-16T00:00:06.000Z, @morgan: hello.txt:1: then B
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is the pull request head; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+When it asks for a change to this code, or you find one is needed, call back with why.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.",
+  "A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Pull request #8 Add hello
+
+agentgraph/7 into main
+
+Closes #7
+
+## Timeline
+
+#7 @morgan: /agent
+
+#8 @morgan on hello.txt:1, id r-2026-10-16T00:00:05.000Z: first A
+
+#8 @morgan: hello.txt:1: first A
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+#8 @morgan on hello.txt:1, id r-2026-10-16T00:00:06.000Z: then B
+
+#8 @morgan: hello.txt:1: then B
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+A person said this on #7 or its pull request #8 while the run waits at merge:
+
+id 8:r-2026-10-16T00:00:05.000Z, @morgan: hello.txt:1: first A
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+id 8:r-2026-10-16T00:00:06.000Z, @morgan: hello.txt:1: then B
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is the pull request head; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+When it asks for a change to this code, or you find one is needed, call back with why.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.",
+  "A person said this on #7 or its pull request #8 while the run waits at merge:
+
+id 8:r-2026-10-16T00:00:07.000Z, @morgan: hello.txt:1: later C
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is the pull request head; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+When it asks for a change to this code, or you find one is needed, call back with why.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.",
+  "A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Pull request #8 Add hello
+
+agentgraph/7 into main
+
+Closes #7
+
+## Timeline
+
+#7 @morgan: /agent
+
+#8 @morgan on hello.txt:1, id r-2026-10-16T00:00:05.000Z: first A
+
+#8 @morgan: hello.txt:1: first A
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+#8 @morgan on hello.txt:1, id r-2026-10-16T00:00:06.000Z: then B
+
+#8 @morgan: hello.txt:1: then B
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+#8 @morgan on hello.txt:1, id r-2026-10-16T00:00:07.000Z: later C
+
+#8 @morgan: hello.txt:1: later C
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+A person said this on #7 or its pull request #8 while the run waits at merge:
+
+id 8:r-2026-10-16T00:00:07.000Z, @morgan: hello.txt:1: later C
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is the pull request head; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+When it asks for a change to this code, or you find one is needed, call back with why.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.",
+]
+`;

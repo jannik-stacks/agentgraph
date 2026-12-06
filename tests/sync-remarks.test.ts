@@ -347,6 +347,7 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('A person said this on #7:');
     expect(specs[0]!.prompt).toContain('The run has ended, so code can no longer change from here.');
+    expect(specs[0]!.prompt.replaceAll(where.root, '<root>')).toMatchSnapshot();
   });
 
   it('answers through the wait step when the stored step is gone, and traces when nothing can answer', async () => {
@@ -812,6 +813,7 @@ describe('a plain comment on the pull request of a run', () => {
     await run(syncIssue(merging, { issue: 7, marked: true }));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     const said = specs.map(p => p.prompt.split('A person said this')[1]!.split('This checkout is')[0]!);
+    expect(specs.map(s => s.prompt.replaceAll(where.root, '<root>'))).toMatchSnapshot();
     expect([...new Set(said.map(p => ['first A', 'then B', 'later C'].filter(t => p.includes(t)).join()))]).toEqual([
       'first A,then B',
       'later C',
