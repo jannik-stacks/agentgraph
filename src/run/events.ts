@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Event, formatEventKey, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, formatEventKey, readIssueNumber } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
@@ -63,9 +63,19 @@ export const readIssueWithPull = (
             findSubjects(isRunDone(run) ? {} : { state: 'open' }),
             issues => findRunPull(w, run, issues)?.number
           );
-    const calls = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), false);
+    const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), false);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
-    return { issue, ...(review && { pull: review }), calls };
+    const add = (t: Issue & { events: Event[] }) => {
+      const own = typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review));
+      const findStart = (m: Event) =>
+        own.find(c => c.call?.verb === 'start' && c.comment?.id && c.comment.id === m.comment?.id);
+      const events = t.events.map(m => {
+        const start = findStart(m);
+        return start?.call ? { ...m, call: start.call } : m;
+      });
+      return { ...t, events: [...events, ...own.filter(c => !t.events.some(m => findStart(m) === c))] };
+    };
+    return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
 export const getEventKey = (m: Event) =>

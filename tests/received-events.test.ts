@@ -4,8 +4,7 @@ import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore, startRun } from '../src/store.ts';
 import { queueVerbCall } from '../src/run/start.ts';
-import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
-import { mergeCalls } from '../src/plugins/context.ts';
+import { readEventOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
@@ -74,12 +73,45 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
         step: run.step,
         call: { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started },
       });
-      return mergeCalls(yield* readIssueWithPull(w, run));
+      return yield* readIssueWithPull(w, run);
     }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
   );
   expect(t.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body])).toEqual([
     ['tracker', '/agent'],
     ['cli', 'go'],
+  ]);
+});
+
+it('gives admission hooks and the recorded events the timeline with the typed start and typed calls', async () => {
+  const where = world();
+  const run = fresh();
+  const opened = '2026-10-16T00:00:00.000Z';
+  const source = { origin: 'comments', actor: 'morgan', trusted: true };
+  const start = {
+    id: 'c-start',
+    verb: 'start',
+    workflow: 'issue',
+    issue: 7,
+    at: opened,
+    input: { comment: opened },
+    source,
+  };
+  const cli = { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started };
+  const { t, trace } = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* startRun(run);
+      const store = yield* Store;
+      yield* store.trace(run.id, ...[start, cli].map(call => ({ at: call.at, step: run.step, call })));
+      const { t } = yield* readQueuedOutcome(graph, w, run, true);
+      return { t, trace: yield* Stream.runCollect(store.read(run.id)) };
+    }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
+  );
+  expect(t!.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body, m.call?.verb])).toEqual([
+    ['tracker', '/agent', 'start'],
+    ['cli', 'go', 'answer'],
+  ]);
+  expect(trace.flatMap(l => ('event' in l ? [[l.event.comment?.body, l.event.call?.verb]] : []))).toEqual([
+    ['/agent', 'start'],
   ]);
 });
 

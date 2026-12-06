@@ -20,19 +20,13 @@ const SubjectRead = Schema.Struct({ ...Issue.fields, events: Schema.mutable(Sche
 
 export const ReadSubject = Rpc.make('subject.read', { success: SubjectRead, error: TrackerError });
 
-export type IssueWithPull = NonNullable<Rpc.Payload<typeof ReadContext>['read']>;
+export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
 
 export const getEvents = (t: Pick<IssueWithPull, 'issue' | 'pull'>) => [t.issue, t.pull].flatMap(x => x?.events ?? []);
 
 export const ReadContext = Rpc.make('subject.context', {
   payload: {
-    read: Schema.optionalKey(
-      Schema.Struct({
-        issue: SubjectRead,
-        pull: Schema.optionalKey(SubjectRead),
-        calls: Schema.optionalKey(Schema.Array(Event)),
-      })
-    ),
+    read: Schema.optionalKey(Schema.Struct({ issue: SubjectRead, pull: Schema.optionalKey(SubjectRead) })),
     listing: Schema.optionalKey(Schema.Array(Issue)),
     run: Schema.optionalKey(
       Schema.Struct({
