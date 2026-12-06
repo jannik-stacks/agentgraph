@@ -23,7 +23,7 @@ const view = (id: string, more: Partial<View> = {}) =>
 
 const issue = { number: 7, title: 't', body: '', state: 'open', labels: [], author: 'ana', url: 'u', events: [] };
 
-const fake = (runs: () => View[], more: Partial<StatusTracker> = {}) => {
+const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unknown[] = []) => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-issue-status-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const sent: unknown[] = [];
@@ -39,7 +39,7 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}) => {
     if (request === engine.readInstances)
       return [{ name: 'app', repo: 'o/r', every: 1, data: dir, on: {}, tracker: { plugin: 'folder' } }];
     if (request === engine.listRuns) return runs();
-    if (request === engine.listCalls) return [];
+    if (request === engine.listCalls) return calls;
     return { at: '' };
   }) as never;
   const write = (run: View) =>
@@ -66,6 +66,33 @@ describe('writeIssueStatus', () => {
       setHeader: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
     });
     await expect(write(waiting)).rejects.toThrow('tracker down');
+  });
+
+  it('asks the author of a typed start, not a label set at the same time', async () => {
+    const at = '2026-10-16T00:00:01.000Z';
+    const said = { id: 'c1', issue: 7, kind: 'comment', actor: 'ana', bot: false, trusted: true, at };
+    const read = {
+      ...issue,
+      events: [
+        { ...said, comment: { id: 'c1', author: 'ana', body: '/agent go', at } },
+        { id: 'l1', issue: 7, kind: 'label', label: 'x', actor: 'bob', bot: false, trusted: true, at },
+      ],
+    };
+    const start = {
+      id: 'call-1',
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      at,
+      input: { comment: 'c1' },
+      source: { origin: 'comments', actor: 'ana', trusted: true },
+    };
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { sent, write } = fake(() => [waiting], { read: () => Effect.succeed(read as never) }, [start]);
+    await write(waiting);
+    expect(
+      (sent as [string, unknown][]).flatMap(([kind, body]) => (kind === 'comment' ? [String(body).split(' ')[0]] : []))
+    ).toEqual(['@ana']);
   });
 
   it('writes the status of the stored run, not of an older view it was given', async () => {

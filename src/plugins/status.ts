@@ -13,7 +13,6 @@ import { Checkpoint, formatReason } from '../types.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { runLocked } from './drafts.ts';
-import { mergeCalls } from './context.ts';
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export const Status = Schema.Literals(issueStatuses);
@@ -154,7 +153,11 @@ const readIssueWithPull = (tracker: StatusTracker, run: View, template: string |
         ? run.replyTo?.find(s => s.issue !== n)?.issue
         : findBranchPull(yield* tracker.find(isDone(run) ? {} : { state: 'open' }), branch)?.number;
     const review = pull === undefined ? undefined : yield* tracker.read(pull);
-    return mergeCalls({ issue, ...(review && { pull: review }), calls: typed });
+    const add = (t: IssueWithPull['issue']) => ({
+      ...t,
+      events: [...t.events, ...typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review))],
+    });
+    return { issue: add(issue), ...(review && { pull: add(review) }) };
   });
 
 const Labels = Schema.Record(
