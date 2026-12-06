@@ -16,7 +16,7 @@ export const retiredWords: { word: string; example?: string; text?: RegExp }[] =
   { word: 'bots/', example: 'agents/', text: /\bbots\// },
   { word: 'for-each', example: '`each:`', text: /\bfor-each\b|\bforEach:/ },
   { word: '`over:`', example: '`each:`', text: /^\s*over:/m },
-  { word: '`can:`', example: '`returns:`', text: /^\s*can:/m },
+  { word: '`can:`', example: '`tools:`', text: /^\s*can:/m },
   { word: 'extra prompt', example: 'prompt', text: /\bextra[ -]prompt\b/i },
   { word: 'a per-repo run limit', example: 'limits in settings.yaml', text: /\bruns-per-day\b|\bmax-turns\b/ },
   { word: 'a convention or pattern note kind', example: 'notes/style', text: /\bnotes\/(convention|pattern)s?\b/ },
