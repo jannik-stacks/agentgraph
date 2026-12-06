@@ -282,13 +282,18 @@ export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subje
 export const makeOpenListing = (landed: Effect.Effect<void> = Effect.void) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
-    const [listing, drop] = yield* Effect.cachedInvalidateWithTTL(subjects.find({ state: 'open' }), Duration.infinity);
+    const [fill, drop] = yield* Effect.cachedInvalidateWithTTL(subjects.find({ state: 'open' }), Duration.infinity);
+    let generation = 0;
+    const listing: typeof fill = Effect.suspend(() => {
+      const fetchedIn = generation;
+      return Effect.flatMap(fill, open => (fetchedIn === generation ? Effect.succeed(open) : listing));
+    });
     const cached = Subjects.of({
       ...subjects,
       send: (request, payload, subject, operation) =>
         Effect.tap(subjects.send(request, payload, subject, operation), a =>
           [a, ...(Schema.is(SettleSubject.successSchema)(a) ? a.applied : [])].some(w => Schema.is(Applied)(w) && w.ok)
-            ? Effect.andThen(drop, landed)
+            ? Effect.all([drop, Effect.sync(() => generation++), landed])
             : Effect.void
         ),
     });

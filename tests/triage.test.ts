@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Deferred, Effect, Layer, Stream } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -16,14 +16,21 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects, readSubject, writeSubject, Subjects, type TrackerError } from '../src/subjects.ts';
-import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
+import {
+  findSubjects,
+  makeOpenListing,
+  readSubject,
+  writeSubject,
+  Subjects,
+  type TrackerError,
+} from '../src/subjects.ts';
+import { harnesses, makeCliCall, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { type Run } from '../src/types.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
-import { startParts } from '../src/run/start.ts';
+import { readOwner, startParts } from '../src/run/start.ts';
 import { getSha } from '../src/hash.ts';
 import { findHolds } from '../src/plugins/checkout.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
@@ -676,6 +683,61 @@ describe('dispatch', () => {
     const turns = [turn({ kind: 'comment', body: 'Hello.' }), turn(makeTell(8, ':stop not needed', ['issue']))];
     await run(where, turns, syncIssue(one).pipe(Effect.provide(openOnWrite)));
     expect(readTrace(where.data, 'issue-7').flatMap(t => ('call' in t ? [t.call.verb] : []))).toEqual(['stop']);
+  });
+
+  it('tells the owner of a pull request opened while the listing was being fetched', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [7, 'morgan'],
+    ]);
+    const owner = {
+      ...begin(graph.workflows.issue!, { id: 'issue-7', subject: makeIssueSubject(7), started: at(0) }),
+      step: 'merge',
+      status: 'waiting' as const,
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(owner)).pipe(Effect.provide(fileStore(where.data))));
+    const fetching = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    let finds = 0;
+    const deferred = Layer.effect(
+      Subjects,
+      Effect.map(Subjects, s =>
+        Subjects.of({
+          ...s,
+          find: filter =>
+            Effect.suspend(() =>
+              ++finds === 2
+                ? Effect.tap(s.find(filter), () =>
+                    Effect.andThen(Deferred.succeed(fetching, undefined), Deferred.await(release))
+                  )
+                : s.find(filter)
+            ),
+        })
+      )
+    );
+    const land = (cached: Subjects['Service']) =>
+      Effect.provideService(writeSubject(1, { kind: 'comment', body: 'Noted.' }), Subjects, cached);
+    const owned = Effect.gen(function* () {
+      const { listing, cached } = yield* makeOpenListing();
+      yield* listing;
+      yield* land(cached);
+      const tell = yield* Effect.forkChild(readOwner(graph, makeCliCall('stop', { issue: 8 }), listing));
+      yield* Deferred.await(fetching);
+      writeIssueAt(
+        issuePath(where.tracker, 8),
+        '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+      );
+      writeIssueAt(
+        issuePath(where.tracker, 8, 'pull.json'),
+        JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'x', baseSha: 'b1' })
+      );
+      yield* land(cached);
+      yield* Deferred.succeed(release, undefined);
+      return yield* Fiber.join(tell);
+    });
+    const layer = Layer.mergeAll(deferred.pipe(Layer.provide(makeFolderLayer(where.tracker))), fileStore(where.data));
+    expect(await Effect.runPromise(owned.pipe(Effect.provide(layer)))).toMatchObject({ issue: 7, on: 8 });
   });
 
   it('refuses a tell where no run is live', async () => {
