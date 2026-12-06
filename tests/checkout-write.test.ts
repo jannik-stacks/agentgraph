@@ -79,6 +79,22 @@ it('refuses a draft that is not a proposal the tracker writes, before the tracke
   expect(seenDrafts).toEqual([]);
 });
 
+it('renders a refuse draft as the comment it looks up and writes', async () => {
+  const comment = { kind: 'comment', body: 'agentgraph did not answer this: busy', under: 'r1' };
+  const looked: unknown[] = [];
+  const written: unknown[] = [];
+  const layer = makeTracker(
+    payload => (written.push(payload.proposal), Effect.succeed({ proposal: payload.proposal, ok: true })),
+    { findWrite: payload => (looked.push(payload.proposal), Effect.succeed(undefined)) }
+  );
+  const link = { run: 'run-7', step: 'fix', operation: 'op' };
+  const refusal = { kind: 'refuse', why: 'busy', under: 'r1' };
+  const applied = await Effect.runPromise(
+    runSubjectRequest(WriteSubject, 7, { proposal: refusal, link }).pipe(Effect.provide(layer))
+  );
+  expect([looked, written, applied]).toEqual([[comment], [comment], { proposal: comment, ok: true }]);
+});
+
 it('applies the returned checkout of a write that settles after an interrupt', async () => {
   const work = makeWork();
   const entered = Promise.withResolvers<void>();

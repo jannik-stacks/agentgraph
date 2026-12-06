@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
 import { Applied, type Issue, isAddable, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
 import { getSha } from '../hash.ts';
-import { IssueProposal, Proposal } from './proposal.ts';
+import { IssueProposal, Proposal, Refuse } from './proposal.ts';
 import {
   FindSubjects,
   makeTrackerError,
@@ -103,6 +103,12 @@ const decodeDraft =
         e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
       )
     );
+
+const formatRefusal = ({ why, under }: typeof Refuse.Type): Proposal => ({
+  kind: 'comment',
+  body: `agentgraph did not answer this: ${why}`,
+  ...(under && { under }),
+});
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
@@ -400,7 +406,9 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
-        Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
+        Effect.flatMap(decodeDraft(Schema.Union([Refuse, Proposal]))(payload.proposal), proposal =>
+          caught({ ...payload, proposal: proposal.kind === 'refuse' ? formatRefusal(proposal) : proposal }, host)
+        ),
       settle: settleWrites(caught, read && find && fileIssues({ ...given, read, find, write: caught })),
     }),
     ...(caught && tracker && { say: sayLocally(caught, tracker) }),

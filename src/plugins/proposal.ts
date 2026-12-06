@@ -9,6 +9,11 @@ const Comment = Schema.Struct({
   body: Schema.String,
   under: Schema.optionalKey(CommentId),
 });
+export const Refuse = Schema.Struct({
+  kind: Schema.Literal('refuse'),
+  why: Schema.String,
+  under: Schema.optionalKey(CommentId),
+});
 const React = Schema.Struct({
   kind: Schema.Literal('react'),
   comment: OptionalText,

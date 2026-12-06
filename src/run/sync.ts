@@ -171,13 +171,9 @@ const writeRefusals = (run: Run, comments: readonly Event[], why: string) =>
     Effect.gen(function* () {
       const place = m.on ?? m.issue;
       const under = m.comment?.path === undefined ? m.comment?.under : (m.comment.under ?? m.comment.id);
-      const reply = {
-        kind: 'comment',
-        body: `agentgraph did not answer this: ${why}`,
-        ...(under && { under }),
-      } as const;
       const op = getReplyKey(run.id, formatEventKey(place, m), 'refuse');
-      const posted = yield* writeOnce(run, place, op, writeSubject(place, reply)).pipe(
+      const refusal = { kind: 'refuse', why, ...(under && { under }) };
+      const posted = yield* writeOnce(run, place, op, writeSubject(place, refusal)).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );
