@@ -173,7 +173,7 @@ describe('startup label discovery', () => {
         const discovery = yield* Effect.forkChild(
           github.reads.readStarts({ issue: { issues: { label: 'go' } } }).pipe(Effect.result)
         );
-        yield* TestClock.adjust('5 seconds');
+        yield* TestClock.adjust('30 seconds');
         expect(discovery.pollUnsafe()).toBeDefined();
         const result = yield* Fiber.join(discovery);
         const normal = yield* Effect.forkChild(github.reads.readEvents('2026-10-16T00:00:00Z'));
@@ -191,6 +191,34 @@ describe('startup label discovery', () => {
       events: [],
     });
     expect(f.calls.filter(c => c.path.startsWith('/search/issues'))).toHaveLength(1);
+  });
+
+  it('finishes 60 startup histories even when their work exceeds five seconds', async () => {
+    const f = fake({
+      'GET /search/issues': {
+        items: Array.from({ length: 60 }, (_, i) => ({ number: i + 1, state: 'open', labels: ['go'] })),
+      },
+      'GET *': () => ({ body: [] }),
+    });
+    const fetch = async (url: string, init?: RequestInit) => {
+      if (/issues\/\d+\/events/.test(url)) await new Promise(resolve => setTimeout(resolve, 1000));
+      return f.fetch(url, init);
+    };
+    vi.useFakeTimers();
+    try {
+      const discovery = Effect.runPromise(
+        makeGithub(app, { fetch }).reads.readStarts({ issue: { issues: { label: 'go' } } })
+      );
+      const result = discovery.then(
+        () => undefined,
+        error => error
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path))).toHaveLength(60);
   });
 
   it('does not search without issue trigger labels', async () => {
@@ -739,6 +767,30 @@ describe('githubTracker', () => {
       )
     );
     expect([counts, warnings.length]).toEqual([[1, 4], 1]);
+  });
+
+  it.each(['', '{"items":'])('retries one transient malformed read body: %j', async text => {
+    const f = fake({ 'GET /repos/o/r/issues': [] });
+    let attempts = 0;
+    const fetch = (url: string, init?: RequestInit) =>
+      new URL(url).pathname === '/repos/o/r/issues' && ++attempts === 1
+        ? Promise.resolve(new Response(text))
+        : f.fetch(url, init);
+    const result = await Effect.runPromise(makeGithub(app, { fetch }).reads.find({}));
+    expect([result, attempts]).toEqual([[], 2]);
+  });
+
+  it('stops after the second malformed read body', async () => {
+    let attempts = 0;
+    const github = makeGithub(app, {
+      token: () => Effect.succeed('tok'),
+      fetch: async () => {
+        attempts++;
+        return new Response('{');
+      },
+    });
+    await expect(Effect.runPromise(github.reads.find({}))).rejects.toThrow('answered with invalid JSON');
+    expect(attempts).toBe(2);
   });
 
   it('holds a pending network retry when another request exhausts the budget', async () => {

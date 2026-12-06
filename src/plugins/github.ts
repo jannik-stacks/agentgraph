@@ -316,6 +316,14 @@ const refPath = (branch: string) =>
     ? Effect.fail(new TrackerError({ status: 422, message: `invalid branch "${branch}"` }))
     : Effect.succeed(`heads/${branch.split('/').map(encodeURIComponent).join('/')}`);
 
+const discover = <A, R>(read: Effect.Effect<A, TrackerError, R>) =>
+  read.pipe(
+    Effect.timeoutOrElse({
+      duration: '30 seconds',
+      orElse: () => Effect.fail(new TrackerError({ message: 'startup label discovery timed out' })),
+    })
+  );
+
 const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) => {
   const etags = new Map<string, { auth: string; version: string; etag: string; data: unknown; next?: string }>();
   let reset = 0;
@@ -376,7 +384,7 @@ const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) =>
         return yield* new TrackerError({ status: res.status, message });
       }
       const data = yield* Effect.try({
-        try: () => (res.text ? JSON.parse(res.text) : undefined) as T,
+        try: () => (res.status === 204 ? undefined : JSON.parse(res.text)) as T,
         catch: () => new TrackerError({ message: `GitHub ${method} ${path} answered with invalid JSON` }),
       });
       const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get('link') ?? '')?.[1];
@@ -388,7 +396,9 @@ const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) =>
         if (etags.size > 1000) etags.delete(etags.keys().next().value!);
       }
       return out;
-    });
+    }).pipe(
+      Effect.retry({ times: 1, while: e => method === 'GET' && e.message.endsWith('answered with invalid JSON') })
+    );
 };
 
 const scopes = {
@@ -885,11 +895,13 @@ export const makeGithub = (
         const listed = yield* Stream.runCollect(
           Stream.paginate(`/search/issues?${query}`, path =>
             authed(token, 'read', t =>
-              search<{
-                items: RestIssue[];
-                total_count: number;
-                incomplete_results: boolean;
-              }>('GET', path, t)
+              discover(
+                search<{
+                  items: RestIssue[];
+                  total_count: number;
+                  incomplete_results: boolean;
+                }>('GET', path, t)
+              )
             ).pipe(
               Effect.flatMap(page =>
                 page.data.incomplete_results || page.data.total_count > 1000
@@ -907,30 +919,27 @@ export const makeGithub = (
               readLabelNames(issue.labels).some(label => labels.includes(label))
           ),
           issue =>
-            Effect.gen(function* () {
-              const marked = labels.filter(label => readLabelNames(issue.labels).includes(label));
-              const key = JSON.stringify([issue.number, issue.updated_at, marked]);
-              const kept = started.get(key);
-              if (kept) return kept;
-              const events = yield* all<RestEvent>(`${repo}/issues/${issue.number}/events?per_page=100`);
-              const latest = marked.flatMap(label => {
-                const event = events.findLast(
-                  e => (e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name === label
-                );
-                return event?.event === 'labeled' ? [event] : [];
-              });
-              const found = (yield* Effect.forEach(latest, e => evented(issue, e, false))).flat();
-              started.set(key, found);
-              return found;
-            }),
+            discover(
+              Effect.gen(function* () {
+                const marked = labels.filter(label => readLabelNames(issue.labels).includes(label));
+                const key = JSON.stringify([issue.number, issue.updated_at, marked]);
+                const kept = started.get(key);
+                if (kept) return kept;
+                const events = yield* all<RestEvent>(`${repo}/issues/${issue.number}/events?per_page=100`);
+                const latest = marked.flatMap(label => {
+                  const event = events.findLast(
+                    e => (e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name === label
+                  );
+                  return event?.event === 'labeled' ? [event] : [];
+                });
+                const found = (yield* Effect.forEach(latest, e => evented(issue, e, false))).flat();
+                started.set(key, found);
+                return found;
+              })
+            ),
           { concurrency: 4 }
         )).flat();
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: '5 seconds',
-          orElse: () => Effect.fail(new TrackerError({ message: 'startup label discovery timed out' })),
-        })
-      );
+      });
 
     const readEvents = (cursor: string, projects?: readonly string[]) =>
       Effect.gen(function* () {
