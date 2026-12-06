@@ -93,8 +93,7 @@ const readSync = (
     const store = yield* Store;
     const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
-    const listed = yield* store.list();
-    const all = listed.filter(r => !r.pendingStart);
+    const all = yield* store.list();
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
@@ -123,7 +122,6 @@ const readSync = (
       listing,
       touched,
       calls,
-      pending: listed.filter(r => r.pendingStart && mine(r)),
       events: latest.filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
       router: findRouter(graph)?.name,
@@ -216,7 +214,7 @@ const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trac
 const answerRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, events, used, issues } = s;
-    const due = (r: Run) => !isRunDone(r) || !!r.pendingComments;
+    const due = (r: Run) => !r.pendingStart && (!isRunDone(r) || !!r.pendingComments);
     const answerRun = (id: string, ended = false) =>
       withLockedRun(id, run =>
         Effect.gen(function* () {
@@ -279,7 +277,7 @@ const answerRuns = (s: SyncState) =>
           if (!aside) yield* writeHandled(run, took);
         })
       );
-    const ids = s.runs.filter(due).toSorted((a, b) => b.started.localeCompare(a.started));
+    const ids = s.runs.filter(r => due(s.current(r))).toSorted((a, b) => b.started.localeCompare(a.started));
     for (const { id } of ids) yield* answerRun(id);
     for (const { id } of ids.filter(r => !isRunDone(r))) yield* answerRun(id, true);
   });
@@ -360,7 +358,7 @@ const startUnmarkedRun = (s: SyncState) =>
 
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
   Effect.gen(function* () {
-    for (const r of runs.map(current).filter(r => !isRunDone(r))) {
+    for (const r of runs.map(current).filter(r => !isRunDone(r) && !r.pendingStart)) {
       const w = graph.workflows[r.workflow];
       if (!w) continue;
       yield* runFollow(w, r, issues, makeRunGraph(graph, r)).pipe(
@@ -483,15 +481,18 @@ export const syncIssue = (
       return yield* Effect.provideService(syncIssue(graph, { ...options, listing }), Subjects, cached);
     }
     const s = yield* readSync(graph, options);
-    for (const r of s.pending)
-      yield* startPendingRun(graph, r).pipe(Effect.catch(e => Effect.logError(`run ${r.id}`, e)));
+    for (const r of s.runs.filter(r => r.pendingStart))
+      yield* startPendingRun(graph, r).pipe(
+        Effect.map(ready => ready && s.touched.push(ready)),
+        Effect.catch(e => Effect.logError(`run ${r.id}`, e))
+      );
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
-    const all = (yield* s.store.list()).filter(r => !r.pendingStart);
-    const listed = all.filter(s.mine);
+    const all = yield* s.store.list();
+    const listed = all.filter(r => s.mine(r) && !r.pendingStart);
     const driven = yield* driveRunningRuns(s, all, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));

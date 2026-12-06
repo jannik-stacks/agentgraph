@@ -211,6 +211,29 @@ describe('session input and output', () => {
     });
   });
 
+  it('lets a run whose setup another process holds block the issue, and refuses calls to it as busy', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    writeFileAtomic(join(where.data, 'issue-7-a', 'start.json'), { inputs: true });
+    const pending = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id: 'issue-7-a' }),
+      pendingStart: true as const,
+    };
+    const stop = makeCliCall('stop', { id: 's1', at, issue: 7, run: 'issue-7-a' });
+    const [refused, ids] = await run(
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.put(pending);
+        yield* store.lock('issue-7-a');
+        const refused = yield* Effect.flip(runInstruction(graph, stop));
+        yield* syncIssue(graph, { issue: 7 });
+        return [refused, (yield* store.list()).map(r => r.id)] as const;
+      }).pipe(Effect.scoped)
+    );
+    expect([refused, ids]).toEqual([expect.objectContaining({ busy: true }), ['issue-7-a']]);
+  });
+
   it('keeps start files out of the run record and its trace', async () => {
     const where = world();
     const { run } = services(where, []);
