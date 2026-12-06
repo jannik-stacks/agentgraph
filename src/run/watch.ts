@@ -3,11 +3,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Effect, Semaphore, Stream, Struct } from 'effect';
+import { Effect, Schema, Semaphore, Stream, Struct } from 'effect';
 import { makeHandler } from '../define.ts';
 import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
-import { engine, type PluginRequest, Refused } from '../requests.ts';
+import { engine, type PluginRequest, Refused, RequestFailure } from '../requests.ts';
 import { fileStore, startRun, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from '../workflow.ts';
@@ -43,6 +43,11 @@ export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' 
 
 const makeEngine = (listServed: () => ServedInstance[]) => {
   const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(makeRunView(i, run));
+  const findInstance = (name: string) => {
+    const i = listServed().find(s => s.name === name);
+    if (!i) throw new Refused({ reason: `the engine does not serve ${name}` });
+    return i;
+  };
   const listNamed = (instance?: string) => listServed().filter(i => (instance ?? i.name) === i.name);
   const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
     const found = (
@@ -88,36 +93,29 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
   return {
     ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
     ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
-      const i = listServed().find(s => s.name === instance);
-      if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
+      const i = findInstance(instance);
       const start = { verb: 'start', workflow, issue: Number(subject), input, ...readCallTime(at, key) };
       return call(i, caller, start, actor);
     }),
     ...makeHandler(engine.restoreRuns, async ({ instance, runs }) => {
-      const i = listServed().find(s => s.name === instance);
-      if (!i) throw new Refused({ reason: `the engine does not serve ${instance}` });
+      const i = findInstance(instance);
       const store = readStore(i);
       const marker = join(i.data, 'restoring');
       const gate = restoring.get(i.data) ?? restoring.set(i.data, Semaphore.makeUnsafe(1)).get(i.data)!;
-      return await Effect.runPromise(
-        gate
-          .withPermits(1)(
-            Effect.gen(function* () {
-              const needed = existsSync(marker) || !(yield* store.listRecords()).length;
-              if (needed && runs) {
-                yield* Effect.promise(() => mkdir(i.data, { recursive: true }).then(() => writeFile(marker, '')));
-                for (const run of runs)
-                  if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
-                for (const run of runs)
-                  if (!(yield* store.getRecord(run.id)))
-                    return yield* new Refused({ reason: `run ${run.id} could not be restored` });
-                yield* Effect.promise(() => rm(marker));
-              }
-              if (!needed || runs) delete i.unready;
-              return { needed: needed && !runs };
-            })
-          )
-          .pipe(Effect.provideService(Store, store))
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const needed = existsSync(marker) || !(yield* store.listRecords()).length;
+          if (needed && runs) {
+            yield* Effect.promise(() => mkdir(i.data, { recursive: true }).then(() => writeFile(marker, '')));
+            for (const run of runs) if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
+            for (const run of runs)
+              if (!(yield* store.getRecord(run.id)))
+                return yield* new Refused({ reason: `run ${run.id} could not be restored` });
+            yield* Effect.promise(() => rm(marker));
+          }
+          if (!needed || runs) delete i.unready;
+          return { needed: needed && !runs };
+        }).pipe(gate.withPermits(1), Effect.provideService(Store, store))
       );
     }),
     ...change(engine.tellRun, 'answer'),
@@ -142,13 +140,11 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
       if (('events' in line ? line.events : [line]).some(x => Buffer.byteLength(JSON.stringify(x)) > 16_384))
         throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
       const { i, run } = await findRun({ id, instance });
+      const at = new Date().toISOString();
       if ('events' in line)
         return Effect.runPromise(
-          Effect.as(Effect.provideService(writeReceivedEvents(run, line.events), Store, readStore(i)), {
-            at: new Date().toISOString(),
-          })
+          Effect.as(Effect.provideService(writeReceivedEvents(run, line.events), Store, readStore(i)), { at })
         );
-      const at = new Date().toISOString();
       const written = 'applied' in line ? line : { plugin: caller, data: line.data };
       await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, ...written }));
       return { at };
@@ -159,10 +155,8 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
           listNamed(instance).map(async i =>
             Promise.all(
               (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))
-                .filter(
-                  r =>
-                    (subject === undefined || r.subject.id === subject) && (live === undefined || live !== isRunDone(r))
-                )
+                .filter(r => subject === undefined || r.subject.id === subject)
+                .filter(r => live === undefined || live !== isRunDone(r))
                 .map(r => view(i, r))
             )
           )
@@ -183,12 +177,18 @@ export const makeWatchHost = () => {
   const tellInstances = () =>
     Promise.all(
       [...listeners].map(([plugin, t]) => {
-        const instances = [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn);
-        const sent = t.last
-          .then(() => t.tell({ instances }))
-          .catch((e: Error) => {
-            throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
-          });
+        const tell = (): Promise<unknown> =>
+          t
+            .tell({ instances: [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn) })
+            .catch(async e => {
+              const failure = e instanceof RequestFailure ? Schema.decodeUnknownSync(Refused)(e.failure) : e;
+              if (!(failure instanceof Refused && failure.busy)) throw e;
+              await sleep(1000);
+              return tell();
+            });
+        const sent = t.last.then(tell).catch((e: Error) => {
+          throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
+        });
         t.last = sent.catch(() => {});
         return sent;
       })

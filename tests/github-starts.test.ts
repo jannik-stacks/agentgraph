@@ -220,6 +220,81 @@ describe('github starts', () => {
     }
   );
 
+  it('retries a network failure during restoration without losing the served instance', async () => {
+    vi.stubEnv('AGENTGRAPH_APP_ID', '42');
+    vi.stubEnv('AGENTGRAPH_APP_KEY', privateKey);
+    vi.stubEnv('AGENTGRAPH_APP_WEBHOOK_SECRET', secret);
+    const calls: string[] = [];
+    let down = true;
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(url).pathname;
+      calls.push(path);
+      if (down) throw new TypeError('fetch failed');
+      const reply = path.endsWith('/installation')
+        ? { id: 9 }
+        : path.endsWith('/access_tokens')
+          ? { token: 'tok', expires_at: '2999-01-01T00:00:00Z' }
+          : [];
+      return new Response(JSON.stringify(reply), { headers: { 'content-type': 'application/json' } });
+    });
+    let restored = false;
+    defineFakeEngine({
+      listRuns: () => [],
+      restoreRuns: ({ runs }: { runs?: unknown[] }) => {
+        if (runs) restored = true;
+        return { needed: !restored };
+      },
+    });
+    const registry = await readPlugins([github()]);
+    const host = { data: tmp('github-retry'), env: {} };
+    const failures: unknown[] = [];
+    const watching = makeWatchHost();
+    vi.useFakeTimers();
+    try {
+      const served = watching.serve({
+        name: 'retry',
+        repo: 'o/retry',
+        every: 60,
+        data: tmp('github-retry-instance'),
+        graph: { workflows: {}, agents: {} },
+        tracker: 'github',
+        drive: async () => [],
+        instancesChanged: {
+          github: async more => {
+            try {
+              return await registry.instancesChanged.github!({ ...host, ...more });
+            } catch (e) {
+              failures.push(e);
+              down = false;
+              throw e;
+            }
+          },
+        },
+      });
+      const result = served.then(
+        () => 'served',
+        (e: Error) => e.message
+      );
+      await vi.advanceTimersByTimeAsync(17_000);
+      expect(await result).toBe('served');
+      expect(failures).toEqual([
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            _tag: 'Refused',
+            busy: true,
+            reason: expect.stringContaining('TypeError: fetch failed'),
+          }),
+        }),
+      ]);
+      expect(restored).toBe(true);
+      expect(calls).toContain('/repos/o/retry/issues/events');
+    } finally {
+      await watching.stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('reads events before it retries the labels it still owes', async () => {
     const github = await startFakeGithub();
     stops.push(github.stop);

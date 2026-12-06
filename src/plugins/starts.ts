@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Schema } from 'effect';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from './proposal.ts';
+import { TrackerError } from '../subjects.ts';
 import type { Checkpoint, Run } from '../types.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
@@ -257,6 +258,10 @@ export const makeRestorer =
       if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
         await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
     } catch (e) {
-      throw new Error(`the tracker could not give back its runs: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Refused({
+        reason: `the tracker could not give back its runs: ${e instanceof Error ? e.message : String(e)}`,
+        ...(e instanceof TrackerError &&
+          (e.busy || e.status === 429 || (e.status !== undefined && e.status >= 500)) && { busy: true }),
+      });
     }
   };

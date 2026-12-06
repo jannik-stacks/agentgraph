@@ -341,11 +341,11 @@ const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) =>
             if (again && res.status >= 502 && res.status <= 504) throw new Error(`status ${res.status}`);
             return { status: res.status, ok: res.ok, headers: res.headers, text: await res.text() };
           },
-          catch: e => new TrackerError({ message: `GitHub ${method} ${path}: ${String(e)}` }),
+          catch: e => new TrackerError({ message: `GitHub ${method} ${path}: ${String(e)}`, busy: true }),
         }).pipe(
           Effect.timeoutOrElse({
             duration: '30 seconds',
-            orElse: () => Effect.fail(new TrackerError({ message: `GitHub ${method} ${path} timed out` })),
+            orElse: () => Effect.fail(new TrackerError({ message: `GitHub ${method} ${path} timed out`, busy: true })),
           })
         );
       }).pipe(Effect.retry({ schedule: Schedule.exponential('1 second'), times: again ? 4 : 0 }));
