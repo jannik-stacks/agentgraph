@@ -31,7 +31,7 @@ import {
   makeStatusLabel,
   removeRunLink,
 } from './posts.ts';
-import { definePlugin, makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, IssueTrigger, reviewTriggers } from './defaults.ts';
@@ -1679,13 +1679,14 @@ export const github = ({
             read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
+          let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
+          const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
+          restores.push(makeRestorer(starts, readKept));
           const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
-          restores.push(restore);
           let discoveryAt = 0;
           let discoveryDelay = 60_000;
-          const read = (cursor: string) =>
+          const read = (since: string) =>
             readGithub(host).reads.pass(async () => {
-              const since = new Date(Math.max(Date.parse(cursor), Date.now() - settledLookbackMs)).toISOString();
               try {
                 await restore();
                 const found = await Effect.runPromise(
@@ -1706,7 +1707,18 @@ export const github = ({
                 await writeWantedLabels(dir, openStatus(i));
               }
             });
-          return [dir, () => ({ read, everyMs: i.every * 60_000 })] as const;
+          const from = async () =>
+            [
+              ...(await call(engine.listRuns, { instance: i.name, live: true })),
+              ...(await readKept().catch((e: Error) => {
+                log(`${i.name} restore: ${e.message}`);
+                return [];
+              })),
+            ]
+              .filter(r => r.status === 'running' || r.status === 'waiting')
+              .map(r => r.started)
+              .toSorted()[0];
+          return [dir, () => ({ read, from, everyMs: i.every * 60_000 })] as const;
         });
         if (instances.length) await openWebhook(log);
         else {

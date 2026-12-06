@@ -288,7 +288,8 @@ describe('github starts', () => {
     const host = { data: tmp('github-discovery'), env: {} };
     const dir = join(host.data, 'plugins', 'github', 'a');
     mkdirSync(join(dir, 'starts'), { recursive: true });
-    if (saved) writeFileSync(join(dir, 'cursor'), saved === 'stale' ? live.started : new Date().toISOString());
+    const cursor = saved === 'stale' ? '2018-01-01T00:00:00.000Z' : new Date().toISOString();
+    if (saved) writeFileSync(join(dir, 'cursor'), cursor);
     writeFileSync(
       join(dir, 'starts', 'taken.json'),
       JSON.stringify({
@@ -309,12 +310,10 @@ describe('github starts', () => {
       },
     ];
     try {
-      const now = Date.now();
       await registry.instancesChanged.github!({ ...host, instances });
+      const since = new Date(Date.parse(saved ? cursor : live.started) - 301_000).toISOString();
       expect(windows).toHaveLength(2);
-      expect(Math.min(...windows.map(Date.parse))).toBeGreaterThanOrEqual(
-        now - (saved === 'stale' ? 86_401_000 : 601_000)
-      );
+      expect(windows).toEqual([since, since]);
       await registry.instancesChanged.github!({ ...host, instances });
       expect(fake.calls.filter(c => c === 'GET /search/issues')).toHaveLength(1);
       await registry.instancesChanged.github!({ ...host, instances: [] });
