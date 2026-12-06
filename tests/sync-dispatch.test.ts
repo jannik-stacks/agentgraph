@@ -401,7 +401,7 @@ const tellLine = (at: string) => ({
   at,
   step: 'implement',
   call: {
-    ...makeCliCall('answer', { id: `tell-${at}`, issue: 7, at, input: { text: 'Use hello.txt.' } }),
+    ...makeCliCall('answer', { id: `tell-${at}`, run: 'run-7', issue: 7, at, input: { text: 'Use hello.txt.' } }),
     source: { origin: 'run', actor: 'router-7', trusted: true },
   } as const,
 });

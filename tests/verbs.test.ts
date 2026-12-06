@@ -185,7 +185,7 @@ describe('a tell queued twice', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const call = {
-      ...makeCliCall('answer', { id: 'tell-same', issue: 7, input: { text: 'merge it' } }),
+      ...makeCliCall('answer', { id: 'tell-same', run: 'run-7', issue: 7, input: { text: 'merge it' } }),
       source: { origin: 'run', actor: 'router-7', trusted: true },
     } as const;
     await run(
@@ -227,10 +227,10 @@ describe('a tell queued twice', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const tell = {
-      ...makeCliCall('stop', { id: 'tell-first', issue: 7, input: { why: 'from the router' } }),
+      ...makeCliCall('stop', { id: 'tell-first', run: 'run-7', issue: 7, input: { why: 'from the router' } }),
       source: { origin: 'run', actor: 'router-7', trusted: true },
     } as const;
-    const cli = makeCliCall('stop', { issue: 7, input: { why: 'from the CLI' } });
+    const cli = makeCliCall('stop', { run: 'run-7', issue: 7, input: { why: 'from the CLI' } });
     await run(
       Effect.flatMap(Store, s => s.get('run-7')).pipe(
         Effect.flatMap(r => Effect.andThen(queueVerbCall(r!, tell), queueVerbCall(r!, cli)))

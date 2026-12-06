@@ -171,13 +171,14 @@ const dispatchInstruction = (
     const w = target && graph.workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
-    if (queued.run) {
-      yield* queueVerbCall(queued.run, call);
-      runCallWaiters((yield* Store).getRunDir(queued.run.id));
+    const named = target ? { ...call, run: target.id } : call;
+    if (target) {
+      yield* queueVerbCall(target, named);
+      runCallWaiters((yield* Store).getRunDir(target.id));
     } else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
-    if (queue && queued.run) return [queued.run];
-    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [call] };
+    if (queue && target) return [target];
+    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [named] };
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync);
   });
 

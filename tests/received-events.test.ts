@@ -138,7 +138,7 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
   const heard = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
-      yield* queueVerbCall(run, makeCliCall('stop', { issue: 7, at: later, input: { why: 'enough' } }));
+      yield* queueVerbCall(run, makeCliCall('stop', { run: run.id, issue: 7, at: later, input: { why: 'enough' } }));
       return yield* readEventOutcome(graph, quiet, run);
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );

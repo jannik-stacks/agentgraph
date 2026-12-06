@@ -1,12 +1,12 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, formatEventKey, isSameSubject, readIssueNumber } from '../event.ts';
+import { type Issue, type Event, formatEventKey, readIssueNumber } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
-import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
+import { getEventOutcome, makeCallEvent, mergeOutcomes } from '../verbs.ts';
 import {
   findSubjects,
   getEvents,
@@ -158,21 +158,9 @@ export const findAnswerer = (w: Workflow, step: string) => {
   return to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
 };
 
-export const pickEventOutcome = (
-  graph: Graph,
-  w: Workflow,
-  run: Run,
-  o: { runs: Run[]; cleared: string | undefined },
-  m: Event
-) => {
-  const delivered = { ...m, issue: readIssueNumber(run.subject) };
-  const begun = m.call?.verb === 'start' || (m.call?.verb === 'restart' && m.call.run !== run.id);
-  const own = m.source === undefined || begun ? undefined : run;
-  const target = pickVerbTarget(graph, o.runs, delivered, findRouter(graph)?.name, own);
-  return m.source !== undefined || isParked(run) || isDeliveredTo(graph, w.name, m) || isCommand(m)
-    ? (getEventOutcome(w, run, delivered, target) ?? (m.id === o.cleared ? { kind: 'answer', text: '' } : undefined))
-    : undefined;
-};
+export const pickEventOutcome = (w: Workflow, run: Run, cleared: string | undefined, m: Event) =>
+  (m.call?.run === run.id ? getEventOutcome(w, run, m) : undefined) ??
+  (m.id === cleared ? ({ kind: 'answer', text: '' } as const) : undefined);
 
 export const makeRunContext = (graph: Graph, plugin: string) => ({
   claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
@@ -271,11 +259,11 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     return { run: current, call, watches };
   });
 
-export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: readonly Event[]) =>
+export const readClearingEvent = (graph: Graph, run: Run, events: readonly Event[]) =>
   Effect.gen(function* () {
     if (!run.waiting || !('why' in run.waiting)) return undefined;
     const newest = events
-      .filter(m => m.trusted && !m.bot && m.source !== 'run' && isDeliveredTo(graph, w.name, m))
+      .filter(m => m.trusted && !m.bot && m.source !== 'run')
       .toSorted((a, b) => a.at.localeCompare(b.at))
       .at(-1);
     const issue = newest && (yield* Effect.option(readSubject(run.subject)));
@@ -288,10 +276,9 @@ export const readClearingEvent = (graph: Graph, w: Workflow, run: Run, events: r
 export const readEventOutcome = (graph: Graph, w: Workflow, run: Run) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = (yield* store.list()).filter(r => isSameSubject(r, run));
     const fresh = findUntakenCalls(yield* Stream.runCollect(store.read(run.id)));
-    const cleared = yield* readClearingEvent(graph, w, run, fresh);
-    const take = (m: Event) => pickEventOutcome(graph, w, run, { runs, cleared }, m);
+    const cleared = yield* readClearingEvent(graph, run, fresh);
+    const take = (m: Event) => pickEventOutcome(w, run, cleared, m);
     const kept = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     const at = pickNewest(run.started, ...kept.flatMap(m => (m.source === 'run' ? [] : [m.at])))!;

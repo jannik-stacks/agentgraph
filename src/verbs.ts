@@ -172,23 +172,15 @@ export function pickEventMove(w: Workflow, run: Run, m: Event): Move | undefined
   return moves.map(usable).find(Boolean);
 }
 
-export function getEventOutcome(
-  w: Workflow,
-  run: Run,
-  m: Event,
-  target?: ReturnType<typeof pickVerbTarget>
-): Outcome | undefined {
-  if (!m.trusted || !isRunOn(run, m.issue)) return undefined;
-  const call = target && !('why' in target) && target.run?.id === run.id ? target : undefined;
-  if (isCommand(m) && !call) return undefined;
+export function getEventOutcome(w: Workflow, run: Run, m: Event): Outcome | undefined {
+  if (!m.trusted) return undefined;
+  const call = m.call;
   const handler = call && isVerb(call.verb) ? verbTable[call.verb] : undefined;
   if (handler && 'apply' in handler) return handler.apply(run, call!.input as never, { origin: 'engine' }, w);
   const move = pickEventMove(w, run, m);
   if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };
-  const why = m.call
-    ? ((call ?? m.call).input.text ?? '')
-    : (m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind;
+  const why = call ? (call.input.text ?? '') : (m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind;
   if (move !== 'answer') return { kind: move, why };
   return { kind: 'answer', text: m.kind === 'comment' && !m.call ? `${why}\n\n${unmarkedNote}` : why };
 }

@@ -15,7 +15,7 @@ import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
-import type { Run } from '../src/types.ts';
+import { isOnSubject, type Run } from '../src/types.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, say, services, world, driveStored } from './world.ts';
@@ -868,17 +868,33 @@ describe('named delivery', () => {
     expect([heard?.outcome, heard?.events.map(m => m.id)]).toEqual([{ kind: 'answer', text: '' }, [cancel.id]]);
   });
 
+  it('delivers a queued call to the run it was queued for after the comment workflows change', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun());
+    const stop = makeCliCall('stop', { issue: 7, workflow: 'issue', input: { why: 'enough' } });
+    await run(runInstruction(merging, stop, undefined, true));
+    const quiet = { ...flow, on: {} };
+    const heard = await run(
+      readEventOutcome({ ...merging, workflows: { issue: quiet } }, quiet, (await run(readRun))!)
+    );
+    expect([heard?.outcome, (await run(readCalls('run-7'))).map(c => c.run)]).toEqual([
+      { kind: 'stop', why: 'enough' },
+      ['run-7'],
+    ]);
+  });
+
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
     const answered = world();
     const one = services(answered, []);
     const told = makeCliCall('answer', { issue: 7, input: { text: 'go' } });
-    const [begun] = await one.run(runInstruction(merging, told, undefined, true));
+    const [begun] = (await one.run(runInstruction(merging, told, undefined, true))).filter(isOnSubject);
     const heard = await one.run(readEventOutcome(merging, flow, begun!));
     const restarted = world();
     const two = services(restarted, []);
     await two.run(putRun({ status: 'done', ended: '2026-10-16T00:00:02.000Z' }));
     const restart = makeCliCall('restart', { issue: 7, input: { step: 'implement' } });
-    const [again] = await two.run(runInstruction(merging, restart, undefined, true));
+    const [again] = (await two.run(runInstruction(merging, restart, undefined, true))).filter(isOnSubject);
     const calls = await two.run(readCalls(again!.id));
     expect([
       heard?.outcome,

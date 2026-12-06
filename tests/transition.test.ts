@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import type { Event } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
-import { getEventOutcome, mergeOutcomes, pickVerbTarget as pickCommandTarget, unmarkedNote } from '../src/verbs.ts';
+import {
+  getEventOutcome,
+  isCommand,
+  mergeOutcomes,
+  pickVerbTarget as pickCommandTarget,
+  unmarkedNote,
+} from '../src/verbs.ts';
+import { pickEventOutcome } from '../src/run/events.ts';
 import { fixture, makeEventWithCall } from './fixtures.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
@@ -351,8 +358,11 @@ describe('getEventOutcome', () => {
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
   const kit = fixture('kit');
-  const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) =>
-    getEventOutcome(w, run, m, pickCommandTarget({ ...kit, commands }, runs, m, undefined));
+  const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) => {
+    const target = pickCommandTarget({ ...kit, commands }, runs, m, undefined);
+    const to = target && !('why' in target) ? (isCommand(m) ? target.run : run) : undefined;
+    return to?.id === run.id ? getEventOutcome(w, run, m) : undefined;
+  };
 
   it('waiting at a human step: a mention is an answer for the aside', () => {
     expect(getEventOutcome(w, waiting, comment('/agent rename foo'))).toEqual({
@@ -422,7 +432,7 @@ describe('getEventOutcome', () => {
     ],
   ] as const)('on map: %s', (_, on, run, m, outcome) => {
     const mapped = { ...w, on: { ...w.on, ...on } };
-    expect(getEventOutcome(mapped, run, m, pickCommandTarget(kit, [run], m, undefined))).toEqual(outcome);
+    expect(getEventOutcome(mapped, run, m)).toEqual(outcome);
   });
 
   it('leaves a plain comment to the tracker and ignores untrusted authors, other issues and finished runs', () => {
@@ -434,7 +444,7 @@ describe('getEventOutcome', () => {
     };
     expect(getEventOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
     expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
-    expect(getEventOutcome(w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
+    expect(pickEventOutcome(w, asked, undefined, { ...told, call: { ...told.call, run: 'other' } })).toBeUndefined();
     expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
@@ -455,7 +465,7 @@ describe('getEventOutcome', () => {
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(getEventOutcome(w, running, comment('/agent:restart'))).toBeUndefined();
+    expect(pickEventOutcome(w, running, undefined, comment('/agent:restart'))).toBeUndefined();
   });
 
   it.each([

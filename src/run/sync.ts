@@ -149,7 +149,8 @@ const readSync = (
       },
       writeCallLine: (run: Run, m: Event) => {
         const call = calls.find(c => c.id === m.id);
-        return call ? queueVerbCall(run, call) : Effect.void;
+        if (!call) return Effect.void;
+        return queueVerbCall(run, call.verb === 'answer' ? { ...call, run: run.id } : call);
       },
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>
@@ -255,9 +256,9 @@ const answerRuns = (s: SyncState) =>
                 ? (m.call?.verb === 'stop' && m.call.run === run.id) || m.at > (findLastMove(trace) ?? at)
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
-          const cleared = yield* readClearingEvent(graph, w, run, fresh);
+          const cleared = yield* readClearingEvent(graph, run, fresh);
           const taken = (m: Event) => {
-            const o = pickEventOutcome(graph, w, run, { runs: s.runs, cleared }, m);
+            const o = pickEventOutcome(w, run, cleared, m);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));

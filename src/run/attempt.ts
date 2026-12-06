@@ -210,7 +210,7 @@ export const runAttempt = (
             tried,
             p.issue,
             key,
-            Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
+            Effect.as(queueVerbCall(target, { ...call, run: target.id }), { proposal: p, ok: true, id: target.id })
           );
         });
         const landed = yield* Effect.gen(function* () {

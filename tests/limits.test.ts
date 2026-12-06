@@ -151,12 +151,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const waited = await run(driveStored(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
-    expect(await run(readClearingEvent(capped, w, waited, [raised]))).toBe(raised.id);
+    expect(await run(readClearingEvent(capped, waited, [raised]))).toBe(raised.id);
     for (const other of [
       labelled('agent:needs-answer', 'agentgraph[bot]', false),
       labelled('agent:usd-per-run:3', 'outsider', false),
     ])
-      expect(await run(readClearingEvent(capped, w, waited, [other]))).toBeUndefined();
+      expect(await run(readClearingEvent(capped, waited, [other]))).toBeUndefined();
     const resumed = transition(w, waited, { kind: 'answer', text: '' });
     expect(resumed).toMatchObject({ status: 'running', step: 'triage', tries: waited.tries });
     const asked = await run(driveStored(w, resumed, capped));
@@ -358,7 +358,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       at: '2026-11-11T10:00:00.000Z',
       comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
     });
-    const cleared = await provide(readClearingEvent(timed, w, waited, [said]));
+    const cleared = await provide(readClearingEvent(timed, waited, [said]));
     expect(cleared).toBeUndefined();
   });
 });
