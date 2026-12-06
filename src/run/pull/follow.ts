@@ -136,7 +136,16 @@ export const readBaseGain = (subject: Subject, work: Checkout, base: string, fro
     const sandbox = yield* Sandbox;
     const log = yield* sandbox.readLog({ work, from, to: onto });
     const diff = yield* sandbox.readDiff({ work, from, to: onto });
-    return (yield* readContext(subject, { gain: { base, from, onto, log, diff } })).gain!;
+    const issues: Issue[] = [];
+    const tried: number[] = [];
+    const ask = () => readContext(subject, { gain: { base, from, onto, log, diff, issues, tried } });
+    let answer = yield* ask();
+    while (answer.need) {
+      tried.push(...answer.need);
+      issues.push(...(yield* Effect.filterMapEffect(answer.need, n => Effect.result(readSubject(n)))));
+      answer = yield* ask();
+    }
+    return answer.gain!;
   });
 
 export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>

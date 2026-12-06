@@ -1,9 +1,8 @@
-import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { formatSqueezed } from '../context.ts';
 import { type Event, formatEventKey, type Issue, isAddable } from '../event.ts';
 import type { NewsCursor } from '../schemas.ts';
-import { getEvents, type IssueWithPull, type ReadContext, type TrackerError } from '../subjects.ts';
+import { getEvents, type IssueWithPull, type ReadContext } from '../subjects.ts';
 import { isCommand, unmarkedNote } from '../verbs.ts';
 import { formatParagraphs } from '../workflow.ts';
 
@@ -135,41 +134,46 @@ const formatRemark = (m: Event) =>
     : `id ${formatEventKey(m.issue, m)}, ${formatEventLine(m)}`;
 
 type Gain = NonNullable<Rpc.Payload<typeof ReadContext>['gain']>;
-type ReadIssue = (n: number) => Effect.Effect<Issue, TrackerError>;
 
-const formatBaseGain = ({ base, from, onto, log, diff }: Gain, read: ReadIssue) =>
-  Effect.gen(function* () {
-    const readAll = (numbers: number[]) =>
-      Effect.filterMapEffect([...new Set(numbers)].slice(0, 10), n => Effect.result(read(n)));
-    const named = yield* readAll([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
-    const closed = yield* readAll(
-      named
-        .flatMap(t => (t.pull ? [...t.body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)] : []))
-        .map(m => Number(m[1]))
-        .filter(n => !named.some(t => t.number === n))
-    );
-    return [
+const formatBaseGain = ({ base, from, onto, log, diff, issues, tried }: Gain) => {
+  const pick = (numbers: number[]) => {
+    const wanted = [...new Set(numbers)].slice(0, 10);
+    return {
+      need: wanted.filter(n => !tried.includes(n)),
+      found: wanted.flatMap(n => issues.filter(t => t.number === n)),
+    };
+  };
+  const named = pick([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
+  if (named.need.length) return { need: named.need };
+  const closed = pick(
+    named.found
+      .flatMap(t => (t.pull ? [...t.body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)] : []))
+      .map(m => Number(m[1]))
+      .filter(n => !named.found.some(t => t.number === n))
+  );
+  if (closed.need.length) return { need: closed.need };
+  return {
+    gain: [
       '## What the base gained',
       `${base} moved from ${from.slice(0, 7)} to ${onto.slice(0, 7)} since this change was written. Read why before you judge or change anything that touches it.`,
-      ...[...named, ...closed].map(
+      ...[...named.found, ...closed.found].map(
         t => `### #${t.number} ${t.title} (${t.pull ? 'pull request' : 'issue'})\n\n${formatSqueezed(t.body, 4000)}`
       ),
       `### Commits\n\n${formatSqueezed(log, 8000)}`,
       `### Diff\n\n\`\`\`diff\n${formatSqueezed(diff, 60_000)}\n\`\`\``,
-    ].join('\n\n');
-  });
+    ].join('\n\n'),
+  };
+};
 
 export const formatSubjectContext = (
   { read: t, cursors = [], gain, ...rest }: Rpc.Payload<typeof ReadContext>,
-  subject: string,
-  read: ReadIssue
-): Effect.Effect<Rpc.Success<typeof ReadContext>, TrackerError> =>
-  Effect.map(gain ? formatBaseGain(gain, read) : Effect.succeed(undefined), gained => ({
-    context: '',
-    ...(t && formatThread(t, rest, subject)),
-    news: t ? cursors.map(cursor => formatNews(t, cursor)) : [],
-    ...(gained && { gain: gained }),
-  }));
+  subject: string
+): Rpc.Success<typeof ReadContext> => ({
+  context: '',
+  ...(t && formatThread(t, rest, subject)),
+  news: t ? cursors.map(cursor => formatNews(t, cursor)) : [],
+  ...(gain && formatBaseGain(gain)),
+});
 
 const formatThread = (
   t: IssueWithPull,

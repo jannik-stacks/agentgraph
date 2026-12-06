@@ -56,6 +56,8 @@ export const ReadContext = Rpc.make('subject.context', {
         onto: Schema.String,
         log: Schema.String,
         diff: Schema.String,
+        issues: Schema.Array(Issue),
+        tried: Schema.Array(PositiveInt),
       })
     ),
   },
@@ -70,6 +72,7 @@ export const ReadContext = Rpc.make('subject.context', {
     header: OptionalText,
     checkout: OptionalText,
     gain: OptionalText,
+    need: Schema.optionalKey(Schema.Array(PositiveInt)),
   }),
   error: TrackerError,
 });

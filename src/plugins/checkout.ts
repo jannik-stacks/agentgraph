@@ -12,11 +12,7 @@ type Reads = {
   base: Effect.Effect<string, TrackerError>;
 };
 
-const findStackBase = (
-  template: string | undefined,
-  stacksOn: number,
-  open: readonly Issue[]
-): Run['stackBase'] => {
+const findStackBase = (template: string | undefined, stacksOn: number, open: readonly Issue[]): Run['stackBase'] => {
   const on = open.find(t => t.number === stacksOn);
   const branch = template && formatTemplate(template, on ?? { number: stacksOn });
   const pull = on?.pull ? on : findBranchPull([...open], branch);
@@ -78,7 +74,7 @@ export const pickCheckout = (
     const feedback = formatParagraphs([
       `## The earlier attempt\n\nPull request #${closedPull.number} from ${earlier} was closed without merging: ${closedPull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
       before && `Its run: ${formatSettled(before)}.`,
-      (yield* formatSubjectContext({ read: { issue: closedPull } }, subject, read)).context,
+      formatSubjectContext({ read: { issue: closedPull } }, subject).context,
       run?.feedback,
     ]);
     return { ...picked, feedback };

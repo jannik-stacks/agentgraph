@@ -373,7 +373,7 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
           base: base(undefined, host),
         })),
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
-      formatSubjectContext(payload, host.subject.id, readOn(host)),
+      Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
