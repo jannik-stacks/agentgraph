@@ -242,6 +242,18 @@ describe('outcome tools', () => {
     expect(plan!.map(p => 'body' in p.proposal && p.proposal.body)).toEqual(['Body\n\nReplaces #4']);
   });
 
+  it('replaces the closed pull request on a workflow branch whose parent placeholder is empty', async () => {
+    const w = makeWorld({
+      branches: { issue: 'agentgraph/a{parent}/{issue}' },
+      find: f =>
+        f.branch === 'agentgraph/a/7' ? [{ number: 42, state: 'closed', pull: { branch: f.branch } } as Issue] : [],
+    });
+    w.keep({ kind: 'pull_request', branch: 'agentgraph/a/7-2', base: 'main', title: 't', body: 'Body' });
+    const r = placed('implement', { branch: 'agentgraph/a/7-2' });
+    const { plan } = await takeOutcomeDrafts({ run: r, frozen: [], base: 'main' }, w.context);
+    expect(plan!.map(p => 'body' in p.proposal && p.proposal.body)).toEqual(['Body\n\nReplaces #42']);
+  });
+
   it('resolves where each comment lands and which remark an aside answers', async () => {
     const w = makeWorld();
     w.keep({ kind: 'comment', body: 'Done.' }, { kind: 'comment', body: 'Fixed.', under: 'r2' }, { kind: 'react' });
