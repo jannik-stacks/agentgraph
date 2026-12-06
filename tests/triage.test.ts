@@ -934,6 +934,35 @@ describe('a pass', () => {
     );
     expect((await runs(where)).find(r => r.id === 'router-2')!.status).toBe('done');
   });
+
+  it('reads the tracker again after a write in the pass, so later looks see it', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    where.label(1);
+    where.label(2);
+    const asked: string[] = [];
+    const counted = spySubjects(tag => void asked.push(tag)).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const layer = Layer.mergeAll(
+      counted,
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      replaySession([turn({ kind: 'label', add: ['size/S'] }), turn({ kind: 'label', add: ['size/M'] })])
+    );
+    await takeStarts(where, services(where, []).run, graph);
+    const one = { ...graph, limits: { ...graph.limits, parallel: 1 } };
+    const done = await Effect.runPromise(scanIssuesAndRunningRuns(one).pipe(Effect.provide(layer)));
+    expect(done.map(r => [readIssueNumber(r.subject), r.status])).toEqual([
+      [1, 'done'],
+      [2, 'done'],
+    ]);
+    expect({
+      finds: asked.filter(tag => tag === 'subjects.find').length,
+      reads: asked.filter(tag => tag === 'subject.read').length,
+    }).toEqual({ finds: 1, reads: 10 });
+  });
 });
 
 describe('who hears a comment directly', () => {
