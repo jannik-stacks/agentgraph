@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
 import { readSubject, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
-import { type Instruction, type VerbCall, isRunOn, placeVerbCall, readIssueNumber } from '../event.ts';
+import { type Instruction, type VerbCall, isRunOn, makePlacedCall, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import { makeOutcomeLine } from '../trace.ts';
@@ -181,7 +181,7 @@ const dispatchInstruction = (
     const w = target && graph.workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
-    const named = target ? placeVerbCall(call, target.id) : call;
+    const named = target ? makePlacedCall(call, target.id) : call;
     if (target) {
       yield* queueVerbCall(target, named);
       runCallWaiters((yield* Store).getRunDir(target.id));

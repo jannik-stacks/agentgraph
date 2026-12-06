@@ -105,7 +105,7 @@ export const VerbCall = Schema.Struct({
 });
 export type VerbCall = typeof VerbCall.Type;
 
-export const placeVerbCall = (call: VerbCall, run: string): VerbCall =>
+export const makePlacedCall = (call: VerbCall, run: string): VerbCall =>
   call.run === undefined ? { ...call, run, placed: true } : call;
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
