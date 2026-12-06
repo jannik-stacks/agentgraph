@@ -126,6 +126,7 @@ const tellRun = (graph: Graph, call: VerbCall) =>
 const findAcceptedRun = (call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
+    if (call.run === undefined && call.issue === undefined) return undefined;
     const runs = call.run === undefined ? yield* store.list() : [yield* store.get(call.run)];
     for (const r of runs.filter(r => r !== undefined).filter(r => isRunOn(r, call.issue)))
       if ((yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;

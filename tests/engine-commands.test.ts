@@ -974,6 +974,17 @@ describe('named delivery', () => {
     expect(refused.message).toBe('resume is turned off here.');
   });
 
+  it('never returns a run for a call that names neither a run nor an issue', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun());
+    const stop = makeCliCall('stop', { id: 'k', run: 'run-7', issue: 7 });
+    await run(runInstruction(merging, stop, undefined, true));
+    const { run: _run, issue: _issue, ...loose } = stop;
+    const refused = await run(Effect.flip(runInstruction(merging, loose, undefined, true)));
+    expect(refused.message).toBe('no run undefined');
+  });
+
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
     const answered = world();
     const one = services(answered, []);
