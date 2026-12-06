@@ -475,6 +475,7 @@ export const makeGithub = (
 ) => {
   const { trust, studio, fork } = options;
   const request = requester(options.fetch);
+  const search = requester(options.fetch);
   const token = options.token ?? appToken(app, request);
   const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
     request<{ data?: T; errors?: { type?: string; message: string }[] }>('POST', '/graphql', auth, {
@@ -869,7 +870,7 @@ export const makeGithub = (
         const listed = yield* Stream.runCollect(
           Stream.paginate(`/search/issues?${query}`, path =>
             authed(token, 'read', t =>
-              request<{
+              search<{
                 items: RestIssue[];
                 total_count: number;
                 incomplete_results: boolean;
@@ -904,7 +905,12 @@ export const makeGithub = (
             }),
           { concurrency: 4 }
         )).flat();
-      });
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: '5 seconds',
+          orElse: () => Effect.fail(new TrackerError({ message: 'startup label discovery timed out' })),
+        })
+      );
 
     const readEvents = (cursor: string, projects?: readonly string[]) =>
       Effect.gen(function* () {
@@ -1657,17 +1663,25 @@ export const github = ({
           const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
           restores.push(makeRestorer(starts, readKept));
           const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
-          let first = true;
+          let discoveryAt = 0;
+          let discoveryDelay = 60_000;
           const read = async (since: string) => {
             try {
               await restore();
               const found = await Effect.runPromise(
                 readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
               );
-              const pending = first ? await Effect.runPromise(readGithub(host).reads.readStarts(i.on)) : [];
-              const events = await pickHeld(dir, [...pending, ...found], files.dir);
+              const pending =
+                Date.now() < discoveryAt
+                  ? undefined
+                  : await Effect.runPromise(readGithub(host).reads.readStarts(i.on)).catch((e: Error) => {
+                      log(`${i.name} startup label discovery: ${e.message}`);
+                      discoveryAt = Date.now() + discoveryDelay;
+                      discoveryDelay = Math.min(discoveryDelay * 2, 15 * 60_000);
+                    });
+              const events = await pickHeld(dir, [...(pending ?? []), ...found], files.dir);
               await takeStartEvents(starts, events, { dir, since });
-              first = false;
+              if (pending) discoveryAt = Infinity;
             } finally {
               await writeWantedLabels(dir, openStatus(i));
             }

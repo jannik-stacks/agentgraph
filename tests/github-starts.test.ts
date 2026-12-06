@@ -1,5 +1,5 @@
 import { createHmac, generateKeyPairSync } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { type AddressInfo, createServer as createNetServer } from 'node:net';
 import { join } from 'node:path';
@@ -323,6 +323,86 @@ describe('github starts', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each([422, { incomplete_results: true }, { total_count: 1001 }])(
+    'keeps polling and advances the cursor when discovery fails: %j',
+    async failure => {
+      vi.stubEnv('AGENTGRAPH_APP_ID', '42');
+      vi.stubEnv('AGENTGRAPH_APP_KEY', privateKey);
+      const clock = vi.spyOn(Date, 'now');
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const now = Date.now();
+      const at = new Date(now - 1000).toISOString();
+      const calls: string[] = [];
+      let recovered = false;
+      vi.stubGlobal('fetch', async (url: string) => {
+        const path = new URL(url).pathname;
+        calls.push(path);
+        if (path === '/search/issues')
+          return new Response(
+            JSON.stringify({ items: [], ...(typeof failure === 'object' && !recovered && failure) }),
+            {
+              status: typeof failure === 'number' && !recovered ? failure : 200,
+            }
+          );
+        const replies: Record<string, unknown> = {
+          '/repos/o/r/installation': { id: 9 },
+          '/app/installations/9/access_tokens': { token: 'tok', expires_at: '2999-01-01T00:00:00Z' },
+          '/app': { slug: 'helper' },
+          '/repos/o/r/collaborators/carol/permission': { permission: 'admin' },
+          '/repos/o/r/issues/events': [
+            {
+              id: 70,
+              event: 'labeled',
+              actor: { login: 'carol' },
+              created_at: at,
+              issue: { number: 7 },
+              label: { name: 'go' },
+            },
+          ],
+        };
+        return new Response(JSON.stringify(replies[path] ?? []));
+      });
+      const started: unknown[] = [];
+      defineFakeEngine({
+        listRuns: () => [],
+        restoreRuns: () => ({ needed: false }),
+        startRun: (input: unknown) => (started.push(input), makeRun({ id: 'new', subject: makeIssueSubject(7) })),
+        writeTrace: () => ({ at: '' }),
+      });
+      const registry = await readPlugins([github({ debounce: 0 })]);
+      const host = { data: tmp('github-discovery-failure'), env: {} };
+      const dir = join(host.data, 'plugins', 'github', 'a');
+      const instances = [
+        { name: 'a', repo: 'o/r', every: 1 / 60_000, data: 'data', on: { issue: { issues: { label: 'go' } } } },
+      ];
+      const searches = () => calls.filter(path => path === '/search/issues').length;
+      const reads = () => calls.filter(path => path === '/repos/o/r/issues/events').length;
+      try {
+        await registry.instancesChanged.github!({ ...host, instances });
+        expect(started).toEqual([{ instance: 'a', workflow: 'issue', subject: '7', at, key: '7:label:event-70' }]);
+        expect(Date.parse(readFileSync(join(dir, 'cursor'), 'utf8'))).toBeGreaterThanOrEqual(now);
+        expect(logged.mock.calls.flat().join('\n')).toContain('a startup label discovery:');
+        const before = reads();
+        clock.mockReturnValue(now + 10_000);
+        await vi.waitFor(() => expect(reads()).toBeGreaterThan(before), { timeout: 3000 });
+        expect(searches()).toBe(1);
+        recovered = true;
+        clock.mockReturnValue(now + 120_000);
+        await vi.waitFor(() => expect(searches()).toBe(2), { timeout: 3000 });
+        const after = reads();
+        clock.mockReturnValue(now + 86_400_000);
+        await vi.waitFor(() => expect(reads()).toBeGreaterThan(after), { timeout: 3000 });
+        expect(searches()).toBe(2);
+        expect(started).toHaveLength(1);
+      } finally {
+        await registry.instancesChanged.github!({ ...host, instances: [] });
+        clock.mockRestore();
+        logged.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
 
   it('retries a network failure during restoration without losing the served instance', async () => {
     vi.stubEnv('AGENTGRAPH_APP_ID', '42');

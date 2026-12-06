@@ -128,6 +128,40 @@ describe('startup label discovery', () => {
     ]);
   });
 
+  it.each([403, 429])('bounds discovery rate limit waits without delaying normal reads: %s', async status => {
+    const f = fake({
+      'GET /search/issues': () => ({ status, headers: { 'retry-after': '3600' }, body: { message: 'rate limit' } }),
+      'GET /repos/o/r/issues/comments': [],
+      'GET /repos/o/r/pulls/comments': [],
+      'GET /repos/o/r/issues/events': [],
+      'GET /repos/o/r/pulls': [],
+    });
+    const github = makeGithub(app, { fetch: f.fetch });
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const discovery = yield* Effect.forkChild(
+          github.reads.readStarts({ issue: { issues: { label: 'go' } } }).pipe(Effect.result)
+        );
+        yield* TestClock.adjust('5 seconds');
+        expect(discovery.pollUnsafe()).toBeDefined();
+        const result = yield* Fiber.join(discovery);
+        const normal = yield* Effect.forkChild(github.reads.readEvents('2026-10-16T00:00:00Z'));
+        yield* TestClock.adjust('0 seconds');
+        expect(normal.pollUnsafe()).toBeDefined();
+        const events = yield* Fiber.join(normal);
+        return { result, events };
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+    expect(result).toEqual({
+      result: expect.objectContaining({
+        _tag: 'Failure',
+        failure: expect.objectContaining({ message: 'startup label discovery timed out' }),
+      }),
+      events: [],
+    });
+    expect(f.calls.filter(c => c.path.startsWith('/search/issues'))).toHaveLength(1);
+  });
+
   it('does not search without issue trigger labels', async () => {
     const f = fake({});
     const events = await Effect.runPromise(
