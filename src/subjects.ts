@@ -1,10 +1,9 @@
 import { Context, Duration, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import type { RequestHost } from './define.ts';
 import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject, VerbCall } from './event.ts';
 import { Draft, OptionalText } from './proposal.ts';
-import type { PluginRequest } from './requests.ts';
+import type { PluginRequest, RequestHost } from './requests.ts';
 import { NewsCursor } from './schemas.ts';
 import { PushReceipt, Run, Write } from './record.ts';
 import { Checkout } from './types.ts';

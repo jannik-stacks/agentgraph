@@ -8,7 +8,7 @@ import { type GraphKeys, readKey } from '../src/keys.ts';
 import { limits } from '../src/plugins/index.ts';
 import { runSessionHooks } from '../src/run/events.ts';
 import { claimKey, harnesses } from './fixtures.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { tmp } from './kit.ts';
 import { fresh, graph, services, world } from './world.ts';
 
@@ -78,12 +78,9 @@ describe('plugin keys', () => {
   });
 
   it('lets a plugin claim a key on an agent and a check', async () => {
-    const sizer = makePlugin({
+    const sizer = definePlugin({
       name: 'sizer',
-      claims: [
-        { at: 'agent', key: 'size', schema: Tier },
-        { at: 'check', key: 'size', schema: Tier },
-      ],
+      keys: { size: { at: ['agent', 'check'], schema: Tier } },
     });
     const files = {
       'agents/a.md': '---\nharness: opencode\nsize: { tier: large }\n---\n',
@@ -100,13 +97,13 @@ describe('plugin keys', () => {
 
   it.each([
     [
-      [makePlugin({ name: 'p', claims: [{ at: 'agent', key: 'harness', schema: Usd }] })],
+      [definePlugin({ name: 'p', keys: { harness: { at: ['agent'], schema: Usd } } })],
       'plugin p claims the key harness in agent, which the engine already has',
     ],
     [
       [
-        makePlugin({ name: 'p', claims: [{ at: 'check', key: 'size', schema: Usd }] }),
-        makePlugin({ name: 'q', claims: [{ at: 'check', key: 'size', schema: Tier }] }),
+        definePlugin({ name: 'p', keys: { size: { at: ['check'], schema: Usd } } }),
+        definePlugin({ name: 'q', keys: { size: { at: ['check'], schema: Tier } } }),
       ],
       'plugins p and q both claim the key size in check',
     ],
@@ -129,17 +126,18 @@ describe('plugin keys', () => {
 
 describe('plugin data in its own folder', () => {
   const Usd = Schema.Struct({ usd: Schema.Finite });
-  const probe = makePlugin({
+  const probe = definePlugin({
     name: 'probe',
-    key: Usd,
-    on: {
-      session: async (_, { key, claim, files, subject }) => {
+    keys: { probe: { at: ['settings', 'workflow', 'step'], schema: Usd } },
+    hooks: {
+      'session.checked': async (_, { keys: { probe: key }, claim, files, subject }) => {
         const seen = {
           key,
           claim: await claim!('workflow', 'issue', 'probe'),
           foreign: await claim!('settings', '', 'limits'),
         };
         await files.write(`${subject!.plugin}-${subject!.id}.json`, JSON.stringify(seen));
+        return undefined;
       },
     },
   });
@@ -167,7 +165,7 @@ describe('plugin data in its own folder', () => {
           ...Object.fromEntries(
             ['settings', 'workflow', 'step'].map(at => [
               at,
-              { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.key!)[at as 'step'] },
+              { ...graph.registry.keys[at as 'step'], ...claimKey('probe', Usd)[at as 'step'] },
             ])
           ),
         },

@@ -8,7 +8,7 @@ import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
 import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, makePlugin, PageData, readPlugins, type RunnerHost } from '../src/plugin.ts';
+import { definePlugin, PageData, readPlugins, type RunnerHost } from '../src/plugin.ts';
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { Runner } from '../src/sandbox.ts';
@@ -48,7 +48,7 @@ const readCheckedPlugins = async (plugins: readonly unknown[], settings: Record<
 };
 
 const hook = (name: string, env?: string[]) =>
-  makePlugin({ name, ...(env && { env }), on: { session: () => undefined } });
+  definePlugin({ name, ...(env && { env }), hooks: { 'session.checked': async () => undefined } });
 
 it('orders hooks by the plugins list', async () => {
   const loaded = await readPlugins([hook('d'), hook('a'), hook('c'), hook('b')]);
@@ -144,9 +144,9 @@ console.log(JSON.stringify({
 
 describe('listed plugins', () => {
   it('reads a page through the store asks', async () => {
-    const count = makePlugin({
+    const count = definePlugin({
       name: 'count',
-      settingsSchema: Schema.Struct({ label: Schema.String }),
+      keys: { count: Schema.Struct({ label: Schema.String }) },
       page: {
         title: 'Count',
         schema: PageData,
@@ -428,7 +428,7 @@ export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name
   });
 
   it('types the runner host and the layer a runner returns', () => {
-    type RunnerFactory = NonNullable<Parameters<typeof makePlugin>[0]['runner']>;
+    type RunnerFactory = NonNullable<Parameters<typeof definePlugin>[0]['runner']>;
     const runner = Layer.succeed(Runner, { open: () => Effect.die('unused') });
     expectTypeOf<(host: Pick<RunnerHost, 'data'>) => typeof runner>().toExtend<RunnerFactory>();
     expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<RunnerFactory>();

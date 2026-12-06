@@ -83,7 +83,7 @@ describe('a plugin listed in the process', () => {
       ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
     };
-    await hook.session!({ issue: 7, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context);
+    await hook.session!({ run: { id: 'r1' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context);
     expect(JSON.parse(readFileSync(join(data, 'plugins', 'peek', 'hook.json'), 'utf8'))).toMatchObject({
       own: true,
       other: { ok: true },

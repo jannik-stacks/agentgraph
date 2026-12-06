@@ -5,7 +5,7 @@ import board from '../src/plugins/board.ts';
 import { setField as SetField } from '../src/plugins/github/requests.ts';
 import { board as servedBoard, github } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
-import { definePlugin, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, makeHandler, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { ReadStatus } from '../src/plugins/status.ts';
 import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
@@ -184,6 +184,15 @@ describe('definePlugin', () => {
       'plugin twice lists a request twice in handles',
     ],
     [{ name: 'idle', handles: [SetField] }, 'plugin idle lists github.setField in handles without a hook'],
+    [
+      {
+        name: 'shared',
+        handlers: makeHandler(SetField, async () => {}),
+        handles: [SetField],
+        hooks: { 'github.setField': async () => {} },
+      },
+      'plugin shared handles github.setField twice',
+    ],
     [
       { name: 'odd', handles: [Odd], hooks: { 'test.odd': async () => {} } },
       'request test.odd has a check its digest cannot represent',

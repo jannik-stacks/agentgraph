@@ -1,13 +1,18 @@
-import { Predicate, type Redacted, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import { type Layer, Predicate, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import type { Applied } from './event.ts';
-import type { KeyLocation } from './keys.ts';
-import type { Draft } from './proposal.ts';
+import type { KeyClaim, KeyLocation } from './keys.ts';
+import type { PageHost } from './page.ts';
+import type { Subjects } from './subjects.ts';
+import { ownerPattern } from './meta.ts';
+import { keyLocations } from './keys.ts';
 import {
-  type Binding,
   CallTool,
   engine,
-  type Handle,
+  Handle,
+  type RequestContext,
+  type RequestHost,
+  type RequestHook,
+  type Answer,
   readDigest,
   readRequest,
   runRequest,
@@ -16,34 +21,76 @@ import {
   type Requests,
   type RunView,
   sent,
-  type TrackerBinding,
 } from './requests.ts';
 
-type PluginKey =
-  | Schema.Top
-  | { at: readonly ('settings' | 'workflow' | 'step' | 'on')[]; schema: Schema.Codec<unknown, unknown> };
-type Answer<R> = [Rpc.SuccessChunk<R>] extends [never] ? Promise<Rpc.Success<R>> : AsyncIterable<Rpc.SuccessChunk<R>>;
+export type PluginFiles = RequestHost['files'];
 
-export type RequestContext<K> = Binding & {
-  keys: {
-    [P in keyof K]: K[P] extends { at: readonly 'on'[] }
-      ? undefined
-      : Schema.Schema.Type<K[P] extends { schema: infer S } ? S : K[P]>;
-  };
-  call: <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
-  files: { dir: string };
-  claim?: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
-  log(line: string): void;
-  signal: AbortSignal;
-  tracker?: typeof TrackerBinding.Type;
+export type PluginContext<S = undefined> = Readonly<Pick<RequestHost, 'env' | 'files' | 'log'>> & {
+  readonly settings: S;
 };
 
+type Written = { why: string } | Record<'ref' | 'base' | 'stat', string>;
+export type CliHost = {
+  instance: { data: string; dir: string; checkout: string; owner: string };
+  layer: (trust?: readonly string[]) => Layer.Layer<Subjects>;
+  sync: () => Promise<void>;
+  prepare: (nothing: string) => Promise<unknown>;
+  drive: (issue: number, labels?: Record<string, string>) => Promise<void>;
+  report: (issue: number, merged?: boolean, written?: Written) => Promise<void>;
+  fail: (message: string, code?: number) => never;
+};
+type CliRun = (input: { args: string[]; flags: Record<string, string[] | undefined> }, host: CliHost) => Promise<void>;
+
+export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
+
+const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
+const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
+
+const onHook = Schema.optionalKey(Fn<RequestHook>());
+
+export const PluginFile = Schema.Struct({
+  name: Schema.String.check(
+    Schema.isPattern(ownerPattern),
+    Schema.makeFilter(name => (name !== 'engine' && name !== 'run') || `${name} is reserved`)
+  ),
+  settingsSchema: Schema.optional(Codec),
+  claims: Schema.optional(
+    Schema.Array(Schema.Struct({ at: Schema.Literals([...keyLocations, 'on']), key: Schema.String, schema: Codec }))
+  ),
+  on: Schema.optional(Schema.Struct({ status: onHook, session: onHook, instances: onHook, drafts: onHook })),
+  page: Schema.optional(
+    Schema.Struct({
+      title: Schema.String,
+      schema: Codec,
+      read: Fn<(context: PluginContext<unknown> & PageHost) => Promise<unknown>>(),
+      watch: Schema.optionalKey(Schema.Array(Schema.String)),
+    })
+  ),
+  env: Schema.optional(Schema.Array(Schema.String)),
+  runner: Schema.optional(Fn<(host: PluginContext<unknown> & RunnerHost) => Layer.Layer<never, unknown>>()),
+  cli: Schema.optional(
+    Schema.Record(
+      Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*$/)),
+      Schema.Struct({
+        args: Schema.optionalKey(Schema.String),
+        flags: Schema.optionalKey(Schema.Array(Schema.String)),
+        what: Schema.String,
+        run: Fn<CliRun>(),
+      })
+    )
+  ),
+  handles: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ ...Handle.fields, hook: Fn<RequestHook>() }))),
+});
+export type CliVerb = NonNullable<typeof PluginFile.Type.cli>[string];
+
+type PluginKey = Schema.Top | { at: readonly (KeyLocation | 'on')[]; schema: Schema.Codec<unknown, unknown> };
 type RequestHooks<K, T> = {
   [R in keyof T]?: (
     payload: Rpc.Payload<T[R]>,
     context: RequestContext<
       R extends 'instances.changed' ? { [P in keyof K as K[P] extends Schema.Top ? P : never]: K[P] } : K
-    >
+    > &
+      Pick<RequestHost, 'env' | 'files' | 'repo' | 'write'>
   ) => Answer<T[R]>;
 };
 
@@ -58,22 +105,6 @@ type PluginTool<I, C> = {
       >
   ) => Promise<unknown>;
 };
-
-export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'files'> & {
-  settings: unknown;
-  env: Readonly<Record<string, Redacted.Redacted>>;
-  files: RequestContext<unknown>['files'] & {
-    read: (path: string) => Promise<string | undefined>;
-    write: (path: string, text: string) => Promise<void>;
-  };
-} & Partial<{
-    send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
-    repo: string;
-    key: unknown;
-    write: (issue: number, proposal: typeof Draft.Type) => Promise<typeof Applied.Type>;
-    readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
-  }>;
-export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 
 const runHook = (
   request: PluginRequest,
@@ -128,12 +159,27 @@ export const makeHandler = <R extends PluginRequest>(
 ) => ({ [request._tag]: { ...describeRequest(request), hook: runHook(request, run as RequestHook, run) } });
 
 export const definePlugin = <
-  K extends Record.ReadonlyRecord<string, PluginKey>,
+  const N extends string,
+  K extends Record.ReadonlyRecord<string, PluginKey> = Record<never, never>,
+  D = unknown,
+  I = D,
+  L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   H extends readonly PluginRequest[] = [],
   T extends Record.ReadonlyRecord<string, unknown> = Record<never, never>,
 >(
   plugin: {
-    name: string;
+    name: N;
+    page?: {
+      title: string;
+      schema: Schema.Codec<D, I>;
+      read: (
+        context: PluginContext<N extends keyof K ? RequestContext<K>['keys'][N] : undefined> & PageHost
+      ) => Promise<D>;
+      watch?: string[];
+    };
+    cli?: Record<string, CliVerb>;
+    runner?: (context: PluginContext<N extends keyof K ? RequestContext<K>['keys'][N] : undefined> & RunnerHost) => L;
+    handlers?: Record<string, typeof Handle.Type & { hook: RequestHook }>;
     env?: readonly string[];
     handles?: H;
     hooks?: RequestHooks<K, Requests & { [C in H[number] as C['_tag']]: C }>;
@@ -155,7 +201,19 @@ export const definePlugin = <
   for (const request of declared.keys())
     if (!Object.hasOwn(given, request)) throw new Error(`plugin ${name} lists ${request} in handles without a hook`);
   const open = async (host: RequestHost, tag?: string) => ({
-    ...Struct.pick(host, ['caller', 'subject', 'operation', 'files', 'log', 'signal', 'call', 'tracker']),
+    ...Struct.pick(host, [
+      'caller',
+      'subject',
+      'operation',
+      'files',
+      'log',
+      'signal',
+      'call',
+      'tracker',
+      'env',
+      'repo',
+      'write',
+    ]),
     ...(host.claim && { claim: host.claim }),
     keys: Record.fromEntries(
       await Promise.all(
@@ -169,17 +227,22 @@ export const definePlugin = <
     ),
   });
   const on: Partial<Record<(typeof sent)[keyof typeof sent]['hook'], RequestHook>> = {};
-  const handlers: Record<string, typeof Handle.Type & { hook: RequestHook }> = {};
+  const handlers: Record<string, typeof Handle.Type & { hook: RequestHook }> = { ...plugin.handlers };
   for (const [tag, hook] of Record.toEntries(given)) {
     const shipped = Object.hasOwn(sent, tag) ? sent[tag as keyof typeof sent] : undefined;
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
     const run = runHook(request, async (payload, host) => hook(payload, (await open(host, tag)) as never), hook);
     if (shipped) on[shipped.hook] = run;
-    else handlers[tag] = { ...describeRequest(request), hook: run };
+    else {
+      if (Object.hasOwn(handlers, tag)) throw new Error(`plugin ${name} handles ${tag} twice`);
+      handlers[tag] = { ...describeRequest(request), hook: run };
+    }
   }
   for (const tool of Object.keys(tools))
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
+  if (!Record.isEmptyRecord(tools) && Object.hasOwn(handlers, CallTool._tag))
+    throw new Error(`plugin ${name} handles ${CallTool._tag} twice`);
   if (!Record.isEmptyRecord(tools))
     handlers[CallTool._tag] = {
       ...describeRequest(CallTool),
@@ -211,11 +274,14 @@ export const definePlugin = <
         async () => {}
       ),
     };
-  const claims = Record.collect(own, (key, value) =>
+  const claims: (Omit<KeyClaim, 'plugin' | 'at'> & { at: KeyLocation | 'on' })[] = Record.collect(own, (key, value) =>
     Schema.isSchema(value) ? [] : value.at.map(at => ({ at, key, schema: value.schema }))
   ).flat();
   return {
-    name,
+    name: name as string,
+    ...(plugin.page && { page: plugin.page }),
+    ...(plugin.cli && { cli: plugin.cli }),
+    ...(plugin.runner && { runner: plugin.runner }),
     ...(plugin.env && { env: plugin.env }),
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
@@ -223,3 +289,5 @@ export const definePlugin = <
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };
+
+export type { RequestContext, RequestHost, RequestHook } from './requests.ts';

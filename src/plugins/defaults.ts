@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { Move } from '../event.ts';
-import { makePlugin, type Trigger } from '../plugin.ts';
+import { definePlugin } from '../plugin.ts';
 
 export const IssueTrigger = Schema.NullOr(
   Schema.Struct({
@@ -10,7 +10,7 @@ export const IssueTrigger = Schema.NullOr(
   })
 );
 
-const moveTrigger: Trigger<Move> = { settingsSchema: Move };
+const moveTrigger = { at: ['on'] as const, schema: Move };
 
 export const reviewTriggers = { approved: moveTrigger, changes_requested: moveTrigger, merged: moveTrigger };
 
@@ -26,14 +26,14 @@ const Issues = IssueTrigger.check(
 );
 
 export const defaults = () =>
-  makePlugin({
+  definePlugin({
     name: 'defaults',
-    triggers: {
-      issues: { settingsSchema: Issues },
-      pull_request: { settingsSchema: IssueTrigger },
-      issue_comment: { settingsSchema: IssueTrigger },
-      comment: { settingsSchema: Move },
-      dispatch: { settingsSchema: Schema.Null },
-      conflict: { settingsSchema: Schema.Null },
+    keys: {
+      issues: { at: ['on'], schema: Issues },
+      pull_request: { at: ['on'], schema: IssueTrigger },
+      issue_comment: { at: ['on'], schema: IssueTrigger },
+      comment: { at: ['on'], schema: Move },
+      dispatch: { at: ['on'], schema: Schema.Null },
+      conflict: { at: ['on'], schema: Schema.Null },
     },
   });

@@ -21,7 +21,7 @@ export default {
 } satisfies HarnessSettings;
 ```
 
-The host imports these factories in `agentgraph.config.ts`. At this HEAD, the list contains both `definePlugin` plugins and the old `makePlugin` form. The engine builds a registry from this list and calls hooks in list order. The shipped `git` plugin answers every workspace request; the engine adds it when no listed plugin handles `workspace.open`, and `plugins.git` in settings.yaml sets its group or container either way. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
+The host imports these factories in `agentgraph.config.ts`. Each factory uses `definePlugin`. The engine builds a registry from this list and calls hooks in list order. The shipped `git` plugin answers every workspace request; the engine adds it when no listed plugin handles `workspace.open`, and `plugins.git` in settings.yaml sets its group or container either way. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
 ## Run
 
@@ -37,17 +37,18 @@ The host imports these factories in `agentgraph.config.ts`. At this HEAD, the li
 
 ## Plugins
 
-| Author form      | Field                        | Execution                                                             |
-| ---------------- | ---------------------------- | --------------------------------------------------------------------- |
-| `definePlugin`   | `keys`                       | Declare settings and workflow key schemas. The loader checks them.    |
-| `definePlugin`   | `handles`, `hooks`           | Serve request contracts and engine hooks in the plugin's process.     |
-| `definePlugin`   | `hooks['instances.changed']` | Start and stop the plugin's own loop for the served instances.        |
-| `definePlugin`   | `tools`                      | Supply agent tools, in process, in a group or in a container.         |
-| Old `makePlugin` | `runner`                     | Open sandbox workspaces in the engine process.                        |
-| Old `makePlugin` | `page.read`, `cli`           | Supply Studio pages and CLI verbs in the engine process.              |
-| Old `makePlugin` | `on.status`, `on.session`    | React to run changes and sessions through the engine's hooks.         |
+All plugins use `definePlugin`.
 
-`definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Only `definePlugin` plugins support groups at this HEAD. The old fields above describe the current implementation. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#makePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
+| Field | Execution |
+| --- | --- |
+| `keys` | Declare settings and workflow key schemas. |
+| `handles`, `hooks`, `handlers` | Serve requests and engine hooks in the plugin's process. |
+| `hooks['instances.changed']` | Start and stop the plugin's own loop. |
+| `tools` | Supply agent tools in process, in a group or in a container. |
+| `runner` | Open sandbox workspaces in the engine process. |
+| `page.read`, `cli` | Supply Studio pages and CLI verbs in the engine process. |
+
+`definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Pages, CLI verbs and runner factories run in the engine process. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
 
 The selected tracker handles `subject.read`. `command.run` handlers execute commands and stream their lines. `login.check` handlers decide who can use Studio. These are request handlers. The example config also adds a dashboard page. Bench and Results use readers and views in Studio. <!-- code: src/services.ts#pickTracker src/requests.ts#RunCommand src/requests.ts#CheckLogin src/plugins/index.ts studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 

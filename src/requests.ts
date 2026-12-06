@@ -1,9 +1,10 @@
-import { Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import type { KeyLocation } from './keys.ts';
+import { type Redacted, Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Applied, Event, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
-import { CommentId, OptionalText } from './proposal.ts';
+import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
 import { Checkpoint, Frozen, Run, Write } from './record.ts';
 import { Checkout } from './types.ts';
@@ -372,3 +373,37 @@ export const sent = {
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
+
+export type Answer<R> = [Rpc.SuccessChunk<R>] extends [never]
+  ? Promise<Rpc.Success<R>>
+  : AsyncIterable<Rpc.SuccessChunk<R>>;
+
+export type RequestContext<K> = Binding & {
+  keys: {
+    [P in keyof K]: K[P] extends { at: readonly 'on'[] }
+      ? undefined
+      : Schema.Schema.Type<K[P] extends { schema: infer S } ? S : K[P]>;
+  };
+  call: <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
+  files: { dir: string };
+  claim?: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
+  log(line: string): void;
+  signal: AbortSignal;
+  tracker?: typeof TrackerBinding.Type;
+};
+
+export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'files'> & {
+  settings: unknown;
+  env: Readonly<Record<string, Redacted.Redacted>>;
+  files: RequestContext<unknown>['files'] & {
+    read: (path: string) => Promise<string | undefined>;
+    write: (path: string, text: string) => Promise<void>;
+  };
+} & Partial<{
+    send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
+    repo: string;
+    key: unknown;
+    write: (issue: number, proposal: typeof Draft.Type) => Promise<typeof Applied.Type>;
+    readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
+  }>;
+export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;

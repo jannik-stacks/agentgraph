@@ -69,11 +69,7 @@ export const loadShippedGraph = (
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
-export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
-  settings.plugins.flatMap(p =>
-    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
-  )
-);
+export const builtinTriggers = (await readPlugins(settings.plugins)).triggers;
 
 const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {
   const workflows = compileWorkflows(...args);

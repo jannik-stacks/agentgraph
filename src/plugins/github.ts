@@ -31,7 +31,7 @@ import {
   makeStatusLabel,
   removeRunLink,
 } from './posts.ts';
-import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, engine, makeHandler, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, IssueTrigger, reviewTriggers } from './defaults.ts';
@@ -1651,6 +1651,8 @@ export const github = ({
   const takeStarts = definePlugin({
     name: 'github',
     keys: {
+      ...reviewTriggers,
+      closed: closedTrigger,
       github: {
         at: ['settings', 'workflow', 'step'],
         schema: TrackerKey,
@@ -1734,10 +1736,9 @@ export const github = ({
   });
   return {
     ...takeStarts,
-    ...makePlugin({
+    ...definePlugin({
       name: 'github',
-      triggers: { ...reviewTriggers, closed: closedTrigger },
-      handles: {
+      handlers: {
         ...takeStarts.handles,
         ...makeHandler(setField, async (field, { subject, write }) => {
           if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });

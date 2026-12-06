@@ -15,7 +15,7 @@ import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { definePlugin, engine, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readFileUnder, readOrUndefined, readRecordSync, writeFileUnder } from '../../../src/read.ts';
@@ -123,6 +123,8 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
 const takeStarts = definePlugin({
   name: 'folder',
   keys: {
+    ...reviewTriggers,
+    closed: closedTrigger,
     folder: { at: ['settings', 'workflow', 'step'], schema: TrackerKey },
   },
   tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
@@ -810,12 +812,11 @@ type WrapWrite = (payload: ProposalWrite, subject: Subject, send: Written) => Wr
 
 export const folder = (wrap: WrapWrite = (_, __, send) => send) => ({
   ...takeStarts,
-  ...makePlugin({
+  ...definePlugin({
     name: 'folder',
     env: ['AGENTGRAPH_TRACKER_DIR'],
-    triggers: { ...reviewTriggers, closed: closedTrigger },
     cli: verbs,
-    handles: {
+    handlers: {
       ...takeStarts.handles,
       ...makeSubjectHandlers({
       read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),

@@ -1,5 +1,5 @@
 import { type Context, Effect, Layer, Redacted, Stream } from 'effect';
-import { makeHandler, makePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
+import { makeHandler, definePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
 import { ReadCredential, RunCommand } from '../../requests.ts';
 import { Runner, type RunnerCheckout } from '../../sandbox.ts';
 import { makeInfraError } from '../../exec.ts';
@@ -62,8 +62,8 @@ export const makeRunnerPlugin = (definition: {
   env?: string[];
   runner: (host: PluginContext & RunnerHost) => Layer.Layer<Runner, unknown>;
 }) =>
-  makePlugin({
+  definePlugin({
     ...definition,
     runner: host => makeSharedRunner(definition.runner(host)),
-    handles,
+    handlers: handles,
   });

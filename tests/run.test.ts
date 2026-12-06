@@ -53,7 +53,7 @@ import { type SandboxCommand, SandboxError } from '../src/exec.ts';
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(
     name,
-    `import { FindSubjects, makePlugin } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', on: { status: async (change, ctx) => { ${body} } } });\n`
+    `import { FindSubjects, definePlugin } from '@jannik-stacks/agi/plugins';\nexport default definePlugin({ name: '${name}', hooks: { 'status.changed': async (change, ctx) => { ${body} } } });\n`
   );
 
 describe('drive', () => {

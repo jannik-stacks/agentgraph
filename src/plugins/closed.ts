@@ -1,10 +1,10 @@
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import { engine, type Event, Refused, type RequestContext, type Trigger } from '../plugin.ts';
+import { engine, type Event, Refused, type RequestContext } from '../plugin.ts';
 import { isRunDone } from '../workflow.ts';
 import { takeEachOnce } from './poll.ts';
 
-export const closedTrigger: Trigger = { settingsSchema: Schema.NullOr(Schema.Struct({})) };
+export const closedTrigger = { at: ['on'] as const, schema: Schema.NullOr(Schema.Struct({})) };
 
 /**
  * Starts each workflow with `closed` in its `on` map once per close by a trusted user or by `self`, after the runs

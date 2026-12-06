@@ -21,7 +21,7 @@ import {
   SchemaDocument,
 } from '../serve.ts';
 
-type DefinedPlugin = ReturnType<typeof definePlugin>;
+type DefinedPlugin = ReturnType<typeof definePlugin<string>>;
 
 const notNull = { type: ['object', 'array', 'string', 'number', 'boolean'] };
 

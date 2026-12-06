@@ -1,4 +1,4 @@
-import { makePlugin } from '@jannik-stacks/agi/plugins';
+import { definePlugin } from '@jannik-stacks/agi/plugins';
 import { folder } from '@jannik-stacks/agi/trackers';
 
 const shipped = folder();
@@ -6,9 +6,9 @@ const widen = (trust: readonly string[] = []) => [...trust, 'ci-bot'];
 
 export const myFolder = () => ({
   on: shipped.on,
-  ...makePlugin({
+  ...definePlugin({
     name: 'my-folder',
-    handles: Object.fromEntries(
+    handlers: Object.fromEntries(
       Object.entries(shipped.handles ?? {}).map(([request, { digest, hook }]) => [
         request,
         {

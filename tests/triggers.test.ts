@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { loadGraph } from '../src/folder.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
@@ -116,12 +116,22 @@ describe('plugin triggers', () => {
   });
 
   it('loads review keys with only the folder tracker listed, and refuses two different triggers on one key', async () => {
-    const { triggers } = await readPlugins([folder(), makePlugin({ name: 'other', triggers: folder().triggers! })]);
+    const { triggers } = await readPlugins([
+      folder(),
+      definePlugin({
+        name: 'other',
+        keys: Object.fromEntries(
+          folder()
+            .claims!.filter(c => c.at === 'on')
+            .map(c => [c.key, { at: ['on'] as const, schema: c.schema }])
+        ),
+      }),
+    ]);
     expect([Object.keys(triggers), triggers.merged?.plugin]).toEqual([
       ['archived', 'approved', 'changes_requested', 'merged', 'closed'],
       'folder',
     ]);
-    const twin = makePlugin({ name: 'twin', triggers: { merged: { settingsSchema: Schema.Null } } });
+    const twin = definePlugin({ name: 'twin', keys: { merged: { at: ['on'], schema: Schema.Null } } });
     await expect(readPlugins([folder(), twin])).rejects.toThrow(
       'plugin twin: trigger merged already defined in plugin folder'
     );

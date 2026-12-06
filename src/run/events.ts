@@ -1,6 +1,8 @@
+import type { Requests } from '../requests.ts';
+import type { Rpc } from 'effect/rpc';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
-import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
+import { type HookContext, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
@@ -222,7 +224,7 @@ export const runHook = <A, I>(
     Effect.flatMap(Schema.decodeUnknownEffect(result, { onExcessProperty: 'error' }))
   );
 
-type SessionFacts = Pick<Parameters<SessionHook>[0], 'labels' | 'events' | 'stop'>;
+type SessionFacts = Pick<Rpc.Payload<Requests['session.checked']>, 'labels' | 'events' | 'stop'>;
 
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
