@@ -35,7 +35,7 @@ describe('the heartbeat example', () => {
     expect(first!.key).not.toBe(second!.key);
   });
 
-  it('starts a due time again after the engine failed it', async () => {
+  it('starts a due time again after the engine failed it, also after the next interval began', async () => {
     const registry = await readPlugins(
       [],
       { './heartbeat.ts': {} },
@@ -59,6 +59,7 @@ describe('the heartbeat example', () => {
       await tell({ data, env: {}, instances });
       vi.setSystemTime(Date.now() + 61 * 60_000);
       await tell({ data, env: {}, instances });
+      vi.setSystemTime(Date.now() + 60 * 60_000);
       await tell({ data, env: {}, instances });
     } finally {
       await tell({ data, env: {}, instances: [] });
