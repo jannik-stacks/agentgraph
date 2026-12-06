@@ -12,14 +12,14 @@ import { isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import type { Draft, Drafted } from '../proposal.ts';
+import type { Draft, Proposal } from '../proposal.ts';
 import { getSha } from '../hash.ts';
-import { type Applied, findAnsweredKey, readIssueNumber } from '../event.ts';
+import { type Applied, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { getReplyKey, findUnansweredCalls } from './events.ts';
 import { runStatusHooks } from './live.ts';
-import type { Checkout, Run } from '../types.ts';
+import type { Checkout, Run, Write } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -133,8 +133,8 @@ const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
 
 export const writeProposals = (
   run: Run,
-  proposals: readonly Drafted[],
-  to?: number,
+  pushes: readonly Proposal[],
+  plan: readonly (typeof Write.Type)[],
   checkout?: { work: Checkout; tree: string }
 ): Effect.Effect<
   { applied: Applied[]; start: Rpc.Success<typeof SettleSubject>['start'] },
@@ -143,7 +143,6 @@ export const writeProposals = (
 > =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
-    const pushes = proposals.filter(p => p.kind === 'push');
     const pushed: Applied[] = [];
     let thrown: TrackerError | undefined;
     for (const [i, p] of pushes.entries()) {
@@ -156,32 +155,23 @@ export const writeProposals = (
         pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
       );
     }
-    const answers = (p: Drafted) => findAnsweredKey(run, 'under' in p ? p.under : undefined);
-    const rest = proposals.filter(p => p.kind !== 'push' && !('relation' in p));
-    const filings = proposals.filter(p => 'relation' in p);
-    const ahead = (p: Drafted, i: number) => filings.slice(0, i).filter(o => answers(o) === answers(p)).length;
-    const writes: Rpc.Payload<typeof SettleSubject>['writes'] = checkout
-      ? [
-          ...rest.map((proposal, i) => ({
-            proposal,
-            operation: getOperationKey(run, n, proposal, `land:${pushes.length + i}`),
-          })),
-          ...filings.map((proposal, i) => ({ proposal, operation: getOperationKey(run, n, proposal, `file:${i}`) })),
-        ]
-      : [...rest, ...filings].map((proposal, i) => ({
-          proposal,
-          ...(answers(proposal) && { answers: answers(proposal) }),
-          operation:
-            'relation' in proposal
-              ? getSha(JSON.stringify([run.id, answers(proposal), 'issue', ahead(proposal, i - rest.length)]))
-              : getReplyKey(run.id, answers(proposal)),
-        }));
+    const isFiling = (w: (typeof plan)[number]) => 'relation' in w.proposal;
+    const ahead = (w: (typeof plan)[number], i: number) =>
+      plan.slice(0, i).filter(o => isFiling(o) && o.answers === w.answers).length;
+    const writes = plan.map((w, i) => ({
+      ...w,
+      operation: checkout
+        ? getOperationKey(run, n, w.proposal, `land:${pushes.length + i}`)
+        : isFiling(w)
+          ? getSha(JSON.stringify([run.id, w.answers, 'issue', ahead(w, i)]))
+          : getReplyKey(run.id, w.answers),
+    }));
     const replies = checkout
       ? []
-      : [...new Set(writes.map(w => w.answers))].map(a => ({
-          ...(a && { answers: a }),
-          operation: getReplyKey(run.id, a),
-        }));
+      : [...new Set(writes.map(w => w.answers))].map(a => {
+          const on = writes.find(w => w.answers === a && w.on)?.on;
+          return { ...(a && { answers: a }), ...(on && { on }), operation: getReplyKey(run.id, a) };
+        });
     const keys = [...writes, ...replies].map(w => w.operation);
     const recorded = yield* readApplied(run);
     const traced = recorded.filter(a => a.ok && keys.some(k => a.operation?.startsWith(k)));
@@ -193,8 +183,6 @@ export const writeProposals = (
             traced,
             link,
             ...(replies.length > 0 && { replies }),
-            ...(run.replyTo && { replyTo: run.replyTo }),
-            ...(to !== undefined && { to }),
             ...(checkout ? { pushed: makePushReceipt(run, recorded, pushed) } : { aside: true }),
           })
         : { applied: [], start: [] };

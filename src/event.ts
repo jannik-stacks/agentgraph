@@ -1,25 +1,9 @@
 import { Schema, Struct, type Types } from 'effect';
-import { Draft, type Drafted, FieldProposal, OptionalText } from './proposal.ts';
+import { Draft, FieldProposal, OptionalText } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 export const labelPrefix = 'agent:';
-
-export const findLabelRefusal = (
-  p: { readonly kind: string; readonly add?: readonly string[]; readonly remove?: readonly string[] },
-  marks: readonly string[]
-) => {
-  const human =
-    p.kind === 'label'
-      ? [...(p.add ?? []), ...(p.remove ?? [])].filter(l => marks.includes(l) || l.startsWith(labelPrefix))
-      : [];
-  return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
-};
-
-export const findMergeRefusal = (p: Drafted, own: string | undefined, merges: Record<number, string | undefined>) =>
-  p.kind === 'merge' && (!own || merges[p.number] !== own)
-    ? `merge #${p.number} is not from this run's branch ${own ?? '(none)'}`
-    : undefined;
 
 export const Subject = Schema.Struct({ plugin: Schema.String, id: Schema.String });
 export type Subject = typeof Subject.Type;
@@ -162,8 +146,3 @@ export type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] }
 
 export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
   replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
-
-export const findAnsweredKey = (run: Replies, key?: string) => {
-  const a = findAnswered(run, key);
-  return a && formatEventKey(a.issue, a);
-};

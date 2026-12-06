@@ -26,9 +26,9 @@ import {
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import { readSubject, type TrackerError } from '../subjects.ts';
+import type { TrackerError } from '../subjects.ts';
 import { Store, StoreError, writeFileAtomic } from '../store.ts';
-import { type Applied, type Event, findMergeRefusal } from '../event.ts';
+import { type Applied, type Event } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
@@ -43,7 +43,6 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import type { FreezeDrafts } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
-import { readEarlierBranch } from './pull/branch.ts';
 import {
   findUndispatchable,
   pickCallRun,
@@ -63,7 +62,7 @@ import {
   writeProposals,
   useRunLink,
 } from './settle.ts';
-import { formatReason, type Checkout, type Outcome, type Run } from '../types.ts';
+import { formatReason, type Checkout, type Frozen, type Outcome, type Run } from '../types.ts';
 import { type CheckResult } from '../result.ts';
 import { type NewsCursor, SessionStop } from '../schemas.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
@@ -98,56 +97,32 @@ const fail = (problems: string[]) => ({
 /** @internal */
 export const pickTryOutcome = (o: {
   step: Step;
-  run: Pick<Run, 'onto' | 'stackBase'>;
-  own: string | undefined;
-  base: string;
+  run: Pick<Run, 'onto'>;
   proposals: readonly Drafted[];
   problems: string[];
-  merges: Record<number, string | undefined>;
   diff: string;
-  dirty: boolean;
-  tools: readonly string[];
   verdict: NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']>;
-  replaces?: number;
+  plan: (typeof Frozen.Type)['world']['plan'];
 }) => {
-  const { step, own, run, proposals, verdict: v } = o;
+  const { step, run, proposals, verdict: v } = o;
   if (!step.back && proposals.some(p => p.kind === 'back'))
     return fail([...o.problems, `${step.name} may not propose back`]);
-  const problems = [...o.problems];
-  for (const p of proposals) {
-    if ((p.kind === 'push' || p.kind === 'pull_request') && p.branch !== own)
-      problems.push(`branch ${p.branch} is not this run's branch ${own ?? '(none)'}`);
-    if (p.kind === 'pull_request' && !run.stackBase && p.base !== o.base)
-      problems.push(`pull request base ${p.base} is not this run's base ${o.base}`);
-    const merge = findMergeRefusal(p, own, o.merges);
-    if (merge) problems.push(merge);
-  }
   const marked = proposals.some(p => p.kind === 'push') ? findMarkedFiles(o.diff) : [];
-  if (marked.length > 0) problems.push(`conflict markers left in ${marked.join(', ')}`);
+  const problems = [...o.problems, ...(marked.length > 0 ? [`conflict markers left in ${marked.join(', ')}`] : [])];
   const ask = proposals.find(p => p.kind === 'ask');
   if (ask) return { outcome: { kind: 'ask', question: 'runner' in ask ? ask.runner : ask.question } satisfies Outcome };
-  const back = proposals.find(p => p.kind === 'back');
-  const world = proposals
-    .filter(p => p.kind !== 'ask' && p.kind !== 'back')
-    .map((p): Proposal => {
-      if (p.kind === 'push' && run.onto) return { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) };
-      if (p.kind !== 'pull_request') return p;
-      const body = formatParagraphs([
-        p.body
-          .replace(o.replaces ? /^(Stacks on|Replaces) #\d+\.?[ \t]*/gim : /^Stacks on #\d+\.?[ \t]*/gim, '')
-          .trim(),
-        o.replaces && `Replaces #${o.replaces}`,
-        run.stackBase && `Stacks on #${run.stackBase.pull}`,
-      ]);
-      return { ...p, base: o.base, body };
-    });
-  if (!v.answer && !back && o.tools.some(t => t.endsWith('.push')) && !world.some(p => p.kind === 'push') && o.dirty)
-    return fail([
-      ...problems,
-      'files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask',
-    ]);
   if (v.end) return fail(v.end.replace ? [...v.end.problems] : [...problems, ...v.problems, ...v.end.problems]);
-  return { world, back, problems: [...problems, ...v.problems], answered: !!v.answer };
+  const pushes = proposals.flatMap((p): Proposal[] =>
+    p.kind !== 'push' ? [] : [run.onto ? { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) } : p]
+  );
+  const controls = proposals.filter(p => p.kind === 'run' || p.kind === 'tell');
+  const world = { controls, pushes, plan: o.plan };
+  return {
+    world,
+    back: proposals.find(p => p.kind === 'back'),
+    problems: [...problems, ...v.problems],
+    answered: !!v.answer,
+  };
 };
 
 export const runAttempt = (
@@ -193,15 +168,14 @@ export const runAttempt = (
         return done(cut.outcome, tried);
       });
     let spoke: string | undefined;
-    const land = (world: readonly Proposal[], marked: Run, tree: string) =>
+    const land = (world: (typeof Frozen.Type)['world'], marked: Run, tree: string) =>
       Effect.gen(function* () {
         const { passed, ...unmarked } = marked;
         const reported = Object.fromEntries(together.map(({ name }) => [name, marked.reported?.[name] ?? '']));
         let tried: Run = unmarked;
-        const to = t.pull?.number;
-        const runs = world.filter(p => p.kind === 'run');
+        const runs = world.controls.filter(p => p.kind === 'run');
         const tells = yield* Effect.forEach(
-          world.filter(p => p.kind === 'tell'),
+          world.controls.filter(p => p.kind === 'tell'),
           (p, i) =>
             Effect.gen(function* () {
               const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
@@ -236,9 +210,8 @@ export const runAttempt = (
             Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
           );
         });
-        const rest = world.filter(p => p.kind !== 'run' && p.kind !== 'tell');
         const landed = yield* Effect.gen(function* () {
-          const { applied, start } = yield* writeProposals(tried, rest, to, { work, tree });
+          const { applied, start } = yield* writeProposals(tried, world.pushes, world.plan, { work, tree });
           yield* startParts(graph, w, start);
           return applied;
         }).pipe(
@@ -275,7 +248,7 @@ export const runAttempt = (
       const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
       tree = run.passed.tree;
       yield* sandbox.restoreWorkspace({ work, to: tree });
-      return yield* land('findings' in frozen ? [] : frozen.proposals, run, tree);
+      return yield* land('findings' in frozen ? { controls: [], pushes: [], plan: [] } : frozen.world, run, tree);
     }
     const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
       Effect.gen(function* () {
@@ -496,7 +469,11 @@ export const runAttempt = (
     const diff = yield* readCheckoutDiff(work);
     const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
     const tools = getStepTools(step, graph.agents, w);
-    const { drafts, verdict: decided } = yield* runDraftHooks(graph, tried, {
+    const {
+      drafts,
+      verdict: decided,
+      plan,
+    } = yield* runDraftHooks(graph, tried, {
       ensure: true,
       tools,
       ...(replying && { replying }),
@@ -504,40 +481,19 @@ export const runAttempt = (
       ...(pulled && { pulled }),
       ...(tree === before && { untouched: true }),
       ...(diff.trim() && { changed: true }),
+      ...(tree !== published && { dirty: true }),
+      base,
+      ...(t.pull && { to: t.pull.number }),
     });
     const drafted = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
-    const merging = own ? drafted.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
-    const merges = yield* Effect.all(
-      Object.fromEntries(
-        merging.map(n => [
-          n,
-          readSubject(n).pipe(
-            Effect.catchIf(
-              e => e.status === 404,
-              () => Effect.succeed(undefined)
-            ),
-            Effect.map(target => target?.pull?.branch)
-          ),
-        ])
-      )
-    );
-    const earlier =
-      own && w.branch && drafted.some(p => p.kind === 'pull_request')
-        ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
-        : undefined;
     const verdict = pickTryOutcome({
-      ...(earlier?.branch !== own && earlier?.pull?.state === 'closed' && { replaces: earlier.pull.number }),
       step,
       run,
-      own,
-      base,
       proposals: drafted,
       problems: replies.flatMap(r => r.refused ?? []),
-      merges,
       diff,
-      dirty: tree !== published,
-      tools,
       verdict: decided,
+      plan,
     });
     const blocked = isQuiet(w) && drafted.find(p => p.kind === 'ask' && 'runner' in p);
     if (blocked && 'runner' in blocked)
@@ -547,7 +503,7 @@ export const runAttempt = (
     if (tried.attempt) {
       const path = getFrozenPath(store.getRunDir(run.id), tried.attempt);
       yield* Effect.try({
-        try: () => writeFileAtomic(path, { proposals: world, drafts }, { mode: 0o600 }),
+        try: () => writeFileAtomic(path, { drafts, world }, { mode: 0o600 }),
         catch: cause => new StoreError({ path, cause }),
       });
     }
@@ -562,7 +518,6 @@ export const runAttempt = (
               subject: run.subject,
               context: context(t),
               reply: replies.map(r => r.text).join('\n\n'),
-              proposals: world,
               drafts,
               ...(run.answers && { answers: run.answers }),
               ...(run.judges && { judges: run.judges }),

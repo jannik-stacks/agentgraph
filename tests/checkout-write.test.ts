@@ -119,7 +119,7 @@ it('refuses a checkout in a write a plugin sends', async () => {
 const link = { run: 'run-7', step: 'fix' };
 const pushed = { branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true };
 const settle = async (
-  writes: Proposal[],
+  writes: (Proposal | { proposal: Proposal; on: { issue: number; under?: string } })[],
   more: Partial<Parameters<typeof runSubjectRequest<typeof SettleSubject>>[2]> = {},
   findWrite?: Handlers['findWrite']
 ) => {
@@ -131,7 +131,7 @@ const settle = async (
   }, findWrite && { findWrite });
   const { applied, error } = await Effect.runPromise(
     runSubjectRequest(SettleSubject, 7, {
-      writes: writes.map((proposal, i) => ({ proposal, operation: `op${i}` })),
+      writes: writes.map((w, i) => ({ ...('on' in w ? w : { proposal: w }), operation: `op${i}` })),
       traced: [],
       link,
       ...more,
@@ -140,21 +140,12 @@ const settle = async (
   return { sent, applied, error };
 };
 
-it('places each reply where the run was woken and writes it under its own operation', async () => {
-  const { sent, applied } = await settle(
-    [
-      { kind: 'comment', body: 'Done.' },
-      { kind: 'comment', body: 'Fixed.', under: 'r2' },
-      { kind: 'label', add: ['x'] },
-    ],
-    {
-      replyTo: [
-        { issue: 8, under: 'r1' },
-        { issue: 8, under: 'r2' },
-      ],
-      to: 8,
-    }
-  );
+it('writes each reply where its plan places it, under its own operation', async () => {
+  const { sent, applied } = await settle([
+    { proposal: { kind: 'comment', body: 'Done.' }, on: { issue: 8, under: 'r1' } },
+    { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, on: { issue: 8, under: 'r2' } },
+    { kind: 'label', add: ['x'] },
+  ]);
   expect(sent).toEqual([
     { subject: '8', operation: 'op0', mark: 'op0', proposal: { kind: 'comment', body: 'Done.', under: 'r1' } },
     { subject: '8', operation: 'op1', mark: 'op1', proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' } },
@@ -165,15 +156,9 @@ it('places each reply where the run was woken and writes it under its own operat
 
 it('answers each aside reply on the comment its key names', async () => {
   const yes = { kind: 'comment', body: 'Yes.', under: '8:e2' } as const;
-  const { sent } = await file([{ proposal: yes, operation: 'op0', answers: '8:e2' }], [], undefined, {
-    more: {
-      replyTo: [
-        { issue: 7, id: 'c1' },
-        { issue: 8, id: 'e2', under: 'r2' },
-      ],
-      aside: true,
-      replies: [{ answers: '8:e2', operation: 'op0' }],
-    },
+  const on = { issue: 8, under: 'r2' };
+  const { sent } = await file([{ proposal: yes, operation: 'op0', answers: '8:e2', on }], [], undefined, {
+    more: { aside: true, replies: [{ answers: '8:e2', operation: 'op0', on }] },
   });
   expect(sent.map(s => [s.subject, s.proposal])).toEqual([['8', { kind: 'comment', body: 'Yes.', under: 'r2' }]]);
 });
@@ -182,8 +167,12 @@ it('after a failed push writes only thread replies, each with a note, and refuse
   const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
   const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' };
   const { sent, applied } = await settle(
-    [{ kind: 'comment', body: 'Fixed.', under: 'r1' }, { kind: 'comment', body: 'Landed.' }, pull],
-    { pushed: { ...pushed, ok: false }, replyTo: [{ issue: 8, under: 'r1' }] }
+    [
+      { proposal: { kind: 'comment', body: 'Fixed.', under: 'r1' }, on: { issue: 8, under: 'r1' } },
+      { kind: 'comment', body: 'Landed.' },
+      pull,
+    ],
+    { pushed: { ...pushed, ok: false } }
   );
   expect(sent.map(s => s.proposal)).toEqual([{ kind: 'comment', body: `Fixed.\n\n${unpushed}`, under: 'r1' }]);
   expect(applied.slice(1).map(a => [a.ok, a.reason])).toEqual([
@@ -233,14 +222,10 @@ it('places a retried batch as the first try did and skips the writes that alread
     runSubjectRequest(SettleSubject, 7, {
       writes: [
         { proposal: landed.proposal, operation: 'op0' },
-        { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op1' },
+        { proposal: { kind: 'comment', body: 'Done.' }, operation: 'op1', on: { issue: 8, under: 'r1' } },
       ],
       traced: [landed],
       link,
-      replyTo: [
-        { issue: 8, under: 'r1' },
-        { issue: 8, under: 'r2' },
-      ],
     }).pipe(Effect.provide(layer))
   );
   expect(applied).toEqual([
@@ -447,13 +432,9 @@ it('folds the comments and filed issues of an aside into one reply per answered 
     {
       more: {
         aside: true,
-        replyTo: [
-          { issue: 7, id: 'c1' },
-          { issue: 7, id: 'c2', under: 'r9' },
-        ],
         replies: [
-          { answers: '7:c1', operation: 'r1' },
-          { answers: '7:c2', operation: 'r2' },
+          { answers: '7:c1', operation: 'r1', on: { issue: 7 } },
+          { answers: '7:c2', operation: 'r2', on: { issue: 7, under: 'r9' } },
         ],
       },
     }
@@ -469,7 +450,7 @@ it('folds the comments and filed issues of an aside into one reply per answered 
     [{ proposal: follow('Tidy', '7:c1'), operation: 'i0', answers: '7:c1' }],
     [...applied],
     undefined,
-    { more: { aside: true, replyTo: [{ issue: 7, id: 'c1' }], replies: [{ answers: '7:c1', operation: 'r1' }] } }
+    { more: { aside: true, replies: [{ answers: '7:c1', operation: 'r1', on: { issue: 7 } }] } }
   );
   expect(again.sent).toEqual([]);
 });

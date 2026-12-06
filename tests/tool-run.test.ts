@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -648,6 +648,23 @@ export default definePlugin({
     expect([done?.status, events.includes('Added hello.')]).toEqual(['done', false]);
   });
 
+  it('lands the stored plan on a replay without freezing or resolving it again', async () => {
+    let data = '';
+    const restamp = () => {
+      for (const run of readdirSync(data)) {
+        const dir = join(data, run, 'frozen');
+        for (const file of existsSync(dir) ? readdirSync(dir) : []) {
+          const frozen = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+          frozen.world.plan[0].proposal.body = 'Stored hello.';
+          writeFileSync(join(dir, file), JSON.stringify(frozen));
+        }
+      }
+    };
+    const { done, events } = await landFlaky(1, graph => ((data = join(graph.dir, '..', 'data')), graph), restamp);
+    expect(done).toMatchObject({ step: 'implement', status: 'done' });
+    expect([events.includes('Stored hello.'), events.includes('Added hello.')]).toEqual([true, false]);
+  });
+
   it('keeps an accepted draft frozen on the run when landing it keeps failing', async () => {
     const { done, events, frozen } = await landFlaky(2);
     expect(done).toMatchObject({ step: 'implement', status: 'waiting', waiting: { on: 'engine' }, passed: {} });
@@ -725,7 +742,10 @@ export default definePlugin({
     setRun({ attempt: 'second' });
     writeFileSync(
       frozen('second'),
-      JSON.stringify({ proposals: [], drafts: [{ plugin: 'folder', draft: { body: 'Nothing.' } }] })
+      JSON.stringify({
+        drafts: [{ plugin: 'folder', draft: { body: 'Nothing.' } }],
+        world: { controls: [], pushes: [], plan: [] },
+      })
     );
     const [checked] = await later(['drafted']);
     expect(checked).toMatchObject({ check: 'drafted', pass: false });

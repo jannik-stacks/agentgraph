@@ -14,13 +14,12 @@ import { sandboxPaths, Sandbox } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
-import type { Proposal } from '../proposal.ts';
 import { type Step, formatParagraphs } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
-import { type Applied, findLabelRefusal, type Subject } from '../event.ts';
+import type { Subject } from '../event.ts';
 import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
@@ -52,7 +51,7 @@ export const readFrozen = (runDir: string, attempt = '') => {
       if (kept.includes(basename(path)))
         return Schema.decodeUnknownSync(Frozen)(JSON.parse(await readFile(path, 'utf8')));
       if (kept.length) return { findings: 'the checked attempt froze no proposals or drafts, an earlier attempt did' };
-      return { proposals: [], drafts: [] };
+      return { drafts: [], world: { controls: [], pushes: [], plan: [] } };
     },
     catch: cause => new StoreError({ path, cause }),
   });
@@ -100,7 +99,6 @@ type AttemptOutput = Checkout & {
   subject?: Subject;
   context: string;
   reply: string;
-  proposals: readonly Proposal[];
   drafts?: readonly unknown[];
   answers?: Run['answers'];
   moved?: { from: string; text: string };
@@ -394,16 +392,9 @@ export const runStepChecks = (
       };
     const error = settled.find(Result.isFailure);
     if (error) return yield* error.failure;
-    const marks = Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []);
-    const proposals: Applied[] = left.proposals.flatMap(p => {
-      const reason = findLabelRefusal(p, marks);
-      return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];
-    });
     const blocking = failed('block');
     const outcome: Outcome =
-      blocking.length > 0 || proposals.length > 0
-        ? { kind: 'failed', checks: blocking, proposals, problems: [] }
-        : { kind: 'pass' };
+      blocking.length > 0 ? { kind: 'failed', checks: blocking, proposals: [], problems: [] } : { kind: 'pass' };
     return { outcome, ...judges };
   });
 
@@ -412,7 +403,7 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
     err._tag === 'StoreError' ? Effect.fail(err) : Effect.succeed({ findings: formatFailure(err) })
   );
 
-const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, frozen: typeof Frozen.Type) =>
+const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, drafts: readonly unknown[]) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
     const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
@@ -425,7 +416,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, fr
       ...(run.subject && { subject: run.subject }),
       context: formatParagraphs([run.title, run.body]),
       reply,
-      ...frozen,
+      drafts,
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
@@ -446,7 +437,7 @@ export const runChecksOnEndedRun = (
       lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
       '';
     const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
-    const snapshot = 'findings' in frozen ? { proposals: [], drafts: [] } : frozen;
+    const snapshot = 'findings' in frozen ? [] : frozen.drafts;
     const opened = {
       traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, snapshot))),
       files: yield* Effect.cached(caught(reopen(graph, run, false, reply, snapshot))),

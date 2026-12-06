@@ -114,7 +114,6 @@ const measureChecks = async (sessions: number, judged = false) => {
             subject: makeIssueSubject(index),
             context: '',
             reply: '',
-            proposals: [],
             dir: work,
             base: 'HEAD',
             git: { GIT_DIR: join(work, '.git'), GIT_WORK_TREE: work },

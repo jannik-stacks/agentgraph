@@ -1,7 +1,7 @@
 import { Schema, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
-import { IssueProposal, OptionalText, Proposal } from './proposal.ts';
+import { Draft, OptionalText, Proposal } from './proposal.ts';
 import {
   NonNegativeInt,
   Positive,
@@ -152,9 +152,15 @@ export type Checkout = typeof Checkout.Type & {
 
 const LineFields = { at: Schema.String, step: Schema.String };
 
+export const Write = Schema.Struct({
+  proposal: Draft,
+  on: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, under: OptionalText })),
+  answers: OptionalText,
+});
+
 export const Frozen = Schema.Struct({
-  proposals: Schema.Array(Schema.Union([IssueProposal, Proposal])),
   drafts: Schema.Array(Schema.Struct({ plugin: Schema.String, draft: Schema.Unknown })),
+  world: Schema.Struct({ controls: Schema.Array(Proposal), pushes: Schema.Array(Proposal), plan: Schema.Array(Write) }),
 });
 
 export const Trace = Schema.Union([

@@ -12,27 +12,28 @@ const comment: Drafted = { kind: 'comment', body: 'done' };
 const facts = {
   step,
   run: {},
-  own: 'agent/1',
-  base: 'main',
   proposals: [push] as readonly Drafted[],
   problems: [],
-  merges: {},
   diff: 'diff --git a/x b/x\n+++ b/x\n+x',
-  dirty: false,
-  tools,
 };
-type Flags = Partial<Record<'replying' | 'held' | 'pulled' | 'untouched' | 'changed', true>>;
+type Flags = Partial<Record<'replying' | 'held' | 'pulled' | 'untouched' | 'changed' | 'dirty', true>>;
 const settled: Flags = { held: true, pulled: true, changed: true };
+type Given = Partial<Omit<Parameters<typeof pickTryOutcome>[0], 'verdict' | 'plan'>> & {
+  tools?: string[];
+  view?: object;
+  base?: string;
+};
 
 const decide = async (
-  given: Partial<Omit<Parameters<typeof pickTryOutcome>[0], 'verdict'>> = {},
+  { tools: granted = tools, view, base = 'main', ...given }: Given = {},
   flags = settled,
   extra: unknown[] = []
 ) => {
   const o = { ...facts, ...given };
   const frozen = [...o.proposals, ...extra].map(draft => ({ plugin: 'git', draft }));
-  const { verdict } = await takeOutcomeDrafts({ run: {} as never, frozen, tools: o.tools, ...flags }, {} as never);
-  return pickTryOutcome({ ...o, verdict: verdict! });
+  const run = { subject: { plugin: 'folder', id: '7' }, branch: 'agent/1', ...view } as never;
+  const { verdict, plan } = await takeOutcomeDrafts({ run, frozen, tools: granted, base, ...flags }, {} as never);
+  return pickTryOutcome({ ...o, verdict: verdict!, plan: plan! });
 };
 const failed = (problems: string[]) => ({ outcome: { kind: 'failed', checks: [], proposals: [], problems } });
 const unpushed =
@@ -65,13 +66,15 @@ describe('the precedence of a try outcome', async () => {
 
   it('row 4: changed files without a push fail before a comment-only reply to unheld work', async () => {
     expect(
-      await decide({ proposals: [comment], dirty: true }, { replying: true, pulled: true, changed: true })
+      await decide({ proposals: [comment] }, { replying: true, pulled: true, changed: true, dirty: true })
     ).toEqual(failed([unpushed]));
   });
 
   it('row 4: a script with the push tool that changed files without a push fails', async () => {
     const script: Step = { name: 'code', does: { run: 'make', tools: ['git.push'] }, checks: [], tries: 1 };
-    expect(await decide({ step: script, proposals: [], dirty: true, tools: ['git.push'] })).toEqual(failed([unpushed]));
+    expect(await decide({ step: script, proposals: [], tools: ['git.push'] }, { ...settled, dirty: true })).toEqual(
+      failed([unpushed])
+    );
   });
 
   it('row 5: a comment-only reply to work that does not exist yet fails with the carried problems', async () => {
@@ -117,7 +120,12 @@ describe('the precedence of a try outcome', async () => {
   });
 
   it('row 12: a clean push lands', async () => {
-    expect(await decide()).toEqual({ world: [push], back: undefined, problems: [], answered: false });
+    expect(await decide()).toEqual({
+      world: { controls: [], pushes: [push], plan: [] },
+      back: undefined,
+      problems: [],
+      answered: false,
+    });
   });
 });
 
@@ -129,8 +137,8 @@ describe('pickTryOutcome', async () => {
       ["branch other is not this run's branch agent/1"],
     ],
     [
-      'refuses a merge of a pull request from another branch',
-      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as Drafted[], merges: { 4: 'other' } },
+      'refuses a merge when the run branch has no open pull request',
+      { proposals: [{ kind: 'merge', number: 4, head: 'x' }] as Drafted[] },
       ["merge #4 is not from this run's branch agent/1"],
     ],
     [
@@ -143,36 +151,32 @@ describe('pickTryOutcome', async () => {
       { proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'b' }] as Drafted[] },
       [],
     ],
+    [
+      'carries a protected label to the checks',
+      { proposals: [push, { kind: 'label', add: ['agent:done'] }] as Drafted[] },
+      ['label failed: only a human adds or removes agent:done'],
+    ],
   ])('%s', async (_, given, problems) => {
     expect(await decide(given)).toMatchObject({ problems });
   });
 
   it('stacks a pull request on the base run and lands a push onto its commit', async () => {
+    const stackBase = { branch: 'agent/2', pull: 3, sha: 'def' };
     const verdict = await decide({
       base: 'agent/2',
-      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' }, onto: { sha: 'abc' } },
+      view: { stackBase },
+      run: { onto: { sha: 'abc' } },
       proposals: [
         push,
         { kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Stacks on #9. Body' },
       ],
     });
     expect(verdict).toMatchObject({
-      world: [
-        { ...push, onto: 'abc' },
-        { kind: 'pull_request', base: 'agent/2', body: 'Body\n\nStacks on #3' },
-      ],
+      world: {
+        pushes: [{ ...push, onto: 'abc' }],
+        plan: [{ proposal: { kind: 'pull_request', base: 'agent/2', body: 'Body\n\nStacks on #3' } }],
+      },
       problems: [],
-    });
-  });
-
-  it('names the closed pull request a fresh branch replaces, once, ahead of the stack line', async () => {
-    const verdict = await decide({
-      replaces: 5,
-      run: { stackBase: { branch: 'agent/2', pull: 3, sha: 'def' } },
-      proposals: [{ kind: 'pull_request', branch: 'agent/1', base: 'main', title: 't', body: 'Replaces #5\nBody' }],
-    });
-    expect(verdict).toMatchObject({
-      world: [{ kind: 'pull_request', body: 'Body\n\nReplaces #5\n\nStacks on #3' }],
     });
   });
 

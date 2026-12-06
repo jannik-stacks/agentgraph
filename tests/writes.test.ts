@@ -1,4 +1,4 @@
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Schema } from 'effect';
 import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Rpc } from 'effect/rpc';
@@ -6,7 +6,7 @@ import type { Applied } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { readSubject, SettleSubject, Subjects, TrackerError, writeSubject } from '../src/subjects.ts';
 import { getOperationKey, readApplied, useRunLink, writeOnce, writeProposals, writeRun } from '../src/run/settle.ts';
-import type { Checkout, Run } from '../src/types.ts';
+import { type Checkout, Frozen, type Run } from '../src/types.ts';
 import { transition } from '../src/workflow.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { bodies, fresh, graph, w, world } from './world.ts';
@@ -100,13 +100,18 @@ const work = (): Checkout => ({ dir: '/w', base: 'b1', git: { GIT_DIR: '/w', GIT
 const push: Proposal = { kind: 'push', branch: 'agentgraph/7', message: 'fix' };
 const reply: Proposal = { kind: 'comment', body: 'Fixed.', under: 'r2' };
 const done: Proposal = { kind: 'comment', body: 'Done.' };
+const split = (proposals: readonly Proposal[]) =>
+  [
+    proposals.filter(p => p.kind === 'push'),
+    proposals.flatMap(p => (p.kind === 'push' ? [] : [{ proposal: p }])),
+  ] as const;
 const land = (run: Run, proposals: Proposal[], published?: string) => {
   const where = world();
   const { settles, layer } = recordSettles(published);
   const ran = Effect.runPromise(
     Effect.andThen(
       Effect.flatMap(Store, s => s.put(run)),
-      writeProposals(run, proposals, 8, { work: work(), tree: 't1' })
+      writeProposals(run, ...split(proposals), { work: work(), tree: 't1' })
     ).pipe(
       Effect.map(r => r.applied),
       Effect.provide(Layer.merge(layer, fileStore(where.data)))
@@ -128,7 +133,7 @@ test('a retried batch sends every write for placement and marks the ones that la
   const traced = getOperationKey(run, 7, reply, 'land:0');
   const { settles, layer } = recordSettles();
   await Effect.runPromise(
-    writeProposals(run, [reply, done], 8, { work: work(), tree: 't1' }).pipe(
+    writeProposals(run, ...split([reply, done]), { work: work(), tree: 't1' }).pipe(
       Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
     )
   );
@@ -155,7 +160,7 @@ test('the push receipt carries the head the push published, also when the push r
   expect(first.settles[0]!.pushed).toEqual({ branch: 'agentgraph/7', base: 'main', published: 'p1', ok: true });
   const { settles, layer } = recordSettles();
   await Effect.runPromise(
-    writeProposals(run, [push, done], 8, { work: work(), tree: 't1' }).pipe(
+    writeProposals(run, ...split([push, done]), { work: work(), tree: 't1' }).pipe(
       Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
     )
   );
@@ -174,7 +179,7 @@ test('a batch carries only the recorded outcomes of its own operations', async (
   await first.ran;
   const { settles, layer } = recordSettles();
   await Effect.runPromise(
-    writeProposals(run, [reply], 8, { work: work(), tree: 't1' }).pipe(
+    writeProposals(run, ...split([reply]), { work: work(), tree: 't1' }).pipe(
       Effect.provide(Layer.merge(layer, fileStore(first.where.data)))
     )
   );
@@ -199,10 +204,42 @@ test('a settle that fails after a write landed traces that write before the erro
   const failed = await Effect.runPromise(
     Effect.andThen(
       Effect.flatMap(Store, s => s.put(run)),
-      Effect.flip(writeProposals(run, [done, issue], 8, { work: work(), tree: 't1' }))
+      Effect.flip(writeProposals(run, [], [{ proposal: done }, { proposal: issue }], { work: work(), tree: 't1' }))
     ).pipe(Effect.provide(Layer.merge(layer, fileStore(where.data))))
   );
   const traced = await Effect.runPromise(readApplied(run).pipe(Effect.provide(fileStore(where.data))));
   expect(failed.message).toBe('tracker down');
   expect(traced).toEqual([{ proposal: done, ok: true, issue: 7, operation: getOperationKey(run, 7, done, 'land:0') }]);
+});
+
+test('a recorded frozen world lands its comment, pull request and label under the keys they had before', async () => {
+  const run = branched();
+  const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'b' };
+  const label: Proposal = { kind: 'label', add: ['x'] };
+  const issue = { kind: 'issue', relation: 'follow-up', title: 'Tidy', body: '## Done when\nTidy' } as const;
+  const recorded = Schema.decodeUnknownSync(Frozen)({
+    drafts: [],
+    world: {
+      controls: [],
+      pushes: [push],
+      plan: [{ proposal: done, on: { issue: 8 } }, { proposal: pull }, { proposal: label }, { proposal: issue }],
+    },
+  });
+  const { settles, layer } = recordSettles('p1');
+  await Effect.runPromise(
+    writeProposals(run, recorded.world.pushes, recorded.world.plan, { work: work(), tree: 't1' }).pipe(
+      Effect.provide(Layer.merge(layer, fileStore(world().data)))
+    )
+  );
+  const keys = settles[0]!.writes.map(w => w.operation);
+  expect(keys.slice(0, 3)).toEqual([done, pull, label].map((p, i) => getOperationKey(run, 7, p, `land:${i + 1}`)));
+  expect(keys[3]).toBe(getOperationKey(run, 7, issue, 'land:4'));
+  expect(keys).toMatchInlineSnapshot(`
+    [
+      "dbead3e09570ff724f24a43022db3f03e673f6d2d55a6a6c85db3dd053b199d3",
+      "daf7e831053af186ff32151f07bb3d2b65329d7c4d50278aa7acf3996669979a",
+      "87e7dfe6232d706d048dbc1f3025f1e86fd85b65fe9e568e17e6d351c003457f",
+      "225c0d4fdce0918430af39b5bec1f3bb959cbd8b7ff32a5b0a1f37b3cf41b9ff",
+    ]
+  `);
 });

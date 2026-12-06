@@ -9,6 +9,7 @@ import type { StatusTracker } from '../src/plugins/status.ts';
 import type { RunView } from '../src/requests.ts';
 import type { SubjectFilter } from '../src/subjects.ts';
 import workflow from '../src/plugins/workflow.ts';
+import { pickTriggerSettings } from '../src/run/events.ts';
 
 type View = typeof RunView.Type;
 
@@ -35,7 +36,13 @@ const placed = (step: string, more: object = {}) =>
 const foreign = (step: string, more = {}) => run(step, { subject: { plugin: 'github', id: '7' }, ...more });
 
 const makeWorld = (
-  o: { find?: (f: SubjectFilter) => Issue[]; ensure?: string[]; read?: (n: number) => Partial<Issue> } = {}
+  o: {
+    find?: (f: SubjectFilter) => Issue[];
+    ensure?: string[];
+    read?: (n: number) => Partial<Issue>;
+    on?: Record<string, unknown>;
+    runs?: object[];
+  } = {}
 ) => {
   const lines: string[] = [];
   const tracker: StatusTracker = {
@@ -45,11 +52,13 @@ const makeWorld = (
     setHeader: () => Effect.void,
     write: () => Effect.die('unused'),
   };
-  const on = { issue: { issues: { label: 'agent' } } };
+  const on = o.on ?? { issue: { issues: { label: 'agent' } } };
   const call: Call = async request =>
     request._tag === 'instances.read'
       ? ['main', 'other'].map(name => ({ name, repo: 'r', every: 1, data: '', on }))
-      : [];
+      : request._tag === 'run.list'
+        ? (o.runs ?? [])
+        : [];
   const files = { dir: mkdtempSync(join(tmpdir(), 'outcomes-')) };
   const log = (line: string) => void lines.push(line);
   const claim = async (at: string, _name: string, key: string) =>
@@ -124,6 +133,105 @@ describe('outcome tools', () => {
     expect(await w.judge(run('implement'))).toEqual({
       problems: ['the label draft is not a proposal this tracker writes'],
     });
+  });
+
+  it('refuses a stored foreign merge, branch and protected label with the tool texts', async () => {
+    const w = makeWorld({ find: () => [{ number: 4, state: 'open', pull: { branch: 'agentgraph/7' } } as Issue] });
+    w.keep(
+      { kind: 'merge', number: 9, head: 'abc' },
+      { kind: 'merge', number: 4, head: 'abc' },
+      { kind: 'pull_request', branch: 'other', base: 'main', title: 't', body: 'b' },
+      { kind: 'label', add: ['agent:done'] }
+    );
+    expect((await w.judge(placed('implement'), { base: 'main' }))?.problems).toEqual([
+      "merge #9 is not from this run's branch agentgraph/7",
+      "branch other is not this run's branch agentgraph/7",
+      'label failed: only a human adds or removes agent:done',
+    ]);
+  });
+
+  it.each([
+    ['no workflow marks a label', {}, ['agent:x']],
+    ['one workflow marks a label', { issue: { issues: { label: 'triage' } } }, ['triage', 'agent:x']],
+    [
+      'several workflows, some without a mark',
+      { a: { issues: { label: 'bug' } }, b: { issues: {} }, c: { comments: {} }, d: { issues: { label: 'ready' } } },
+      ['bug', 'ready', 'agent:x'],
+    ],
+  ])('protects every label a trigger names, at the tool and in stored drafts: %s', async (_, ons, protectedLabels) => {
+    const workflows = Object.fromEntries(Object.entries(ons).map(([name, on]) => [name, { name, on }]));
+    const w = makeWorld({ on: pickTriggerSettings({ workflows } as never) });
+    const refused: string[][] = [];
+    for (const label of [...protectedLabels, 'free']) {
+      const tool = await w.tools.label.run({ add: [label] }, w.at(run('implement'))).catch((e: Error) => e.message);
+      w.keep({ kind: 'label', remove: [label] });
+      refused.push([tool, ...((await w.judge(run('implement')))?.problems ?? [])]);
+    }
+    expect(refused).toEqual([
+      ...protectedLabels.map(label => [
+        `only a human adds or removes ${label}`,
+        `label failed: only a human adds or removes ${label}`,
+      ]),
+      ["The label lands when the engine accepts this session's work."],
+    ]);
+  });
+
+  it('stores the closed pull request a fresh branch replaces in the plan, scoped to the workflow', async () => {
+    const earlier = (id: string, workflow: string, branch: string, started: string) => ({
+      id,
+      workflow,
+      started,
+      checkout: { base: 'main', branch },
+    });
+    const w = makeWorld({
+      runs: [
+        earlier('r0', 'issue', 'agentgraph/7-old', '2026-12-04T00:00:00.000Z'),
+        earlier('r9', 'other', 'agentgraph/7-x', '2026-12-04T12:00:00.000Z'),
+      ],
+      find: f =>
+        f.branch === 'agentgraph/7-old' ? [{ number: 5, state: 'closed', pull: { branch: f.branch } } as Issue] : [],
+    });
+    w.keep({ kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 't', body: 'Replaces #2\nBody' });
+    const { plan } = await takeOutcomeDrafts({ run: placed('implement'), frozen: [], base: 'main' }, w.context);
+    expect(plan).toEqual([
+      {
+        proposal: {
+          kind: 'pull_request',
+          branch: 'agentgraph/7',
+          base: 'main',
+          title: 't',
+          body: 'Body\n\nReplaces #5',
+        },
+      },
+    ]);
+  });
+
+  it('resolves where each comment lands and which remark an aside answers', async () => {
+    const w = makeWorld();
+    w.keep({ kind: 'comment', body: 'Done.' }, { kind: 'comment', body: 'Fixed.', under: 'r2' }, { kind: 'react' });
+    const woken = placed('implement', {
+      replyTo: [
+        { issue: 8, under: 'r1' },
+        { issue: 8, under: 'r2' },
+      ],
+    });
+    expect((await takeOutcomeDrafts({ run: woken, frozen: [], to: 8 }, w.context)).plan).toEqual([
+      { proposal: { kind: 'comment', body: 'Done.' }, on: { issue: 8, under: 'r1' } },
+      { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, on: { issue: 8, under: 'r2' } },
+      { proposal: { kind: 'react' } },
+    ]);
+    const follow = { kind: 'issue', title: 'T', body: done, relation: 'follow-up', under: '8:e2' };
+    w.keep(follow, { kind: 'comment', body: 'Yes.', under: '8:e2' });
+    const answering = run('merge', {
+      replyTo: [
+        { issue: 7, id: 'c1' },
+        { issue: 8, id: 'e2', under: 'r2' },
+      ],
+    });
+    expect((await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context)).plan).toEqual([
+      { proposal: { kind: 'comment', body: 'Yes.', under: '8:e2' }, on: { issue: 8, under: 'r2' }, answers: '8:e2' },
+      { proposal: follow, on: { issue: 8, under: 'r2' }, answers: '8:e2' },
+    ]);
   });
 
   it('refuses in an aside what is not a follow-up or a reply to one of its comments', async () => {

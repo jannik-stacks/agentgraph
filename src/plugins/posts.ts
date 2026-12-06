@@ -9,7 +9,7 @@ import {
   type Subject,
 } from '../event.ts';
 import { type IssueStatus, issueStatuses } from './status.ts';
-import type { Proposal } from '../proposal.ts';
+import type { Drafted, Proposal } from '../proposal.ts';
 
 const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;
 
@@ -90,7 +90,7 @@ export const removeRunLink = (body: string) =>
 
 export const pickCommentPlaces = (
   run: Replies & { readonly subject: Subject },
-  proposals: readonly Proposal[],
+  proposals: readonly Drafted[],
   to?: number,
   aside?: boolean
 ) => {
@@ -99,7 +99,7 @@ export const pickCommentPlaces = (
   const n = readIssueNumber(run.subject);
   const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
   const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
-  return proposals.map((p): [number, Proposal] => {
+  return proposals.map((p): [number, Drafted] => {
     if (p.kind !== 'comment') return [n, p];
     const answered = aside ? findAnswered(run, p.under) : undefined;
     if (answered) {

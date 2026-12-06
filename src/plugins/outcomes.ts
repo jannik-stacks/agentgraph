@@ -1,10 +1,12 @@
 import { Effect, Result, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
-import { findAnswered, findBranchPull, findLabelRefusal, findMergeRefusal } from '../event.ts';
+import { findAnswered, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId, Drafted, IssueProposal } from '../proposal.ts';
-import { type FreezeDrafts, Refused, type RunView } from '../requests.ts';
+import { engine, type FreezeDrafts, Refused, type RunView } from '../requests.ts';
+import { formatParagraphs } from '../workflow.ts';
+import { pickCommentPlaces } from './posts.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
 import { deepest } from './subjects.ts';
 import { type Open, findTracker, type StatusTracker, StatusSettings } from './status.ts';
@@ -69,6 +71,22 @@ const findPr = async (tracker: StatusTracker, branch: string) =>
 const readMarks = (on: Record<string, Record<string, unknown>>) =>
   Object.values(on).flatMap(o => (isRecord(o.issues) && typeof o.issues.label === 'string' ? [o.issues.label] : []));
 
+const findLabelRefusal = (
+  p: { readonly kind: string; readonly add?: readonly string[]; readonly remove?: readonly string[] },
+  marks: readonly string[]
+) => {
+  const human =
+    p.kind === 'label'
+      ? [...(p.add ?? []), ...(p.remove ?? [])].filter(l => marks.includes(l) || l.startsWith(labelPrefix))
+      : [];
+  return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
+};
+
+const findMergeRefusal = (p: Drafted, own: string | undefined, pull: number | undefined) =>
+  p.kind === 'merge' && (!own || p.number !== pull)
+    ? `merge #${p.number} is not from this run's branch ${own ?? '(none)'}`
+    : undefined;
+
 const decodeDraft = Schema.decodeUnknownResult(Drafted, { onExcessProperty: 'error' });
 
 const issueShape =
@@ -106,7 +124,7 @@ const findRefusal = async (run: View, draft: Drafted, opened: Opened) => {
   if (draft.kind === 'label') return findLabelRefusal(draft, readMarks(opened.instance.on));
   if (draft.kind !== 'merge') return undefined;
   const own = run.branch ? (await findPr(opened.tracker, run.branch))?.number : undefined;
-  return findMergeRefusal(draft, run.branch, own === undefined ? {} : { [own]: run.branch });
+  return findMergeRefusal(draft, run.branch, own);
 };
 
 const describe: Record<Tool, string> = {
@@ -148,8 +166,7 @@ export const makeOutcomeTools = (open: Omit<Open, 'call'>) => ({
   merge: makeTool('merge', open),
 });
 
-const takeOwnDrafts = async (run: View, c: Context, ensure?: true) => {
-  const opened = run.attempt ? await findTracker(run, c) : undefined;
+const takeOwnDrafts = async (run: View, c: Context, opened: Opened | undefined, ensure?: true) => {
   if (!opened) return [];
   const drafts = await takeDrafts<Drafted>(c.files.dir, run);
   if (!ensure) return drafts;
@@ -170,10 +187,14 @@ const takeOwnDrafts = async (run: View, c: Context, ensure?: true) => {
 };
 
 const needsPull = 'a pass needs a pull request or an ask';
+const unpushed =
+  'files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask';
+const engineKinds = new Set(['ask', 'back', 'push', 'run', 'tell']);
 
 const pickVerdict = (
-  { run, frozen = [], aside, tools = [], ...f }: Rpc.Payload<typeof FreezeDrafts>,
-  own: readonly unknown[]
+  { run, frozen = [], aside, tools = [], base, ...f }: Rpc.Payload<typeof FreezeDrafts>,
+  own: readonly unknown[],
+  { marks, pull }: { marks: readonly string[]; pull: number | undefined }
 ): NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']> => {
   const malformed = own.flatMap(d =>
     Result.isSuccess(decodeDraft(d))
@@ -199,16 +220,30 @@ const pickVerdict = (
       ],
     };
   const drafted = [...frozen.map(d => d.draft), ...own].filter(Schema.is(Drafted));
+  const problems = [
+    ...malformed,
+    ...drafted.flatMap(p => [
+      ...((p.kind === 'push' || p.kind === 'pull_request') && p.branch !== run.branch
+        ? [`branch ${p.branch} is not this run's branch ${run.branch ?? '(none)'}`]
+        : []),
+      ...(p.kind === 'pull_request' && !run.stackBase && p.base !== base
+        ? [`pull request base ${p.base} is not this run's base ${base}`]
+        : []),
+      ...[findMergeRefusal(p, run.branch, pull)].filter(r => r !== undefined),
+    ]),
+  ];
   const has = (tool: string) => tools.some(t => t.endsWith(`.${tool}`));
   const back = drafted.some(p => p.kind === 'back');
   const world = drafted.filter(p => p.kind !== 'ask' && p.kind !== 'back');
   const commentsOnly = !back && world.every(p => p.kind === 'comment');
   const answer = commentsOnly && f.replying && f.held && f.untouched && drafted.length === frozen.length + own.length;
+  if (!answer && !back && has('push') && !world.some(p => p.kind === 'push') && f.dirty)
+    return { problems, end: { problems: [unpushed] } };
   if (f.replying && commentsOnly && world.length > 0 && !f.held && (has('push') || has('openPr')))
-    return { problems: malformed, end: { problems: [needsPull] } };
+    return { problems, end: { problems: [needsPull] } };
   if (!back && !world.some(p => p.kind === 'issue') && !f.held && has('push') && !f.changed)
     return {
-      problems: malformed,
+      problems,
       end: { problems: ['no change was made: change the files the issue needs and push them, or ask'], replace: true },
     };
   const unpulled =
@@ -217,10 +252,67 @@ const pickVerdict = (
     has('openPr') &&
     !f.pulled &&
     !drafted.some(p => p.kind === 'pull_request' || ('relation' in p && p.relation === 'part'));
-  return { problems: [...malformed, ...(unpulled ? [needsPull] : [])], ...(answer && { answer }) };
+  const labels = drafted.flatMap(p => {
+    const reason = findLabelRefusal(p, marks);
+    return reason === undefined ? [] : [`label failed: ${reason}`];
+  });
+  return { problems: [...problems, ...(unpulled ? [needsPull] : []), ...labels], ...(answer && { answer }) };
+};
+
+const makePlan = (
+  { run, aside, base, to }: Rpc.Payload<typeof FreezeDrafts>,
+  drafted: readonly Drafted[],
+  replaces: number | undefined
+) => {
+  const writes = drafted.filter(p => !engineKinds.has(p.kind));
+  const ordered = [...writes.filter(p => !('relation' in p)), ...writes.filter(p => 'relation' in p)];
+  const placed = pickCommentPlaces(run, ordered, to, aside !== undefined);
+  return ordered.map((p, i) => {
+    const [issue, q] = placed[i]!;
+    const answered = aside === undefined ? undefined : findAnswered(run, 'under' in p ? p.under : undefined);
+    const on =
+      p.kind === 'comment'
+        ? { issue, ...('under' in q && q.under !== undefined && { under: q.under }) }
+        : answered && { issue: answered.issue, ...(answered.under !== undefined && { under: answered.under }) };
+    const body =
+      p.kind === 'pull_request' &&
+      formatParagraphs([
+        p.body.replace(replaces ? /^(Stacks on|Replaces) #\d+\.?[ \t]*/gim : /^Stacks on #\d+\.?[ \t]*/gim, '').trim(),
+        replaces && `Replaces #${replaces}`,
+        run.stackBase && `Stacks on #${run.stackBase.pull}`,
+      ]);
+    return {
+      proposal: p.kind === 'pull_request' ? { ...p, base: base ?? p.base, body: body || '' } : p,
+      ...(on && { on }),
+      ...(answered && { answers: formatEventKey(answered.issue, answered) }),
+    };
+  });
+};
+
+const findReplaced = async (run: View, { instance, tracker }: Opened, call: Context['call']) => {
+  const before = (await call(engine.listRuns, { instance: instance.name, subject: run.subject.id }))
+    .filter(r => r.workflow === run.workflow && r.id !== run.id && r.started < run.started && r.checkout?.branch)
+    .toSorted((a, b) => a.started.localeCompare(b.started))
+    .at(-1)?.checkout?.branch;
+  if (!before || before === run.branch) return undefined;
+  const pull = findBranchPull(await Effect.runPromise(tracker.find({ branch: before })), before);
+  return pull?.state === 'closed' ? pull.number : undefined;
 };
 
 export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>, c: Context) => {
-  const drafts = await takeOwnDrafts(input.run, c, input.ensure);
-  return input.frozen ? { drafts, verdict: pickVerdict(input, drafts) } : { drafts };
+  const { run } = input;
+  const opened = run.attempt ? await findTracker(run, c) : undefined;
+  const drafts = await takeOwnDrafts(run, c, opened, input.ensure);
+  if (!input.frozen) return { drafts };
+  const drafted = [...input.frozen.map(d => d.draft), ...drafts].filter(Schema.is(Drafted));
+  const pull =
+    opened && run.branch && drafted.some(p => p.kind === 'merge')
+      ? (await findPr(opened.tracker, run.branch))?.number
+      : undefined;
+  const replaces =
+    opened && run.branch && drafted.some(p => p.kind === 'pull_request')
+      ? await findReplaced(run, opened, c.call)
+      : undefined;
+  const marks = opened ? readMarks(opened.instance.on) : [];
+  return { drafts, verdict: pickVerdict(input, drafts, { marks, pull }), plan: makePlan(input, drafted, replaces) };
 };

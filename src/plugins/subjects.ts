@@ -22,7 +22,6 @@ import {
 import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
 import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
-import { pickCommentPlaces } from './posts.ts';
 import { ReadEvents } from './requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
@@ -229,10 +228,7 @@ const fileIssues =
 
 const settleWrites =
   (write: WriteHandler, file?: ReturnType<typeof fileIssues>) =>
-  (
-    { writes, replies = [], traced, link, replyTo, to, aside, pushed }: Rpc.Payload<typeof SettleSubject>,
-    host: SubjectHost
-  ) =>
+  ({ writes, replies = [], traced, link, aside, pushed }: Rpc.Payload<typeof SettleSubject>, host: SubjectHost) =>
     Effect.gen(function* () {
       const decoded = yield* Effect.result(
         Effect.forEach(writes, w => decodeDraft(Schema.Union([IssueProposal, Proposal]))(w.proposal))
@@ -240,14 +236,14 @@ const settleWrites =
       if (Result.isFailure(decoded)) return { applied: [], start: [], error: decoded.failure };
       const all = writes.map((w, i) => ({ ...w, proposal: decoded.success[i]! }));
       const applied: Applied[] = [];
-      const post = (items: readonly { proposal: Proposal; operation: string }[]) =>
+      const post = (items: readonly (Pick<(typeof all)[number], 'operation' | 'on'> & { proposal: Proposal })[]) =>
         Effect.gen(function* () {
-          const placed = pickCommentPlaces(
-            { subject: host.subject, ...(replyTo && { replyTo }) },
-            items.map(w => w.proposal),
-            to,
-            aside
-          );
+          const n = Number(host.subject.id);
+          const placed = items.map(({ proposal: p, on }): [number, Proposal] => {
+            if (p.kind !== 'comment' || !on) return [on?.issue ?? n, p];
+            const { under: _under, ...reply } = p;
+            return [on.issue, on.under === undefined ? reply : { ...reply, under: on.under }];
+          });
           for (const [i, [issue, p]] of placed.entries()) {
             const { operation } = items[i]!;
             const landed = traced.find(a => a.operation === operation);
@@ -302,15 +298,15 @@ const settleWrites =
       applied.push(...filed.applied);
       if (filed.error || !aside || filed.applied.some(a => !a.ok)) return { ...filed, applied };
       const formatLink = (a: Applied) => `#${a.proposal.kind === 'issue' ? a.id : a.issue}`;
-      const folded = replies.map(({ answers, operation }) => ({
+      const folded = replies.map(({ answers, operation, on }) => ({
         operation,
+        ...(on && { on }),
         proposal: {
           kind: 'comment' as const,
           body: [
             ...all.flatMap(w => (w.answers === answers && w.proposal.kind === 'comment' ? [w.proposal.body] : [])),
             ...filed.applied.flatMap((a, i) => (filings[i]?.answers === answers ? [formatLink(a)] : [])),
           ].join('\n\n'),
-          ...(answers && { under: answers }),
         },
       }));
       const missed = yield* post(folded);

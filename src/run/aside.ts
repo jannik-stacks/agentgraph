@@ -86,15 +86,19 @@ const runAsideSession = (
             : new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` })
       );
     const check = (r: Effect.Success<ReturnType<typeof talk>>) =>
-      Effect.map(runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name }), ({ drafts, verdict }) => {
-        const foreign = drafts.flatMap(({ plugin, draft: d }) =>
-          plugin === run.subject.plugin || !Schema.is(Drafted)(d) || (d.kind === 'back' && open) ? [] : [d.kind]
-        );
-        return {
-          proposals: drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : [])),
-          problems: [...foreign.map(kind => `${to.name} may not propose ${kind} here`), ...verdict.problems],
-        };
-      });
+      Effect.map(
+        runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name, ...(pr && { to: pr.number }) }),
+        ({ drafts, verdict, plan }) => {
+          const foreign = drafts.flatMap(({ plugin, draft: d }) =>
+            plugin === run.subject.plugin || !Schema.is(Drafted)(d) || (d.kind === 'back' && open) ? [] : [d.kind]
+          );
+          return {
+            plan,
+            proposals: drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : [])),
+            problems: [...foreign.map(kind => `${to.name} may not propose ${kind} here`), ...verdict.problems],
+          };
+        }
+      );
     let r = yield* talk(ask(!kept), ask(true), kept, !!kept);
     let checked = yield* check(r);
     if (checked.problems.length > 0 && r.id !== undefined) {
@@ -104,13 +108,8 @@ const runAsideSession = (
     }
     if (checked.problems.length > 0)
       return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
-    const { proposals } = checked;
-    const back = proposals.find(p => p.kind === 'back');
-    const { applied: landed } = yield* writeProposals(
-      run,
-      proposals.filter(p => p.kind !== 'back'),
-      pr?.number
-    ).pipe(useRunLink(run, r.id));
+    const back = checked.proposals.find(p => p.kind === 'back');
+    const { applied: landed } = yield* writeProposals(run, [], checked.plan).pipe(useRunLink(run, r.id));
     yield* writeAppliedTrace(run.id, step.name, landed);
     const missed = landed.filter(a => !a.ok);
     if (missed.length > 0)

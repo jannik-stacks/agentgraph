@@ -5,7 +5,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, Checkpoint, Frozen, Run } from './types.ts';
+import { Checkout, Checkpoint, Frozen, Run, Write } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
@@ -140,8 +140,15 @@ export const FreezeDrafts = Rpc.make('drafts.freeze', {
     pulled: Flag,
     untouched: Flag,
     changed: Flag,
+    dirty: Flag,
+    base: Schema.optionalKey(Schema.String),
+    to: Schema.optionalKey(PositiveInt),
   },
-  success: Schema.Struct({ drafts: Schema.Array(Schema.Unknown), verdict: Schema.optionalKey(Verdict) }),
+  success: Schema.Struct({
+    drafts: Schema.Array(Schema.Unknown),
+    verdict: Schema.optionalKey(Verdict),
+    plan: Schema.optionalKey(Schema.Array(Write)),
+  }),
   error: Refused,
 });
 
