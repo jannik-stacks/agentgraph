@@ -6,9 +6,9 @@ import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import { fileStore, getRecordPath, pruneLogs, Store, type InstanceHost } from './store.ts';
-import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
+import { findSubjects, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
 import { ReadEvents } from './plugins/requests.ts';
-import { PullRead, runPullRequest } from './trackers.ts';
+import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { type Run, type RunRecord } from './types.ts';
 
@@ -47,19 +47,10 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* listOn(issue);
-        const pull = issue
-          ? yield* provided(
-              Effect.flatMap(Subjects, subjects =>
-                subjects.handles(PullRead) ? runPullRequest(PullRead, data, issue, {}) : Effect.succeed(undefined)
-              )
-            )
-          : undefined;
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
-            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
-                Effect.map(provided(readSubject(n)), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
-              );
+            : yield* provided(runSubjectRequest(ReadSubjectView, issue, { runs }));
         return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) => provided(runSubjectRequest(SaySubject, issue, { text })).pipe(Effect.mapError(fail)),

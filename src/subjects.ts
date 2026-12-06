@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { Context, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
@@ -231,7 +230,7 @@ export const makeSubjectsLayer = (
     Effect.flatMap(currentRunLinkRef, link =>
       Effect.tryPromise({
         try: () =>
-          open(subject, operation ?? link?.operation ?? randomUUID()).call(request, payload) as Promise<
+          open(subject, operation ?? link?.operation ?? crypto.randomUUID()).call(request, payload) as Promise<
             Rpc.Success<typeof request>
           >,
         catch: makeTrackerError,

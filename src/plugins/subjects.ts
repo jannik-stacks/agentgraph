@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { Effect, Record, Result, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
-import { Applied, type Issue, isAddable, makeSubject, type RunLink, type Subject } from '../event.ts';
+import { Applied, type Issue, isAddable, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
 import { getSha } from '../hash.ts';
 import { IssueProposal, Proposal } from './proposal.ts';
 import {
@@ -21,10 +21,11 @@ import {
   WriteSubject,
   TrackerError,
 } from '../subjects.ts';
-import { PullExport, PullMerge, PullRead, PullReview } from './pulls.ts';
+import { findNewestBranch, PullExport, PullMerge, type PullRead, PullReview } from './pulls.ts';
 import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
 import { ReadEvents } from './requests.ts';
+import { ReadSubjectView } from './subjects/requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -52,7 +53,7 @@ const scoped = {
   setStatus: SetStatus,
   setHeader: SetHeader,
   status: ReadStatus,
-  readPull: PullRead,
+  view: ReadSubjectView,
   reviewPull: PullReview,
   mergePull: PullMerge,
   exportPull: PullExport,
@@ -84,7 +85,10 @@ const refuseHiddenCheckout = ({ checkout }: Rpc.Payload<typeof WriteSubject>) =>
 };
 
 type SubjectHost = RequestHost & { subject: Subject };
-type SubjectHandlers = Handlers<typeof scoped & { findWrite: typeof FindWrite }, SubjectHost>;
+type SubjectHandlers = Handlers<
+  typeof scoped & { findWrite: typeof FindWrite; readPull: typeof PullRead },
+  SubjectHost
+>;
 export type ProposalWrite = Omit<Rpc.Payload<typeof WriteSubject>, 'proposal'> & { proposal: Proposal };
 type WriteHandler = (
   payload: ProposalWrite,
@@ -333,7 +337,7 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base'> & {
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view'> & {
   write?: WriteHandler;
   base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
 } & Handlers<Omit<typeof open, 'held'>, RequestHost>;
@@ -356,7 +360,13 @@ const sayLocally =
 export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const write = given.write && given.findWrite ? findWriteFirst(given.write, given.findWrite) : given.write;
   const caught = write && catchWrite(write);
-  const { read, find, tracker, base } = given;
+  const { read, find, tracker, base, readPull } = given;
+  const readOn = (host: SubjectHost) => (n: number) =>
+    read
+      ? Effect.suspend(() => read(undefined, { ...host, subject: makeSubject(host.subject, n) })).pipe(
+          Effect.catchDefect(e => Effect.fail(makeTrackerError(e)))
+        )
+      : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }));
   const handlers = {
     ...given,
     base: (payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
@@ -375,6 +385,17 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
       find &&
       ((payload: Rpc.Payload<typeof FindHolds>, host: RequestHost) =>
         findHolds(payload, branch => find({ branch }, host))),
+    view:
+      read &&
+      (({ runs }: Rpc.Payload<typeof ReadSubjectView>, host: SubjectHost) =>
+        Effect.gen(function* () {
+          const branch = findNewestBranch(runs);
+          const pull = readPull ? yield* readPull(branch === undefined ? {} : { branch }, host) : undefined;
+          const n = readIssueNumber(host.subject);
+          return yield* Effect.forEach([...new Set([n, pull?.number ?? n])], k =>
+            Effect.map(readOn(host)(k), t => ({ ...t, diff: k === pull?.number ? pull.diff : '' }))
+          );
+        })),
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {

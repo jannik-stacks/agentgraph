@@ -4,6 +4,7 @@ import { Comment, type Event, findBranchPull, type Issue, isRunOn, PositiveInt, 
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose, TrackerError } from '../subjects.ts';
+import type { Run } from '../types.ts';
 
 export const PullRead = Rpc.make('pull.read', {
   payload: onBranch,
@@ -59,15 +60,14 @@ export const findPull = (issues: readonly Issue[], n: number, branch: string | u
 const readRuns = (data: string) =>
   Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)), Effect.mapError(makeTrackerError));
 
+export const findNewestBranch = (runs: readonly Run[]) =>
+  runs
+    .filter(r => r.checkout?.branch)
+    .toSorted((a, b) => a.started.localeCompare(b.started))
+    .at(-1)?.checkout?.branch;
+
 export const findBranch = (data: string, issue: number) =>
-  Effect.map(
-    readRuns(data),
-    runs =>
-      runs
-        .filter(r => isRunOn(r, issue) && r.checkout?.branch)
-        .toSorted((a, b) => a.started.localeCompare(b.started))
-        .at(-1)?.checkout?.branch
-  );
+  Effect.map(readRuns(data), runs => findNewestBranch(runs.filter(r => isRunOn(r, issue))));
 
 export const findBranchIssue = (data: string, branch: string) =>
   Effect.map(

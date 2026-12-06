@@ -1,7 +1,8 @@
 import { Effect, Layer, Schema, Struct } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
-import { NonNegativeInt, PositiveInt, Event, Issue, VerbCall } from './event.ts';
+import { NonNegativeInt, PositiveInt, VerbCall } from './event.ts';
+import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { ResultSheet } from './results.ts';
 import { Run, RunRecord, TimelineLine, Verdict } from './types.ts';
 
@@ -76,13 +77,7 @@ export const Actions = RpcGroup.make(
   Rpc.make('show', {
     payload: { issue: Schema.optionalKey(PositiveInt) },
     success: Schema.Struct({
-      issues: Schema.Array(
-        Schema.Struct({
-          ...Issue.fields,
-          events: Schema.optionalKey(Schema.Array(Event)),
-          diff: Schema.optionalKey(Schema.String),
-        })
-      ),
+      issues: ReadSubjectView.successSchema,
       runs: Schema.Array(Run),
       notes: Schema.Array(Schema.String),
     }),
