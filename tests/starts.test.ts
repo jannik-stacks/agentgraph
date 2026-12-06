@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { type Event, Refused } from '../src/plugin.ts';
+import { readReplyTarget } from '../src/plugins/replies.ts';
 import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
@@ -483,6 +484,18 @@ describe('pull request moves', () => {
     expect((await takeMoves([line('a.ts', 3, 'rename')], { live: false })).calls).toEqual([
       ['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l' }],
     ]);
+  });
+
+  it('persists the line target before a busy delivery and reuses it when intake restarts', async () => {
+    const dir = tmp('moves');
+    const m = line('a.ts', 3, 'rename');
+    await takeMoves([m], { live: false, refuse: true, busy: true, dir });
+    const target = await readReplyTarget(dirname(dir), m.issue, m.comment!.id);
+    const retried = await takeMoves([], { live: false, dir });
+    const duplicate = await takeMoves([m], { live: false, dir });
+    expect(target).toEqual({ under: 'l' });
+    expect(retried.calls).toEqual([['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l' }]]);
+    expect(duplicate.calls).toEqual([]);
   });
 
   it('tells an ended run the body of a change request as a remark', async () => {

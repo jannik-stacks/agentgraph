@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { TrackerError, findSubjects, readSubject, Subjects } from '../src/subjects.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -122,6 +123,49 @@ describe('a plain comment on the pull request of a run', () => {
       replies: filedReply(9),
       filed: [followUp.title],
     });
+  });
+
+  it('recovers the plugin target after intake restarts and delivers the reply once', async () => {
+    const { where, run } = setup();
+    await run(waiting(where));
+    const m = inline(asked, '2026-10-16T00:00:05.000Z');
+    say(where, m);
+    await takeStarts(where, run, merging);
+    const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [t.call.input] : []));
+    const restarted = services(where, [[start('g'), reply(answer)]]);
+    await syncWithStarts(where, restarted.run, merging, { issue: 7, marked: true });
+    await syncWithStarts(where, restarted.run, merging, { issue: 7, marked: true });
+    expect(calls).toEqual([{ text: expect.stringContaining(asked), comment: m.comment!.id }]);
+    expect(restarted.specs).toHaveLength(1);
+    expect(readComments(where, 8).map(r => r.comment!.under)).toEqual([m.comment!.id]);
+    expect(readPendingKeys(where)).toEqual([]);
+  });
+
+  it('accepts a deleted line target at intake and refuses its post in the plugin after restart', async () => {
+    const { where, run } = setup();
+    await run(waiting(where));
+    const m = inline(asked, '2026-10-16T00:00:05.000Z');
+    say(where, m);
+    const path = issuePath(where.tracker, 8, 'events.jsonl');
+    await takeStarts(where, run, merging, async call => {
+      writeFileSync(
+        path,
+        readFileSync(path, 'utf8')
+          .split('\n')
+          .filter(l => !l.includes(m.comment!.id))
+          .join('\n')
+      );
+      return run(runInstruction(merging, call, true));
+    });
+    const restarted = services(where, [[start('g'), reply(answer)]]);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const refused = readTrace(where.data, 'run-7').flatMap(t =>
+      'applied' in t && !t.applied.ok ? [t.applied.reason] : []
+    );
+    expect(restarted.specs).toHaveLength(1);
+    expect(refused).toContain(`no review comment ${m.comment!.id} on #8`);
+    expect(readComments(where, 8)).toEqual([]);
+    expect(readPendingKeys(where)).toEqual([`8:${m.comment!.id}`]);
   });
 
   it('reaches the aside, not a router run, in a graph with a router', async () => {

@@ -1823,6 +1823,16 @@ describe('githubTracker', () => {
     ]);
   });
 
+  it('still reports a deleted line target as a refused post', async () => {
+    const f = fake({
+      'POST /repos/o/r/pulls/8/comments/5/replies': () => ({ status: 404, body: { message: 'Not Found' } }),
+    });
+    const proposal = { kind: 'comment', body: 'fixed', under: '5' } as const;
+    const applied = await run(f, writeSubject(8, proposal));
+    expect(applied).toMatchObject({ proposal, ok: false, reason: expect.stringContaining('Not Found') });
+    expect(f.calls.some(c => c.path === '/repos/o/r/issues/8/comments')).toBe(false);
+  });
+
   it('ends every body it posts for a run with a ⁂ link on its own line and a hidden marker, and drops one the agent wrote', async () => {
     const f = fake({
       'POST /repos/o/r/issues/7/comments': { id: 31, html_url: 'u31' },
