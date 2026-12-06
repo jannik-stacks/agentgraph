@@ -1,10 +1,11 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn } from '../event.ts';
-import { makeTrackerError, type ReadBase, type SubjectFilter, TrackerError } from '../subjects.ts';
+import { makeTrackerError, type ReadBase, TrackerError } from '../subjects.ts';
 import { engine, type Requests, type RequestHost } from '../requests.ts';
 import type { Run } from '../record.ts';
 import { formatParagraphs, formatSettled, formatTemplate } from '../workflow.ts';
+import type { StatusTracker } from './status.ts';
 import { formatSubjectContext } from './context.ts';
 
 type Reads = {
@@ -19,76 +20,19 @@ const findStackBase = (template: string | undefined, stacksOn: number, open: rea
   return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
 };
 
-export const findCheckoutWait = (
-  {
-    listing,
-    stacks,
-    runs,
-    issue,
-    template,
-    run,
-  }: Pick<Rpc.Payload<typeof ReadBase>, 'stacks' | 'runs' | 'issue' | 'template'> & {
-    listing: readonly Issue[];
-    run: Run;
-  },
-  find: Reads['find'],
-  read: (n: number) => Effect.Effect<Issue, TrackerError>
-) => {
-  const isLanded = (template: string, n: number) =>
-    Effect.gen(function* () {
-      const parent = yield* read(n).pipe(Effect.orElseSucceed(() => undefined));
-      if (!parent) return true;
-      if (parent.pull) return parent.state === 'merged';
-      const branch =
-        runs
-          .filter(r => isRunOn(r, n) && !!r.checkout?.branch)
-          .toSorted((a, b) => a.started.localeCompare(b.started))
-          .at(-1)?.checkout?.branch ?? formatTemplate(template, parent);
-      return yield* Effect.suspend(() => find(branch)).pipe(
-        Effect.catchDefect(e => Effect.fail(makeTrackerError(e))),
-        Effect.map(found => found.some(p => p.pull?.branch === branch && p.state === 'merged')),
-        Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true))
-      );
-    });
-  return Effect.gen(function* () {
-    if (!template) return undefined;
-    const r = run;
-    const t = issue;
-    const closes = (t.dependsOn ?? []).filter(n => listing.some(o => o.number === n)).map(n => `#${n}`);
-    const on = stacks && !r.checkout ? t.stacksOn : undefined;
-    const parent = listing.find(o => o.number === on);
-    const waits = parent && !findStackBase(template, on!, listing);
-    const dropped = on !== undefined && !parent && !(yield* isLanded(template, on));
-    const until = [
-      closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
-      waits && `#${on} has a pull request`,
-    ].filter(Boolean);
-    const why = [
-      until.length && `until ${until.join(' and ')}`,
-      dropped && `#${on}, which it stacks on, closed without a merged pull request`,
-    ].filter(Boolean);
-    return why.length ? why.join('; ') : undefined;
-  });
-};
-
 export const readCheckoutWait = async (
   plugin: string,
   { run: id }: Rpc.Payload<Requests['session.checked']>,
   host: Pick<RequestHost, 'call' | 'subject'>,
-  open: () => {
-    read: (n: number) => Effect.Effect<Issue, TrackerError>;
-    find: (filter: SubjectFilter) => Effect.Effect<Issue[], TrackerError>;
-  }
+  open: () => Pick<StatusTracker, 'read' | 'find'>
 ) => {
   if (host.subject?.plugin !== plugin) return undefined;
-  const reads = open();
   const instance = (await host.call(engine.readInstances, undefined)).find(i => i.name === id.instance);
   if (!instance) throw new Error(`no instance ${id.instance}`);
-  const runs = await host.call(engine.listRuns, { instance: instance.name });
-  const run = runs.find(r => r.id === id.id);
-  if (!run) throw new Error(`no run ${id.id}`);
+  const { run } = await host.call(engine.readRun, id);
   const template = instance.branches?.[run.workflow];
   if (template === undefined) return undefined;
+  const reads = open();
   const issue = await Effect.runPromise(reads.read(Number(host.subject.id)));
   if (
     issue.state !== 'open' ||
@@ -96,14 +40,40 @@ export const readCheckoutWait = async (
   )
     return undefined;
   const listing = await Effect.runPromise(reads.find({ state: 'open' }));
-  const wait = await Effect.runPromise(
-    findCheckoutWait(
-      { issue, listing, runs, run, stacks: !!instance.stacks, template },
-      branch => reads.find({ branch }),
-      reads.read
-    )
-  );
-  return wait === undefined ? undefined : { wait };
+  const closes = (issue.dependsOn ?? []).filter(n => listing.some(o => o.number === n)).map(n => `#${n}`);
+  const on = instance.stacks && !run.checkout ? issue.stacksOn : undefined;
+  const parent = listing.find(o => o.number === on);
+  const waits = parent && !findStackBase(template, on!, listing);
+  const dropped =
+    on !== undefined &&
+    !parent &&
+    !(await Effect.runPromise(
+      Effect.gen(function* () {
+        const closed = yield* reads.read(on).pipe(Effect.orElseSucceed(() => undefined));
+        if (!closed) return true;
+        if (closed.pull) return closed.state === 'merged';
+        const runs = yield* Effect.promise(() => host.call(engine.listRuns, { instance: instance.name }));
+        const branch =
+          runs
+            .filter(r => isRunOn(r, on) && !!r.checkout?.branch)
+            .toSorted((a, b) => a.started.localeCompare(b.started))
+            .at(-1)?.checkout?.branch ?? formatTemplate(template, closed);
+        return yield* Effect.suspend(() => reads.find({ branch })).pipe(
+          Effect.catchDefect(e => Effect.fail(makeTrackerError(e))),
+          Effect.map(found => found.some(p => p.pull?.branch === branch && p.state === 'merged')),
+          Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${on}`, e), true))
+        );
+      })
+    ));
+  const until = [
+    closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
+    waits && `#${on} has a pull request`,
+  ].filter(Boolean);
+  const why = [
+    until.length && `until ${until.join(' and ')}`,
+    dropped && `#${on}, which it stacks on, closed without a merged pull request`,
+  ].filter(Boolean);
+  return why.length ? { wait: why.join('; ') } : undefined;
 };
 
 export const pickCheckout = (

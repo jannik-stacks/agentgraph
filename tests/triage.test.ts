@@ -1,3 +1,4 @@
+import { engine } from '../src/requests.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
@@ -32,7 +33,7 @@ import { type SessionEvent } from '../src/schemas.ts';
 import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
 import { readOwner, startParts } from '../src/run/start.ts';
 import { getSha } from '../src/hash.ts';
-import { findCheckoutWait } from '../src/plugins/checkout.ts';
+import { readCheckoutWait } from '../src/plugins/checkout.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { RequestHost } from '../src/define.ts';
 
@@ -1390,19 +1391,27 @@ describe('holds', () => {
       ...more,
     });
     const r = begin(graph.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
-    const holds = await Effect.runPromise(
-      findCheckoutWait(
-        {
-          listing: [makeIssue(2, 'open', { stacksOn: 1 })],
-          stacks: true,
-          runs: [r],
-          run: r,
-          issue: makeIssue(2, 'open', { stacksOn: 1 }),
-          template: 'agentgraph/{issue}',
+    const holds = await readCheckoutWait(
+      'folder',
+      { run: { id: r.id, instance: 'app' }, spend: { usd: 0, input: 0, output: 0 }, minutes: 1 },
+      {
+        subject: r.subject,
+        call: async request => {
+          if (request._tag === engine.readInstances._tag)
+            return [{ name: 'app', branches: { issue: 'agentgraph/{issue}' }, stacks: true }] as never;
+          if (request._tag === engine.readRun._tag) return { run: r } as never;
+          if (request._tag === engine.listRuns._tag) return [r] as never;
+          throw new Error(`unexpected request ${request._tag}`);
         },
-        find as () => Effect.Effect<never, TrackerError>,
-        () => Effect.succeed(makeIssue(1, 'closed'))
-      )
+      },
+      () => ({
+        read: n =>
+          Effect.succeed({ ...makeIssue(n, n === 1 ? 'closed' : 'open', n === 2 ? { stacksOn: 1 } : {}), events: [] }),
+        find: filter =>
+          filter.branch
+            ? (find() as Effect.Effect<never, TrackerError>)
+            : Effect.succeed([makeIssue(2, 'open', { stacksOn: 1 })]),
+      })
     );
     expect(holds).toBeUndefined();
   });

@@ -122,7 +122,9 @@ it('lists a run at its limits with what to do', () => {
     status: 'waiting',
     waiting: { why },
   } as Run;
-  expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r))[0]).toBe(`a issue #3 is waiting: ${why}`);
+  expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r, 'acme/app', '', ['say']))).toEqual([
+    `a issue #3 is waiting: ${why}`,
+  ]);
 });
 
 it('names the cause of an engine error from the parked run, which keeps it out of the shown reason', () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Struct } from 'effect';
-import { type Workflow, transition, isRunDone, isHumanWaitStep, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store, type StoreError } from '../store.ts';
@@ -14,12 +14,11 @@ import {
   type TrackerError,
 } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
-import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
-import { readQueuedOutcome, writeHandled, findRouter, runSessionHooks } from './events.ts';
+import { readQueuedOutcome, writeHandled, findRouter } from './events.ts';
 import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
-import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts';
+import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
@@ -51,26 +50,12 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
-        const hookResult = yield* runSessionHooks(graph, current, {
+        const admitted = yield* runAdmission(graph, current, {
           ...(issue && { labels: issue.labels, events: issue.events }),
           ...(stop && { stop }),
         });
-        if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
-        if (hookResult.wait !== undefined) {
-          current = yield* writeRun(graph, { ...current, status: 'waiting', waiting: { why: hookResult.wait } });
-          return true;
-        }
-        if (current.waiting && 'why' in current.waiting) {
-          const { waiting: _, ...rest } = current;
-          current = yield* writeRun(graph, {
-            ...rest,
-            status: isHumanWaitStep(w.steps.find(s => s.name === current.step)!) ? 'waiting' : 'running',
-          });
-        }
-        const { call } = hookResult;
-        const outcome = call && verbTable[call.verb].apply(current, call.input);
-        if (outcome) yield* settle(outcome, transition(w, current, outcome));
-        return outcome !== undefined;
+        current = admitted.run;
+        return admitted.why !== undefined;
       });
     const walk = Effect.gen(function* () {
       const issue = yield* readSubject(run.subject);

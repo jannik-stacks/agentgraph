@@ -182,6 +182,12 @@ describe('the status header', () => {
     expect(line([{ ...run, status: 'stopped' }])).toBe(`${mark} Stopped at implement, step 2 of 3`);
     expect(line([{ ...run, status: 'done' }])).toBe(`${mark} 3 of 3 steps done`);
     expect(line([{ ...run, status: 'done' }], false, () => ['implement'])).toBe(`${mark} Done`);
+    const refused = { ...run, status: 'waiting' as const, waiting: { why: 'until checks pass' } };
+    expect([findIssueStatus([refused], true), line([refused])]).toEqual([
+      'working',
+      `${mark} Waiting at implement, step 2 of 3`,
+    ]);
+    expect(header([refused])).toContain('waiting: until checks pass');
     expect(line([run], false, () => ['implement'])).toBe(`${mark} Working on implement`);
     expect(header([])).toBe('');
   });

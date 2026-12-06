@@ -8,8 +8,8 @@ import {
 } from '../subjects.ts';
 import { Effect, Stream } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import { isRunDone } from '../workflow.ts';
-import { isParked } from '../verbs.ts';
+import { isRunDone, isHumanWaitStep, transition } from '../workflow.ts';
+import { isParked, verbTable } from '../verbs.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import type { Draft, Push } from '../proposal.ts';
@@ -17,10 +17,11 @@ import { getSha } from '../hash.ts';
 import { type Applied, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
-import { getReplyKey, findUnansweredCalls } from './events.ts';
+import { getReplyKey, findUnansweredCalls, runSessionHooks } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import type { Run, Write } from '../record.ts';
 import type { Checkout } from '../types.ts';
+import { makeOutcomeLine } from '../trace.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -68,6 +69,28 @@ export const writeRun = (graph: Graph, given: Run, publish = false) =>
       yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
     return run;
   }).pipe(useRunLink(given));
+
+export const runAdmission = (graph: Graph, run: Run, input: Parameters<typeof runSessionHooks>[2] = {}) =>
+  Effect.gen(function* () {
+    const checked = yield* runSessionHooks(graph, run, input);
+    const w = graph.workflows[run.workflow]!;
+    let next = checked.run;
+    if (checked.wait !== undefined && !isRunDone(next))
+      next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
+    else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
+      const { waiting: _, ...rest } = next;
+      const status = isHumanWaitStep(w.steps.find(s => s.name === next.step)!) ? 'waiting' : 'running';
+      next = { ...rest, status };
+    }
+    const outcome =
+      checked.wait === undefined && checked.call && verbTable[checked.call.verb].apply(next, checked.call.input);
+    if (outcome) {
+      const moved = transition(w, next, outcome);
+      yield* (yield* Store).trace(run.id, makeOutcomeLine(run.step, outcome, moved));
+      next = moved;
+    }
+    return { run: yield* writeRun(graph, next), why: checked.wait ?? checked.call?.input.why };
+  });
 
 export const pickMovedRun = (current: Run, moved: Run) => {
   const { waiting: _waiting, retried: _retried, reason: _reason, ...rest } = moved;

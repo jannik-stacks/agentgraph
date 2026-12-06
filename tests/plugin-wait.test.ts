@@ -1,3 +1,5 @@
+import type { Issue } from '../src/event.ts';
+import { runFollow, runCatchUp } from '../src/run/pull/follow.ts';
 import { Effect, Schema } from 'effect';
 import { beforeAll, expect, it } from 'vitest';
 import { Checkpoint } from '../src/record.ts';
@@ -85,6 +87,56 @@ it('accepts stop while a check refuses and decodes the wait checkpoint without a
     { why: 'blocked' },
     'stopped',
     'enough',
+    0,
+  ]);
+});
+
+it('rechecks refusal under the lock before following a moved base into a checkout', async () => {
+  const where = world();
+  const { run, specs } = services(where, []);
+  const checked = addTestHook(graph, { name: 'blocked', on: { session: () => ({ wait: 'blocked' }) } });
+  const initial = { ...fresh(), stackBase: { pull: 8, branch: 'parent', sha: 'old' } };
+  const parent: Issue = {
+    number: 8,
+    title: 'Parent',
+    body: '',
+    state: 'open',
+    labels: [],
+    author: 'morgan',
+    url: 'https://example.com/8',
+    pull: { branch: 'parent', base: 'main', head: 'new' },
+  };
+  await run(Effect.flatMap(Store, s => s.put(initial)));
+  await run(runFollow(w, initial, [parent], checked));
+  const waited = await run(Effect.flatMap(Store, s => s.get(initial.id)));
+  expect([waited?.status, waited?.waiting, waited?.checkout, specs.length]).toEqual([
+    'waiting',
+    { why: 'blocked' },
+    undefined,
+    0,
+  ]);
+});
+
+it('rechecks refusal before review catch-up checks out a workspace', async () => {
+  const where = world();
+  const { run, specs } = services(where, []);
+  const checked = addTestHook(graph, { name: 'blocked', on: { session: () => ({ wait: 'blocked' }) } });
+  const initial = { ...fresh(), step: 'merge', status: 'waiting' as const, feedback: 'keep' };
+  await run(Effect.flatMap(Store, s => s.put(initial)));
+  await run(
+    Effect.scoped(
+      Effect.andThen(
+        Effect.flatMap(Store, s => s.lock(initial.id)),
+        runCatchUp(w, initial, checked, { branch: 'agentgraph/7', base: 'main', head: 'new' })
+      )
+    )
+  );
+  const waited = await run(Effect.flatMap(Store, s => s.get(initial.id)));
+  expect([waited?.status, waited?.waiting, waited?.feedback, waited?.checkout, specs.length]).toEqual([
+    'waiting',
+    { why: 'blocked' },
+    'keep',
+    undefined,
     0,
   ]);
 });

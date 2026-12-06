@@ -16,7 +16,7 @@ import { findSubjects, getEvents, readContext, readNeededSubjects, readSubject, 
 import { findBranchPull, type Issue, type Applied, readIssueNumber, type Subject } from '../../event.ts';
 import type { Push, Rebase } from '../../proposal.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
-import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
+import { writeAppliedTrace, writeRun, runAdmission, useRunLink } from '../settle.ts';
 import { startWorkflowRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
@@ -67,7 +67,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       findBranchPull(issues, named)?.pull.head ??
       '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
-    const run = (yield* store.get(given.id)) ?? given;
+    let run = (yield* store.get(given.id)) ?? given;
     const base = run.stackBase;
     if (isRunDone(run) || !base) return;
     const landed = to.branch !== base.branch;
@@ -75,6 +75,9 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     const unprompted = base.from !== undefined && run.status === 'waiting' && !run.reason?.includes(stuck);
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
+    const admitted = yield* runAdmission(graph, run);
+    run = admitted.run;
+    if (admitted.why !== undefined) return;
     const work = yield* sandbox.checkout({ from: to.branch, branch });
     if ((work.head ?? '') !== tipSha) return;
     const moved = work.head
@@ -141,8 +144,11 @@ export const readBaseGain = (subject: Subject, work: Checkout, base: string, fro
       .gain!;
   });
 
-export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
+export const runCatchUp = (w: Workflow, given: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
   Effect.gen(function* () {
+    const admitted = yield* runAdmission(graph, given);
+    const run = admitted.run;
+    if (admitted.why !== undefined) return;
     const store = yield* Store;
     const sandbox = yield* Sandbox;
     const at = w.steps.find(s => s.name === run.step)!;

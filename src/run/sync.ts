@@ -435,15 +435,6 @@ const runEach = (
       )
     : Effect.map(Effect.forEach(runs, f, { concurrency: graph.limits.parallel }), rs => rs.filter(r => !!r));
 
-const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
-  runEach(
-    s,
-    listed
-      .filter(r => (r.status === 'running' || (r.waiting && 'why' in r.waiting)) && s.graph.workflows[r.workflow])
-      .toSorted((a, b) => a.started.localeCompare(b.started)),
-    r => runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing).pipe(Effect.catch(logged(r)))
-  );
-
 export const syncIssue = (
   graph: Graph,
   options: Parameters<typeof readSync>[1] = {}
@@ -464,9 +455,14 @@ export const syncIssue = (
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
-    const all = yield* s.store.list();
-    const listed = all.filter(r => s.mine(r) && !r.pendingStart);
-    const driven = yield* driveRunningRuns(s, listed);
+    const listed = (yield* s.store.list()).filter(r => s.mine(r) && !r.pendingStart);
+    const driven = yield* runEach(
+      s,
+      listed
+        .filter(r => (r.status === 'running' || (r.waiting && 'why' in r.waiting)) && s.graph.workflows[r.workflow])
+        .toSorted((a, b) => a.started.localeCompare(b.started)),
+      r => runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing).pipe(Effect.catch(logged(r)))
+    );
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     yield* runUnaskedStatusHooks(s.graph, [...new Map([...listed, ...driven, ...ended].map(r => [r.id, r])).values()]);

@@ -4,14 +4,14 @@ import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { type Issue, type VerbCall } from '../event.ts';
 import { getEvents, readContext, readSubject } from '../subjects.ts';
-import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
+import { findAnswerer, readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
-import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
+import { writeAppliedTrace, writeProposals, runAdmission, useRunLink } from './settle.ts';
 import { EngineProposal } from '../proposal.ts';
 import { runDraftHooks } from './live.ts';
 import { SessionStop } from '../schemas.ts';
 import { type Run } from '../record.ts';
-import { type StoreError, Store } from '../store.ts';
+import { type StoreError } from '../store.ts';
 
 type Answerer = NonNullable<ReturnType<typeof findAnswerer>>;
 
@@ -120,10 +120,9 @@ export const runAside = (
     const found = findAnswerer(w, run.step);
     if (!found) return { run, why: `no step of ${w.name} answers comments` };
     const { labels, events } = yield* readSubject(run.subject);
-    const hooked = yield* runSessionHooks(makeRunGraph(graph, run), run, { labels, events });
-    const why = hooked.wait ?? hooked.call?.input.why;
+    const hooked = yield* runAdmission(makeRunGraph(graph, run), run, { labels, events });
+    const why = hooked.why;
     if (why !== undefined) return { run: hooked.run, why };
-    yield* Effect.flatMap(Store, s => s.put(hooked.run));
     const woken = yield* wake(hooked.run);
     return yield* runAsideSession(w, found, woken, makeRunGraph(graph, woken), remarks, pr).pipe(
       Effect.catch((e): Effect.Effect<{ run: Run; why: string } | { run: Run; failed: string }, StoreError> =>
