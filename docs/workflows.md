@@ -32,7 +32,7 @@ At this HEAD, the starter workflow accepts a label or a comment. The implementor
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key has no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/plugin.ts#readPlugins src/shipped.json src/plugins/defaults.ts#defaults src/plugins/starts.ts#takeStartEvents -->
 
-The selected tracker alone reads events. Other plugins start runs with the `startRun` [engine command](plugins.md#engine-commands). A live run on the issue refuses the start. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#makeEngine src/run/start.ts#findUndispatchable -->
+The selected tracker alone reads events. Other plugins start runs with the `startRun` [engine command](plugins.md#engine-commands). A live run on the issue refuses the start. A start that carries a `key` returns the run that key started, also after a restart, and finishes that run's setup when it stopped halfway. The `closed` plugin keys each start by close and workflow, `schedule` by workflow and due time. <!-- code: src/run/watch.ts#makeWatchHost src/run/watch.ts#makeEngine src/run/start.ts#findUndispatchable src/run/start.ts#startWorkflowRun src/plugins/closed.ts#startOnClose src/plugins/schedule.ts -->
 
 ### Schedule
 
@@ -69,7 +69,7 @@ Plain trusted comments answer the run. Other verbs reach the engine as calls fro
 
 A label event from before the end of a run starts no other run, so a replayed event does nothing. Any trusted start gesture, an added label or a reopen with the label on, continues a run paused on an engine problem at the step where it stopped, with its earlier answers. The GitHub tracker reads a reopen as one event per label on the issue. The folder tracker has no reopen event; editing its labels works like adding and removing them. <!-- code: src/plugins/defaults.ts#defaults src/plugins/github.ts#makeGithub src/plugins/starts.ts#takeStartEvents -->
 
-The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows, verbs such as `restart`, and `archive` and `unarchive`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/checkout.ts#pickCheckout src/run/sync.ts#startWorkflowRun -->
+The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `move`, `restart`, `resume` and the session hook's `wait`. A call can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows, verbs such as `restart`, and `archive` and `unarchive`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/checkout.ts#pickCheckout src/run/sync.ts#startSyncRun -->
 
 ## Review events
 
@@ -89,7 +89,7 @@ Each value can be `answer`, `back`, `pass`, `stop` or `none`. The tracker plugin
 
 ## Dispatch
 
-A human can start any workflow on an in-scope issue, open or closed, that is not a pull request and has no live run. Request text enters the trace. A start can include files with plain relative paths, up to 1 MiB in total. The session reads them in `/input/files`. A step may propose one `run` per try, targeting a workflow with `on: dispatch`. An optional `step` selects the child's first step. An unknown step name starts the child at the workflow's first step. The parent waits for the child's question, review, completion or stop, then repeats the step with the outcome. <!-- code: src/run/instruction.ts#startVerbRun src/run/start.ts#findUndispatchable src/run/start.ts#startProposedRun src/workflow.ts#begin src/run/sync.ts#wakeParentRuns -->
+A human can start any workflow on an in-scope issue, open or closed, that is not a pull request and has no live run. Request text enters the trace. A start can include files with plain relative paths, up to 1 MiB in total. The session reads them in `/input/files`. A step may propose one `run` per try, targeting a workflow with `on: dispatch`. An optional `step` selects the child's first step. An unknown step name starts the child at the workflow's first step. The parent waits for the child's question, review, completion or stop, then repeats the step with the outcome. <!-- code: src/run/instruction.ts#startVerbRun src/run/start.ts#findUndispatchable src/run/start.ts#startWorkflowRun src/workflow.ts#begin src/run/sync.ts#wakeParentRuns -->
 
 ### Routing
 
