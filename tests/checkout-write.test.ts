@@ -489,3 +489,9 @@ it('files no issue after a failed push', async () => {
   expect(sent).toEqual([]);
   expect(applied.map(a => [a.ok, a.reason])).toEqual([[false, 'push failed; not applied']]);
 });
+
+it('refuses a part without a size instead of filing it as a plain issue', async () => {
+  const loose = { kind: 'issue', relation: 'part', title: 'A', body: '## Done when\nA' } as never;
+  const { sent, error } = await file([{ proposal: loose, operation: 'op0' }]);
+  expect([sent, error?.message]).toEqual([[], expect.stringContaining('issue is not a proposal this tracker writes')]);
+});

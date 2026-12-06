@@ -88,7 +88,7 @@ type WriteHandler = (
 const decodeDraft =
   <S extends Schema.Constraint>(schema: S) =>
   (draft: Rpc.Payload<typeof WriteSubject>['proposal']) =>
-    Schema.decodeUnknownEffect(schema)(draft).pipe(
+    Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })(draft).pipe(
       Effect.mapError(
         e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
       )
