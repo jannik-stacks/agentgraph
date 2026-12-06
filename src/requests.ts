@@ -5,7 +5,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, Checkpoint, Run } from './types.ts';
+import { Checkout, Checkpoint, Frozen, Run } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
@@ -122,9 +122,26 @@ const StatusChanged = Rpc.make('status.changed', {
   error: Refused,
 });
 
-const FreezeDrafts = Rpc.make('drafts.freeze', {
-  payload: { run: RunView, ensure: Flag },
-  success: Schema.Array(Schema.Unknown),
+const Verdict = Schema.Struct({
+  problems: Schema.Array(Schema.String),
+  answer: Flag,
+  end: Schema.optionalKey(Schema.Struct({ problems: Schema.Array(Schema.String), replace: Flag })),
+});
+
+export const FreezeDrafts = Rpc.make('drafts.freeze', {
+  payload: {
+    run: RunView,
+    ensure: Flag,
+    aside: Schema.optionalKey(Schema.String),
+    frozen: Schema.optionalKey(Frozen.fields.drafts),
+    tools: Schema.optionalKey(Schema.Array(Schema.String)),
+    replying: Flag,
+    held: Flag,
+    pulled: Flag,
+    untouched: Flag,
+    changed: Flag,
+  },
+  success: Schema.Struct({ drafts: Schema.Array(Schema.Unknown), verdict: Schema.optionalKey(Verdict) }),
   error: Refused,
 });
 

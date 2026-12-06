@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
@@ -57,11 +57,20 @@ const makeWorld = (
   const context = { plugin: 'folder', call: call as never, files, log, open: () => tracker, claim };
   const tools = makeOutcomeTools({ plugin: 'folder', open: () => tracker });
   const at = (r: View) => ({ run: r, files, call: call as never });
-  const take = (r: View) => takeOutcomeDrafts(r, context, true);
-  const takeAside = (r: View) => takeOutcomeDrafts(r, context);
+  const take = async (r: View) => (await takeOutcomeDrafts({ run: r, ensure: true }, context)).drafts;
+  const takeAside = async (r: View) => (await takeOutcomeDrafts({ run: r }, context)).drafts;
   const stored = (instance = 'main') =>
     JSON.parse(readFileSync(join(files.dir, 'drafts', instance, 'r1.json'), 'utf8'));
-  return { lines, at, tools, take, takeAside, stored };
+  const judge = async (r: View, facts: object = {}) =>
+    (await takeOutcomeDrafts({ run: r, frozen: [], ...facts }, context)).verdict;
+  const keep = (...drafts: object[]) => {
+    mkdirSync(join(files.dir, 'drafts', 'main'), { recursive: true });
+    writeFileSync(
+      join(files.dir, 'drafts', 'main', 'r1.json'),
+      JSON.stringify(drafts.map(draft => ({ attempt: 'a1', draft })))
+    );
+  };
+  return { lines, at, tools, take, takeAside, stored, judge, keep, context };
 };
 
 describe('outcome tools', () => {
@@ -106,6 +115,33 @@ describe('outcome tools', () => {
     await w.tools.issue.run({ title: 'Late', body: '', relation: 'follow-up' }, w.at(tried('a1')));
     expect(await w.take(tried('a2'))).toEqual([{ kind: 'issue', title: 'Follow up', body: '', relation: 'follow-up' }]);
     expect(await w.take(tried('a1'))).toEqual([]);
+  });
+
+  it('gives a verdict only as the subject plugin, and carries a stored draft it cannot write', async () => {
+    const w = makeWorld();
+    w.keep({ kind: 'comment', body: 'Hi' }, { kind: 'label', add: 5 });
+    expect((await takeOutcomeDrafts({ run: run('implement') }, w.context)).verdict).toBeUndefined();
+    expect(await w.judge(run('implement'))).toEqual({
+      problems: ['the label draft is not a proposal this tracker writes'],
+    });
+  });
+
+  it('refuses in an aside what is not a follow-up or a reply to one of its comments', async () => {
+    const w = makeWorld();
+    w.keep(
+      { kind: 'label', add: ['x'] },
+      { kind: 'issue', title: 'T', body: done, relation: 'part', size: 'S' },
+      { kind: 'comment', body: 'Hi', under: '8:1' },
+      { kind: 'comment', body: 'Hi', under: '7:c2' }
+    );
+    const answering = run('merge', { replyTo: [{ issue: 7, id: 'c2' }] });
+    expect(await w.judge(answering, { aside: 'merge' })).toEqual({
+      problems: [
+        'merge may not propose label here',
+        'an aside files follow-up issues, not part issues',
+        'comment: 8:1 is not the id of one of these comments',
+      ],
+    });
   });
 
   it('refuses a tool call whose attempt is no longer in progress', async () => {

@@ -33,16 +33,13 @@ export const getStepsTogether = (steps: readonly Step[], name: string): Step[] =
   return steps.filter(s => s === step || step?.beside?.includes(s.name));
 };
 
-export const getStepKinds = (
-  step: Step,
-  agents: Record<string, Pick<Agent, 'tools'>>,
-  w?: Pick<Workflow, 'steps'>
-): ProposalKind[] => [
-  ...new Set(
-    (w ? getStepsTogether(w.steps, step.name) : [step])
-      .flatMap(({ does }) => ('agent' in does ? (agents[does.agent]?.tools ?? []) : 'run' in does ? does.tools : []))
-      .flatMap(readToolKind)
-  ),
+export const getStepTools = (step: Step, agents: Record<string, Pick<Agent, 'tools'>>, w?: Pick<Workflow, 'steps'>) =>
+  (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
+    'agent' in does ? (agents[does.agent]?.tools ?? []) : 'run' in does ? does.tools : []
+  );
+
+export const getStepKinds = (...given: Parameters<typeof getStepTools>): ProposalKind[] => [
+  ...new Set(getStepTools(...given).flatMap(readToolKind)),
 ];
 
 export const readToolKind = (tool: string) => {
@@ -197,11 +194,6 @@ export const removeThreads = (run: Run): Run =>
   run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
-
-export const whyNoChange = (returns: readonly string[], held: boolean) =>
-  !held && returns.includes('push')
-    ? 'no change was made: change the files the issue needs and push them, or ask'
-    : undefined;
 
 const unapplied =
   'Nothing from this reply was applied: fix what failed, then send every proposal again, not only the fixed ones. Only you see these findings, so answer them by changing the code, not with a comment.';

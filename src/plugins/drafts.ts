@@ -59,5 +59,6 @@ export const makeDraftTool = <I, D extends { kind: string }>(
   },
 });
 
-export const takeRunDrafts = ({ run }: { run: Place }, { files }: { files: { dir: string } }) =>
-  takeDrafts(files.dir, run);
+export const takeRunDrafts = async ({ run }: { run: Place }, { files }: { files: { dir: string } }) => ({
+  drafts: await takeDrafts(files.dir, run),
+});

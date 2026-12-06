@@ -14,10 +14,10 @@ import {
 } from '../context.ts';
 import {
   type Step,
-  whyNoChange,
   type Workflow,
   formatTemplate,
   getStepKinds,
+  getStepTools,
   getStepsTogether,
   isQuiet,
   removeThreads,
@@ -41,6 +41,8 @@ import {
 } from './events.ts';
 import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
+import type { FreezeDrafts } from '../requests.ts';
+import type { Rpc } from 'effect/rpc';
 import { readEarlierBranch } from './pull/branch.ts';
 import {
   findUndispatchable,
@@ -96,25 +98,19 @@ const fail = (problems: string[]) => ({
 /** @internal */
 export const pickTryOutcome = (o: {
   step: Step;
-  w?: Pick<Workflow, 'steps'>;
-  graph: Graph;
   run: Pick<Run, 'onto' | 'stackBase'>;
   own: string | undefined;
   base: string;
   proposals: readonly Drafted[];
   problems: string[];
-  replying: boolean;
-  held: boolean;
-  needsPull: boolean;
   merges: Record<number, string | undefined>;
   diff: string;
-  untouched: boolean;
-  drafts: boolean;
   dirty: boolean;
+  tools: readonly string[];
+  verdict: NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']>;
   replaces?: number;
 }) => {
-  const { step, own, run, proposals } = o;
-  const kinds = getStepKinds(step, o.graph.agents, o.w);
+  const { step, own, run, proposals, verdict: v } = o;
   if (!step.back && proposals.some(p => p.kind === 'back'))
     return fail([...o.problems, `${step.name} may not propose back`]);
   const problems = [...o.problems];
@@ -145,28 +141,13 @@ export const pickTryOutcome = (o: {
       ]);
       return { ...p, base: o.base, body };
     });
-  const commentsOnly = !back && world.every(p => p.kind === 'comment');
-  const commented = commentsOnly && world.length > 0;
-  const answered = commentsOnly && o.replying && o.held && o.untouched && !o.drafts;
-  const unpushed = !answered && !back && kinds.includes('push') && !world.some(p => p.kind === 'push') && o.dirty;
-  if (unpushed || (o.replying && commented && !o.held && (kinds.includes('push') || kinds.includes('pull_request'))))
+  if (!v.answer && !back && o.tools.some(t => t.endsWith('.push')) && !world.some(p => p.kind === 'push') && o.dirty)
     return fail([
       ...problems,
-      unpushed
-        ? 'files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask'
-        : 'a pass needs a pull request or an ask',
+      'files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask',
     ]);
-  if (
-    !back &&
-    !answered &&
-    kinds.includes('pull_request') &&
-    o.needsPull &&
-    !proposals.some(p => p.kind === 'pull_request' || ('relation' in p && p.relation === 'part'))
-  )
-    problems.push('a pass needs a pull request or an ask');
-  const idle = back || world.some(p => p.kind === 'issue') ? undefined : whyNoChange(kinds, o.held);
-  if (idle && !o.diff.trim()) return fail([idle]);
-  return { world, back, problems, answered };
+  if (v.end) return fail(v.end.replace ? [...v.end.problems] : [...problems, ...v.problems, ...v.end.problems]);
+  return { world, back, problems: [...problems, ...v.problems], answered: !!v.answer };
 };
 
 export const runAttempt = (
@@ -511,7 +492,19 @@ export const runAttempt = (
       ])
     );
     tried = { ...tried, reported: { ...tried.reported, ...reported } };
-    const drafts = yield* runDraftHooks(graph, tried, true);
+    tree = yield* sandbox.readSnapshot({ work });
+    const diff = yield* readCheckoutDiff(work);
+    const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
+    const tools = getStepTools(step, graph.agents, w);
+    const { drafts, verdict: decided } = yield* runDraftHooks(graph, tried, {
+      ensure: true,
+      tools,
+      ...(replying && { replying }),
+      ...(held && { held }),
+      ...(pulled && { pulled }),
+      ...(tree === before && { untouched: true }),
+      ...(diff.trim() && { changed: true }),
+    });
     const drafted = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
     const merging = own ? drafted.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
     const merges = yield* Effect.all(
@@ -528,31 +521,23 @@ export const runAttempt = (
         ])
       )
     );
-    tree = yield* sandbox.readSnapshot({ work });
-    const diff = yield* readCheckoutDiff(work);
-    const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
     const earlier =
       own && w.branch && drafted.some(p => p.kind === 'pull_request')
         ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
         : undefined;
     const verdict = pickTryOutcome({
-      w,
       ...(earlier?.branch !== own && earlier?.pull?.state === 'closed' && { replaces: earlier.pull.number }),
       step,
-      graph,
       run,
       own,
       base,
       proposals: drafted,
       problems: replies.flatMap(r => r.refused ?? []),
-      replying,
-      held,
-      needsPull: !pulled,
       merges,
       diff,
-      untouched: tree === before,
-      drafts: drafts.length > drafted.length,
       dirty: tree !== published,
+      tools,
+      verdict: decided,
     });
     const blocked = isQuiet(w) && drafted.find(p => p.kind === 'ask' && 'runner' in p);
     if (blocked && 'runner' in blocked)

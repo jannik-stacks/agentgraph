@@ -1,12 +1,13 @@
-import { Context, Effect, Option } from 'effect';
+import { Context, Effect, Option, Struct } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import type { Graph } from '../folder.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
-import { sent } from '../requests.ts';
+import { FreezeDrafts, sent } from '../requests.ts';
 import { startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Frozen, type Run } from '../types.ts';
+import { type Run } from '../types.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -32,23 +33,30 @@ const failed = new Set<string>();
 export const readRunView = (graph: Graph, run: Run) =>
   Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
-export const runDraftHooks = (graph: Graph, run: Run, ensure?: true) =>
+export const runDraftHooks = (
+  graph: Graph,
+  run: Run,
+  facts: Omit<Rpc.Payload<typeof FreezeDrafts>, 'run' | 'frozen'> = {}
+) =>
   Effect.gen(function* () {
-    const input = { run: yield* readRunView(graph, run), ...(ensure && { ensure }) };
-    const frozen: (typeof Frozen.Type)['drafts'][number][] = [];
-    for (const hook of yield* readHooks(graph)) {
-      if (!hook.drafts) continue;
-      const drafts = yield* runHook(
-        hook,
-        run,
-        sent['drafts.freeze'].request.successSchema,
-        hook.drafts,
-        [],
-        input
-      ).pipe(Effect.mapError(e => makeInfraError(`drafts of plugin ${hook.plugin}: ${formatCause(e)}`)));
-      frozen.push(...drafts.map(draft => ({ plugin: hook.plugin, draft })));
+    const view = yield* readRunView(graph, run);
+    const hooks = (yield* readHooks(graph)).flatMap(h => (h.drafts ? [{ ...h, drafts: h.drafts }] : []));
+    const taken = new Map<(typeof hooks)[number], readonly unknown[]>();
+    const freeze = (hook: (typeof hooks)[number], input: Rpc.Payload<typeof FreezeDrafts>) =>
+      runHook(hook, run, FreezeDrafts.successSchema, hook.drafts, [], input).pipe(
+        Effect.mapError(e => makeInfraError(`drafts of plugin ${hook.plugin}: ${formatCause(e)}`))
+      );
+    const listFrozen = () => hooks.flatMap(h => (taken.get(h) ?? []).map(draft => ({ plugin: h.plugin, draft })));
+    for (const hook of hooks.filter(h => h.plugin !== run.subject.plugin)) {
+      const { drafts, verdict } = yield* freeze(hook, { run: view, ...Struct.pick(facts, ['ensure', 'aside']) });
+      if (verdict)
+        return yield* makeInfraError(`drafts of plugin ${hook.plugin}: only the subject's plugin gives a verdict`);
+      taken.set(hook, drafts);
     }
-    return frozen;
+    const owner = hooks.find(h => h.plugin === run.subject.plugin);
+    const own = owner && (yield* freeze(owner, { ...facts, run: view, frozen: listFrozen() }));
+    if (owner && own) taken.set(owner, own.drafts);
+    return { drafts: listFrozen(), verdict: own?.verdict ?? { problems: [] } };
   });
 
 export const runStatusHooks = (

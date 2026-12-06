@@ -594,5 +594,18 @@ describe('syncIssue', () => {
       const { stored, asked, leaked } = await answer(['folder.comment'], { kind: 'comment', body: secret });
       expect([stored.step, stored.status, asked, leaked]).toEqual(['merge', 'waiting', [], true]);
     });
+
+    it('still refuses a workflow ask after one retry, even with the ask tool', async () => {
+      const { stored, asked, leaked } = await answer(['folder.label', 'workflow.ask'], {
+        kind: 'ask',
+        question: secret,
+      });
+      expect([stored.step, stored.status, asked, leaked]).toEqual([
+        'merge',
+        'waiting',
+        ['SessionStop: implement may not propose ask here'],
+        false,
+      ]);
+    });
   });
 });

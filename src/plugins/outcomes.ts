@@ -1,9 +1,10 @@
 import { Effect, Result, Schema } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
-import { findBranchPull, findLabelRefusal, findMergeRefusal } from '../event.ts';
+import { findAnswered, findBranchPull, findLabelRefusal, findMergeRefusal } from '../event.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId, Drafted, IssueProposal } from '../proposal.ts';
-import { Refused, type RunView } from '../requests.ts';
+import { type FreezeDrafts, Refused, type RunView } from '../requests.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
 import { deepest } from './subjects.ts';
 import { type Open, findTracker, type StatusTracker, StatusSettings } from './status.ts';
@@ -147,7 +148,7 @@ export const makeOutcomeTools = (open: Omit<Open, 'call'>) => ({
   merge: makeTool('merge', open),
 });
 
-export const takeOutcomeDrafts = async (run: View, c: Context, ensure?: true) => {
+const takeOwnDrafts = async (run: View, c: Context, ensure?: true) => {
   const opened = run.attempt ? await findTracker(run, c) : undefined;
   if (!opened) return [];
   const drafts = await takeDrafts<Drafted>(c.files.dir, run);
@@ -166,4 +167,60 @@ export const takeOutcomeDrafts = async (run: View, c: Context, ensure?: true) =>
   if (required.includes('label') && !has('label'))
     c.log(`run ${run.id} step ${run.step} needs a label call and made none`);
   return [...drafts, ...made];
+};
+
+const needsPull = 'a pass needs a pull request or an ask';
+
+const pickVerdict = (
+  { run, frozen = [], aside, tools = [], ...f }: Rpc.Payload<typeof FreezeDrafts>,
+  own: readonly unknown[]
+): NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']> => {
+  const malformed = own.flatMap(d =>
+    Result.isSuccess(decodeDraft(d))
+      ? []
+      : [`the ${isRecord(d) ? d.kind : 'draft'} draft is not a proposal this tracker writes`]
+  );
+  const mine = own.filter(Schema.is(Drafted));
+  if (aside !== undefined)
+    return {
+      problems: [
+        ...malformed,
+        ...mine.flatMap(p =>
+          p.kind !== 'comment' && p.kind !== 'issue'
+            ? [`${aside} may not propose ${p.kind} here`]
+            : p.kind === 'issue' && (!('relation' in p) || p.relation !== 'follow-up')
+              ? [
+                  `an aside files follow-up issues, not ${'relation' in p ? `${p.relation} issues` : 'issues without relation'}`,
+                ]
+              : !findAnswered(run, p.under)
+                ? [`${p.kind}: ${p.under || 'no under'} is not the id of one of these comments`]
+                : []
+        ),
+      ],
+    };
+  const drafted = [...frozen.map(d => d.draft), ...own].filter(Schema.is(Drafted));
+  const has = (tool: string) => tools.some(t => t.endsWith(`.${tool}`));
+  const back = drafted.some(p => p.kind === 'back');
+  const world = drafted.filter(p => p.kind !== 'ask' && p.kind !== 'back');
+  const commentsOnly = !back && world.every(p => p.kind === 'comment');
+  const answer = commentsOnly && f.replying && f.held && f.untouched && drafted.length === frozen.length + own.length;
+  if (f.replying && commentsOnly && world.length > 0 && !f.held && (has('push') || has('openPr')))
+    return { problems: malformed, end: { problems: [needsPull] } };
+  if (!back && !world.some(p => p.kind === 'issue') && !f.held && has('push') && !f.changed)
+    return {
+      problems: malformed,
+      end: { problems: ['no change was made: change the files the issue needs and push them, or ask'], replace: true },
+    };
+  const unpulled =
+    !back &&
+    !answer &&
+    has('openPr') &&
+    !f.pulled &&
+    !drafted.some(p => p.kind === 'pull_request' || ('relation' in p && p.relation === 'part'));
+  return { problems: [...malformed, ...(unpulled ? [needsPull] : [])], ...(answer && { answer }) };
+};
+
+export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>, c: Context) => {
+  const drafts = await takeOwnDrafts(input.run, c, input.ensure);
+  return input.frozen ? { drafts, verdict: pickVerdict(input, drafts) } : { drafts };
 };

@@ -3,7 +3,7 @@ import { context, formatEventLine, getEvents } from '../context.ts';
 import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { type Event, findAnswered, formatEventKey, type Issue } from '../event.ts';
+import { type Event, formatEventKey, type Issue } from '../event.ts';
 import { readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
@@ -28,7 +28,6 @@ const runAsideSession = (
     const step = wait ?? to;
     const open = pr?.state === 'open' && !isRunDone(run);
     const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
-    const kinds = new Set<Drafted['kind']>(['comment', 'issue', ...(open ? (['back'] as const) : [])]);
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref ? { from: ref } : {}, graph));
     const t = yield* readIssueWithPull(w, run);
@@ -86,20 +85,15 @@ const runAsideSession = (
             ? Effect.succeed(r)
             : new SessionStop({ reason: 'provider', detail: `aside ended ${r.ended} (exit ${r.exit ?? 0})` })
       );
-    const refuse = (p: Drafted) =>
-      !kinds.has(p.kind)
-        ? [`${to.name} may not propose ${p.kind} here`]
-        : p.kind === 'issue' && (!('relation' in p) || p.relation !== 'follow-up')
-          ? [
-              `an aside files follow-up issues, not ${'relation' in p ? `${p.relation} issues` : 'issues without relation'}`,
-            ]
-          : (p.kind === 'comment' || p.kind === 'issue') && !findAnswered(run, 'under' in p ? p.under : undefined)
-            ? [`${p.kind}: ${('under' in p && p.under) || 'no under'} is not the id of one of these comments`]
-            : [];
     const check = (r: Effect.Success<ReturnType<typeof talk>>) =>
-      Effect.map(runDraftHooks(graph, { ...run, attempt: r.key }), drafts => {
-        const proposals = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
-        return { proposals, problems: proposals.flatMap(refuse) };
+      Effect.map(runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name }), ({ drafts, verdict }) => {
+        const foreign = drafts.flatMap(({ plugin, draft: d }) =>
+          plugin === run.subject.plugin || !Schema.is(Drafted)(d) || (d.kind === 'back' && open) ? [] : [d.kind]
+        );
+        return {
+          proposals: drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : [])),
+          problems: [...foreign.map(kind => `${to.name} may not propose ${kind} here`), ...verdict.problems],
+        };
       });
     let r = yield* talk(ask(!kept), ask(true), kept, !!kept);
     let checked = yield* check(r);
