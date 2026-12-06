@@ -37,7 +37,7 @@ type View = typeof RunView.Type;
 type Instance = RpcType.Success<typeof engine.readInstances>[number];
 type Sent<A = void> = Effect.Effect<A, TrackerError>;
 export type StatusTracker = {
-  read: (n: number) => Sent<IssueWithPull['issue']>;
+  read: (n: number, history?: boolean) => Sent<IssueWithPull['issue']>;
   find: (filter: SubjectFilter) => Sent<Issue[]>;
   setStatus: (n: number, payload: RpcType.Payload<typeof SetStatus>) => Sent;
   setHeader: (n: number, payload: RpcType.Payload<typeof SetHeader>) => Sent;
@@ -146,14 +146,16 @@ const isDone = (r: Pick<View, 'status'>) => r.status === 'done' || r.status === 
 const readIssueWithPull = (tracker: StatusTracker, run: View, template: string | undefined, typed: Event[]) =>
   Effect.gen(function* () {
     const n = Number(run.subject.id);
-    const issue = yield* tracker.read(n);
+    const history = isDone(run) || !!run.reason || !!run.waiting;
+    const issue = yield* tracker.read(n, history);
     const branch = run.checkout?.branch ?? (template === undefined ? undefined : formatTemplate(template, issue));
     const pull = issue.pull
       ? undefined
       : branch === undefined
         ? run.replyTo?.find(s => s.issue !== n)?.issue
-        : findBranchPull(yield* tracker.find(isDone(run) ? {} : { state: 'open' }), branch)?.number;
-    const review = pull === undefined ? undefined : yield* tracker.read(pull);
+        : findBranchPull(yield* tracker.find({ branch, ...(isDone(run) ? {} : { state: 'open' as const }) }), branch)
+            ?.number;
+    const review = pull === undefined ? undefined : yield* tracker.read(pull, history);
     const add = (t: IssueWithPull['issue']) => ({
       ...t,
       events: [...t.events, ...typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review))],

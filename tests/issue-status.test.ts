@@ -51,6 +51,46 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it('finds the merge wait pull by branch and marks it needs-review', async () => {
+    const waiting = view('run-7', {
+      status: 'waiting',
+      step: 'merge',
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    });
+    const filters: unknown[] = [];
+    const { sent, write } = fake(() => [waiting], {
+      find: filter =>
+        Effect.sync(() => {
+          filters.push(filter);
+          return [{ ...issue, number: 8, pull: { branch: 'agentgraph/7', base: 'main', head: 'head8' } }] as never;
+        }),
+      read: n => Effect.succeed({ ...issue, number: n } as never),
+    });
+    await write(waiting);
+    expect(filters).toEqual([{ state: 'open', branch: 'agentgraph/7' }]);
+    expect(sent[0]).toEqual(['status', 'needs-review']);
+  });
+
+  it.each([
+    ['running', undefined, false],
+    ['waiting', undefined, false],
+    ['waiting', 'Which?', true],
+    ['done', undefined, true],
+    ['stopped', undefined, true],
+  ] as const)('reads the required history for stored status %s, reason %s', async (status, reason, history) => {
+    const reads: unknown[] = [];
+    const current = view('run-7', { status, ...(reason && { reason }) });
+    const { write } = fake(() => [current], {
+      read: (n, history) =>
+        Effect.sync(() => {
+          reads.push([n, history]);
+          return issue as never;
+        }),
+    });
+    await write(view('run-7'));
+    expect(reads).toEqual([[7, history]]);
+  });
+
   it('fails when the tracker read fails, so the engine asks again', async () => {
     const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
     const { sent, write } = fake(() => [waiting], {

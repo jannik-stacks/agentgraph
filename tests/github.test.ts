@@ -19,7 +19,7 @@ import {
   Subjects,
   TrackerError,
 } from '../src/subjects.ts';
-import { SetHeader, SetStatus } from '../src/plugins/status.ts';
+import { findIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
 import { FindWrite, type SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, readConfiguredPlugins, settings } from '../src/services.ts';
 import { tmp } from './kit.ts';
@@ -574,6 +574,23 @@ describe('githubTracker', () => {
     expect(history()).toBe(isPull ? 20 : 8);
     await read();
     expect(history()).toBe(isPull ? 30 : 12);
+  });
+
+  it.each([false, true])('reads status summaries once per pass without histories, pull: %s', async isPull => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7, isPull ? { pull_request: {} } : {}),
+      'GET /repos/o/r/pulls/7': pull(7),
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const found = await reads.pass(() =>
+      Promise.all(Array.from({ length: 20 }, () => Effect.runPromise(reads.issue(7, false))))
+    );
+    expect(found[0]).toMatchObject({ number: 7, events: [], ...(isPull && { pull: { branch: 'agentgraph/7' } }) });
+    expect(new Set(found).size).toBe(1);
+    expect(f.calls.filter(c => /\/(issues|pulls)\//.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/issues/7',
+      ...(isPull ? ['/repos/o/r/pulls/7'] : []),
+    ]);
   });
 
   it('fetches reviews and commits only for changed pulls among 20 open pulls', async () => {
@@ -1727,6 +1744,18 @@ describe('githubTracker', () => {
     ]);
     expect(dated(read[1])).toEqual(dated(read[0].events));
   });
+
+  it.each([undefined, { 'needs-review': 'review-me' }])(
+    'still labels a merge wait with the configured review label: %j',
+    async names => {
+      const f = fake({ 'POST /repos/o/r/issues/7/labels': [] });
+      const to = findIssueStatus([{ status: 'waiting', step: 'merge', started: 'x' } as never], true)!;
+      await run(f, runSubjectRequest(SetStatus, 7, { to, ...(names && { names }) }));
+      expect(f.calls.find(c => c.method === 'POST' && c.path.endsWith('/labels'))?.body).toEqual({
+        labels: [names?.['needs-review'] ?? 'agent:needs-review'],
+      });
+    }
+  );
 
   it('shows a status by swapping labels, and fails when the repo refuses either half of the swap', async () => {
     const refused = () => ({ status: 422, body: { message: 'Validation Failed' } });

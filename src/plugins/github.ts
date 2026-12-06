@@ -778,11 +778,15 @@ export const makeGithub = (
         )
       );
 
-    const readIssue = (number: number) =>
+    const readIssue = (number: number, history = true) =>
       Effect.gen(function* () {
         const self = yield* me;
         const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
         const isPull = !!issue.pull_request;
+        if (!history) {
+          const pull = isPull ? yield* gh<RestPull>('GET', `${repo}/pulls/${number}`) : undefined;
+          return { ...toIssue(issue, self, yield* may(issue.user, issue.author_association), pull), events: [] };
+        }
         const none = Effect.succeed([]);
         const [comments, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
           [
@@ -821,13 +825,14 @@ export const makeGithub = (
         };
       });
 
-    const subjects = new AsyncLocalStorage<Map<number, ReturnType<typeof readIssue>>>();
-    const issue = (number: number) =>
+    const subjects = new AsyncLocalStorage<Map<string, ReturnType<typeof readIssue>>>();
+    const issue = (number: number, history = true) =>
       Effect.suspend(() => {
         const pass = subjects.getStore();
-        if (!pass) return readIssue(number);
-        const read = pass.get(number) ?? Effect.runSync(Effect.cached(readIssue(number)));
-        pass.set(number, read);
+        if (!pass) return readIssue(number, history);
+        const key = `${number}:${history}`;
+        const read = pass.get(key) ?? Effect.runSync(Effect.cached(readIssue(number, history)));
+        pass.set(key, read);
         return read;
       });
 
