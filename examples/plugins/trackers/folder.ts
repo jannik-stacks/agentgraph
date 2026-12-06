@@ -274,6 +274,7 @@ export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: strin
     const draft = join(dir, `.new-${randomUUID()}`);
     await mkdir(draft, { recursive: true });
     await writeFile(join(draft, 'issue.md'), formatIssueFile({ state: 'open', ...front }, body));
+    writeFileAtomic(join(draft, 'labels.json'), []);
     for (;;) {
       const number = Math.max(first - 1, ...findIssueNumbers(dir)) + 1;
       const made = await rename(draft, join(dir, String(number))).then(
@@ -358,15 +359,13 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
   const readEvents = async (n: number) =>
     parseJsonlRows(getIssuePath(dir, n, 'events.jsonl'), (await readIssueFile(dir, n, 'events.jsonl')) ?? '', Event);
   const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
-  const adopt = async (n: number) => {
-    const [t, file, stored, timeline] = await Promise.all([
+  const syncLabels = async (n: number) => {
+    const [t, file, stored] = await Promise.all([
       readIssue(dir, n),
       stat(getIssuePath(dir, n)).catch(readOrUndefined),
       readIssueFile(dir, n, 'labels.json'),
-      stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
     ]);
     if (!t || !file) return;
-    if (stored === undefined && timeline) return writeFileAtomic(labelsPath(n), t.labels);
     const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, labelsPath(n));
     const changed = [
       ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
@@ -383,7 +382,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
     writeFileAtomic(labelsPath(n), t.labels);
   };
   const readTimeline = async (n: number) => {
-    await adopt(n);
+    await syncLabels(n);
     return readEvents(n);
   };
   const readIssueEvents = async (n: number) =>
@@ -481,7 +480,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       return { proposal: p, ok: true, url: getIssuePath(dir, k), id: String(k) };
     }
     const t = await must(n);
-    await adopt(n);
+    await syncLabels(n);
     switch (p.kind) {
       case 'comment': {
         const parent = p.under === undefined ? undefined : (await readEvents(n)).find(m => m.comment?.id === p.under);

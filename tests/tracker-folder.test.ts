@@ -40,9 +40,20 @@ describe('folder tracker', () => {
     expect([issue?.stacksOn, issue?.dependsOn]).toEqual([3, [5, 4]]);
   });
 
-  it('turns label edits in the frontmatter into events by the author, a removal into an unlabel, and adopts an old timeline quietly', async () => {
+  it('records labels on a manually created issue even when a timeline already exists', async () => {
+    const dir = tmp('tracker-manual-labels');
+    writeIssueAt(join(dir, '1', 'issue.md'), '---\ntitle: Grow\nauthor: alice\nlabels: [agent:ready]\n---\nbody');
+    writeFileSync(join(dir, '1', 'events.jsonl'), '');
+    const issue = await Effect.runPromise(readSubject(1).pipe(Effect.provide(makeFolderLayer(dir))));
+    expect(issue.events.map(m => [m.kind, m.label, m.actor, m.trusted])).toEqual([
+      ['label', 'agent:ready', 'alice', true],
+    ]);
+  });
+
+  it('turns label edits in the frontmatter into events by the author, a removal into an unlabel', async () => {
     const dir = tmp('tracker-label-sync');
     await writeIssueFile(dir, { title: 'Grow', author: 'alice', labels: ['agent:ready'] }, 'body');
+    expect(JSON.parse(readFileSync(join(dir, '1', 'labels.json'), 'utf8'))).toEqual([]);
     const events = (...work: (() => Effect.Effect<unknown, unknown, Subjects>)[]) =>
       Effect.runPromise(
         Effect.andThen(
@@ -50,12 +61,12 @@ describe('folder tracker', () => {
           readSubject(1)
         ).pipe(Effect.provide(makeFolderLayer(dir)))
       ).then(i => i.events.map(m => [m.kind, m.label, m.actor, m.trusted]));
-    const adopted = ['label', 'agent:ready', 'alice', true];
-    expect(await events()).toEqual([adopted]);
+    const initial = ['label', 'agent:ready', 'alice', true];
+    expect(await events()).toEqual([initial]);
     const file = join(dir, '1', 'issue.md');
     writeFileSync(file, readFileSync(file, 'utf8').replace('- agent:ready', '- agent:usd-per-run:20'));
     const edited = [
-      adopted,
+      initial,
       ['unlabel', 'agent:ready', 'alice', true],
       ['label', 'agent:usd-per-run:20', 'alice', true],
     ];
@@ -65,10 +76,6 @@ describe('folder tracker', () => {
       ['unlabel', 'agent:usd-per-run:20', 'agentgraph[bot]', false],
     ]);
     expect(await events()).toHaveLength(4);
-    writeFileSync(join(dir, '1', 'events.jsonl'), '');
-    rmSync(join(dir, '1', 'labels.json'));
-    writeFileSync(file, readFileSync(file, 'utf8').replace('labels: []', 'labels: [agent:ready]'));
-    expect([await events(), readFileSync(file, 'utf8')]).toEqual([[], expect.stringContaining('agent:ready')]);
   });
 });
 
