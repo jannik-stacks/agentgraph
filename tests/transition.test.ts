@@ -568,10 +568,10 @@ describe('getCallOutcome', () => {
 
   const told = (body: string) => comment(body, { actor: 'router-1' });
 
-  it('refuses an answer told under a comment id that is not a plain id', () => {
+  it('refuses a reply target in an engine verb', () => {
     const m = { ...told('/agent fix it'), input: { text: 'x', under: '../../issues/7/comments#' } };
     expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({
-      why: 'answer takes text and comment and under.',
+      why: 'answer takes text and comment.',
     });
   });
 

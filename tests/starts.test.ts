@@ -481,7 +481,7 @@ describe('pull request moves', () => {
 
   it('tells an ended run who wrote a line comment and where it sits', async () => {
     expect((await takeMoves([line('a.ts', 3, 'rename')], { live: false })).calls).toEqual([
-      ['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l', under: 'l' }],
+      ['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l' }],
     ]);
   });
 

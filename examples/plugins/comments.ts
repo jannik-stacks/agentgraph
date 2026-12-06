@@ -9,7 +9,6 @@ export const ReadComment = Rpc.make('comments.readComment', {
     body: Schema.String,
     actor: Schema.optionalKey(Schema.String),
     comment: Schema.optionalKey(Schema.String),
-    under: Schema.optionalKey(Schema.String),
     at: Schema.optionalKey(Schema.String),
     edited: Schema.optionalKey(Schema.String),
     branch: Schema.optionalKey(Schema.String),
@@ -57,7 +56,7 @@ export const comments = () =>
     name: 'comments',
     handles: [ReadComment],
     hooks: {
-      'comments.readComment': async ({ instance, subject, body, actor, comment, under, at, edited, branch }, { call }) => {
+      'comments.readComment': async ({ instance, subject, body, actor, comment, at, edited, branch }, { call }) => {
         const command = parseCommand(body);
         if (!command) return {};
         const served = (await call(engine.readInstances, undefined)).find(i => i.name === instance);
@@ -89,7 +88,7 @@ export const comments = () =>
           ...(comment && { key: `${subject}:${comment}${edited ? `:${edited}` : ''}` }),
           ...(/^[1-9]\d*$/.test(subject) && { reply: Number(subject) }),
         };
-        const thread = { ...(comment && { comment }), ...(under && { under }) };
+        const identity = { ...(comment && { comment }) };
         const send = (work: () => Promise<unknown>, done: string) =>
           work().then(
             () => ({ command: done }),
@@ -103,7 +102,7 @@ export const comments = () =>
             ? (await call(engine.listRuns, { instance })).find(r => r.id === step)
             : runs.findLast(r => isParked(r) && (!workflow || r.workflow === workflow));
           if (!parked || !isParked(parked)) return { refused: `no parked run to resume${step ? ` named ${step}` : ''}` };
-          if (text) return send(() => call(engine.tellRun, { ...by, id: parked.id, text, ...thread }), verb);
+          if (text) return send(() => call(engine.tellRun, { ...by, id: parked.id, text, ...identity }), verb);
           return send(() => call(engine.resumeRun, { ...by, id: parked.id }), verb);
         }
         const work = runs.filter(r => r.workflow !== served?.router || r.workflow === workflow);
@@ -117,7 +116,7 @@ export const comments = () =>
           if (listed.length > runs.length) return {};
           const start = workflow ?? picks.find(name => name === pool.at(-1)?.workflow) ?? picks[0];
           if (!start) return { refused: 'there is no comment workflow to start' };
-          const from = { ...(at && { at }), ...(by.key && { key: by.key }), ...(actor && { actor }), ...thread };
+          const from = { ...(at && { at }), ...(by.key && { key: by.key }), ...(actor && { actor }), ...identity };
           return send(() => call(engine.startRun, { instance, workflow: start, subject, text: text || body, ...from }), start);
         }
         if (!run) return { refused: `there is no run on ${subject}` };
@@ -125,7 +124,7 @@ export const comments = () =>
         const done = workflow ?? verb;
         if (verb === 'answer') {
           if (!text) return { refused: 'say what to tell the run after the command' };
-          return send(() => call(engine.tellRun, { ...to, text, ...thread }), done);
+          return send(() => call(engine.tellRun, { ...to, text, ...identity }), done);
         }
         if (verb === 'stop') return send(() => call(engine.stopRun, { ...to, why: text || 'a human said stop' }), done);
         if (verb === 'cancel')

@@ -1,6 +1,7 @@
 import { Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
+import { writeReplyTarget } from '../src/plugins/replies.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
@@ -20,6 +21,7 @@ type Handlers = Parameters<typeof makeSubjectHandlers>[0];
 type Write = NonNullable<Handlers['write']>;
 
 const seen = tmp('checkout-seen');
+const files = tmp('tracker-files');
 const makeWork = (dir = seen): Checkout => ({
   dir,
   base: 'b1',
@@ -38,7 +40,7 @@ const makeTracker = (write: Write, more: Handlers = {}) => {
       makeDispatch(table, () => ({
         settings: undefined,
         env: {},
-        files: makePluginFiles('/unused', 'memo'),
+        files: makePluginFiles(files, 'memo'),
         log: () => {},
         tracker,
         signal: new AbortController().signal,
@@ -88,7 +90,8 @@ it('renders a refuse draft as the comment it looks up and writes', async () => {
     { findWrite: payload => (looked.push(payload.proposal), Effect.succeed(undefined)) }
   );
   const link = { run: 'run-7', step: 'fix', operation: 'op' };
-  const refusal = { kind: 'refuse', why: 'busy', under: 'r1' };
+  await writeReplyTarget(makePluginFiles(files, 'memo').dir, { issue: 7, comment: { id: 'c1', under: 'r1' } });
+  const refusal = { kind: 'refuse', why: 'busy', comment: 'c1' };
   const applied = await Effect.runPromise(
     runSubjectRequest(WriteSubject, 7, { proposal: refusal, link }).pipe(Effect.provide(layer))
   );
@@ -122,7 +125,7 @@ it('refuses a checkout in a write a plugin sends', async () => {
   const host = makeDispatch(table, () => ({
     settings: undefined,
     env: {},
-    files: makePluginFiles('/unused', 'memo'),
+    files: makePluginFiles(files, 'memo'),
     log: () => {},
     signal: new AbortController().signal,
   }));
@@ -277,7 +280,7 @@ it('refuses a settle a plugin sends', async () => {
   const host = makeDispatch(table, () => ({
     settings: undefined,
     env: {},
-    files: makePluginFiles('/unused', 'memo'),
+    files: makePluginFiles(files, 'memo'),
     log: () => {},
     signal: new AbortController().signal,
   }));

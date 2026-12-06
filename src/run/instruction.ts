@@ -1,5 +1,5 @@
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
-import { makeOpenListing, readSubject, TrackerError } from '../subjects.ts';
+import { makeOpenListing, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
@@ -69,17 +69,16 @@ const startVerbRun = (graph: Graph, call: VerbCall) =>
     if (bad !== undefined) return yield* refuse(`start file ${bad} is not a plain relative path`);
     if (Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > maxPluginFileBytes)
       return yield* refuse(`start files are over ${maxPluginFileBytes} bytes`);
-    const { text } = call.input;
+    const { text, comment } = call.input;
     const w = graph.workflows[call.workflow];
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
-    const { comment, under } = call.input;
     const seed = {
       ...kept,
-      ...(text && { replyTo: [{ issue: p.issue, ...(comment && { id: comment }), ...(under && { under }) }] }),
+      ...(text && { replyTo: [{ issue: p.issue, ...(comment && { id: comment }) }] }),
       parent: call.source.origin,
       started: call.at,
       startKey: call.id,
@@ -160,11 +159,6 @@ const dispatchInstruction = (
     const queued = yield* pickCallRun(graph, call, placed);
     if ('why' in queued) return yield* refuse(queued.why, 'busy' in queued || undefined);
     if (placed && !queued.run) return yield* refuse(`run ${placed.id} is busy`, true);
-    if (call.input.under !== undefined) {
-      const issue = yield* readSubject(call.on ?? queued.issue);
-      if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
-        return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
-    }
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
     const w = target && graph.workflows[target.workflow];

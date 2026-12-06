@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Schema } from 'effect';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from './proposal.ts';
@@ -10,6 +10,7 @@ import { startOnClose } from './closed.ts';
 import { unmarkedNote } from './context.ts';
 import { IssueTrigger } from './defaults.ts';
 import { takeEachOnce } from './poll.ts';
+import { writeReplyTarget } from './replies.ts';
 
 export const settledLookbackMs = 86_400_000;
 
@@ -132,14 +133,11 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
       actor: m.actor,
       key: `${m.issue}:${c.id}${c.edited ? `:${c.edited}` : ''}`,
     };
-    const under = c.path === undefined ? c.under : (c.under ?? c.id);
     const text = `${c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`}\n\n${unmarkedNote}`;
-    const sent = await call(engine.tellRun, { ...id, text, comment: c.id, ...(under && { under }) }).catch(
-      (e: unknown) => {
-        if (!(e instanceof Refused)) throw e;
-        return e.busy && 'busy';
-      }
-    );
+    const sent = await call(engine.tellRun, { ...id, text, comment: c.id }).catch((e: unknown) => {
+      if (!(e instanceof Refused)) throw e;
+      return e.busy && 'busy';
+    });
     if (sent === 'busy') return false;
     if (!sent) continue;
     const react = { kind: 'react', comment: c.id, ...(c.path !== undefined && { review: true }) } as const;
@@ -240,7 +238,10 @@ export const takeStartEvents = (
       since,
       key: formatVersionKey,
       slot: formatKey,
-      take: m => takeEvent(starts, m, events),
+      take: async m => {
+        await writeReplyTarget(dirname(dir), m);
+        return takeEvent(starts, m, events);
+      },
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));
 

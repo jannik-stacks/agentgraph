@@ -1,7 +1,7 @@
 import { Effect, Result, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
-import { Event, findAnswered, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
+import { Event, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
 import { getSha } from '../hash.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId } from '../proposal.ts';
@@ -9,6 +9,7 @@ import { Drafted, IssueProposal } from './proposal.ts';
 import { engine, type FreezeDrafts, Refused, type RunView } from '../requests.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { pickCommentPlaces } from './posts.ts';
+import { findAnswered, readReplyTarget, type Replies } from './replies.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
 import { deepest } from './subjects.ts';
 import { type Open, findTracker, type StatusTracker, StatusSettings } from './status.ts';
@@ -263,7 +264,7 @@ const pickVerdict = (
 };
 
 const makePlan = (
-  { run, aside, base, to }: Rpc.Payload<typeof FreezeDrafts>,
+  { run, aside, base, to }: Omit<Rpc.Payload<typeof FreezeDrafts>, 'run'> & { run: View & Replies },
   drafted: readonly Drafted[],
   replaces: number | undefined
 ) => {
@@ -326,5 +327,12 @@ export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>,
       ? await findReplaced(run, opened, c.call)
       : undefined;
   const marks = opened ? readMarks(opened.instance.on) : [];
-  return { drafts, verdict: pickVerdict(input, drafts, { marks, pull }), plan: makePlan(input, drafted, replaces) };
+  const replyTo = await Promise.all(
+    (run.replyTo ?? []).map(async s => ({ ...s, ...(await readReplyTarget(c.files.dir, s.issue, s.id)) }))
+  );
+  return {
+    drafts,
+    verdict: pickVerdict(input, drafts, { marks, pull }),
+    plan: makePlan({ ...input, run: { ...run, replyTo } }, drafted, replaces),
+  };
 };

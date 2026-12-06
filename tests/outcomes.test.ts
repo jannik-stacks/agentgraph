@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
+import { writeReplyTarget } from '../src/plugins/replies.ts';
 import type { Issue } from '../src/event.ts';
 import { takeOutcomeDrafts, makeOutcomeTools, readTrackerKey } from '../src/plugins/outcomes.ts';
 import type { StatusTracker } from '../src/plugins/status.ts';
@@ -72,6 +73,8 @@ const makeWorld = (
     JSON.parse(readFileSync(join(files.dir, 'drafts', instance, 'r1.json'), 'utf8'));
   const judge = async (r: View, facts: object = {}) =>
     (await takeOutcomeDrafts({ run: r, frozen: [], ...facts }, context)).verdict;
+  const target = (issue: number, id: string, under = id) =>
+    writeReplyTarget(files.dir, { issue, comment: { id, under } });
   const keep = (...drafts: object[]) => {
     mkdirSync(join(files.dir, 'drafts', 'main'), { recursive: true });
     writeFileSync(
@@ -79,7 +82,7 @@ const makeWorld = (
       JSON.stringify(drafts.map(draft => ({ attempt: 'a1', draft })))
     );
   };
-  return { lines, at, tools, take, takeAside, stored, judge, keep, context };
+  return { lines, at, tools, take, takeAside, stored, judge, keep, target, context };
 };
 
 describe('outcome tools', () => {
@@ -256,10 +259,12 @@ describe('outcome tools', () => {
   it('resolves where each comment lands and which remark an aside answers', async () => {
     const w = makeWorld();
     w.keep({ kind: 'comment', body: 'Done.' }, { kind: 'comment', body: 'Fixed.', under: 'r2' }, { kind: 'react' });
+    await w.target(8, 'r1');
+    await w.target(8, 'r2');
     const woken = placed('implement', {
       replyTo: [
-        { issue: 8, under: 'r1' },
-        { issue: 8, under: 'r2' },
+        { issue: 8, id: 'r1' },
+        { issue: 8, id: 'r2' },
       ],
     });
     expect((await takeOutcomeDrafts({ run: woken, frozen: [], to: 8 }, w.context)).plan).toEqual([
@@ -269,10 +274,11 @@ describe('outcome tools', () => {
     ]);
     const follow = { kind: 'issue', title: 'T', body: done, relation: 'follow-up', under: '8:e2' };
     w.keep(follow, { kind: 'comment', body: 'Yes.', under: '8:e2' });
+    await w.target(8, 'e2', 'r2');
     const answering = run('merge', {
       replyTo: [
         { issue: 7, id: 'c1' },
-        { issue: 8, id: 'e2', under: 'r2' },
+        { issue: 8, id: 'e2' },
       ],
     });
     expect((await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context)).plan).toEqual([
@@ -295,10 +301,11 @@ describe('outcome tools', () => {
       { ...issue, title: 'More', under: '8:e2' },
       { ...issue, under: '7:c1' }
     );
+    await w.target(8, 'e2', 'r2');
     const answering = run('merge', {
       replyTo: [
         { issue: 7, id: 'c1' },
-        { issue: 8, id: 'e2', under: 'r2' },
+        { issue: 8, id: 'e2' },
       ],
     });
     const { plan } = await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context);

@@ -243,7 +243,7 @@ describe('the human verbs on a tracker folder', () => {
     expect(stopped.map(r => [r.step, r.status, r.reason])).toEqual([['router', 'stopped', 'closed']]);
   });
 
-  it.each([0, 1])('routes review say with %i checkout failures', async failures => {
+  it.each([0, 1])('routes say without a reply target with %i checkout failures', async failures => {
     const w = world();
     await w.tracker('init', w.seed);
     await w.tracker('issue', 'Add a greeting');
@@ -260,18 +260,13 @@ describe('the human verbs on a tracker folder', () => {
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
     await w.tracker('comment', '2', 'This line?', '--line', 'hello.txt:1');
-    const event = readFileSync(issuePath(w.dir, 2, 'events.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l))
-      .at(-1);
     const routed = await w.run(
       [
         ...(failures ? [] : [[start('aside'), reply({ kind: 'comment', body: 'It is.' })]]),
         [start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))],
       ],
       2,
-      makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line', under: event.comment.id } }),
+      makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line' } }),
       failures
     );
     const router = routed.find(r => r.workflow === 'router')!;
@@ -287,9 +282,9 @@ describe('the human verbs on a tracker folder', () => {
       .trim()
       .split('\n')
       .map(l => JSON.parse(l));
-    expect(
-      timeline.some(m => m.comment?.body.includes('Answer in thread.') && m.comment.under === event.comment.id)
-    ).toBe(true);
+    expect(timeline.some(m => m.comment?.body.includes('Answer in thread.') && m.comment.under === undefined)).toBe(
+      true
+    );
     expect(readFileSync(join(w.data, waiting!.id, 'trace.jsonl'), 'utf8')).toContain('"text":"Please revise it"');
   });
 

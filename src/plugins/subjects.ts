@@ -29,6 +29,7 @@ import { PlaceCall } from './place/requests.ts';
 import { pickCallOwner } from './place/owner.ts';
 import { PickStart } from './start/requests.ts';
 import { pickStart } from './start/label.ts';
+import { readReplyTarget } from './replies.ts';
 import type { PushReceipt } from '../record.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -107,12 +108,6 @@ const decodeDraft =
         e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
       )
     );
-
-const formatRefusal = ({ why, under }: typeof Refuse.Type): Proposal => ({
-  kind: 'comment',
-  body: `agentgraph did not answer this: ${why}`,
-  ...(under && { under }),
-});
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
@@ -408,9 +403,21 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
-        Effect.flatMap(decodeDraft(Schema.Union([Refuse, Proposal]))(payload.proposal), proposal =>
-          caught({ ...payload, proposal: proposal.kind === 'refuse' ? formatRefusal(proposal) : proposal }, host)
-        ),
+        Effect.gen(function* () {
+          const proposal = yield* decodeDraft(Schema.Union([Refuse, Proposal]))(payload.proposal);
+          const posted =
+            proposal.kind === 'refuse'
+              ? {
+                  kind: 'comment' as const,
+                  body: `agentgraph did not answer this: ${proposal.why}`,
+                  ...(yield* Effect.tryPromise({
+                    try: () => readReplyTarget(host.files.dir, Number(host.subject.id), proposal.comment),
+                    catch: makeTrackerError,
+                  })),
+                }
+              : proposal;
+          return yield* caught({ ...payload, proposal: posted }, host);
+        }),
       settle: settleWrites(caught, read && find && fileIssues({ ...given, read, find, write: caught })),
     }),
     ...(caught && tracker && { say: sayLocally(caught, tracker) }),

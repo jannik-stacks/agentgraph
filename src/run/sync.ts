@@ -117,7 +117,6 @@ const readSync = (
         const places = ms.map(m => ({
           issue: m.on ?? m.issue ?? 0,
           id: m.input.comment || m.id,
-          ...(m.input.under !== undefined && { under: m.input.under }),
         }));
         return places.filter((s, i) => places.findIndex(t => t.id === s.id && t.issue === s.issue) === i);
       },
@@ -141,9 +140,8 @@ const writeRefusals = (run: Run, comments: readonly VerbCall[], why: string) =>
   Effect.forEach(comments, m =>
     Effect.gen(function* () {
       const place = m.on ?? m.issue ?? 0;
-      const { under } = m.input;
       const op = getReplyKey(run.id, formatEventKey(place, { id: m.input.comment || m.id }), 'refuse');
-      const refusal = { kind: 'refuse', why, ...(under && { under }) };
+      const refusal = { kind: 'refuse', why, comment: m.input.comment || m.id };
       const posted = yield* writeOnce(run, place, op, writeSubject(place, refusal)).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))

@@ -34,7 +34,6 @@ const read = async (
     router?: string;
     commands?: Record<string, boolean | string[]>;
     comment?: string;
-    under?: string;
     at?: string;
     branch?: string;
     refuse?: Refused;
@@ -246,11 +245,11 @@ describe('the comments example', () => {
     expect(await refusing('/agent:stop', [])).toEqual(['there is no run on 7', []]);
   });
 
-  it('acts for the commenter, keys the call by the comment and replies in its thread', async () => {
-    const said = { actor: 'ann', comment: 'c9', under: 'c1', at: '2026-12-02T00:00:00.000Z' };
+  it('still acts for the commenter and keys the call by the comment', async () => {
+    const said = { actor: 'ann', comment: 'c9', at: '2026-12-02T00:00:00.000Z' };
     const by = { ...to, actor: 'ann', at: said.at, key: '7:c9' };
     expect((await read('/agent tell it', undefined, said)).calls).toEqual([
-      [engine.tellRun._tag, { ...by, text: 'tell it', comment: 'c9', under: 'c1' }],
+      [engine.tellRun._tag, { ...by, text: 'tell it', comment: 'c9' }],
     ]);
     expect((await read('/agent:stop', undefined, said)).calls).toEqual([
       [engine.stopRun._tag, { ...by, why: 'a human said stop' }],
@@ -366,19 +365,16 @@ describe('resumeRun', () => {
     expect(refused).toBe('Only ann may use resume.');
   });
 
-  it('starts a run at the comment that asked, so its first reply lands in that thread', async () => {
+  it('still starts a run with the identity of the comment that asked', async () => {
     const where = world();
     const { run } = services(where, []);
     const watching = await serve(where, run);
     const at = '2026-10-16T00:00:05.000Z';
-    const asked = { instance: 'a', workflow: 'issue', subject: '7', text: 'go', comment: 'c1', under: 'r0', at };
+    const asked = { instance: 'a', workflow: 'issue', subject: '7', text: 'go', comment: 'c1', at };
     const sent = await callAs('comments')(engine.startRun, { ...asked, actor: 'ann' });
     await watching.stop();
     const started = await run(Effect.flatMap(Store, s => s.get(sent.id)));
-    expect([started?.id, started?.replyTo]).toEqual([
-      'issue-7-20261016000005000',
-      [{ issue: 7, id: 'c1', under: 'r0' }],
-    ]);
+    expect([started?.id, started?.replyTo]).toEqual(['issue-7-20261016000005000', [{ issue: 7, id: 'c1' }]]);
   });
 });
 

@@ -1,7 +1,7 @@
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Deferred, Effect, Layer } from 'effect';
+import { ConfigProvider, Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Rpc } from 'effect/rpc';
 import { readSubject, findSubjects, type WriteSubject, TrackerError } from '../src/subjects.ts';
@@ -28,6 +28,7 @@ import {
   syncWithStarts,
 } from './world.ts';
 import { type SandboxCommand } from '../src/exec.ts';
+import { writeReplyTarget } from '../src/plugins/replies.ts';
 import { type Run } from '../src/record.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 
@@ -382,7 +383,13 @@ describe('a run branch that moved', () => {
             ...(replyTo && { replyTo }),
           },
           small
-        ).pipe(Effect.provide(layer))
+        ).pipe(
+          Effect.provide(layer),
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
+          )
+        )
       );
     const replies = async () =>
       (await Effect.runPromise(readSubject(8).pipe(Effect.provide(layer)))).events
@@ -421,11 +428,15 @@ describe('a run branch that moved', () => {
   });
 
   it('notes a refused push under a reply routed to the thread that woke the run', async () => {
-    const { drive, replies } = failingPush(refuse, [
+    const { where, drive, replies } = failingPush(refuse, [
       [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'comment', body: 'Fixed.' }, push, pull)],
       [start('a'), reply({ kind: 'ask', question: 'Retry later' })],
     ]);
-    await drive([{ issue: 8, under: 'r1' }]);
+    await writeReplyTarget(join(where.data, 'plugins/folder'), {
+      issue: 8,
+      comment: { id: 'r1', path: 'hello.txt' },
+    });
+    await drive([{ issue: 8, id: 'r1' }]);
     expect(await replies()).toEqual([
       [`Fixed.\n\n${unpushed}`, 'r1'],
       [expect.stringMatching(/^@morgan Retry later\n/), undefined],

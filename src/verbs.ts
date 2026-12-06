@@ -19,14 +19,12 @@ export const verbTable = {
       text: OptionalText,
       step: Step,
       comment: Schema.optionalKey(CommentId),
-      under: Schema.optionalKey(CommentId),
     }),
   },
   answer: {
     input: Schema.Struct({
       text: Schema.String,
       comment: Schema.optionalKey(CommentId),
-      under: Schema.optionalKey(CommentId),
     }),
   },
   stop: {
@@ -86,7 +84,6 @@ export const makeCallEvent = (call: VerbCall): Event => ({
     author: call.source.actor,
     body: call.input.text ?? call.input.why ?? '',
     at: call.at,
-    ...(call.input.under && { under: call.input.under }),
   },
   call: {
     verb: call.verb,

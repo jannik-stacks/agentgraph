@@ -241,7 +241,6 @@ export const engine = {
       subject: SubjectNumber,
       text: Schema.optionalKey(Schema.NonEmptyString),
       comment: Schema.optionalKey(CommentId),
-      under: Schema.optionalKey(CommentId),
       actor: OptionalText,
       at: Schema.optionalKey(Time),
       key: OptionalText,
@@ -258,7 +257,6 @@ export const engine = {
   tellRun: changeRun('run.tell', {
     text: Schema.NonEmptyString,
     comment: Schema.optionalKey(CommentId),
-    under: Schema.optionalKey(CommentId),
   }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),

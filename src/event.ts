@@ -146,8 +146,4 @@ export const formatEventKey = (
   m: { readonly id?: string; readonly comment?: { readonly id: string } }
 ) => `${issue}:${m.comment?.id || m.id}`;
 
-export const ReplyPlace = Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText });
-export type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] };
-
-export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
-  replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));
+export const ReplyPlace = Schema.Struct({ issue: PositiveInt, id: OptionalText });

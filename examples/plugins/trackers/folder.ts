@@ -4,7 +4,7 @@ import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:f
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Effect, Schema, Semaphore, Struct } from 'effect';
+import { Effect, Layer, Schema, Semaphore, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { stringify } from 'yaml';
 import type { RequestHost } from '../../../src/define.ts';
@@ -16,7 +16,7 @@ import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { definePlugin, engine, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { definePlugin, engine, makePluginFiles, readDataDir, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
@@ -161,7 +161,6 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
           const command = async (m: Event) => {
             const c = m.comment!;
             const branch = (await read(m.issue)).pull?.branch;
-            const under = c.path === undefined ? c.under : (c.under ?? c.id);
             const asked = await call(ReadComment, {
               instance: i.name,
               subject: String(m.issue),
@@ -170,7 +169,6 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
               comment: c.id,
               at: m.at,
               ...(c.edited && { edited: c.edited }),
-              ...(under && { under }),
               ...(branch && { branch }),
             }).catch((e: unknown): { command?: string; refused?: string } | undefined => {
               if (!(e instanceof Refused)) throw e;
@@ -821,28 +819,29 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
 
 export default folder();
 
-export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[], wrap?: WrapWrite) => {
-  const handles = folder(wrap).handles ?? {};
-  const table = makeHandlers([
-    { name: 'folder', handles },
-    { name: 'git', handles: Struct.omit(git.handles ?? {}, ['tool.call']) },
-  ]);
-  const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
-  return makeSubjectsLayer(
-    tracker,
-    (subject, operation) =>
-      makeDispatch(table, () => ({
-        settings: undefined,
-        env: {},
-        files: makePluginFiles(dir, 'folder'),
-        log: () => {},
-        repo: dir,
-        tracker,
-        signal: new AbortController().signal,
-      }))('engine', { caller: 'engine', subject, operation }),
-    request => Object.hasOwn(handles, request._tag)
-  );
-};
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[], wrap?: WrapWrite) =>
+  Layer.unwrap(Effect.map(Effect.orDie(readDataDir), data => {
+    const handles = folder(wrap).handles ?? {};
+    const table = makeHandlers([
+      { name: 'folder', handles },
+      { name: 'git', handles: Struct.omit(git.handles ?? {}, ['tool.call']) },
+    ]);
+    const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
+    return makeSubjectsLayer(
+      tracker,
+      (subject, operation) =>
+        makeDispatch(table, () => ({
+          settings: undefined,
+          env: {},
+          files: makePluginFiles(data, 'folder'),
+          log: () => {},
+          repo: dir,
+          tracker,
+          signal: new AbortController().signal,
+        }))('engine', { caller: 'engine', subject, operation }),
+      request => Object.hasOwn(handles, request._tag)
+    );
+  }));
 
 export const writeComment = (dir: string, as: string, n: number, body: string) =>
   Effect.runPromise(
