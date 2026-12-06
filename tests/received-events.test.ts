@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { Store, fileStore, startRun } from '../src/store.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
+import { mergeCalls } from '../src/plugins/context.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
@@ -73,7 +74,7 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
         step: run.step,
         call: { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started },
       });
-      return yield* readIssueWithPull(w, run);
+      return mergeCalls(yield* readIssueWithPull(w, run));
     }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
   );
   expect(t.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body])).toEqual([

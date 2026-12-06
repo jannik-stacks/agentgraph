@@ -166,15 +166,32 @@ const formatBaseGain = ({ base, from, onto, log, diff, issues, tried }: Gain) =>
   };
 };
 
+export const mergeCalls = ({ calls = [], ...read }: IssueWithPull): IssueWithPull => {
+  const add = (t: IssueWithPull['issue']) => {
+    const own = calls.filter(m => ((m.on ?? m.issue) === read.pull?.number) === (t === read.pull));
+    const findStart = (m: Event) =>
+      own.find(c => c.call?.verb === 'start' && c.comment?.id && c.comment.id === m.comment?.id);
+    const events = t.events.map(m => {
+      const start = findStart(m);
+      return start?.call ? { ...m, call: start.call } : m;
+    });
+    return { ...t, events: [...events, ...own.filter(c => !t.events.some(m => findStart(m) === c))] };
+  };
+  return { issue: add(read.issue), ...(read.pull && { pull: add(read.pull) }) };
+};
+
 export const formatSubjectContext = (
-  { read: t, cursors = [], gain, ...rest }: Rpc.Payload<typeof ReadContext>,
+  { read, cursors = [], gain, ...rest }: Rpc.Payload<typeof ReadContext>,
   subject: string
-): Rpc.Success<typeof ReadContext> => ({
-  context: '',
-  ...(t && formatThread(t, rest, subject)),
-  news: t ? cursors.map(cursor => formatNews(t, cursor)) : [],
-  ...(gain && formatBaseGain(gain)),
-});
+): Rpc.Success<typeof ReadContext> => {
+  const t = read && mergeCalls(read);
+  return {
+    context: '',
+    ...(t && formatThread(t, rest, subject)),
+    news: t ? cursors.map(cursor => formatNews(t, cursor)) : [],
+    ...(gain && formatBaseGain(gain)),
+  };
+};
 
 const formatThread = (
   t: IssueWithPull,
