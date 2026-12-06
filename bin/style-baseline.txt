@@ -60,7 +60,6 @@ verb-first bin/tune.ts reading
 verb-first bin/tune.ts status
 verb-first bin/tune.ts step
 verb-first bin/tune.ts tuneRows
-verb-first src/context.ts context
 verb-first src/context.ts transcript
 verb-first src/folder.ts loadGraph
 verb-first src/folder.ts retiredIn

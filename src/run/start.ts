@@ -1,16 +1,8 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { Control } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects } from '../subjects.ts';
+import { readSubject, Subjects } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
-import {
-  type Applied,
-  isAddable,
-  type VerbCall,
-  isRunOn,
-  makeSubject,
-  readIssueNumber,
-  type Subject,
-} from '../event.ts';
+import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
@@ -35,15 +27,6 @@ export const startParts = (graph: Graph, w: Workflow, start: readonly { issue: n
       );
     })
   );
-
-export const readFiledIssues = (source: number) =>
-  Effect.map(findSubjects({ state: 'open' }), open => {
-    const listed = open.filter(t => isAddable(t, 'follow-up', source) || isAddable(t, 'graph', source));
-    return (
-      listed.length > 0 &&
-      `Open follow-up and graph issues. To add to one, propose an issue with its exact title:\n${listed.map(t => `- #${t.number} ${t.title}`).join('\n')}`
-    );
-  });
 
 export const formatSettled = (run: Run) =>
   `${run.workflow} on #${run.subject.id} ${

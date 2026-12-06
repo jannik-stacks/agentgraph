@@ -1,10 +1,9 @@
 import { Effect, Schema } from 'effect';
-import { context, formatEventLine, getEvents } from '../context.ts';
 import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { type Event, formatEventKey, type Issue } from '../event.ts';
-import { readSubject } from '../subjects.ts';
+import { type Event, type Issue } from '../event.ts';
+import { getEvents, readContext, readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
@@ -32,18 +31,16 @@ const runAsideSession = (
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref ? { from: ref } : {}, graph));
     const t = yield* readIssueWithPull(w, run);
     if (!kept) yield* writeReceivedEvents(run, getEvents(t));
-    const text = remarks
-      .map(m =>
-        m.comment?.path
-          ? formatEventLine({ ...m, comment: { ...m.comment, under: formatEventKey(m.issue, m) } })
-          : `id ${formatEventKey(m.issue, m)}, ${formatEventLine(m)}`
-      )
-      .join('\n\n');
+    const text = yield* readContext(run.subject, {
+      read: t,
+      remarks,
+      aside: { open, step: step.name, ...(ref !== undefined && { ref }), ...(pr && { pr: pr.number }) },
+    });
     const ask = (whole: boolean) =>
       formatParagraphs([
-        whole && [w.body, context(t)].join('\n\n'),
-        `A person said this on #${run.subject.id}${pr ? ` or its pull request #${pr.number}` : ''}${open ? ` while the run waits at ${step.name}` : ''}:\n\n${text}`,
-        `This checkout is ${open ? 'the pull request head' : (ref ?? 'the base branch')}; anything you change here is thrown away.`,
+        whole && [w.body, text.context].join('\n\n'),
+        text.header,
+        text.checkout,
         `Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.`,
         open
           ? 'When it asks for a change to this code, or you find one is needed, call back with why.'

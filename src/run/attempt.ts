@@ -3,15 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Effect } from 'effect';
 import { EngineProposal, type Push } from '../proposal.ts';
-import {
-  type IssueWithPull,
-  formatEventLine,
-  formatNews,
-  formatSqueezed,
-  formatRequest,
-  context,
-  getEvents,
-} from '../context.ts';
+import { formatSqueezed } from '../context.ts';
 import {
   type Step,
   type Workflow,
@@ -25,7 +17,7 @@ import {
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import type { TrackerError } from '../subjects.ts';
+import { findSubjects, getEvents, readContext, type TrackerError } from '../subjects.ts';
 import { Store, StoreError, writeFileAtomic } from '../store.ts';
 import { type Applied, type Event } from '../event.ts';
 import {
@@ -42,14 +34,7 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import type { FreezeDrafts } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
-import {
-  findUndispatchable,
-  pickCallRun,
-  queueVerbCall,
-  readFiledIssues,
-  startParts,
-  startProposedRun,
-} from './start.ts';
+import { findUndispatchable, pickCallRun, queueVerbCall, startParts, startProposedRun } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
@@ -81,11 +66,13 @@ const writeInput = (run: Run, path: string, text: string) =>
     Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
 
-const formatCalls = (news: string, calls: readonly Event[]) =>
-  calls.length ? formatParagraphs([news || '## New since you last looked', ...calls.map(formatEventLine)]) : news;
+const formatCall = (m: Event) => `@${m.actor}: ${m.comment?.body}`;
 
-const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull, calls: readonly Event[] = []) =>
-  writeInput(run, join(input, 'news.md'), `${formatCalls(formatNews(t, cursor).text, calls) || 'Nothing new yet.'}\n`);
+const formatCalls = (news: string, calls: readonly Event[]) =>
+  calls.length ? formatParagraphs([news || '## New since you last looked', ...calls.map(formatCall)]) : news;
+
+const writeNews = (run: Run, input: string, news: string, calls: readonly Event[] = []) =>
+  writeInput(run, join(input, 'news.md'), `${formatCalls(news, calls) || 'Nothing new yet.'}\n`);
 
 const callCount = { calls: { op: 'count', of: ['call.id'] } } as const;
 
@@ -149,16 +136,35 @@ export const runAttempt = (
     const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
     const t = yield* readIssueWithPull(w, run);
     yield* writeReceivedEvents(run, getEvents(t));
-    yield* writeInput(run, join(work.input, 'issue.md'), context(t));
     const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
     const base = run.stackBase?.branch ?? t.issue.pull?.base ?? formatTemplate(w.base, t.issue);
-    if ('wait' in step.does)
-      return done({
-        kind: 'ask',
-        question: pulled
-          ? `${step.name} waits for a human`
-          : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
-      });
+    const siblings = yield* store.list({ subject: run.subject });
+    const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
+    const answering = replying && held;
+    const alone = together.length === 1 && step.each === undefined;
+    const reuse = 'agent' in step.does ? graph.agents[step.does.agent]!.session : undefined;
+    const keeps = reuse === 'same' || (alone && reuse !== 'fresh');
+    const kept = keeps ? run.sessions[step.name] : undefined;
+    const looked = siblings.filter(
+      r => r.started < run.started && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
+    );
+    const isFiling = (s: Step) => 'agent' in s.does && getStepTools(s, graph.agents).some(t => t.endsWith('.issue'));
+    const text = yield* readContext(run.subject, {
+      read: t,
+      ...(!run.passed && together.some(isFiling) && { listing: yield* findSubjects({ state: 'open' }) }),
+      run: {
+        started: run.started,
+        sessions: run.sessions,
+        since: pickNewest(...looked.map(r => r.ended ?? r.started)) ?? '',
+        base,
+        ...(w.branch && { branch: own ?? formatTemplate(w.branch, t.issue) }),
+        pulled,
+        answering,
+      },
+      cursors: [kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' }, { at: run.started }],
+    });
+    yield* writeInput(run, join(work.input, 'issue.md'), text.context);
+    if ('wait' in step.does) return done({ kind: 'ask', question: text.ask ?? `${step.name} waits for a human` });
 
     const replies: { step: string; text: string; refused?: readonly string[] }[] = [];
     let tried = run;
@@ -250,28 +256,25 @@ export const runAttempt = (
       yield* sandbox.restoreWorkspace({ work, to: tree });
       return yield* land('findings' in frozen ? { controls: [], pushes: [], plan: [] } : frozen.world, run, tree);
     }
-    const readInterrupt = (by: Run, cursor: NewsCursor, input: string, issue = false) =>
+    const readInterrupt = (by: Run, news: string, input: string, issue = false) =>
       Effect.gen(function* () {
         const { queued: cut } = yield* readQueuedOutcome(graph, w, by, issue);
         if (cut?.outcome.kind !== 'answer') return cut;
-        yield* writeNews(run, input, cursor, t, cut.events);
+        yield* writeNews(run, input, news, cut.events);
         return undefined;
       }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined)));
     const runDir = store.getRunDir(run.id);
-    const watch = (by: Run, cursor: NewsCursor, input: string) =>
+    const watch = (by: Run, news: string, input: string) =>
       Effect.gen(function* () {
         let counted: unknown;
         for (;;) {
           const { value } = yield* readTotal(runDir, callCount);
-          const cut = value.calls === counted ? undefined : yield* readInterrupt(by, cursor, input);
+          const cut = value.calls === counted ? undefined : yield* readInterrupt(by, news, input);
           if (cut) return cut;
           counted = value.calls;
           yield* Effect.raceFirst(waitForCall(runDir), Effect.sleep('1 minute'));
         }
       }).pipe(Effect.catch(e => Effect.andThen(Effect.logWarning(`news for run ${run.id}`, e), Effect.never)));
-    const siblings = yield* store.list({ subject: run.subject });
-    const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
-    const answering = replying && held;
     if ('run' in step.does) {
       const started = Date.now();
       const { run: script, tools } = step.does;
@@ -312,11 +315,6 @@ export const runAttempt = (
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
       replies.push({ step: step.name, text: reply, refused });
     } else {
-      const alone = together.length === 1 && step.each === undefined;
-      const looked = siblings.filter(
-        r => r.started < run.started && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
-      );
-      const request = formatRequest(t, run, pickNewest(...looked.map(r => r.ended ?? r.started)) ?? '');
       const brief = (member: Step & { does: { agent: string; skill?: string } }) =>
         Effect.gen(function* () {
           const agent = graph.agents[member.does.agent]!;
@@ -331,26 +329,23 @@ export const runAttempt = (
           const change =
             diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
           const prompt = formatParagraphs([
-            request.text,
+            text.request?.text,
             ...[member.does.skill, ...(graph.skills[member.does.skill ?? '']?.uses ?? [])].map(
               s => s && graph.skills[s]?.body
             ),
             w.body,
-            context(t, request.shown),
+            text.request?.context,
             change,
-            w.branch &&
-              `Work on the branch ${own ?? formatTemplate(w.branch, t.issue)}; pull requests go into ${base}.`,
+            text.branch,
             member.back?.until && `Call back with a reason while this does not hold: ${member.back.until}`,
             member.checks.length > 0 &&
               `When you stop, the engine checks the change: ${member.checks
                 .map(n => (graph.checks[n]?.run ? `${n} runs \`${graph.checks[n].run}\`` : n))
                 .join(', ')}.`,
-            answering &&
-              'A comment started this run. When it does not ask for work, answer it with comments only; that ends the run. When a later reply already settles it, call no tool.',
+            text.answer,
             `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
             ...outside,
-            getStepTools(member, graph.agents).some(t => t.endsWith('.issue')) &&
-              (yield* readFiledIssues(t.issue.number)),
+            isFiling(member) && text.filed,
             run.feedback,
             ending,
           ]);
@@ -361,8 +356,6 @@ export const runAttempt = (
         brief
       );
       const lead = briefs.find(b => b.member.name === step.name)!;
-      const keeps = lead.agent.session === 'same' || (alone && lead.agent.session !== 'fresh');
-      const kept = keeps ? run.sessions[step.name] : undefined;
       const listed: (string | undefined)[] = step.each
         ? yield* findFanOutItems(step.each, graph, work).pipe(
             Effect.catchTag('EachFailed', e => Effect.fail(makeInfraError(`each failed: ${e.detail}`)))
@@ -371,7 +364,7 @@ export const runAttempt = (
       const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
       const jobs =
         briefs.length > 1 ? briefs.map(b => ({ b, item: undefined })) : items.map(item => ({ b: lead, item }));
-      const caught = formatNews(t, kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' });
+      const caught = text.news[0]!;
       const talk = (
         { member, agent }: (typeof briefs)[number],
         prompt: string,
@@ -395,9 +388,8 @@ export const runAttempt = (
             {
               item,
               from: work.input,
-              until: input => watch(tried, cursor, input),
-              first: input =>
-                Effect.andThen(writeNews(run, input, cursor, t), readInterrupt(tried, cursor, input, true)),
+              until: input => watch(tried, '', input),
+              first: input => Effect.andThen(writeNews(run, input, ''), readInterrupt(tried, '', input, true)),
               fresh,
             }
           );
@@ -437,7 +429,7 @@ export const runAttempt = (
               item !== undefined && `## Item\n\n${item}`,
               b.ending,
             ];
-            const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
+            const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.cursor, resume, item);
             if (r.cut) return yield* Effect.fail(r.cut);
             return { step: b.member.name, text: r.final, refused: r.refused };
           }),
@@ -453,7 +445,7 @@ export const runAttempt = (
         const steer = `${formatCalls('', steering)}\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.`;
         yield* writeTakenEvents(tried, steering);
         yield* store.put((tried = { ...tried, attempt: randomUUID() }));
-        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.newsCursor, session);
+        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.cursor, session);
         if (r.cut) return yield* takeCut(r.cut);
         replies.splice(0, replies.length, { step: step.name, text: r.final, refused: r.refused });
       }
@@ -512,7 +504,7 @@ export const runAttempt = (
               run: run.id,
               ...work,
               subject: run.subject,
-              context: context(t),
+              context: text.context,
               reply: replies.map(r => r.text).join('\n\n'),
               drafts,
               ...(run.answers && { answers: run.answers }),
@@ -520,7 +512,7 @@ export const runAttempt = (
             },
             graph
           ),
-          Effect.map(watch(tried, { at: run.started }, work.input), cut => ({ cut }))
+          Effect.map(watch(tried, text.news[1]!.text, work.input), cut => ({ cut }))
         );
     if (!answered && step.checks.length > 0) tree = yield* sandbox.readSnapshot({ work });
     if ('cut' in checked) return yield* takeCut(checked.cut);

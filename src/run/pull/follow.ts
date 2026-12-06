@@ -11,10 +11,10 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, readSubject, writeSubject } from '../../subjects.ts';
+import { findSubjects, getEvents, readContext, readSubject, writeSubject } from '../../subjects.ts';
 import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Push, Rebase } from '../../proposal.ts';
-import { context, getEvents, formatSqueezed } from '../../context.ts';
+import { formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
 import { startProposedRun } from '../start.ts';
@@ -238,7 +238,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       run: run.id,
       ...work,
       subject: run.subject,
-      context: context(t),
+      context: (yield* readContext(run.subject, { read: t })).context,
       reply: '',
       proposals: [],
       answers: run.answers,

@@ -7,8 +7,15 @@ import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
 import { getEventOutcome, isCommand, isParked, makeCallEvent, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
-import { type IssueWithPull, getEvents } from '../context.ts';
-import { findSubjects, readSubject, Subjects, writeSubject, type TrackerError } from '../subjects.ts';
+import {
+  findSubjects,
+  getEvents,
+  type IssueWithPull,
+  readSubject,
+  Subjects,
+  writeSubject,
+  type TrackerError,
+} from '../subjects.ts';
 import { Store, type StoreError } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';

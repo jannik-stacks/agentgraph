@@ -1,9 +1,8 @@
 import { Effect } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, readSubject } from '../../subjects.ts';
+import { findSubjects, readContext, readSubject } from '../../subjects.ts';
 import { type Workflow, formatParagraphs } from '../../workflow.ts';
-import { context } from '../../context.ts';
 import type { Run } from '../../types.ts';
 import { formatSettled } from '../start.ts';
 import { readEarlierBranch } from './branch.ts';
@@ -31,7 +30,7 @@ export const readOwnBranch = (w: Workflow, run: Run, named: string | undefined) 
     const feedback = formatParagraphs([
       `## The earlier attempt\n\nPull request #${pull.number} from ${earlier.branch} was closed without merging: ${pull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
       earlier.before && `Its run: ${formatSettled(earlier.before)}.`,
-      context({ issue: pull }),
+      (yield* readContext(run.subject, { read: { issue: pull } })).context,
       run.feedback,
     ]);
     return { own, feedback };

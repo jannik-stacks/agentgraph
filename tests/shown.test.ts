@@ -1,7 +1,8 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
-import { context, type IssueWithPull } from '../src/context.ts';
+import { formatContext } from '../src/plugins/context.ts';
+import type { IssueWithPull } from '../src/subjects.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../src/plugins/status.ts';
 import { type Issue } from '../src/event.ts';
 
@@ -246,7 +247,7 @@ describe('the agent context', () => {
       comment: { id: at, author: actor, body, at },
     });
     const long = `${'a'.repeat(200)}\n${'b'.repeat(30_000)}`;
-    const text = context({
+    const text = formatContext({
       issue: {
         ...issue,
         events: [
@@ -269,7 +270,9 @@ describe('the agent context', () => {
       comment: { id: at, author: 'maintainer', body, at },
     });
     const request = said('/agent rename the helper', '2026-10-22T10:01:00Z');
-    const text = context({ issue: { ...issue, events: [request, said('Thanks', '2026-10-22T10:03:00Z')] } }, [request]);
+    const text = formatContext({ issue: { ...issue, events: [request, said('Thanks', '2026-10-22T10:03:00Z')] } }, [
+      request,
+    ]);
     expect(text).not.toContain('rename the helper');
     expect(text).toContain('Thanks');
   });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatRequest, formatNews, type IssueWithPull } from '../src/context.ts';
+import { formatRequest, formatNews } from '../src/plugins/context.ts';
+import type { IssueWithPull } from '../src/subjects.ts';
 import type { Comment, Event, Issue } from '../src/event.ts';
 
 const said = (
@@ -114,7 +115,7 @@ describe('formatRequest', () => {
   it('includes a comment posted after /agent before the run first looked, and news does not repeat it', () => {
     const t = pull([agent(1), said('morgan', at(2), { id: 'c2', body: 'and the tests too' })]);
     expect(ask(t, 1)).toBe('## What you were asked\n\n@morgan: /agent\n\n@morgan: and the tests too');
-    expect(formatNews(t, formatNews(t, { at: '' }).newsCursor).text).toBe('');
+    expect(formatNews(t, formatNews(t, { at: '' }).cursor).text).toBe('');
   });
 
   it('stops where the run first looked, so an answer it heard while waiting is not taken as the request', () => {

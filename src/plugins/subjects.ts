@@ -10,6 +10,7 @@ import {
   makeTrackerError,
   ReadBase,
   ReadCheckoutToken,
+  ReadContext,
   ReadSubject,
   ReadTracker,
   SaySubject,
@@ -25,6 +26,7 @@ import type { Binding } from '../requests.ts';
 import { ReadEvents } from './requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
+import { formatSubjectContext } from './context.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
@@ -41,6 +43,7 @@ export type SubjectBinding = Pick<Binding, 'operation'> & { subject: Subject };
 
 const scoped = {
   read: ReadSubject,
+  context: ReadContext,
   write: WriteSubject,
   settle: SettleSubject,
   say: SaySubject,
@@ -352,6 +355,8 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const { read, find, tracker } = given;
   const handlers = {
     ...given,
+    context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
+      Effect.sync(() => formatSubjectContext(payload, host.subject.id)),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),

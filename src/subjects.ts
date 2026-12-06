@@ -4,9 +4,10 @@ import { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import { Flag } from './exec.ts';
 import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject } from './event.ts';
-import { Draft } from './proposal.ts';
+import { Draft, OptionalText } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
-import { Checkout, PushReceipt, Write } from './types.ts';
+import { NewsCursor } from './schemas.ts';
+import { Checkout, PushReceipt, Run, Write } from './types.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {
@@ -16,8 +17,50 @@ export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError',
   busy: Flag,
 }) {}
 
-export const ReadSubject = Rpc.make('subject.read', {
-  success: Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) }),
+const SubjectRead = Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) });
+
+export const ReadSubject = Rpc.make('subject.read', { success: SubjectRead, error: TrackerError });
+
+export type IssueWithPull = { issue: Issue & { events: Event[] }; pull?: Issue & { events: Event[] } };
+
+export const getEvents = (t: Pick<IssueWithPull, 'issue' | 'pull'>) => [t.issue, t.pull].flatMap(x => x?.events ?? []);
+
+export const ReadContext = Rpc.make('subject.context', {
+  payload: {
+    read: Schema.Struct({ issue: SubjectRead, pull: Schema.optionalKey(SubjectRead) }),
+    listing: Schema.optionalKey(Schema.Array(Issue)),
+    run: Schema.optionalKey(
+      Schema.Struct({
+        ...Struct.pick(Run.fields, ['started', 'sessions']),
+        since: Schema.String,
+        base: Schema.String,
+        branch: OptionalText,
+        pulled: Schema.Boolean,
+        answering: Schema.Boolean,
+      })
+    ),
+    cursors: Schema.optionalKey(Schema.Array(NewsCursor)),
+    remarks: Schema.optionalKey(Schema.Array(Event)),
+    aside: Schema.optionalKey(
+      Schema.Struct({
+        open: Schema.Boolean,
+        step: Schema.String,
+        ref: OptionalText,
+        pr: Schema.optionalKey(PositiveInt),
+      })
+    ),
+  },
+  success: Schema.Struct({
+    context: Schema.String,
+    request: Schema.optionalKey(Schema.Struct({ text: Schema.String, context: Schema.String })),
+    news: Schema.Array(Schema.Struct({ text: Schema.String, cursor: NewsCursor })),
+    filed: OptionalText,
+    ask: OptionalText,
+    branch: OptionalText,
+    answer: OptionalText,
+    header: OptionalText,
+    checkout: OptionalText,
+  }),
   error: TrackerError,
 });
 
@@ -159,6 +202,9 @@ export const runSubjectRequest = <R extends PluginRequest>(
   payload: Rpc.Payload<R>,
   operation?: string
 ) => Effect.flatMap(Subjects, s => s.send(request, payload, makeSubject(s.tracker, issue), operation));
+
+export const readContext = (subject: Subject, payload: Rpc.Payload<typeof ReadContext>) =>
+  Effect.flatMap(Subjects, s => s.send(ReadContext, payload, subject));
 
 export const readSubject = (n: Subject | number) =>
   Effect.flatMap(Subjects, s => s.read(typeof n === 'number' ? makeSubject(s.tracker, n) : n));
