@@ -480,3 +480,12 @@ it('posts the split again when a retry files a part that failed before', async (
     { body: 'Split into:\n\n- [ ] #20\n- [ ] #21' },
   ]);
 });
+
+it('files no issue after a failed push', async () => {
+  const follow = { kind: 'issue' as const, relation: 'follow-up' as const, title: 'Tidy', body: '## Done when\nTidy' };
+  const { sent, applied } = await file([{ proposal: follow, operation: 'op0' }], [], undefined, {
+    more: { pushed: { ...pushed, ok: false } },
+  });
+  expect(sent).toEqual([]);
+  expect(applied.map(a => [a.ok, a.reason])).toEqual([[false, 'push failed; not applied']]);
+});
