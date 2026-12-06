@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import type { Rpc } from 'effect/rpc';
@@ -10,23 +10,51 @@ import {
   SubjectClose,
   type Subjects,
   writeSubject,
+  type TrackerError,
 } from '../src/subjects.ts';
 import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
-import { writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { comments } from '../examples/plugins/comments.ts';
+import { folder, writeComment, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
-import { type Instruction } from '../src/run/instruction.ts';
+import { type Instruction } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import type { Settings } from '../src/services.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { seeded, readTestSetup } from './fixtures.ts';
+import { harnesses, loadShippedGraph, seeded, readTestSetup } from './fixtures.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import { git, issuePath } from './kit.ts';
-import { type SessionEvent, SandboxError, type TrackerError } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
+import { SandboxError } from '../src/exec.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+
+export const takeFolderStarts = async (
+  dir: string,
+  data: string,
+  setup: Parameters<typeof main>[0]['setup'],
+  services: Parameters<typeof main>[1]
+) => {
+  const loaded = await Effect.runPromise(loadShippedGraph(sandboxGraph, harnesses));
+  const { instancesChanged } = await readPlugins([folder(), comments()]);
+  const watching = makeWatchHost();
+  await watching.serve({
+    name: 'seed',
+    repo: 'acme/app',
+    every: Infinity,
+    dir,
+    data,
+    graph: loaded,
+    tracker: 'folder',
+    instancesChanged: { folder: more => instancesChanged.folder!({ data, env: {}, ...more }) },
+    drive: instruction => main({ graph: sandboxGraph, issue: 'all', data, instruction, queue: true, setup }, services),
+  });
+  await watching.stop();
+};
 
 const runOn = <A>(i: Pick<Instance, 'tracker' | 'owner'>, effect: Effect.Effect<A, TrackerError, Subjects>) =>
   Effect.runPromise(effect.pipe(Effect.provide(makeFolderLayer(i.tracker, i.owner))));
@@ -114,6 +142,9 @@ export const makeTrackerWorld = () => {
         await (line
           ? writeLineComment({ tracker: dir, owner: as, data }, n, body, line)
           : writeComment(dir, as, n, body));
+        const events = issuePath(dir, n, 'events.jsonl');
+        const lines = readFileSync(events, 'utf8').split('\n').filter(Boolean);
+        writeFileSync(events, lines.map(l => `${JSON.stringify(JSON.parse(l))}\n`).join(''));
         return '';
       }
       case 'review':
@@ -175,6 +206,7 @@ export const makeTrackerWorld = () => {
       );
     };
     const setup = await readTestSetup();
+    await takeFolderStarts(dir, data, setup, services);
     return main(
       { graph: sandboxGraph, issue, data, ...(instruction && { instruction }), ...(marked && { marked }), setup },
       services

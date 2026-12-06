@@ -1,16 +1,17 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
+import { getServed } from '../src/run/served.ts';
 
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
 import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
 describe('the human verbs on a tracker folder', () => {
@@ -44,7 +45,6 @@ describe('the human verbs on a tracker folder', () => {
     const routed = await w.run([[start('o'), reply(makeTell(1, 'say hello world'))]]);
     expect(routed.map(r => [r.workflow, r.status])).toEqual([['router', 'done']]);
     const second = await w.run([
-      [start('a'), reply({ kind: 'comment', body: 'On it.' }, { kind: 'back', why: 'say hello world' })],
       [start('i'), wrote('hello.txt', 'hello world\n'), reply(push('fix: say hello world'))],
       [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
     ]);
@@ -266,7 +266,10 @@ describe('the human verbs on a tracker folder', () => {
       .map(l => JSON.parse(l))
       .at(-1);
     const routed = await w.run(
-      [[start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))]],
+      [
+        ...(failures ? [] : [[start('aside'), reply({ kind: 'comment', body: 'It is.' })]]),
+        [start('cli-router'), reply({ kind: 'comment', body: 'Answer in thread.' }, makeTell(1, 'Please revise it'))],
+      ],
       2,
       makeCliCall('answer', { issue: 2, input: { text: 'Please explain this line', under: event.comment.id } }),
       failures
@@ -288,5 +291,36 @@ describe('the human verbs on a tracker folder', () => {
       timeline.some(m => m.comment?.body.includes('Answer in thread.') && m.comment.under === event.comment.id)
     ).toBe(true);
     expect(readFileSync(join(w.data, waiting!.id, 'trace.jsonl'), 'utf8')).toContain('"text":"Please revise it"');
+  });
+
+  it('reads its own tracker on a second drive of the same instance name after the first one is gone', async () => {
+    const drive = async () => {
+      const w = world();
+      await w.tracker('init', w.seed);
+      writeFileSync(join(w.root, 'body.md'), 'Add hello.txt.\n');
+      await w.tracker('issue', 'Add a greeting', '--body', join(w.root, 'body.md'));
+      await w.tracker('label', '1', 'agent:ready');
+      const push: Proposal = { kind: 'push', branch: 'agentgraph/1', message: 'feat: add hello' };
+      const pull: Proposal = {
+        kind: 'pull_request',
+        branch: 'agentgraph/1',
+        base: 'main',
+        title: 'Add hello',
+        body: 'Adds hello.txt.',
+      };
+      const runs = await w.run([
+        [start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
+        [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
+      ]);
+      expect(getServed().filter(i => i.name === 'seed')).toEqual([]);
+      return { w, runs };
+    };
+    const first = await drive();
+    rmSync(first.w.root, { recursive: true, force: true });
+    const { w, runs } = await drive();
+    expect(runs.map(r => [r.step, r.status])).toEqual([['merge', 'waiting']]);
+    expect(await w.tracker('show')).toBe(
+      '#1 open Add a greeting [agent:ready]\n#2 open Add hello (agentgraph/1 into main)'
+    );
   });
 });

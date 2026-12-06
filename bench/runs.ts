@@ -5,15 +5,24 @@ import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '..
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
 import { findCheckFields, type ResultSheet } from '../src/results.ts';
-import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
+import {
+  readChecksSync,
+  readRunSync,
+  readTraceSync,
+  Store,
+  StoreError,
+  writeFileAtomic,
+  type InstanceHost,
+} from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
-import { readDirOrEmpty, readRecordSync } from '../src/read.ts';
-import { Effect, Option, Schema } from 'effect';
-import { readRealPath, writeImportedRun } from '../src/instance.ts';
+import { parseJson, readDirOrEmpty, readRecordSync } from '../src/read.ts';
+import { Effect, Layer, Schema } from 'effect';
+import { readRealPath } from '../src/instance.ts';
+import { writeImportedRun } from '../bin/instance.ts';
 import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
+import { makeProductionLayers } from '../src/services.ts';
 import type * as MainModule from '../src/main.ts';
-import { PluginMetadata } from '../src/meta.ts';
-import { type CheckEntry, type InstanceHost, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type RunRecord } from '../src/record.ts';
 
 export const BenchRun = Schema.Struct({
   case: Schema.String,
@@ -53,7 +62,7 @@ export type EngineHost = {
   readonly readRuns: (config: string) => ReturnType<typeof readStoredRuns>;
   readonly submit: (
     config: string,
-    origin: { job: string; version: string; input: BenchInput; labels?: Record<string, string> },
+    input: { input: BenchInput; labels?: Record<string, string> },
     submission: Submission
   ) => Promise<RunRecord[]>;
 };
@@ -74,24 +83,45 @@ export const makeEngineHost = (configs: readonly BenchStoreSettings[], submittin
   return {
     configs,
     readRuns: name => readStoredRuns(pick(name)),
-    submit: async (name, { labels: given = {}, ...from }, submission) => {
+    submit: async (name, { labels: given = {}, input }, submission) => {
       if (!submitting) throw new Error('bench cannot submit runs from here');
       const { data } = pick(name);
       const labels = parseLabels(given);
-      const origin = { plugin: 'bench', ...from, input: null };
-      const meta = Schema.decodeUnknownSync(PluginMetadata)({
-        engine: { origin },
-        bench: Schema.encodeSync(BenchRun)(from.input),
-      });
+      const pinned = Schema.decodeUnknownSync(BenchRun, { onExcessProperty: 'error' })(input);
+      let runs: RunRecord[];
       if ('import' in submission) {
         const { checkout, tracker, change, ...more } = submission.import;
-        const id = await writeImportedRun({ checkout, tracker, data }, change, { ...more, ...origin, meta });
+        const id = await writeImportedRun({ checkout, tracker, data }, change, more);
         await Effect.runPromise(writeRunLabels(data, id, labels));
-        return [readRunSync(data, id)!];
+        writeFileAtomic(join(data, id, 'bench.json'), pinned);
+        runs = [readRunSync(data, id)!];
+      } else {
+        if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
+        const { start } = await import('../src/main.ts');
+        const services = makeProductionLayers(submission.setup.tracker);
+        runs = await start(
+          { graph: submission.graph, issue: submission.issue, setup: submission.setup, data, labels },
+          (...args) =>
+            Layer.effect(
+              Store,
+              Effect.map(Store, store => ({
+                ...store,
+                put: run =>
+                  Effect.gen(function* () {
+                    if (!(yield* store.get(run.id))) {
+                      const path = join(data, run.id, 'bench.json');
+                      yield* Effect.try({
+                        try: () => writeFileAtomic(path, pinned),
+                        catch: cause => new StoreError({ path, cause }),
+                      });
+                    }
+                    yield* store.put(run);
+                  }),
+              }))
+            ).pipe(Layer.provideMerge(services(...args)))
+        );
       }
-      if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
-      const { start } = await import('../src/main.ts');
-      return start({ graph: submission.graph, issue: submission.issue, setup: submission.setup, data, meta, labels });
+      return runs;
     },
   };
 };
@@ -105,8 +135,11 @@ export const findAttemptDir = (set: string, attempt: number) => join(set, 'attem
 
 export const findSlotLock = (set: string, input: BenchInput) => join(set, 'locks', getBenchSlot(input));
 
-export const readBenchInput = (run: Pick<RunRecord, 'meta'>): Partial<BenchInput> | undefined =>
-  Option.getOrUndefined(Schema.decodeUnknownOption(BenchRun)(run.meta?.bench));
+export const readBenchInput = (data: string, id: string): BenchInput | undefined => {
+  const path = join(data, id, 'bench.json');
+  const text = readRecordSync(path);
+  return text ? parseJson(BenchRun, text, path) : undefined;
+};
 
 const readAttemptNumbers = (root: string) =>
   readDirOrEmpty(root)
@@ -135,7 +168,7 @@ export const readBenchSlots = (set: string) => {
   const data = join(set, 'data');
   const runs = new Map<number, RunRecord>();
   for (const { run } of makeSetHost([set]).readRuns(set)) {
-    const attempt = readBenchInput(run)?.attempt;
+    const attempt = readBenchInput(data, run.id)?.attempt;
     const was = attempt === undefined ? undefined : runs.get(attempt);
     if (attempt !== undefined && (!was || was.started.localeCompare(run.started) <= 0)) runs.set(attempt, run);
   }
@@ -268,7 +301,7 @@ export const makeSetHost = (
 export const findBenchRuns = (host: Pick<EngineHost, 'configs' | 'readRuns'>) =>
   host.configs.flatMap(config =>
     host.readRuns(config.name).map(({ run, data, labels, latest }) => {
-      const input = readBenchInput(run);
+      const input = readBenchInput(data, run.id);
       const set = input?.attempt !== undefined && basename(data) === 'data' ? dirname(data) : undefined;
       return {
         run,
@@ -332,7 +365,7 @@ const readRow = (
   human?: Map<string, CheckEntry>
 ) => {
   const { run, data, set, latest, labels, config } = found;
-  const input = readBenchInput(run) ?? {};
+  const input: Partial<BenchInput> = readBenchInput(data, run.id) ?? {};
   const id = input.case ?? labels.case ?? run.id;
   const arm = input.arm ?? labels.arm ?? run.workflow;
   const [harness, model] = input.point?.split(':') ?? [];
@@ -430,7 +463,7 @@ export const readBenchRows = (host: Pick<EngineHost, 'configs' | 'readRuns'>) =>
       splitFinishedRuns(fs.toSorted((a, b) => a.attempt - b.attempt || a.run.started.localeCompare(b.run.started)))
     )
     .map(([found, ...earlier]) => {
-      const input = readBenchInput(found.run) ?? {};
+      const input: Partial<BenchInput> = readBenchInput(found.data, found.run.id) ?? {};
       return {
         found,
         earlier,
@@ -453,7 +486,7 @@ export const readBenchRows = (host: Pick<EngineHost, 'configs' | 'readRuns'>) =>
     )
       return [];
     const files = [found, ...earlier, ...(base ? [base.found] : []), ...(human ? [human.found] : [])].flatMap(f =>
-      ['run.json', 'checks.jsonl', 'labels.jsonl', 'trace.jsonl'].map(
+      ['run.json', 'bench.json', 'checks.jsonl', 'labels.jsonl', 'trace.jsonl'].map(
         n => statSync(join(f.data, f.run.id, n), { throwIfNoEntry: false })?.mtimeMs ?? 0
       )
     );

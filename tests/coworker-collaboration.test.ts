@@ -1,11 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject, Subjects } from '../src/subjects.ts';
+import { readSubject, Subjects, TrackerError } from '../src/subjects.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -13,8 +14,10 @@ import { begin, transition } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
-import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { callAs, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { engine } from '../src/requests.ts';
 import {
   replyHint,
   world,
@@ -22,18 +25,18 @@ import {
   pull,
   services,
   readTrace,
-  reactions,
   bodies,
   driveStored,
   fresh,
   say,
   comment,
-  closing,
   check,
   pullRequest,
+  syncWithStarts,
+  takeStarts,
 } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
-import { type SessionEvent, type SessionSpec, TrackerError } from '../src/types.ts';
+import { writeRun } from '../src/run/settle.ts';
+import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 
 describe('coworker', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -46,7 +49,7 @@ describe('coworker', () => {
     say(where, comment(8, 'ana', true, 'mind the edge case', '2026-10-16T00:00:02.000Z'));
     say(where, check(8, 'test', 'failure', '2026-10-16T00:00:03.000Z'));
     const { specs, run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
-    await run(runSteps(flow, begun(), small));
+    await run(driveStored(flow, begun(), small));
     expect(specs[0]!.prompt).toContain('## Pull request #8 Add hello');
     expect(specs[0]!.prompt).toContain('#7 @morgan: /agent');
     expect(specs[0]!.prompt).toContain('#8 @ana: mind the edge case');
@@ -59,7 +62,7 @@ describe('coworker', () => {
   const parked = async (where: ReturnType<typeof world>, turns: SessionEvent[][]) => {
     pullRequest(where);
     const s = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })], ...turns]);
-    const asked = await s.run(runSteps(flow, begun(), small));
+    const asked = await s.run(driveStored(flow, begun(), small));
     expect(asked).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
     return { ...s, asked };
   };
@@ -109,84 +112,80 @@ describe('coworker', () => {
     );
   });
 
-  it('refreshes the news file outside the checkout every minute, keeps it on a failed refresh, and never writes through links in the checkout', async () => {
+  it('writes what a tellRun says into the news file outside the checkout, never through links in the checkout', () => {
     const where = world();
-    const seen: string[] = [];
-    const wait = (ms: number) => Effect.promise(() => new Promise(r => setTimeout(r, ms)));
-    let file = '';
-    const news = (_dir: string) => readFileSync(file, 'utf8');
     const target = join(where.tracker, 'victim.txt');
     writeFileSync(target, 'keep\n');
-    const minute = (dir: string, until: (text: string) => boolean) =>
-      Effect.gen(function* () {
-        yield* wait(50);
-        yield* TestClock.adjust('1 minute');
-        for (let i = 0; i < 40 && !until(news(dir)); i++) yield* wait(25);
-        seen.push(news(dir));
-      });
-    const session = Layer.succeed(Session, {
-      open: (spec: SessionSpec) =>
-        Stream.fromEffect(
-          Effect.gen(function* () {
-            expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
-            expect(spec.read).toEqual(['/input', '/output']);
-            file = join(spec.input!, 'news.md');
-            expect(file.startsWith(spec.dir)).toBe(false);
-            mkdirSync(join(spec.dir, '.agentgraph'));
-            symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
-            symlinkSync(where.tracker, join(spec.dir, 'news'));
-            seen.push(news(spec.dir));
-            say(where, comment(7, 'ana', true, 'also say bye', later(1)));
-            yield* minute(spec.dir, text => text.includes('also say bye'));
-            renameSync(issuePath(where.tracker, 7), join(where.tracker, '7.away'));
-            say(where, comment(7, 'ana', true, 'never seen', later(2)));
-            yield* minute(spec.dir, () => false);
-            renameSync(join(where.tracker, '7.away'), issuePath(where.tracker, 7));
-            writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
-            rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
-            rmSync(join(spec.dir, 'news'));
-          })
-        ).pipe(Stream.flatMap(() => Stream.fromIterable([start('a'), reply(push, pull)]))),
+    return serving(where, async call => {
+      const seen: string[] = [];
+      const opened: SessionSpec[] = [];
+      const turn = [start('a'), reply(push, pull)];
+      const session = Layer.effect(
+        Session,
+        Effect.map(Session, s => ({
+          open: (spec: SessionSpec) =>
+            opened.push(spec) > 1
+              ? s.open(spec)
+              : Stream.fromEffect(
+                  Effect.gen(function* () {
+                    expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
+                    expect(spec.read).toEqual(['/input', '/output']);
+                    const file = join(spec.input!, 'news.md');
+                    expect(file.startsWith(spec.dir)).toBe(false);
+                    mkdirSync(join(spec.dir, '.agentgraph'));
+                    symlinkSync(target, join(spec.dir, '.agentgraph', 'news.md'));
+                    symlinkSync(where.tracker, join(spec.dir, 'news'));
+                    seen.push(readFileSync(file, 'utf8'));
+                    yield* Effect.promise(() => call(engine.tellRun, { id: 'run-7', text: 'also say bye' }));
+                    yield* Effect.promise(() =>
+                      vi.waitFor(() => expect(readFileSync(file, 'utf8')).toContain('also say bye'))
+                    );
+                    seen.push(readFileSync(file, 'utf8'));
+                    writeFileSync(join(spec.dir, 'hello.txt'), 'hello\n');
+                    rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
+                    rmSync(join(spec.dir, 'news'));
+                  })
+                ).pipe(Stream.flatMap(() => s.open(spec))),
+        }))
+      ).pipe(Layer.provide(replaySession([turn, turn])));
+      const layer = Layer.mergeAll(
+        makeFolderLayer(where.tracker),
+        fileStore(where.data),
+        hostSandbox(where.origin),
+        session
+      );
+      const agents = Object.fromEntries(
+        Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: [...a.tools, 'read'] }])
+      );
+      const done = await Effect.runPromise(
+        driveStored(flow, begun(), { ...small, agents }).pipe(Effect.provide(layer))
+      );
+      expect(done.status).toBe('done');
+      expect(seen).toEqual(['Nothing new yet.\n', '## New since you last looked\n\n@teller: also say bye\n']);
+      expect(opened).toHaveLength(2);
+      expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
+      expect(git(where.origin, 'ls-tree', '-r', '--name-only', 'agentgraph/7')).not.toContain('.agentgraph');
+      expect(readFileSync(target, 'utf8')).toBe('keep\n');
     });
-    const layer = Layer.mergeAll(
-      makeFolderLayer(where.tracker),
-      fileStore(where.data),
-      hostSandbox(where.origin),
-      session
-    );
-    const agents = Object.fromEntries(Object.entries(small.agents).map(([k, a]) => [k, { ...a, tools: ['read'] }]));
-    const done = await Effect.runPromise(
-      runSteps({ ...flow, concurrency: 'queue' }, begun(), { ...small, agents }).pipe(
-        Effect.provide(layer),
-        Effect.provide(TestClock.layer())
-      )
-    );
-    expect(done.status).toBe('done');
-    expect(seen).toEqual([
-      'Nothing new yet.\n',
-      '## New since you last looked\n\n@ana: also say bye\n',
-      '## New since you last looked\n\n@ana: also say bye\n',
-    ]);
-    expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
-    expect(git(where.origin, 'ls-tree', '-r', '--name-only', 'agentgraph/7')).not.toContain('.agentgraph');
-    expect(readFileSync(target, 'utf8')).toBe('keep\n');
   });
 
-  const during = (where: ReturnType<typeof world>, m: Event, turns: SessionEvent[][], cut = false) => {
+  const during = (
+    where: ReturnType<typeof world>,
+    m: Event | (() => Promise<unknown>),
+    turns: SessionEvent[][],
+    cut = false
+  ) => {
     const specs: SessionSpec[] = [];
     const session = Layer.effect(
       Session,
       Effect.map(Session, s => ({
         open: (spec: SessionSpec) => {
           if (specs.push(spec) > 1) return s.open(spec);
-          const said = Stream.fromEffectDrain(Effect.sync(() => say(where, m)));
+          const said = Stream.fromEffectDrain(
+            typeof m === 'function' ? Effect.promise(m) : Effect.sync(() => say(where, m))
+          );
           if (!cut) return Stream.concat(said, s.open(spec));
-          const minute = Effect.gen(function* () {
-            yield* Effect.promise(() => new Promise(r => setTimeout(r, 50)));
-            yield* TestClock.adjust('1 minute');
-            return yield* Effect.never;
-          });
-          return Stream.make(start('a')).pipe(Stream.concat(said), Stream.concat(Stream.fromEffectDrain(minute)));
+          return Stream.make(start('a')).pipe(Stream.concat(said), Stream.concat(Stream.never));
         },
       }))
     ).pipe(Layer.provide(replaySession(turns)));
@@ -197,64 +196,178 @@ describe('coworker', () => {
       session
     );
     const go = (w: typeof flow) =>
-      Effect.runPromise(runSteps(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
+      Effect.runPromise(driveStored(w, begun(), small).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())));
     return { specs, go };
   };
-  const bye = comment(7, 'ana', true, '/agent say bye too', later(1));
   const greet = [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)];
-
-  it('steer: a comment made while the session works reaches it in one more turn of the same session', async () => {
-    const where = world();
-    const { specs, go } = during(where, bye, [greet, [start('a'), reply(push, pull)]]);
-    const done = await go(flow);
-    expect(done).toMatchObject({ status: 'done', eventCursor: later(1) });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt).toContain('@ana: /agent say bye too');
-    expect(specs[1]!.prompt).toContain('end your reply with the whole agentgraph block again');
-  });
-
   it('queue: a comment made while the session works applies once the try ends, as an answer would', async () => {
     const where = world();
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const bye = async () => {
+      say(where, comment(7, 'ana', true, '/agent say bye too', later(1)));
+      await takeStarts(where, services(where, []).run, small);
+    };
     const { specs, go } = during(where, bye, [asks, greet]);
-    const done = await go({ ...flow, concurrency: 'queue' });
+    const done = await go(flow);
     expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
   });
 
-  it('still puts 👀 on a queued comment taken during a drive', async () => {
+  it('hears a stop posted during the session before applying the session reply', async () => {
     const where = world();
-    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
-    const done = await during(where, bye, [asks, greet]).go({ ...flow, concurrency: 'queue' });
-    expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe(`eyes ${later(1)}\n`);
-    expect(reactions(where.data, done.id)).toEqual([true]);
+    const stop = async () => {
+      say(where, comment(7, 'morgan', true, '/agent:stop', later(1)));
+      await takeStarts(where, services(where, []).run, small);
+    };
+    const { go } = during(where, stop, [[start('a'), reply({ kind: 'ask', question: 'Late question' })]]);
+    const done = await go(flow);
+    expect(done.status).toBe('stopped');
+    expect(
+      readTrace(where.data, done.id).filter(
+        t => 'applied' in t && t.applied.proposal.kind === 'comment' && t.applied.proposal.body === 'Late question'
+      )
+    ).toEqual([]);
   });
 
-  it('cancel: a comment cuts the session short and the step starts again at once with it, in the same session', async () => {
-    const where = world();
-    const { specs, go } = during(where, bye, [greet], true);
-    const done = await go({ ...flow, concurrency: 'cancel' });
-    expect(done).toMatchObject({ status: 'done', tries: 0, eventCursor: later(1) });
-    expect(specs).toHaveLength(2);
-    expect(specs[1]!.resume?.id).toBe('a');
-    expect(specs[1]!.prompt.startsWith('say bye too')).toBe(true);
-    const ends = readTrace(where.data, done.id).flatMap(t => ('session' in t ? [t.session.ended] : []));
-    expect(ends[0]).toBe('human');
-  });
-
-  it('cancel parks a working run with its session, and stop ends it, whatever the concurrency', async () => {
-    const parked = await during(world(), comment(7, 'ana', true, '/agent:cancel', later(1)), [], true).go(flow);
-    expect(parked).toMatchObject({
-      status: 'waiting',
-      reason: 'Cancelled. Answer with how to go on from here, or stop the run.',
-      sessions: { implement: { id: 'a' } },
+  const serving = async (
+    where: ReturnType<typeof world>,
+    test: (call: ReturnType<typeof callAs>) => Promise<void>,
+    graph = small
+  ) => {
+    const { run } = services(where, []);
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: basename(dirname(where.data)),
+      repo: 'acme/app',
+      dir: where.tracker,
+      every: 5,
+      data: where.data,
+      graph,
+      tracker: 'folder',
+      drive: instruction => run(runInstruction(graph, instruction, true)),
     });
-    const stopped = await during(world(), closing(7, later(1)), [], true).go({ ...flow, concurrency: 'queue' });
-    expect(stopped).toMatchObject({ status: 'stopped', reason: 'closed' });
+    await test(callAs('teller')).finally(() => watching.stop());
+  };
+  const told = { id: 'run-7', text: 'say bye too' };
+
+  it('steer: a tellRun while the session works reaches it once, in one more turn of the same session', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { specs, go } = during(where, () => call(engine.tellRun, told), [greet, [start('a'), reply(push, pull)]]);
+      const done = await go(flow);
+      expect(done.status).toBe('done');
+      expect(specs).toHaveLength(2);
+      expect(specs[1]!.resume?.id).toBe('a');
+      expect(specs[1]!.prompt).toBe(
+        '## New since you last looked\n\n@teller: say bye too\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.'
+      );
+    });
   });
 
+  it('steer: drops the calls of the turn before the steering and keeps only the corrected set', () => {
+    const where = world();
+    return serving(where, async call => {
+      const asked = [start('a'), wrote('hello.txt', 'hello\n'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+      const { go } = during(where, () => call(engine.tellRun, told), [asked, [start('a'), reply(push, pull)]]);
+      expect(await go(flow)).toMatchObject({ status: 'done' });
+    });
+  });
+
+  it('steers a session with a tellRun only and keeps a comment of the same session to answer the try', () => {
+    const where = world();
+    return serving(where, async call => {
+      const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+      const both = async () => {
+        await call(engine.tellRun, { id: 'run-7', text: 'wave as well' });
+        say(where, comment(7, 'ana', true, '/agent say bye too', later(1)));
+        await takeStarts(where, services(where, []).run, small);
+      };
+      const { specs, go } = during(where, both, [asks, asks, greet]);
+      const done = await go(flow);
+      expect(done).toMatchObject({ status: 'done', answers: [{ question: 'Hello or hi?', answer: 'say bye too' }] });
+      expect(specs.map(s => s.prompt.split('\n\n')[1])).toEqual([
+        expect.anything(),
+        '@teller: wave as well',
+        expect.anything(),
+      ]);
+      expect(specs[2]!.prompt.startsWith('say bye too')).toBe(true);
+    });
+  });
+
+  it('queue: a tellRun between sessions is in the next session of the step, once', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { specs, run } = services(where, [greet]);
+      await run(Effect.flatMap(Store, s => s.put(begun())));
+      await call(engine.tellRun, told);
+      expect(await run(driveStored(flow, begun(), small))).toMatchObject({ status: 'done' });
+      expect(specs).toHaveLength(1);
+      expect(specs[0]!.prompt).toContain('say bye too');
+    });
+  });
+
+  it('cancel: endSession cuts the working session and a tellRun goes on in the same session with it', () => {
+    const where = world();
+    return serving(where, async call => {
+      const ended = during(where, () => call(engine.endSession, { id: 'run-7', why: 'enough' }), [], true);
+      expect(await ended.go(flow)).toMatchObject({ status: 'waiting', sessions: { implement: { id: 'a' } } });
+      const { specs, run } = services(where, [greet]);
+      await call(engine.tellRun, told);
+      await run(syncIssue(small, { issue: 7, marked: true }));
+      expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ status: 'done' });
+      expect(specs).toHaveLength(1);
+      expect(specs[0]!.resume?.id).toBe('a');
+      expect(specs[0]!.prompt.startsWith('say bye too')).toBe(true);
+    });
+  });
+
+  it('stop: a stopRun while the session works stops the run', () => {
+    const where = world();
+    return serving(where, async call => {
+      const stopping = during(where, () => call(engine.stopRun, { id: 'run-7', why: 'not needed' }), [], true);
+      expect(await stopping.go(flow)).toMatchObject({ status: 'stopped', reason: 'not needed' });
+    });
+  });
+
+  it('takes a call queued before the run read past it, by its id', () => {
+    const where = world();
+    return serving(where, async call => {
+      const { run } = services(where, []);
+      await run(Effect.flatMap(Store, s => s.put(begun())));
+      await call(engine.stopRun, { id: 'run-7', why: 'late but taken' });
+      const stopped = await run(driveStored(flow, begun(), small));
+      expect(stopped).toMatchObject({ status: 'stopped', reason: 'late but taken' });
+    });
+  });
+
+  it('stops a run whose last step passes after a stop was acknowledged', () => {
+    const where = world();
+    const script = { ...flow, steps: [{ name: 'work', does: { run: 'sleep 2', tools: [] }, checks: [], tries: 1 }] };
+    const graph = { ...small, workflows: { issue: script } };
+    return serving(
+      where,
+      async call => {
+        const { run } = services(where, []);
+        const driven = run(driveStored(script, { ...begun(), step: 'work' }, graph));
+        await vi.waitFor(async () => expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toBeDefined(), {
+          timeout: 5_000,
+        });
+        expect(await call(engine.stopRun, { id: 'run-7', why: 'not needed' })).toMatchObject({ status: 'running' });
+        expect(await driven).toMatchObject({ status: 'stopped', reason: 'not needed' });
+      },
+      graph
+    );
+  });
+
+  const scanWithIntake = async (
+    where: ReturnType<typeof world>,
+    run: ReturnType<typeof services>['run'],
+    g: Parameters<typeof takeStarts>[2]
+  ) => {
+    await takeStarts(where, run, g);
+    return run(scanIssuesAndRunningRuns(g));
+  };
   const assigned = { ...small, workflows: { issue: { ...flow, on: { issues: { label: 'agentgraph' } } } } };
   const labelled = (actor: string, trusted: boolean, kind: 'label' | 'unlabel', at: string): Event => ({
     id: `${kind}-${at}`,
@@ -271,18 +384,17 @@ describe('coworker', () => {
     const where = world();
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:01.000Z'));
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(syncIssue(assigned))).toEqual([]);
+    expect(await syncWithStarts(where, run, assigned)).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:02.000Z'));
-    const [asked] = await run(syncIssue(assigned));
+    const [asked] = await syncWithStarts(where, run, assigned);
     expect(asked).toMatchObject({ subject: { id: '7' }, status: 'waiting' });
     expect(specs).toHaveLength(1);
     say(where, labelled('mallory', false, 'unlabel', later(1)));
-    expect(await run(syncIssue(assigned))).toEqual([]);
+    expect(await syncWithStarts(where, run, assigned)).toEqual([]);
     say(where, labelled('morgan', true, 'unlabel', later(2)));
-    const [stopped] = await run(syncIssue(assigned));
+    const [stopped] = await syncWithStarts(where, run, assigned);
     expect(stopped).toMatchObject({ id: asked!.id, status: 'stopped', reason: 'the agentgraph label was removed' });
     expect(readFileSync(issuePath(where.tracker, 7, 'reactions'), 'utf8')).toBe('eyes #7\n');
-    expect(reactions(where.data, asked!.id)).toEqual([true]);
     expect(findStatus(where.tracker, 7)).toBe('stopped');
   });
 
@@ -292,9 +404,11 @@ describe('coworker', () => {
     say(where, labelled('mallory', false, 'unlabel', '2026-10-16T00:00:02.000Z'));
     say(where, labelled('mallory', false, 'label', '2026-10-16T00:00:03.000Z'));
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(syncIssue(assigned, { issue: 7, marked: true }))).toEqual([]);
+    expect(await syncWithStarts(where, run, assigned, { issue: 7, marked: true })).toEqual([]);
     say(where, labelled('morgan', true, 'label', '2026-10-16T00:00:04.000Z'));
-    expect((await run(syncIssue(assigned, { issue: 7, marked: true }))).map(r => r.status)).toEqual(['waiting']);
+    expect((await syncWithStarts(where, run, assigned, { issue: 7, marked: true })).map(r => r.status)).toEqual([
+      'waiting',
+    ]);
   });
 
   const ready = {
@@ -316,18 +430,18 @@ describe('coworker', () => {
     const where = world();
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    expect(await scanWithIntake(where, run, ready)).toEqual([]);
     say(where, marked('stx-agentgraph[bot]', false, '2026-10-16T00:00:01.000Z'));
     say(where, marked('mallory', false, '2026-10-16T00:00:02.000Z'));
-    expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    expect(await scanWithIntake(where, run, ready)).toEqual([]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
-    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    const [asked] = await scanWithIntake(where, run, ready);
     expect(asked).toMatchObject({ subject: { id: '7' }, workflow: 'issue', status: 'waiting' });
     expect(specs).toHaveLength(1);
     await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done', ended: later(3) })));
     say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
     say(where, marked('morgan', true, later(2)));
-    expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    expect(await scanWithIntake(where, run, ready)).toEqual([]);
     expect(specs).toHaveLength(1);
   });
 
@@ -337,11 +451,11 @@ describe('coworker', () => {
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, run } = services(where, [asks, asks]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
-    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    const [asked] = await scanWithIntake(where, run, ready);
     await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'done', ended: later(1) })));
     say(where, { ...marked('morgan', true, later(2)), kind: 'unlabel' });
     say(where, marked('morgan', true, later(3)));
-    const [again] = await run(scanIssuesAndRunningRuns(ready));
+    const [again] = await scanWithIntake(where, run, ready);
     expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
     expect(again!.id).not.toBe(asked!.id);
     expect(specs).toHaveLength(2);
@@ -353,15 +467,17 @@ describe('coworker', () => {
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, run } = services(where, [asks, asks]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
-    const [asked] = await run(scanIssuesAndRunningRuns(ready));
-    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: later(1) });
-    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toMatchObject([
+    const [asked] = await scanWithIntake(where, run, ready);
+    const now = () => new Date().toISOString();
+    say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at: now() });
+    expect(await syncWithStarts(where, run, ready, { issue: 7, marked: true })).toMatchObject([
       { id: asked!.id, status: 'stopped', reason: 'closed' },
     ]);
-    say(where, { ...marked('mallory', false, later(2)), kind: 'reopened' });
-    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toEqual([]);
-    say(where, { ...marked('morgan', true, later(3)), kind: 'reopened' });
-    const [again] = await run(syncIssue(ready, { issue: 7, marked: true }));
+    say(where, { ...marked('mallory', false, now()), kind: 'reopened' });
+    expect(await syncWithStarts(where, run, ready, { issue: 7, marked: true })).toEqual([]);
+    await new Promise(r => setTimeout(r, 1000));
+    say(where, { ...marked('morgan', true, now()), kind: 'reopened' });
+    const [again] = await syncWithStarts(where, run, ready, { issue: 7, marked: true });
     expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
     expect(again!.id).not.toBe(asked!.id);
     expect(specs).toHaveLength(2);
@@ -373,13 +489,13 @@ describe('coworker', () => {
     const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
     const { specs, run } = services(where, [asks, asks]);
     say(where, marked('morgan', true, '2026-10-16T00:00:03.000Z'));
-    const [asked] = await run(scanIssuesAndRunningRuns(ready));
+    const [asked] = await scanWithIntake(where, run, ready);
     say(where, { ...marked('morgan', true, '2099-01-01T00:00:01Z'), id: 'during' });
     await run(Effect.flatMap(Store, s => s.put({ ...asked!, status: 'stopped', ended: '2099-01-01T00:00:01.900Z' })));
-    expect(await run(scanIssuesAndRunningRuns(ready))).toEqual([]);
+    expect(await scanWithIntake(where, run, ready)).toEqual([]);
     say(where, { ...marked('morgan', true, '2099-01-01T00:00:02Z'), kind: 'unlabel' });
     say(where, { ...marked('morgan', true, '2099-01-01T00:00:03Z'), id: 'after' });
-    const [again] = await run(scanIssuesAndRunningRuns(ready));
+    const [again] = await scanWithIntake(where, run, ready);
     expect(again).toMatchObject({ workflow: 'issue', status: 'waiting' });
     expect(specs).toHaveLength(2);
   });
@@ -390,7 +506,7 @@ describe('coworker', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     say(where, { ...marked('morgan', true, later(1)), id: 'reopen', kind: 'reopened' });
     say(where, marked('mallory', false, later(1)));
-    expect(await run(syncIssue(ready, { issue: 7, marked: true }))).toEqual([]);
+    expect(await syncWithStarts(where, run, ready, { issue: 7, marked: true })).toEqual([]);
     expect(specs).toEqual([]);
   });
 
@@ -405,7 +521,21 @@ describe('coworker', () => {
     for (const label of ['build', 'review'])
       say(where, { ...marked('morgan', true, later(1)), id: `reopen-${label}`, kind: 'reopened', label });
     const both = { ...small, workflows };
-    const started = await run(syncIssue(both, { issue: 7, marked: true }));
+    const started = await syncWithStarts(where, run, both, { issue: 7, marked: true });
+    expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
+    expect(specs).toHaveLength(2);
+  });
+
+  it('starts every workflow on the same trigger label from one label event', async () => {
+    const where = world();
+    writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
+    const asks = [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })];
+    const { specs, run } = services(where, [asks, asks]);
+    const workflows = Object.fromEntries(
+      ['build', 'review'].map(name => [name, { ...flow, name, on: { issues: { label: 'go' } } }])
+    );
+    say(where, { ...marked('morgan', true, later(1)), id: 'label-go', kind: 'label', label: 'go' });
+    const started = await syncWithStarts(where, run, { ...small, workflows }, { issue: 7, marked: true });
     expect(started.map(r => r.workflow).toSorted()).toEqual(['build', 'review']);
     expect(specs).toHaveLength(2);
   });
@@ -421,18 +551,17 @@ describe('coworker', () => {
       ...begin(two.workflows.issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
       step: 'polish',
       status: 'waiting' as const,
-      waiting: { on: 'engine' as const, error: 'SessionStop' as const },
+      waiting: { on: 'engine' as const },
       retried: true as const,
       answers,
-      eventCursor: '2026-10-16T00:00:01.000Z',
     };
     await run(Effect.flatMap(Store, s => s.put(parked)));
     say(where, { ...marked('morgan', true, later(1)), kind: 'unlabel' });
-    expect(await run(syncIssue(two, { issue: 7, marked: true }))).toMatchObject([
+    expect(await syncWithStarts(where, run, two, { issue: 7, marked: true })).toMatchObject([
       { id: 'run-7', status: 'stopped', retried: true },
     ]);
     say(where, marked('morgan', true, later(2)));
-    const [resumed] = await run(syncIssue(two, { issue: 7, marked: true }));
+    const [resumed] = await syncWithStarts(where, run, two, { issue: 7, marked: true });
     expect(resumed).toMatchObject({ step: 'polish', status: 'waiting', answers });
     expect(resumed!.id).not.toBe('run-7');
     expect(specs).toHaveLength(1);
@@ -441,7 +570,7 @@ describe('coworker', () => {
   it('still starts a mention workflow on /agent when it also starts on a label', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    expect((await run(scanIssuesAndRunningRuns(ready))).map(r => [readIssueNumber(r.subject), r.status])).toEqual([
+    expect((await scanWithIntake(where, run, ready)).map(r => [readIssueNumber(r.subject), r.status])).toEqual([
       [7, 'waiting'],
     ]);
   });
@@ -462,6 +591,7 @@ describe('coworker', () => {
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const session = replaySession([[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
     const layer = Layer.mergeAll(tracker, fileStore(where.data), hostSandbox(where.origin), session);
+    await takeStarts(where, services(where, []).run, ready);
     const runs = await Effect.runPromise(scanIssuesAndRunningRuns(ready).pipe(Effect.provide(layer)));
     expect(runs.map(r => [readIssueNumber(r.subject), r.status])).toEqual([[7, 'waiting']]);
   });
@@ -472,7 +602,7 @@ describe('coworker', () => {
       [start('a'), wrote('hello.txt', 'TODO\n'), reply(push, pull)],
       [start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })],
     ]);
-    const asked = await run(runSteps(flow, begun(), small));
+    const asked = await run(driveStored(flow, begun(), small));
     const issue = await run(readSubject(7));
     expect(asked).toMatchObject({ status: 'waiting', tries: 1 });
     expect(findStatus(where.tracker, 7)).toBe('needs-answer');
@@ -499,7 +629,7 @@ describe('coworker', () => {
       [start('a'), ...(fixed ? [wrote('hello.txt', 'hello\n')] : []), reply(push, pull)],
     ]);
     const done = await run(
-      runSteps(typed, begin(typed, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), checked)
+      driveStored(typed, begin(typed, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), checked)
     );
     expect(specs).toHaveLength(3);
     expect(specs[2]!.prompt).toContain(findings);
@@ -530,7 +660,7 @@ describe('coworker', () => {
       [start('r'), reply({ kind: 'comment', body: 'Fine.' })],
     ]);
     await run(
-      runSteps(
+      driveStored(
         reviewed,
         begin(reviewed, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
         small
@@ -554,7 +684,7 @@ describe('coworker', () => {
       [start('a'), reply()],
       [start('r'), reply()],
     ]);
-    await run(runSteps(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
+    await run(driveStored(unbranched, begun(), { ...small, workflows: { issue: unbranched } }));
     expect(bodies(await run(readSubject(7)))).toEqual(['/agent']);
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
@@ -562,19 +692,77 @@ describe('coworker', () => {
   it('tells a waiting run how to be answered under its question', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runSteps(flow, begun(), small));
+    await run(driveStored(flow, begun(), small));
     const issue = bodies(await run(readSubject(7)));
     expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
+  });
+
+  it('names the last typed caller in the question', async () => {
+    const where = world();
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    const at = new Date().toISOString();
+    const source = { origin: 'cli', actor: 'ana', trusted: true };
+    const call = { id: 'call-ana', verb: 'start', workflow: 'issue', issue: 7, at, input: { text: 'Hi' }, source };
+    await run(
+      Effect.flatMap(Store, s => Effect.andThen(s.put(begun()), s.trace('run-7', { at, step: 'implement', call })))
+    );
+    await run(driveStored(flow, begun(), small));
+    const issue = bodies(await run(readSubject(7)));
+    expect(issue.filter(b => b.includes(replyHint))).toEqual([`@ana Hello or hi?\n\n${replyHint}`]);
+  });
+
+  it('writes the question it posts to the run trace', async () => {
+    const where = world();
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
+    await run(driveStored(flow, begun(), small));
+    const posted = readTrace(where.data, 'run-7').flatMap(t =>
+      'applied' in t && t.applied.proposal.kind === 'comment'
+        ? [[t.applied.proposal.body, t.applied.issue, t.applied.ok]]
+        : []
+    );
+    expect(posted).toContainEqual([`@morgan Hello or hi?\n\n${replyHint}`, 7, true]);
+  });
+
+  it('posts the question as the author the folder tracker writes as', async () => {
+    const where = world();
+    const { run } = services(
+      where,
+      [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]],
+      undefined,
+      'keeper'
+    );
+    await run(driveStored(flow, begun(), small));
+    const asked = (await run(readSubject(7))).events.find(m => m.comment?.body.includes(replyHint));
+    expect(asked?.comment?.author).toBe('keeper');
+  });
+
+  it('finds the pull request of a branch template that names the parent issue', async () => {
+    const where = world();
+    writeIssueAt(
+      issuePath(where.tracker, 7),
+      '---\ntitle: Child\nstate: open\nauthor: morgan\nparent: 3\n---\n\nhello\n'
+    );
+    writeIssueAt(
+      issuePath(where.tracker, 8),
+      '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+    );
+    writeIssueAt(
+      issuePath(where.tracker, 8, 'pull.json'),
+      JSON.stringify({ branch: 'agentgraph/3-7', base: 'main', head: 'x', baseSha: 'b1' })
+    );
+    const graph = { ...small, workflows: { issue: { ...flow, branch: 'agentgraph/{parent}-{issue}' } } };
+    const { run } = services(where, []);
+    await run(writeRun(graph, { ...begun(), status: 'waiting' }));
+    expect(findStatus(where.tracker, 7)).toBe('needs-review');
   });
 
   it('asks the next question in a new comment after an answer', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(runSteps(flow, begun(), small));
+    await run(driveStored(flow, begun(), small));
     where.human('/agent hi', new Date().toISOString());
-    await services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]).run(
-      syncIssue(small, { issue: 7 })
-    );
+    const next = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hi with a dot?' })]]);
+    await syncWithStarts(where, next.run, small, { issue: 7 });
     expect(bodies(await run(readSubject(7)))).toEqual([
       '/agent',
       `@morgan Hello or hi?\n\n${replyHint}`,
@@ -590,7 +778,7 @@ describe('coworker', () => {
     const line = { id: 'r1', author: 'morgan', body: 'why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, 'why hello?', at), comment: line });
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
-    await run(runSteps(flow, { ...begun(), replyTo: [{ issue: 7 }] }, small));
+    await run(driveStored(flow, { ...begun(), replyTo: [{ issue: 7 }] }, small));
     expect(specs[0]!.prompt).toContain('@morgan on hello.txt:1, id r1: why hello?');
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(pr.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under, c.path])).toEqual([
@@ -615,7 +803,7 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const replyTo = [{ issue: 8, under: 'r1' }];
     const done = await run(
-      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
+      driveStored(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -634,7 +822,7 @@ describe('coworker', () => {
     const { run } = services(where, [[start('a'), reply({ kind: 'comment', body: 'Asked for.', under: 'r1' })]]);
     const replyTo = [{ issue: 8, under: 'r2' }];
     const done = await run(
-      runSteps(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
+      driveStored(unbranched, { ...begun(), replyTo }, { ...small, workflows: { issue: unbranched } })
     );
     const pr = (await run(readSubject(8))).events.flatMap(m => m.comment ?? []);
     expect(done.status).toBe('done');
@@ -651,15 +839,16 @@ describe('coworker', () => {
     ]);
     const at = () => new Date(Date.now() + 1).toISOString();
     let review = comment(8, 'morgan', true, '/agent yes, bye too', '');
+    const intake = Effect.promise(() => takeStarts(where, run, small));
     const [again, done] = await run(
       Effect.gen(function* () {
-        yield* runSteps(flow, begun(), small);
+        yield* driveStored(flow, begun(), small);
         say(where, comment(8, 'morgan', true, '/agent hello', at()));
-        const [again] = yield* syncIssue(small, { issue: 7 });
+        const [again] = yield* Effect.andThen(intake, syncIssue(small, { issue: 7 }));
         const now = at();
         review = { ...review, at: now, comment: { ...review.comment!, at: now, id: 'r2' } };
         say(where, { ...review, comment: { ...review.comment!, path: 'hello.txt', line: 1 } });
-        const [done] = yield* syncIssue(small, { issue: 7 });
+        const [done] = yield* Effect.andThen(intake, syncIssue(small, { issue: 7 }));
         return [again, done];
       })
     );

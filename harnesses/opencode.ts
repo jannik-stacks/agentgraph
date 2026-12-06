@@ -10,7 +10,7 @@ import {
   some,
   splitToolPattern,
 } from './helpers.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 
 const { String: Str, Number: Num, Unknown, Struct, optional: opt } = Schema;
 

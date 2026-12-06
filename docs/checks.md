@@ -33,7 +33,8 @@ The engine can reuse a passing judgment for the same run, prompt, diff and judge
 | --- | --- |
 | `AGENTGRAPH_BASE`, `AGENTGRAPH_DIR` | Base commit and mounted graph directory. Setup and step scripts can use them too. |
 | `AGENTGRAPH_ISSUE`, `AGENTGRAPH_FROM` | Issue number when present and previous base during [base changes](workflows.md#base-and-graph-changes). |
-| `AGENTGRAPH_PROPOSALS`, `AGENTGRAPH_CONTEXT`, `AGENTGRAPH_REPLY` | Paths to proposed writes in JSON, issue context with answers, and the step reply. |
+| `AGENTGRAPH_CONTEXT`, `AGENTGRAPH_REPLY` | Paths to the issue context with answers, and the step reply. |
+| `AGENTGRAPH_DRAFTS` | Path to the drafts plugin tools made in this attempt, in JSON, each `{ plugin, draft }`. |
 | `AGENTGRAPH_ITEM` | Current item from `each`. |
 | `AGENTGRAPH_TRACES`, `AGENTGRAPH_RUN_TRACE` | Issue transcript and this run's trace. |
 
@@ -41,11 +42,11 @@ The engine can reuse a passing judgment for the same run, prompt, diff and judge
 
 ## Reading traces
 
-A check on an issue receives read-only trace files. A `run` step requests them with `reads: traces`. The transcript includes prompts, calls, replies, checks and outcomes from the issue's runs except retros. It gives line numbers for citations, shortens long entries and redacts known secrets. The run trace contains one JSON object per line. <!-- code: src/run/check.ts#writeTraces src/context.ts#transcript src/run/attempt.ts#runAttempt -->
+A check on an issue receives read-only trace files. The transcript includes prompts, calls, replies, checks and outcomes from the issue's runs. It gives line numbers for citations, shortens long entries and redacts known secrets. The run trace contains one JSON object per line. <!-- code: src/run/check.ts#writeTraces src/context.ts#transcript src/run/attempt.ts#runAttempt -->
 
 ## End checks
 
-Workflow-level checks accept `info` and `warn`. The engine reopens the saved change in a temporary checkout. A check with `reads: traces` can inspect the trace without a saved change. The engine records `na` with a reason if a required change or session trace is missing. End checks leave the run's status in place. [Check records](runs.md#the-check-record). <!-- code: src/run/check.ts#runChecksOnEndedRun src/workflow.ts#transition src/folder.ts#loadGraph -->
+Workflow-level checks accept `info` and `warn`. The engine reopens the saved change in a temporary checkout. A check with `reads: traces` can inspect the trace without a saved change. The engine records `na` with a reason if a required change or session trace is missing. The drafts file holds what the attempt on the run record froze before its step checks, kept in the run folder as `frozen/<attempt>.json`, readable only by its owner. A check fails with `the checked attempt froze no proposals or drafts, an earlier attempt did` when that attempt has no snapshot and another attempt of the run has one. A run that never froze gives an empty file. End checks leave the run's status in place. [Check records](runs.md#the-check-record). <!-- code: src/run/check.ts#runChecksOnEndedRun src/workflow.ts#transition src/folder.ts#loadGraph -->
 
 `agi check <name>... --runs` checks ended runs. Filter with `--workflow` or `--issue`. The engine skips a check if its current version already has a summary at or after run end. It keeps `info`, runs other modes as `warn` and marks the result `later`. <!-- code: src/run/check.ts#runLaterChecks bin/run.ts -->
 
@@ -53,4 +54,4 @@ Workflow-level checks accept `info` and `warn`. The engine reopens the saved cha
 
 Studio serves `/results` for each instance, even if graph validation fails. Each cell uses the latest summary for the current check version. An `older` marker identifies the fallback when only another version exists. Group by labels or chart a field over time. The page hides ended issue runs with neither a session start nor a passing step by default. <!-- code: studio/plugins.ts#readResultsPage bin/results.ts#readRunResults src/trace.ts#findLatestChecks studio/src/results/ResultsPage.tsx#ResultsPage -->
 
-The `humans` result counts distinct human comments, reviews, label changes and review requests. It measures time waiting for people in `waitSeconds` and the ongoing wait in `openWaitSeconds`. Missing or partial input history marks these measurements empty. <!-- code: src/results.ts#sumHumanInteractions src/types.ts#isWaitingOnPeople bin/results.ts#readRunResults -->
+The `humans` result counts distinct human comments, reviews, label changes and review requests. It measures time waiting for people in `waitSeconds` and the ongoing wait in `openWaitSeconds`. Missing or partial input history marks these measurements empty. <!-- code: src/results.ts#sumHumanInteractions src/record.ts#isWaitingOnPeople bin/results.ts#readRunResults -->

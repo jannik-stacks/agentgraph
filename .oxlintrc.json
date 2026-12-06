@@ -126,7 +126,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "values import values only"
               }
             ]
@@ -137,6 +137,7 @@
     {
       "files": [
         "src/workflow.ts",
+        "src/runner.ts",
         "src/verbs.ts",
         "src/folder.ts",
         "src/context.ts",
@@ -151,7 +152,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -167,7 +168,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(store|session|sandbox|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -183,7 +184,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "ports import libs and below"
               }
             ]
@@ -192,7 +193,7 @@
       }
     },
     {
-      "files": ["src/mirror.ts", "src/harnesses.ts", "src/trackers.ts", "src/runners.ts"],
+      "files": ["src/harnesses.ts", "src/trackers.ts", "src/runners.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -239,7 +240,7 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./)+(mirror|runners|github|harnesses|services|main|instance|status)\\.ts$",
+                "regex": "^(\\.\\./)+(runners|github|harnesses|services|main|instance|status)\\.ts$",
                 "message": "engine imports ports and below, never adapters"
               }
             ]
@@ -255,7 +256,7 @@
           {
             "patterns": [
               {
-                "regex": "^(\\.\\./)+(mirror|runners|github|harnesses|services|main|instance|status)\\.ts$",
+                "regex": "^(\\.\\./)+(runners|github|harnesses|services|main|instance|status)\\.ts$",
                 "message": "engine imports ports and below, never adapters"
               },
               {
@@ -283,6 +284,22 @@
               {
                 "group": ["../bin/**", "../studio/**"],
                 "message": "bench and tune import src only"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["bench/runs.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["../bin/**", "!../bin/instance.ts", "../studio/**"],
+                "message": "bench runs import changes through bin/instance.ts; other bin and studio code stays out"
               }
             ]
           }
@@ -329,7 +346,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|store|session|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|store|session|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -345,7 +362,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(store|session|mirror|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(store|session|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -430,6 +447,7 @@
         "src/tools.ts",
         "src/serve.ts",
         "src/plugins/host.ts",
+        "src/plugins/github.ts",
         "src/plugins/runners/disk.ts",
         "src/plugins/runners/env.ts"
       ],

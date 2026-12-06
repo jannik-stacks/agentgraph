@@ -60,7 +60,6 @@ verb-first bin/tune.ts reading
 verb-first bin/tune.ts status
 verb-first bin/tune.ts step
 verb-first bin/tune.ts tuneRows
-verb-first src/context.ts context
 verb-first src/context.ts transcript
 verb-first src/folder.ts loadGraph
 verb-first src/folder.ts retiredIn
@@ -72,18 +71,6 @@ verb-first src/plugins/runners/env.ts dependencyDirs
 verb-first src/store.ts pruneLogs
 verb-first src/workflow.ts begin
 verb-first src/workflow.ts transition
-verb-first studio/src/graph/layout.ts layout
-verb-first studio/src/graph/scenarios.ts scenarios
-verb-first studio/src/graph/scenarios.ts simulate
-verb-first studio/src/runs/rows.tsx statusTip
-verb-first studio/src/runs/tools.tsx toolName
-verb-first studio/src/runs/tools.tsx toolSummary
-verb-first studio/src/runs/trace.ts atLink
-verb-first studio/src/runs/trace.ts detail
-verb-first studio/src/runs/trace.ts graphLink
-verb-first studio/src/runs/trace.ts lineAt
-verb-first studio/src/runs/trace.ts locatedLink
-verb-first studio/src/state.ts queryParam
 verb-first studio/src/ui.tsx cx
 verb-first tune/propose.ts claudeUsed
 verb-first tune/propose.ts fitting

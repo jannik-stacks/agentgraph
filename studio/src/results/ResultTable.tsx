@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import type { ServedRun } from '../runs/trace.ts';
+import type { ServedRun } from '../../../src/actions.ts';
 import { Badge, cx, Link, Tooltip } from '../ui.tsx';
 import {
   type CheckField,

@@ -1,18 +1,31 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Logger, Semaphore } from 'effect';
+import { Effect, Logger } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { getCheckoutPaths, removeBranch } from '../src/mirror.ts';
+import gitPlugin, {
+  getBranchLock,
+  getCheckoutPaths,
+  makeGitCalls,
+  readMirrorBranches,
+  removeIdleMirrorBranches,
+  removeMirrorBranch,
+} from '../src/plugins/git.ts';
+import { removeIdleBranches } from '../src/plugins/git/requests.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
 import * as host from '../src/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { Store } from '../src/store.ts';
-import { Subjects } from '../src/subjects.ts';
-import { readIssueNumber } from '../src/event.ts';
-import { runSteps } from '../src/run/steps.ts';
+import { Store, type StoreError } from '../src/store.ts';
+import { findSubjects, Subjects, type TrackerError } from '../src/subjects.ts';
+import { type Issue, readIssueNumber } from '../src/event.ts';
+import type { Run } from '../src/record.ts';
+import type { Checkout } from '../src/types.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { commit, git, issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { fresh, graph, say, services, world } from './world.ts';
+import { fresh, graph, removeIdle, say, services, world, driveStored } from './world.ts';
 
 const setup = () => {
   const where = world();
@@ -23,7 +36,7 @@ const setup = () => {
   git(where.origin, 'update-ref', 'refs/agentgraph/attempts/run-7/1', head, '');
   git(where.origin, 'update-ref', 'refs/agentgraph/runs/run-7', head, '');
   const clean = (merged = true) =>
-    Effect.runPromise(removeBranch(where.origin, 'agentgraph/7', 'main', merged ? head : undefined, where.data));
+    Effect.runPromise(removeMirrorBranch(where.origin, 'agentgraph/7', 'main', merged ? head : undefined, where.data));
   return { ...where, path, head, clean, checkout: { branch: 'agentgraph/7', base: 'main' } };
 };
 
@@ -49,6 +62,56 @@ const cleanOldRun = async (exact: boolean) => {
   return run;
 };
 
+const setupLanded = () => {
+  const run = setup();
+  writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
+  writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
+  write(run.tracker, { '8/pull.json': JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: run.head }) });
+  return run;
+};
+
+const requestCleanup = async (
+  run: ReturnType<typeof setup>,
+  o: { launch?: string; data?: string; other?: string } = {}
+) => {
+  const registry = await readPlugins([gitPlugin, folder()]);
+  const watching = makeWatchHost();
+  const serve = (name: string, data: string) =>
+    watching.serve({ name, repo: run.tracker, every: Infinity, data, graph, tracker: 'folder', drive: async () => [] });
+  await serve('cleanup', run.data);
+  if (o.other) await serve('other', o.other);
+  const tracker = { plugin: 'folder', dir: run.tracker };
+  return registry
+    .openRequests('engine', { data: o.launch ?? run.data, env: {}, repo: run.tracker, tracker })
+    .call(removeIdleBranches, {
+      data: o.data ?? run.data,
+      branches: { issue: graph.workflows.issue!.branch! },
+      fetched: [],
+    })
+    .finally(() => watching.stop());
+};
+
+const removeIdleWith = (
+  run: ReturnType<typeof setup>,
+  o: {
+    listRuns?: (store: Store['Service']) => Effect.Effect<readonly Run[], StoreError>;
+    findPulls?: (store: Store['Service'], branch: string) => Effect.Effect<readonly Issue[], TrackerError, Subjects>;
+  }
+) =>
+  Effect.gen(function* () {
+    const sandbox = yield* Sandbox;
+    const store = yield* Store;
+    yield* removeIdleMirrorBranches({
+      mirror: run.origin,
+      branches: { issue: graph.workflows.issue!.branch! },
+      fetched: [],
+      readBranches: sandbox.readBranches(),
+      removeBranch: sandbox.removeBranch,
+      listRuns: o.listRuns?.(store) ?? store.list(),
+      findPulls: branch => o.findPulls?.(store, branch) ?? findSubjects({ branch }),
+    });
+  });
+
 const observe =
   (on: { read?: (n: number) => void; branch?: (name: string) => void }) => (subjects: Subjects['Service']) =>
     Subjects.of({
@@ -70,14 +133,13 @@ describe('landed checkout cleanup', () => {
     writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
     const engine = services(run, []);
     await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
-    const locks = new Map([[7, Semaphore.makeUnsafe(1)]]);
     await engine.run(
       Effect.flatMap(Store, store =>
-        Effect.updateService(scanIssuesAndRunningRuns(graph, undefined, undefined, locks), Sandbox, sandbox => ({
+        Effect.updateService(removeIdle(graph, run.origin), Sandbox, sandbox => ({
           ...sandbox,
           readBranches: () =>
             Effect.andThen(
-              locks.get(7)!.withPermits(1)(
+              getBranchLock(run.origin, 'agentgraph/7').withPermits(1)(
                 store
                   .put({
                     ...fresh(),
@@ -130,6 +192,112 @@ describe('landed checkout cleanup', () => {
     expect(readFileSync(join(run.data, 'run-7/logs/output'), 'utf8')).toBe('log');
     expect(readFileSync(join(shared, 'dependency.js'), 'utf8')).toBe('shared');
     await run.clean();
+  });
+
+  it('removes a landed branch for the instance named in the request, whatever folder the plugin launched in', async () => {
+    const run = setupLanded();
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    await requestCleanup(run, { launch: join(run.root, 'launch') });
+    expect(existsSync(run.path)).toBe(false);
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+  });
+
+  it('refuses a cleanup request for an instance the engine does not serve', async () => {
+    const run = setupLanded();
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    await expect(requestCleanup(run, { data: join(run.root, 'nowhere') })).rejects.toThrow(/no served instance/);
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+  });
+
+  it('keeps a landed branch while a run of another instance on the same mirror uses it', async () => {
+    const run = setupLanded();
+    const other = join(run.root, 'other');
+    await services(run, []).run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' }))
+    );
+    const elsewhere = services({ ...run, data: other }, []);
+    await elsewhere.run(Effect.flatMap(Store, s => s.put({ ...fresh(), id: 'other-7', checkout: run.checkout })));
+    await requestCleanup(run, { other });
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+    await elsewhere.run(
+      Effect.flatMap(Store, s => s.put({ ...fresh(), id: 'other-7', checkout: run.checkout, status: 'done' }))
+    );
+    await requestCleanup(run, { other });
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+  });
+
+  it('keeps a branch for a run created while the cleanup looks up its pull request', async () => {
+    const run = setupLanded();
+    const engine = services(run, []);
+    await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
+    await engine.run(
+      removeIdleWith(run, {
+        findPulls: (store, branch) =>
+          Effect.andThen(
+            store.put({ ...fresh(), id: 'late-7', checkout: run.checkout }).pipe(Effect.orDie),
+            findSubjects({ branch })
+          ),
+      })
+    );
+    expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(run.head);
+  });
+
+  it('opens a run created after the final reread from its base once the branch is gone', async () => {
+    const run = setupLanded();
+    const engine = services(run, []);
+    await engine.run(Effect.flatMap(Store, s => s.put({ ...fresh(), checkout: run.checkout, status: 'done' })));
+    const calls = makeGitCalls({ data: run.data, origin: run.origin, mirror: run.origin });
+    const owner = `${spawnSync('true').pid}:0123456789ab`;
+    let reads = 0;
+    const opened: Promise<Checkout>[] = [];
+    await engine.run(
+      removeIdleWith(run, {
+        listRuns: store =>
+          Effect.tap(store.list(), () =>
+            ++reads === 2
+              ? Effect.andThen(
+                  store.put({ ...fresh(), id: 'late-7', checkout: run.checkout }),
+                  Effect.sync(() =>
+                    opened.push(
+                      Effect.runPromise(calls.open({ run: 'late-7', from: 'main', branch: 'agentgraph/7', owner }))
+                    )
+                  )
+                )
+              : Effect.void
+          ),
+      })
+    );
+    const work = await opened[0]!;
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
+    expect([work.base, work.head]).toEqual([git(run.origin, 'rev-parse', 'main'), undefined]);
+  });
+
+  it('removes a landed branch with the merged pull request the scan already read, without asking again', async () => {
+    const run = setupLanded();
+    const engine = services(run, []);
+    await engine.run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(
+          s.put({ ...fresh(), checkout: run.checkout, status: 'done' }),
+          s.put({ ...fresh(), id: 'run-8', subject: makeIssueSubject(8) })
+        )
+      )
+    );
+    const read: number[] = [];
+    const looked: string[] = [];
+    await engine.run(
+      Effect.updateService(
+        scanIssuesAndRunningRuns(graph),
+        Subjects,
+        observe({ read: n => read.push(n), branch: b => looked.push(b) })
+      )
+    );
+    expect([read.includes(8), looked.includes('agentgraph/7')]).toEqual([true, false]);
+    expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
   });
 
   it('cleans an idle repository with only ended runs and their merged PR, looking up each branch once', async () => {
@@ -189,7 +357,7 @@ describe('landed checkout cleanup', () => {
       write(shared, { 'dependency.js': 'keep' });
       if (kind === 'symlink') symlinkSync(shared, join(run.path, 'node_modules'));
       else write(run.path, { 'node_modules/dependency.js': 'local dependency' });
-      await Effect.runPromise(removeBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
+      await Effect.runPromise(removeMirrorBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
       expect(existsSync(run.path)).toBe(false);
       expect(git(run.origin, 'branch', '--list', 'agentgraph/7')).toBe('');
       expect(readFileSync(join(shared, 'dependency.js'), 'utf8')).toBe('keep');
@@ -215,7 +383,7 @@ describe('landed checkout cleanup', () => {
     const messages: { level: string; text: string }[] = [];
     try {
       await Effect.runPromise(
-        removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+        removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
           Effect.provide(
             Logger.layer([
               Logger.make(({ logLevel, message }) => messages.push({ level: logLevel, text: String(message) })),
@@ -251,7 +419,7 @@ describe('landed checkout cleanup', () => {
     const messages: string[] = [];
     try {
       await Effect.runPromise(
-        removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+        removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
           Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
         )
       );
@@ -272,7 +440,7 @@ describe('landed checkout cleanup', () => {
     write(path, { 'target/notes.txt': 'unique ignored notes' });
     const messages: string[] = [];
     await Effect.runPromise(
-      removeBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
+      removeMirrorBranch(run.origin, 'agentgraph/7', 'main', run.head, run.data).pipe(
         Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
       )
     );
@@ -288,7 +456,7 @@ describe('landed checkout cleanup', () => {
     git(run.origin, 'symbolic-ref', 'refs/heads/agentgraph/7', 'refs/heads/main');
     const messages: string[] = [];
     await Effect.runPromise(
-      removeBranch(run.origin, 'agentgraph/7', 'main', undefined, run.data).pipe(
+      removeMirrorBranch(run.origin, 'agentgraph/7', 'main', undefined, run.data).pipe(
         Effect.provide(Logger.layer([Logger.make(({ message }) => messages.push(String(message)))]))
       )
     );
@@ -425,13 +593,13 @@ describe('landed checkout cleanup', () => {
       branch,
       base,
       checks: [],
-      steps: [{ name: 'work', does: { run: 'true', returns: [] }, checks: [], tries: 1 }],
+      steps: [{ name: 'work', does: { run: 'true', tools: [] }, checks: [], tries: 1 }],
     };
     const selected = { ...graph, workflows: { issue: flow } };
     const engine = services(run, []);
     const begun = { ...fresh(), step: 'work' };
     await engine.run(Effect.flatMap(Store, s => s.put(begun)));
-    const ended = await engine.run(runSteps(flow, begun, selected));
+    const ended = await engine.run(driveStored(flow, begun, selected));
     expect(ended.status).toBe('done');
     expect(ended.checkout).toEqual({ branch: resolvedBranch, base: resolvedBase });
     const path = getCheckoutPaths(run.data, 'checkout').dir;
@@ -470,7 +638,7 @@ describe('landed checkout cleanup', () => {
     git(run.origin, 'config', 'filter.planted.clean', `touch ${marker}; cat`);
     git(run.origin, 'config', 'filter.planted.required', 'true');
     write(run.path, { 'landed.txt': 'change' });
-    await Effect.runPromise(removeBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
+    await Effect.runPromise(removeMirrorBranch(run.origin, 'agentgraph/7', 'main', head, run.data));
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(run.path, 'landed.txt'), 'utf8')).toBe('change');
     expect(git(run.origin, 'rev-parse', 'agentgraph/7')).toBe(head);
@@ -560,7 +728,7 @@ describe('landed checkout cleanup', () => {
     const path = getCheckoutPaths(run.data, 'mirrored').dir;
     git(mirror, 'worktree', 'add', '-q', path, 'agentgraph/7');
     const listed = () =>
-      Effect.runPromise(host.readBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
+      Effect.runPromise(readMirrorBranches(mirror, '%(if)%(worktreepath)%(then)%(refname:strip=2)%(end)'));
     expect(await listed()).toContain('agentgraph/7');
     writeIssueAt(issuePath(run.tracker, 7), '---\ntitle: Done\nstate: closed\nauthor: morgan\nlabels: []\n---\n');
     writeIssueAt(issuePath(run.tracker, 8), '---\ntitle: Landed\nstate: merged\nauthor: morgan\nlabels: []\n---\n');
@@ -570,13 +738,17 @@ describe('landed checkout cleanup', () => {
     const looked: string[] = [];
     const removed: string[] = [];
     const pass = Effect.updateService(
-      Effect.updateService(scanIssuesAndRunningRuns(graph), Subjects, observe({ branch: b => looked.push(b) })),
+      Effect.updateService(
+        Effect.andThen(scanIssuesAndRunningRuns(graph), removeIdle(graph, mirror)),
+        Subjects,
+        observe({ branch: b => looked.push(b) })
+      ),
       Sandbox,
       sandbox => ({
         ...sandbox,
-        removeBranch: (...args) => {
-          removed.push(args[0]);
-          return sandbox.removeBranch(...args);
+        removeBranch: input => {
+          removed.push(input.branch);
+          return sandbox.removeBranch(input);
         },
       })
     ).pipe(Effect.provide(dockerSandbox({ data: run.data, origin: run.origin, cache: '' })));

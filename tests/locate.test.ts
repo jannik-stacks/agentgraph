@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fileStore, Store } from '../src/store.ts';
 import { findLinkedRun } from '../studio/src/runs/locate.ts';
 import { makeRun, tmp, makeIssueSubject } from './kit.ts';
-import { type Trace } from '../src/types.ts';
+import { type Trace } from '../src/record.ts';
 
 const pr = 'https://github.com/o/r/pull/23';
 const run = (id: string, issue: number) =>

@@ -1,7 +1,7 @@
 import { atom } from 'jotai';
 import { Effect } from 'effect';
-import { runActions } from '../../src/actions.ts';
-import { getRunLineCount, makeDataHref, mergeLines, type OpenedRun } from './runs/trace.ts';
+import { type OpenedRun, runActions } from '../../src/actions.ts';
+import { appendQueryParam, getRunLineCount, mergeLines } from './runs/trace.ts';
 import { served } from 'virtual:served';
 
 export const instances = served.filter(one => one.name);
@@ -13,9 +13,6 @@ export const makeInstanceHref = (href: string, instance = shown?.name) =>
 
 const prefix = makeInstanceHref('');
 
-const makeApiHref = (href: string, instance = shown?.name) =>
-  instance ? `${href}${href.includes('?') ? '&' : '?'}instance=${encodeURIComponent(instance)}` : href;
-
 export const runAction = <A, E>(
   use: Parameters<typeof runActions<A, E>>[2],
   data?: string | null,
@@ -23,7 +20,8 @@ export const runAction = <A, E>(
 ) =>
   Effect.runPromise(
     runActions(
-      new URL(makeApiHref(makeDataHref('/api/actions', data), instance), location.href).href,
+      new URL(appendQueryParam(appendQueryParam('/api/actions', 'data', data), 'instance', instance), location.href)
+        .href,
       (input, init) => fetch(input, init),
       use
     )
@@ -52,7 +50,7 @@ export const pageAtom = atom(get => {
   return { route, id: route && id ? decodeURIComponent(id) : null };
 });
 
-export const queryParam = (key: string) =>
+export const makeQueryParamAtom = (key: string) =>
   atom(
     get => get(locationAtom).query.get(key),
     (get, set, value: string | null) => {
@@ -64,7 +62,7 @@ export const queryParam = (key: string) =>
     }
   );
 
-export const selectedStepAtom = queryParam('step');
+export const selectedStepAtom = makeQueryParamAtom('step');
 
 const loads = new Map<() => void, { follows: readonly string[]; instance: string | undefined }>();
 
@@ -94,7 +92,7 @@ export const makeLiveJsonAtom = <T>(
     (pending ??= (
       typeof path === 'function'
         ? path().then(read)
-        : fetch(makeApiHref(path, instance)).then(async r => {
+        : fetch(appendQueryParam(path, 'instance', instance)).then(async r => {
             if (r.ok) return read(await r.json());
             const body = (await r.json().catch(() => undefined)) as { error?: unknown } | null | undefined;
             throw new Error(
@@ -147,7 +145,7 @@ const openOnce = <T>(
   instance = shown?.name,
   follows = ['data']
 ) => {
-  const full = JSON.stringify([instance ?? '', makeDataHref(key, data)]);
+  const full = JSON.stringify([instance ?? '', appendQueryParam(key, 'data', data)]);
   if (!opened.has(full)) opened.set(full, makeLiveJsonAtom<T>(load, data ? [] : follows, undefined, instance));
   return opened.get(full) as ReturnType<typeof makeLiveJsonAtom<T>>;
 };
@@ -155,7 +153,7 @@ const openOnce = <T>(
 export const getRunsAtom = (instance = shown?.name) =>
   openOnce('runs', undefined, () => runAction(actions => actions.runs(), undefined, instance), instance);
 
-export const dataParam = queryParam('data');
+export const dataParam = makeQueryParamAtom('data');
 
 export const runResultsAtom = (data?: string | null, instance = shown?.name, run?: string) =>
   openOnce(

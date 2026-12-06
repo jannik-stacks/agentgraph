@@ -26,7 +26,7 @@ export type WorkflowLayoutLane = {
 
 export type Start = { workflow: string; step: string; target: string };
 
-export const layout = (
+export const makeWorkflowLayout = (
   graphs: { workflow: string; graph: WorkflowGraph }[],
   starts: Start[],
   hidden: ReadonlySet<string>
@@ -62,7 +62,7 @@ export const layout = (
     const nodes = [place(`${workflow}:trigger`, 'trigger', triggerWidth, pillHeight)];
     graph.nodes.forEach((n, i) => {
       x += i ? stepGap : endGap;
-      nodes.push(place(`${workflow}/${n.step}`, 'step', stepWidth, stepHeight, n.step));
+      nodes.push(place(`${workflow}/${n.step.name}`, 'step', stepWidth, stepHeight, n.step.name));
     });
     x += endGap;
     nodes.push(place(`${workflow}:done`, 'done', 64, pillHeight));
@@ -93,4 +93,4 @@ export const layout = (
 };
 
 const p = (x: number, y: number): CanvasPoint => ({ x, y });
-const findStepIndex = (graph: WorkflowGraph, step: string) => graph.nodes.findIndex(n => n.step === step);
+const findStepIndex = (graph: WorkflowGraph, step: string) => graph.nodes.findIndex(n => n.step.name === step);

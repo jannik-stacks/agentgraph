@@ -1,20 +1,12 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
-import type { Event } from '../src/event.ts';
+import type { Event, VerbCall } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
-import {
-  getEventOutcome,
-  makeEventWithCall,
-  mergeOutcomes,
-  pickVerbTarget as pickCommandTarget,
-  unmarkedNote,
-} from '../src/verbs.ts';
-import { builtinTriggers, fixture } from './fixtures.ts';
-import { comments } from '../examples/plugins/comments.ts';
-import { type Outcome, type Run } from '../src/types.ts';
-
-const registry = { registry: { triggers: builtinTriggers } };
+import { getCallOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
+import { pickCallOutcome } from '../src/run/events.ts';
+import { fixture, makeCommentCall } from './fixtures.ts';
+import { type Outcome, type Run } from '../src/record.ts';
 
 const w = fixture('kit').workflows.issue!;
 const merge = fixture('kit').workflows.merge!;
@@ -30,11 +22,11 @@ const failed: Outcome = {
   kind: 'failed',
   checks: [{ check: 'types', pass: false, findings: 'x.ts:1 error', ms: 10 }],
   proposals: [],
-  problems: ['no agentgraph block'],
+  problems: ['no pull request opened'],
 };
 
 describe('begin', () => {
-  it('starts at the first step, running, statusUnsynced, with no counters', () => {
+  it('starts at the first step, running, with no counters', () => {
     expect(start).toEqual({
       id: 'r1',
       subject: makeIssueSubject(7),
@@ -45,7 +37,6 @@ describe('begin', () => {
       tries: 0,
       rounds: {},
       sessions: {},
-      statusUnsynced: true,
     });
   });
 });
@@ -71,7 +62,7 @@ describe('transition, running', () => {
       reported: { triage: 'summary' },
     });
     expect(next.feedback).toBeUndefined();
-    expect(next.reported).toBeUndefined();
+    expect(next.reported).toEqual({ triage: 'summary' });
   });
 
   it('passes framed reply text to the step that needs it once, replacing earlier feedback', () => {
@@ -151,7 +142,9 @@ describe('transition, running', () => {
       tries: 2,
       sessions: { implement: session('s-implement') },
     });
-    expect(next.feedback).toContain('types: x.ts:1 error\nno agentgraph block\n\nNothing from this reply was applied');
+    expect(next.feedback).toContain(
+      'types: x.ts:1 error\nno pull request opened\n\nNothing from this reply was applied'
+    );
   });
 
   it('does not say nothing was applied when a proposal landed before another failed', () => {
@@ -171,8 +164,8 @@ describe('transition, running', () => {
       status: 'waiting',
       tries: 4,
       reason:
-        'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1 error\nno agentgraph block\n\nHow should I proceed?',
-      feedback: expect.stringContaining('types: x.ts:1 error\nno agentgraph block\n\nNothing from'),
+        'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1 error\nno pull request opened\n\nHow should I proceed?',
+      feedback: expect.stringContaining('types: x.ts:1 error\nno pull request opened\n\nNothing from'),
     });
   });
 
@@ -183,9 +176,9 @@ describe('transition, running', () => {
       checks: [{ check: 'types', pass: false, findings, ms: 10 }],
     });
     expect(next.reason).toBe(
-      'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1: Missing return\nplain failure\nNo size label proposed\nno agentgraph block\n\nHow should I proceed?'
+      'implement failed after 4 tries (checks: types).\n\ntypes: x.ts:1: Missing return\nplain failure\nNo size label proposed\nno pull request opened\n\nHow should I proceed?'
     );
-    expect(next.feedback).toContain(`types: ${findings}\nno agentgraph block\n\nNothing from`);
+    expect(next.feedback).toContain(`types: ${findings}\nno pull request opened\n\nNothing from`);
   });
 
   it('failed on a step with one try: waiting at once', () => {
@@ -340,7 +333,7 @@ describe('transition, settled runs', () => {
   });
 });
 
-describe('getEventOutcome', () => {
+describe('getCallOutcome', () => {
   const said = (kind: Event['kind'], more: Partial<Event> = {}): Event => ({
     id: kind,
     bot: false,
@@ -351,62 +344,39 @@ describe('getEventOutcome', () => {
     at: '2026-10-16T01:00:00Z',
     ...more,
   });
-  const comment = (body: string) =>
-    makeEventWithCall(
-      kit,
+  const comment = (body: string, source: Partial<VerbCall['source']> = {}, graph = kit) => {
+    const call = makeCommentCall(
+      graph,
       said('comment', { comment: { id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' } })
-    );
+    )!;
+    return { ...call, source: { ...call.source, ...source } };
+  };
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
-  const kit = { ...fixture('kit'), registry: { syntaxes: [comments().syntax!] } };
-  const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) =>
-    getEventOutcome(registry, w, run, m, [], pickCommandTarget({ ...kit, commands }, runs, m, undefined));
+  const kit = fixture('kit');
+  const heard = (run: Run, m: VerbCall, commands: Graph['commands'] = {}, runs = [run]) => {
+    const target = pickCommandTarget({ ...kit, commands }, runs, m, undefined);
+    const to = 'why' in target ? undefined : isCommand(m) ? target.run : run;
+    return to?.id === run.id ? getCallOutcome(w, run, m) : undefined;
+  };
 
-  it('changes requested carries the review body and its line comments', () => {
-    const line = (path: string, line: number, body: string) =>
-      said('comment', { comment: { id: 'l', author: 'morgan', body, at: '', path, line } });
-    const review = said('changes_requested', { comment: { id: 'r', author: 'morgan', body: 'fix these', at: '' } });
-    const lined = [line('a.ts', 3, 'rename'), line('b.ts', 9, 'drop')];
-    expect(getEventOutcome(registry, w, waiting, review, lined)).toEqual({
-      kind: 'back',
-      why: 'fix these\na.ts:3, id l: rename\nb.ts:9, id l: drop',
-    });
-  });
-
-  it('waiting: merged, approved or the approved label is pass', () => {
-    expect(getEventOutcome(registry, w, waiting, said('merged'))).toEqual({ kind: 'pass' });
-    expect(getEventOutcome(registry, w, waiting, said('approved'))).toEqual({ kind: 'pass' });
-    expect(getEventOutcome(registry, w, waiting, said('label', { label: 'approved' }))).toEqual({
-      kind: 'pass',
-    });
-  });
-
-  it('waiting at a human step: changes requested is back, a mention is an answer for the aside', () => {
-    expect(getEventOutcome(registry, w, waiting, said('changes_requested'))).toEqual({
-      kind: 'back',
-      why: 'changes requested',
-    });
-    expect(getEventOutcome(registry, w, waiting, comment('/agent rename foo'))).toEqual({
+  it('waiting at a human step: a mention is an answer for the aside', () => {
+    expect(getCallOutcome(w, waiting, comment('/agent rename foo'))).toEqual({
       kind: 'answer',
       text: 'rename foo',
     });
-    expect(getEventOutcome(registry, w, waiting, comment('@agent rename foo'))).toEqual({
+    expect(getCallOutcome(w, waiting, comment('@agent rename foo'))).toEqual({
       kind: 'answer',
       text: 'rename foo',
     });
-  });
-
-  it('waiting: closed is stop', () => {
-    expect(getEventOutcome(registry, w, waiting, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
-    expect(getEventOutcome(registry, w, asked, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
   });
 
   it('waiting at an agent step: a mention is the answer, unless it is a command', () => {
-    expect(getEventOutcome(registry, w, asked, comment('/agent use v2'))).toEqual({
+    expect(getCallOutcome(w, asked, comment('/agent use v2'))).toEqual({
       kind: 'answer',
       text: 'use v2',
     });
-    expect(getEventOutcome(registry, w, asked, comment('/agent stop wrong issue'))).toEqual({
+    expect(getCallOutcome(w, asked, comment('/agent stop wrong issue'))).toEqual({
       kind: 'answer',
       text: 'stop wrong issue',
     });
@@ -419,91 +389,51 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
-    [
-      'answers any trusted comment',
-      { comment: 'answer' },
-      asked,
-      comment('looks good'),
-      undefined,
-      { kind: 'answer', text: `looks good\n\n${unmarkedNote}` },
-    ],
-    ['never hears a bot', { comment: 'answer' }, asked, { ...comment('looks good'), bot: true }, undefined, undefined],
-    ['silences a marked comment', { comment: 'none' }, asked, comment('/agent v2'), undefined, undefined],
+    ['silences a marked comment', { comment: 'none' }, asked, comment('/agent v2'), undefined],
     [
       'still takes a command',
       { comment: 'none' },
       asked,
       comment('/agent:restart'),
-      undefined,
       { kind: 'stop', why: 'a human restarted it', restarted: true },
-    ],
-    ['stops on a merge', { merged: 'stop' }, waiting, said('merged'), undefined, { kind: 'stop', why: 'merged' }],
-    [
-      'answers a review outside a human wait',
-      { changes_requested: 'answer' },
-      asked,
-      said('changes_requested'),
-      undefined,
-      { kind: 'answer', text: 'changes requested' },
     ],
     [
       'keeps the usual answer where back does not apply',
       { comment: 'back' },
       asked,
       comment('/agent v2'),
-      undefined,
       { kind: 'answer', text: 'v2' },
     ],
     [
       'sends a comment back at a human wait',
       { comment: 'back' },
       waiting,
-      comment('redo it'),
-      undefined,
+      comment('/agent redo it'),
       { kind: 'back', why: 'redo it' },
-    ],
-    ['lets a hook overrule the map', { comment: 'answer' }, asked, comment('looks good'), 'none', undefined],
-    [
-      'lets a hook wake without a map',
-      {},
-      asked,
-      comment('looks good'),
-      'answer',
-      { kind: 'answer', text: `looks good\n\n${unmarkedNote}` },
-    ],
-    [
-      'ignores a hook pass outside a human wait',
-      { comment: 'answer' },
-      asked,
-      comment('/agent v2'),
-      'pass',
-      { kind: 'answer', text: 'v2' },
     ],
     [
       'never revives a finished run',
       { comment: 'answer' },
       at('implement', { status: 'done' }),
-      comment('hi'),
-      'answer',
+      comment('/agent hi'),
       undefined,
     ],
-  ] as const)('on map: %s', (_, on, run, m, hooked, outcome) => {
+  ] as const)('on map: %s', (_, on, run, m, outcome) => {
     const mapped = { ...w, on: { ...w.on, ...on } };
-    expect(getEventOutcome(registry, mapped, run, m, [], pickCommandTarget(kit, [run], m, undefined), hooked)).toEqual(
-      outcome
-    );
+    expect(getCallOutcome(mapped, run, m)).toEqual(outcome);
   });
 
-  it('takes a plain comment as the answer and ignores untrusted authors, other issues and finished runs', () => {
-    expect(getEventOutcome(registry, w, asked, comment('looks good'))).toMatchObject({ kind: 'answer' });
-    expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
-    expect(getEventOutcome(registry, w, asked, { ...comment('/agent v2'), issue: 8 })).toBeUndefined();
-    expect(getEventOutcome(registry, w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
+  it('ignores untrusted authors, calls named to other runs and finished runs', () => {
+    const told = comment('/agent looks good', { origin: 'folder' });
+    expect(getCallOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
+    expect(getCallOutcome(w, asked, comment('/agent v2', { trusted: false }))).toBeUndefined();
+    expect(pickCallOutcome(w, asked, { ...told, run: 'other' })).toBeUndefined();
+    expect(getCallOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
-  it('running: a comment is an answer, cancel parks the run, stop, restart and closing end it', () => {
+  it('running: a comment is an answer, cancel parks the run, stop and restart end it', () => {
     const running = at('implement');
-    expect(getEventOutcome(registry, w, running, comment('/agent use v2'))).toEqual({
+    expect(getCallOutcome(w, running, comment('/agent use v2'))).toEqual({
       kind: 'answer',
       text: 'use v2',
     });
@@ -512,14 +442,13 @@ describe('getEventOutcome', () => {
       question: 'Cancelled. Answer with how to go on from here, or stop the run.',
     });
     expect(heard(running, comment('/agent:stop'))).toEqual({ kind: 'stop', why: 'a human said stop' });
-    expect(getEventOutcome(registry, w, running, said('closed'))).toEqual({ kind: 'stop', why: 'closed' });
     expect(heard(running, comment('/agent:restart'))).toEqual({
       kind: 'stop',
       why: 'a human restarted it',
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(getEventOutcome(registry, w, running, comment('/agent:restart'))).toBeUndefined();
+    expect(pickCallOutcome(w, running, comment('/agent:restart'))).toBeUndefined();
   });
 
   it.each([
@@ -551,11 +480,23 @@ describe('getEventOutcome', () => {
     ['the login it is kept to', { stop: ['morgan'] }, 'morgan', true, { kind: 'stop', why: 'a human said stop' }],
     ['the login, untrusted', { stop: ['morgan'] }, 'morgan', false, undefined],
   ])('a stop %s', (_, commands, actor, trusted, outcome) => {
-    const m = { ...comment('/agent:stop'), source: 'cli' as const, actor, trusted };
+    const m = comment('/agent:stop', { origin: 'cli', actor, trusted });
     expect(heard(at('implement'), m, commands)).toEqual(outcome);
   });
 
   it.each([
+    ['pass', 'merge', 'waiting', undefined, { kind: 'pass' }],
+    ['back', 'merge', 'waiting', 'add tests', { kind: 'back', why: 'add tests' }],
+    ['back', 'merge', 'waiting', undefined, { kind: 'back', why: 'a human sent it back' }],
+    ['pass', 'implement', 'waiting', undefined, undefined],
+    ['pass', 'merge', 'running', undefined, undefined],
+  ] as const)('moves a run %s at %s while %s only at a human wait', (move, step, status, why, outcome) => {
+    const call = { verb: 'move', input: { move, ...(why && { why }) } };
+    expect(heard(at(step, { status }), { ...comment('/agent', { origin: 'cli' }), ...call })).toEqual(outcome);
+  });
+
+  it.each([
+    ['/agent:move', {}, 'move is not a verb. Use start, answer, stop, cancel, restart, resume or a workflow name.'],
     ['/agent fix it', {}, { verb: 'answer', input: { text: 'fix it' }, run: undefined, workflow: undefined }],
     ['/agent:cancel', { restart: false }, { verb: 'cancel', input: {}, run: 'r1', workflow: 'issue' }],
     ['/agent:stop', {}, { verb: 'stop', input: { why: '' }, run: 'r1', workflow: 'issue' }],
@@ -571,9 +512,9 @@ describe('getEventOutcome', () => {
     ['/agent:issue:restart', { restart: false }, 'restart is turned off here.'],
   ])('picks what %s with %j asks, and of which run', (body, commands, expected) => {
     const target = pickCommandTarget({ ...kit, commands }, [at('implement')], comment(body), undefined);
-    expect(
-      target && ('why' in target ? target.why : { ...target, run: target.run?.id, workflow: target.workflow?.name })
-    ).toEqual(expected);
+    expect('why' in target ? target.why : { ...target, run: target.run?.id, workflow: target.workflow?.name }).toEqual(
+      expected
+    );
   });
 
   it('reads a command as its whole token, so dotted names and shared prefixes stay apart and a bad suffix is refused', () => {
@@ -587,15 +528,8 @@ describe('getEventOutcome', () => {
       },
     };
     const pick = (body: string) => {
-      const m = makeEventWithCall({ ...dotted, registry: { syntaxes: [comments().syntax!] } }, {
-        ...comment(body),
-        call: undefined,
-      } as never);
-      const target = pickCommandTarget(dotted, [at('implement')], m, undefined);
-      return (
-        target &&
-        ('why' in target ? target.why : [target.verb, target.input.step, target.workflow?.name, target.input.text])
-      );
+      const target = pickCommandTarget(dotted, [at('implement')], comment(body, {}, dotted), undefined);
+      return 'why' in target ? target.why : [target.verb, target.input.step, target.workflow?.name, target.input.text];
     };
     expect(
       [
@@ -621,8 +555,8 @@ describe('getEventOutcome', () => {
   });
 
   it('gates commands the CLI or a router tells like any other', () => {
-    const cli = { ...comment('/agent:restart'), source: 'cli' as const };
-    const told = { ...comment('/agent:stop'), source: 'run' as const, actor: 'router-1' };
+    const cli = comment('/agent:restart', { origin: 'cli' });
+    const told = comment('/agent:stop', { actor: 'router-1' });
     const commands = { restart: false, stop: ['morgan'] };
     expect(pickCommandTarget({ ...kit, commands }, [at('implement')], cli, undefined)).toEqual({
       why: 'restart is turned off here.',
@@ -632,14 +566,13 @@ describe('getEventOutcome', () => {
     });
   });
 
-  const told = (body: string) => ({ ...comment(body), actor: 'router-1' });
+  const told = (body: string) => comment(body, { actor: 'router-1' });
 
   it('refuses an answer told under a comment id that is not a plain id', () => {
-    const m = {
-      ...told('/agent fix it'),
-      call: { verb: 'answer', input: { text: 'x', under: '../../issues/7/comments#' } },
-    };
-    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({ why: 'answer takes text and under.' });
+    const m = { ...told('/agent fix it'), input: { text: 'x', under: '../../issues/7/comments#' } };
+    expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({
+      why: 'answer takes text and comment and under.',
+    });
   });
 
   it('refuses a command naming a workflow that is told to a run of another one', () => {

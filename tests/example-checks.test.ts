@@ -205,14 +205,12 @@ describe('hygiene check', () => {
       { 'a.md': 'a\n' },
       { 'a.md': `a\n${home}\nask ${email}\n`, 'docs/morgan.md': 'Morgan wrote this\n' }
     );
-    const proposals = join(tmp('proposals'), 'proposals.json');
-    writeFileSync(
-      proposals,
-      JSON.stringify([{ kind: 'pull_request', branch: 'b', base: 'main', title: 't', body: 'see acme-internal' }])
-    );
+    const drafts = join(tmp('drafts'), 'drafts.json');
+    const pull = { kind: 'pull_request', branch: 'b', base: 'main', title: 't', body: 'see acme-internal' };
+    writeFileSync(drafts, JSON.stringify([{ plugin: 'folder', draft: pull }]));
     const { ok, out } = runScript(resolve(scripts, 'hygiene.mjs'), repo, [], {
       AGENTGRAPH_DENY: deny(),
-      AGENTGRAPH_PROPOSALS: proposals,
+      AGENTGRAPH_DRAFTS: drafts,
     });
     expect(ok).toBe(false);
     expect(out.split('\n')).toEqual([

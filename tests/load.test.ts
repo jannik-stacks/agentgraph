@@ -29,7 +29,7 @@ describe('compileWorkflow', () => {
       names
     );
     expect(problems).toEqual([]);
-    expect(workflow).toMatchObject({ name: 'issue', on: { issue_comment: {} }, concurrency: 'steer', checks: [] });
+    expect(workflow).toMatchObject({ name: 'issue', on: { issue_comment: {} }, checks: [] });
     expect(workflow!.branch).toBeUndefined();
     expect(workflow!.steps).toEqual([
       { name: 'triage', does: { agent: 'implementor' }, checks: [], tries: 1 },
@@ -126,66 +126,51 @@ describe('compileWorkflow', () => {
     ).toMatch(reason);
   });
 
-  it.each([
-    ['feedback:', {}],
-    ['feedback: { restarts: true }', { restarts: true }],
-  ])('reads on: { %s }', (feedback, trigger) => {
-    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file(`on:\n  ${feedback}`), {
+  it('reads on: closed', () => {
+    const { workflow, problems } = compileWorkflowText('workflows/retro.md', file('on:\n  closed:'), {
       ...names,
       agents: ['helper'],
     });
     expect(problems).toEqual([]);
-    expect(workflow!.on).toEqual({ feedback: trigger });
+    expect(workflow!.on).toEqual({ closed: {} });
   });
 
-  it('reads a script step and branch filters', () => {
+  it('reads a script step', () => {
     const w = fixture('kit').workflows.merge!;
-    expect(w.on).toEqual({ pull_request: { branches: ['agentgraph/*'] } });
+    expect(w.on).toEqual({ pull_request: {} });
     expect(w.steps).toEqual([
       {
         name: 'merge',
-        does: { run: 'node "$AGENTGRAPH_DIR/scripts/merge-next.mjs"', returns: ['run'] },
+        does: { run: 'node "$AGENTGRAPH_DIR/scripts/merge-next.mjs"', tools: [] },
         checks: ['types', 'tests'],
         tries: 3,
       },
     ]);
   });
 
-  it('keeps the returns a script step lists', () => {
+  it('keeps the tools a script step lists', () => {
     const { workflow } = compileWorkflowText(
       'workflows/issue.md',
-      file('on: issues\nsteps:\n  gate: { run: node gate.mjs, returns: [comment, label] }'),
+      file('on: issues\nsteps:\n  gate: { run: node gate.mjs, tools: [workflow.start, folder.label] }'),
       names
     );
-    expect(workflow!.steps[0]!.does).toEqual({ run: 'node gate.mjs', returns: ['comment', 'label'] });
+    expect(workflow!.steps[0]!.does).toEqual({ run: 'node gate.mjs', tools: ['workflow.start', 'folder.label'] });
   });
 
-  it('refuses returns on a step that runs no script', () => {
-    expect(messages(file('on: issues\nsteps:\n  implement: { agent: implementor, returns: [merge] }'))).toEqual([
-      "steps.implement.returns: only a run step lists returns; an agent's returns are in its file",
+  it('refuses tools on a step that runs no script', () => {
+    expect(messages(file('on: issues\nsteps:\n  implement: { agent: implementor, tools: [git.push] }'))).toEqual([
+      "steps.implement.tools: only a run step lists tools; an agent's tools are in its file",
     ]);
   });
 
-  it('turns a workflow without steps into one step named after the file, prompted by the body', () => {
-    const w = fixture('graph').workflows.review!;
-    expect(w.on).toEqual({ pull_request: {} });
-    expect(w.steps).toEqual([{ name: 'review', does: { agent: 'reviewer', skill: 'review' }, checks: [], tries: 1 }]);
-    expect(w.body).toMatch(/^Review this pull request/);
-  });
-
-  it('takes the only agent when a workflow without steps names none', () => {
+  it('turns a workflow without steps into one step named after the file with the only agent, prompted by the body', () => {
     const { workflow } = compileWorkflowText('workflows/ask.md', file('on: issues'), { ...names, agents: ['helper'] });
-    expect(workflow!.steps[0]!.does).toEqual({ agent: 'helper' });
+    expect(workflow!.steps).toEqual([{ name: 'ask', does: { agent: 'helper' }, checks: [], tries: 1 }]);
+    expect(workflow!.body).toBe('The prose.');
   });
 
-  it('asks for an agent when a workflow without steps names none and the graph has several', () => {
-    expect(messages(file('on: issues'))).toEqual(['agent: a workflow without steps names its agent']);
-  });
-
-  it('rejects an agent next to steps', () => {
-    expect(messages(file('on: issues\nagent: reviewer\nsteps:\n  a: { agent: reviewer }'))).toEqual([
-      'agent: only a workflow without steps names its agent',
-    ]);
+  it('asks for steps when a workflow has none and the graph has several agents', () => {
+    expect(messages(file('on: issues'))).toEqual(['steps: name steps when the graph has more than one agent']);
   });
 
   it('rejects a way back to a later or unknown step', () => {
@@ -211,21 +196,6 @@ describe('compileWorkflow', () => {
       'steps.b.until: until needs back',
       'steps.c.rounds: rounds needs back',
     ]);
-  });
-
-  it('reads traces only on a run step', () => {
-    const run = compileWorkflowText(
-      'workflows/issue.md',
-      file('on: issues\nsteps:\n  a: { run: make, reads: traces }'),
-      names
-    );
-    expect({
-      does: run.workflow?.steps[0]?.does,
-      problems: messages(file('on: issues\nsteps:\n  b: { agent: implementor, reads: traces }')),
-    }).toEqual({
-      does: { run: 'make', returns: ['run'], reads: 'traces' },
-      problems: ['steps.b.reads: only a run step reads traces; an agent says so in its file'],
-    });
   });
 
   it('rejects two doers, or none', () => {

@@ -1,88 +1,219 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect } from 'effect';
-import type { Event } from '../event.ts';
-import type { Graph } from '../folder.ts';
-import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
-import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
+import { existsSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Effect, Schema, Semaphore, Stream, Struct } from 'effect';
+import { makeHandler } from '../define.ts';
+import { defineEngine } from '../dispatch.ts';
+import type { Instruction, VerbCall } from '../event.ts';
+import { engine, type PluginRequest, Refused, RequestFailure } from '../requests.ts';
+import { fileStore, startRun, Store } from '../store.ts';
+import { isOnSubject, type RunRecord } from '../record.ts';
+import { formatRunBranch, isRunDone, readBranchTemplates } from '../workflow.ts';
+import { findRouter, readRunSpend, writeReceivedEvents } from './events.ts';
+import { getServed, serving, type ServedInstance } from './served.ts';
 
-type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
+const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
+  ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
+  on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
+  ...(graph.commands && { commands: graph.commands }),
+  ...(findRouter(graph) && { router: findRouter(graph)!.name }),
+  branches: readBranchTemplates(graph.workflows),
+  ...(graph.stacks && { stacks: true as const }),
+  tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
+});
 
-export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
-  watches: Record<string, Watch>;
-  tracker: string;
-  graph: Pick<Graph, 'workflows'> & { registry: Pick<Graph['registry'], 'triggers'> };
-  data: string;
-  lap: () => void;
-  sweep: () => void;
+const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
+
+const restoring = new Map<string, Semaphore.Semaphore>();
+
+export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
+  Effect.gen(function* () {
+    const w = i.graph.workflows[run.workflow];
+    const branch = formatRunBranch(w, run);
+    const spend = isOnSubject(run) ? yield* readRunSpend(run.id) : undefined;
+    return {
+      ...run,
+      instance: i.name,
+      ...(branch !== undefined && { branch }),
+      ...(w && { steps: w.steps.map(s => s.name) }),
+      ...(spend && { spend }),
+    };
+  }).pipe(Effect.provide(fileStore(i.data)));
+
+const makeEngine = (listServed: () => ServedInstance[]) => {
+  const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(makeRunView(i, run));
+  const findInstance = (name: string) => {
+    const i = listServed().find(s => s.name === name);
+    if (!i) throw new Refused({ reason: `the engine does not serve ${name}` });
+    return i;
+  };
+  const listNamed = (instance?: string) => listServed().filter(i => (instance ?? i.name) === i.name);
+  const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
+    const found = (
+      await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
+    ).flatMap(({ i, run }) => (run ? [{ i, run }] : []));
+    if (found.length > 1)
+      throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
+    if (!found[0]) throw new Refused({ reason: `no run ${id}` });
+    return found[0];
+  };
+  const drive = async (i: ServedInstance, instruction: Instruction) => {
+    if (i.unready !== undefined && !('source' in instruction && instruction.source.origin === i.tracker))
+      throw new Refused({ reason: `instance ${i.name} is not ready yet: ${i.unready}`, busy: true });
+    const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
+      throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
+    });
+    if (run && isOnSubject(run)) return await view(i, run);
+    throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
+  };
+  const call = (
+    i: ServedInstance,
+    caller: string,
+    c: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<VerbCall>,
+    actor = caller
+  ) =>
+    drive(i, {
+      id: randomUUID(),
+      at: new Date().toISOString(),
+      ...c,
+      source: { origin: caller, actor, trusted: true },
+    });
+  const readCallTime = (at?: string, key?: string) => {
+    const time = at && new Date(Date.parse(at) || 0).toISOString();
+    if (time && time.slice(0, 19) !== at.slice(0, 19)) throw new Refused({ reason: `${at} is not a real time` });
+    return { ...(time && { at: time }), ...(key && { id: key }) };
+  };
+  const change = (request: PluginRequest, verb: string) =>
+    makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
+      const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
+      const from = { ...(reply && { issue: Number(reply) }), ...readCallTime(at, key) };
+      return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
+    });
+  return {
+    ...makeHandler(engine.readInstances, async () => listServed().map(readOn)),
+    ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
+      const i = findInstance(instance);
+      const start = { verb: 'start', workflow, issue: Number(subject), input, ...readCallTime(at, key) };
+      return call(i, caller, start, actor);
+    }),
+    ...makeHandler(engine.restoreRuns, async ({ instance, runs }) => {
+      const i = findInstance(instance);
+      const store = readStore(i);
+      const marker = join(i.data, 'restoring');
+      const gate = restoring.get(i.data) ?? restoring.set(i.data, Semaphore.makeUnsafe(1)).get(i.data)!;
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const needed = existsSync(marker) || !(yield* store.listRecords()).length;
+          if (needed && runs) {
+            yield* Effect.promise(() => mkdir(i.data, { recursive: true }).then(() => writeFile(marker, '')));
+            for (const run of runs) if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
+            for (const run of runs)
+              if (!(yield* store.getRecord(run.id)))
+                return yield* new Refused({ reason: `run ${run.id} could not be restored` });
+            yield* Effect.promise(() => rm(marker));
+          }
+          if (!needed || runs) delete i.unready;
+          return { needed: needed && !runs };
+        }).pipe(gate.withPermits(1), Effect.provideService(Store, store))
+      );
+    }),
+    ...change(engine.tellRun, 'answer'),
+    ...change(engine.endSession, 'cancel'),
+    ...change(engine.stopRun, 'stop'),
+    ...change(engine.moveRun, 'move'),
+    ...change(engine.restartRun, 'restart'),
+    ...change(engine.resumeRun, 'resume'),
+    ...change(engine.archiveRun, 'archive'),
+    ...change(engine.unarchiveRun, 'unarchive'),
+    ...makeHandler(engine.readRun, async given => {
+      const { i, run } = await findRun(given);
+      return { run: await view(i, run) };
+    }),
+    ...makeHandler(engine.listCalls, async given => {
+      const { i } = await findRun(given);
+      const trace = await Effect.runPromise(Stream.runCollect(readStore(i).read(given.id)));
+      return trace.flatMap(t => ('call' in t ? [t.call] : []));
+    }),
+    ...makeHandler(engine.writeTrace, async ({ id, instance, ...line }, { caller }) => {
+      if (('events' in line ? line.events : [line]).some(x => Buffer.byteLength(JSON.stringify(x)) > 16_384))
+        throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
+      const { i, run } = await findRun({ id, instance });
+      const at = new Date().toISOString();
+      if ('events' in line)
+        return Effect.runPromise(
+          Effect.as(Effect.provideService(writeReceivedEvents(run, line.events), Store, readStore(i)), { at })
+        );
+      const written = 'applied' in line ? line : { plugin: caller, data: line.data };
+      await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, ...written }));
+      return { at };
+    }),
+    ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>
+      (
+        await Promise.all(
+          listNamed(instance).map(async i =>
+            Promise.all(
+              (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))
+                .filter(r => subject === undefined || r.subject.id === subject)
+                .filter(r => live === undefined || live !== isRunDone(r))
+                .map(r => view(i, r))
+            )
+          )
+        )
+      ).flat()
+    ),
+  };
 };
 
-const whyRefused = (i: ServedInstance, plugin: string, m: Event) => {
-  if (m.kind !== 'trigger')
-    return plugin === i.tracker ? undefined : `a ${m.kind} event comes only from the tracker ${i.tracker}`;
-  const key = m.trigger?.key ?? '';
-  return i.graph.registry.triggers[key]?.plugin === plugin ? undefined : `it does not claim the on key ${key}`;
-};
+defineEngine(makeEngine(getServed));
 
 export const makeWatchHost = () => {
-  const retries = new Map<string, NodeJS.Timeout>();
-  const lap = (i: ServedInstance) => {
-    i.lap();
-    if (retries.has(i.name)) return;
-    const retry = setTimeout(() => {
-      retries.delete(i.name);
-      if (served.get(i.name) === i && readInbox(i.data).pending.length) lap(i);
-    }, 30_000);
-    retry.unref();
-    retries.set(i.name, retry);
-  };
-  const stops = new Map<string, () => Promise<void>>();
-  const served = new Map<string, ServedInstance>();
-  const deliver =
-    (plugin: string): WatchContext['deliver'] =>
-    async ({ instance, events, sweep }) => {
-      const i = served.get(instance);
-      if (!i || !Object.hasOwn(i.watches, plugin)) return { why: `plugin ${plugin} does not serve ${instance}` };
-      const why = events.map(m => whyRefused(i, plugin, m)).find(Boolean);
-      if (why) return { why: `plugin ${plugin}: ${why}` };
-      const stamped = events.map(m => ({ ...m, plugin, ...(m.trigger && { trusted: true }) }));
-      const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, stamped));
-      if (sweep) i.sweep();
-      if (pending) lap(i);
-      return result;
-    };
-  const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'deliver'> => ({
-    readInstances: async () =>
-      [...served.values()]
-        .filter(i => Object.hasOwn(i.watches, plugin))
-        .map(({ watches: _, tracker: _t, graph, lap: _l, sweep: _s, data, ...i }) => ({
-          ...i,
-          on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
-          files: makePluginFiles(data, plugin),
-        })),
-    deliver: deliver(plugin),
-  });
+  const mine = new Set<ServedInstance>();
+  const listeners = new Map<
+    string,
+    { tell: NonNullable<ServedInstance['instancesChanged']>[string]; last: Promise<unknown> }
+  >();
+  const tellInstances = () =>
+    Promise.all(
+      [...listeners].map(([plugin, t]) => {
+        const tell = (): Promise<unknown> =>
+          t
+            .tell({ instances: [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn) })
+            .catch(async e => {
+              const failure = e instanceof RequestFailure ? Schema.decodeUnknownSync(Refused)(e.failure) : e;
+              if (!(failure instanceof Refused && failure.busy)) throw e;
+              await sleep(1000);
+              return tell();
+            });
+        const sent = t.last.then(tell).catch((e: Error) => {
+          throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
+        });
+        t.last = sent.catch(() => {});
+        return sent;
+      })
+    );
+  const tellLogged = () => tellInstances().catch((e: Error) => console.error(e.message));
+  const unserve = (i: ServedInstance) => (serving.get(i.name) === i && serving.delete(i.name), mine.delete(i));
   return {
     serve: async (i: ServedInstance) => {
-      served.set(i.name, i);
-      for (const [plugin, watch] of Object.entries(i.watches))
-        if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
-      const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
-      if (stale)
-        await i
-          .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())
-          .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
-          .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
-      lap(i);
-      return () => served.get(i.name) === i && served.delete(i.name);
+      serving.set(i.name, i);
+      mine.add(i);
+      if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
+        i.unready = `plugin ${i.tracker} has not answered instances.changed`;
+      for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
+        if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
+      await tellInstances().catch(async (e: unknown) => {
+        unserve(i);
+        await tellLogged();
+        throw e;
+      });
+      delete i.unready;
+      return () => (unserve(i), tellLogged());
     },
     stop: () => {
-      for (const retry of retries.values()) clearTimeout(retry);
-      return Promise.race([
-        Promise.all(
-          [...stops.values()].map(stop => stop().catch((e: Error) => console.error(`watch stop: ${e.message}`)))
-        ),
-        sleep(10_000),
-      ]);
+      for (const i of mine) unserve(i);
+      return Promise.race([tellLogged(), sleep(10_000)]);
     },
   };
 };

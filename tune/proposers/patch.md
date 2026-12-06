@@ -16,9 +16,9 @@ on the one in front of you.
   `wait`, and may set `checks` (list of check names that must pass), `tries` (default 3 with checks, else 1),
   `back` (an earlier step it may send work back to, needs `until`: one sentence saying when it is satisfied),
   `rounds`, `each` (`files`, `hunks` or a command: one session per printed item), `skill`.
-- `agents/<name>.md`: front matter `harness`, `model`, `tools` (subset of read, edit, write, bash, grep,
-  glob, or `'bash(git diff*)'` style limits), `returns` (comment, push, pull_request, ask, back). The body
-  is the agent's system prompt.
+- `agents/<name>.md`: front matter `harness`, `model`, `tools` (harness tools such as read, edit, write,
+  bash, grep, glob or `'bash(git diff*)'` style limits, and tracker tools such as comment, push, openPr).
+  The engine adds ask and back itself. The body is the agent's system prompt.
 - `skills/<step name>.md`: front matter optional `description`. Its body is handed to the agent of the step
   with the same name. The cheapest home for a rule an agent must apply while working.
 - `checks/<name>.md`: front matter `mode` (block fails the try, warn reports, stop ends the run), and `run`

@@ -1,4 +1,4 @@
-import type { WorkflowGraph } from './graph.ts';
+import { type WorkflowGraph, formatStepDoer, getStepKind, getTrackerWrites } from './graph.ts';
 
 export type ChipKind = 'who' | 'checks' | 'writes' | 'how';
 
@@ -9,44 +9,41 @@ export type Chip = {
   tip: string;
 };
 
-export const getStepDoerKind = (doer: string) => (doer === 'script' || doer === 'human' ? doer : 'agent');
-
 export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: ReadonlySet<string>): Chip[] => {
+  const { step, agent, checks } = node;
   const chips: Chip[] = [];
-  const n = node.checks.length;
-  const readers = [...(node.traces ? [node.doer] : []), ...node.checks.filter(c => c.traces).map(c => c.agent)];
-  if (getStepDoerKind(node.doer) === 'human')
+  const n = checks.length;
+  const name = 'agent' in step.does && step.does.agent;
+  const written = agent ? getTrackerWrites(agent) : [];
+  const readers = [...(agent?.reads ? [formatStepDoer(step)] : []), ...checks.filter(c => c.traces).map(c => c.agent)];
+  if (getStepKind(step) === 'human')
     chips.push({
       kind: 'who',
       label: 'you decide',
       tip: 'Waits for you. Approve or merge to go on; request changes to send it back.',
     });
-  if (node.model !== undefined) {
-    const agent = node.doer.split(' / ')[0]!;
+  if (agent?.model !== undefined)
     chips.push({
       kind: 'who',
-      label: node.model,
-      tip: `${agent} runs on the model alias ${node.model}, which the proxy maps to a model. Set by model in agents/${agent}.md.`,
+      label: agent.model,
+      tip: `${name} runs on the model alias ${agent.model}, which the proxy maps to a model. Set by model in agents/${name}.md.`,
     });
-  }
-  for (const c of node.checks.filter(c => c.mode === 'stop'))
+  for (const c of checks.filter(c => c.mode === 'stop'))
     chips.push({ kind: 'checks', glyph: 'stop', label: c.name, tip: `If ${c.name} fails, the run stops at once.` });
   if (n > 0)
     chips.push({
       kind: 'checks',
       glyph: 'checks',
       label: `${n} ${n === 1 ? 'check' : 'checks'}`,
-      tip: `${n === 1 ? 'One check runs' : `${n} checks run`} after each try: ${node.checks.map(c => c.name).join(', ')}.`,
+      tip: `${n === 1 ? 'One check runs' : `${n} checks run`} after each try: ${checks.map(c => c.name).join(', ')}.`,
     });
-  if (node.writes?.length) {
-    const agent = node.doer.split(' / ')[0]!;
+  if (written.length)
     chips.push({
       kind: 'writes',
       glyph: 'writes',
-      label: node.writes.map(k => (k === 'pull_request' ? 'pr' : k)).join(' '),
-      tip: `${agent} can write to GitHub: ${node.writes.join(', ')}. The engine refuses anything else. Set by returns in agents/${agent}.md.`,
+      label: written.map(k => (k === 'pull_request' ? 'pr' : k)).join(' '),
+      tip: `${name} can write to the tracker: ${written.join(', ')}. The engine refuses anything else. Set by tools in agents/${name}.md.`,
     });
-  }
   if (readers.length > 0)
     chips.push({
       kind: 'how',
@@ -54,7 +51,7 @@ export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: Read
       label: 'reads traces',
       tip: `${readers.join(' and ')} read the traces of the runs on the issue: each session's prompt, thinking, tool calls and replies, not only the change.`,
     });
-  if (node.asides)
+  if ('wait' in step.does && step.back)
     chips.push({
       kind: 'how',
       glyph: 'aside',
@@ -67,15 +64,15 @@ export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: Read
       label: `with ${node.beside.join(', ')}`,
       tip: `Runs at the same time as ${node.beside.join(' and ')}, in a fresh session on the same checkout.`,
     });
-  if (node.each !== undefined) {
-    const unit = node.each === 'hunks' || node.each === 'files' ? node.each.slice(0, -1) : undefined;
+  if (step.each !== undefined) {
+    const unit = step.each === 'hunks' || step.each === 'files' ? step.each.slice(0, -1) : undefined;
     chips.push({
       kind: 'how',
       glyph: 'each',
       label: `each ${unit ?? 'item'}`,
       tip: unit
         ? `Runs once per ${unit}, each in a fresh session.`
-        : `Runs once per line that ${node.each} prints, each in a fresh session.`,
+        : `Runs once per line that ${step.each} prints, each in a fresh session.`,
     });
   }
   return chips.filter(c => !hidden.has(c.kind));

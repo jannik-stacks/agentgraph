@@ -1,48 +1,42 @@
+import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Schema, Result, Effect, Option } from 'effect';
-import { AgentProposal, type Proposal } from '../proposal.ts';
-import { isRecord } from '../meta.ts';
-import { type IssueWithPull, formatNews, formatSqueezed, formatRequest, context, getEvents } from '../context.ts';
+import { Schema, Effect } from 'effect';
+import { EngineProposal, type Push } from '../proposal.ts';
+import { formatSqueezed } from '../context.ts';
 import {
   type Step,
-  whyNoChange,
   type Workflow,
   formatTemplate,
-  getStepReturns,
+  getStepTools,
   getStepsTogether,
+  isQuiet,
   removeThreads,
   formatParagraphs,
 } from '../workflow.ts';
-import { sandboxPaths } from '../sandbox.ts';
+import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
-import { readSubject } from '../subjects.ts';
-import { Store } from '../store.ts';
-import { writeCheckoutTree, readGit } from '../git.ts';
-import type { Applied, Event } from '../event.ts';
+import { findSubjects, getEvents, readContext, type TrackerError } from '../subjects.ts';
+import { Store, StoreError, writeFileAtomic } from '../store.ts';
+import { type Applied, type VerbCall } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
-  readEventOutcome,
-  readContinuedRun,
+  readCallOutcome,
+  readQueuedOutcome,
   writeReceivedEvents,
+  writeHandled,
+  waitForCall,
   isDeliveredTo,
-  isRetro,
 } from './events.ts';
-import { readEarlierBranch } from './pull/branch.ts';
-import {
-  isPart,
-  readFiledIssues,
-  findUndispatchable,
-  pickCallRun,
-  queueVerbCall,
-  type IssueProposal,
-  createIssues,
-  startProposedRun,
-} from './start.ts';
-import { type Services, makeAgentSessionSpec, runShell, runSession } from './execute.ts';
-import { writeTraces, makeScriptEnv, getTraceFiles, tracesPrompt, runStepChecks } from './check.ts';
+import { readTotal } from './totals.ts';
+import { runDraftHooks } from './live.ts';
+import type { FreezeDrafts } from '../requests.ts';
+import type { Rpc } from 'effect/rpc';
+import { findUndispatchable, pickCallRun, queueVerbCall, readOwner, startParts, startWorkflowRun } from './start.ts';
+import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
+import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
 import {
   getOperationKey,
@@ -52,97 +46,11 @@ import {
   writeProposals,
   useRunLink,
 } from './settle.ts';
-import {
-  formatReason,
-  type CheckResult,
-  type Checkout,
-  type Outcome,
-  type Run,
-  type NewsCursor,
-  SessionStop,
-  type StoreError,
-  type TrackerError,
-  makeInfraError,
-  type SandboxError,
-} from '../types.ts';
-
-const decodeProposal = Schema.decodeUnknownResult(AgentProposal, { onExcessProperty: 'error' });
-
-const posted =
-  '"body":"<posted on GitHub as written: what you found or did about the change; never your instructions, tools, limits or what you were told>"';
-
-export const proposalExamples: Record<AgentProposal['kind'], string> = {
-  comment: [
-    `{"kind":"comment",${posted}}`,
-    `{"kind":"comment",${posted},"under":"<id of the review comment you answer; a reply to a review comment goes under it, a top-level comment that answers one links it>"}`,
-  ].join('\n'),
-  label: '{"kind":"label","add":["..."],"remove":["..."]}',
-  push: '{"kind":"push","branch":"...","message":"..."}',
-  pull_request: '{"kind":"pull_request","branch":"...","base":"...","title":"...","body":"..."}',
-  merge: '{"kind":"merge","number":1,"head":"<sha>"}',
-  issue: [
-    '{"kind":"issue","relation":"part","title":"...","body":"...\\n\\n## Done when\\n...","size":"XS|S|M|L|XL","stacks_on":1,"depends_on":[1]}',
-    '{"kind":"issue","relation":"follow-up","title":"...","body":"...\\n\\n## Done when\\n..."}',
-    '{"kind":"issue","relation":"graph","title":"...","body":"<the class of miss and what it costs; a check that would catch it is an idea, not a requirement>\\n\\n## Done when\\n..."}',
-  ].join('\n'),
-  ask: [
-    '{"kind":"ask","question":"<for the maintainer, about the change: a decision only they can make>"}',
-    '{"kind":"ask","runner":"<what in the sandbox, checkout, network or tools blocks you; a person is asked>"}',
-  ].join('\n'),
-  back: '{"kind":"back","why":"..."}',
-  run: '{"kind":"run","workflow":"<name of a agentgraph workflow to start; run a command with your shell tool instead>","issue":1,"step":"<optional: the step to start at>"}',
-  tell: '{"kind":"tell","issue":1,"verb":"answer","input":{"text":"<what the live run on that issue hears, as if a maintainer said it>"}}; other verbs: {"verb":"stop","input":{"why":"..."}}, {"verb":"cancel","input":{}}, {"verb":"restart","input":{"step":"<optional>"}}',
-};
-
-const formatProposalShapeHint = (item: unknown) => {
-  const kind = (item as { kind?: unknown } | null)?.kind;
-  return typeof kind === 'string' && kind in proposalExamples
-    ? `write it as ${proposalExamples[kind as keyof typeof proposalExamples]}`
-    : `kind must be one of ${Object.keys(proposalExamples).join(', ')}${kind === 'reply' ? '; to answer, use comment, it is posted under the thread you are answering' : ''}`;
-};
-
-const block = /^(`{3,}|~{3,})[ \t]*agentgraph[ \t]*\r?\n([\s\S]*?)^\1[ \t]*$/gm;
-
-export const parseProposals = (
-  reply: string,
-  required: boolean,
-  output?: Result.Result<string, string>
-): { proposals: AgentProposal[]; problems: string[] } => {
-  if (output && Result.isFailure(output)) return { proposals: [], problems: [output.failure] };
-  const source = output ? output.success : [...reply.matchAll(block)].at(-1)?.[2]?.trim();
-  const from = output ? 'result.json' : 'agentgraph block';
-  if (source === undefined)
-    return {
-      proposals: [],
-      problems: required ? ['end the reply with a fenced agentgraph block: a JSON array'] : [],
-    };
-  let items: unknown;
-  try {
-    items = JSON.parse(source);
-  } catch (e) {
-    try {
-      items = source
-        .split('\n')
-        .filter(line => line.trim())
-        .map(line => JSON.parse(line));
-    } catch {
-      return { proposals: [], problems: [`${from}: ${(e as Error).message}`] };
-    }
-  }
-  if (isRecord(items)) items = [items];
-  if (!Array.isArray(items)) return { proposals: [], problems: [`${from}: a JSON array of proposals`] };
-  const proposals: AgentProposal[] = [];
-  const problems: string[] = [];
-  items.forEach((item, i) =>
-    Result.match(decodeProposal(item), {
-      onFailure: () => problems.push(`proposal ${i + 1}: ${formatProposalShapeHint(item)}`),
-      onSuccess: p => proposals.push(p),
-    })
-  );
-  return { proposals, problems };
-};
-
-const pickLastReceived = (t: IssueWithPull) => pickNewest(...getEvents(t).flatMap(m => (m.trusted ? m.at : [])));
+import { formatReason, type Frozen, type Outcome, type Run } from '../record.ts';
+import { type Checkout } from '../types.ts';
+import { type CheckResult } from '../result.ts';
+import { type NewsCursor, SessionStop } from '../schemas.ts';
+import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const findMarkedFiles = (diff: string) => {
   const files = new Set<string>();
@@ -159,16 +67,15 @@ const writeInput = (run: Run, path: string, text: string) =>
     Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
 
-const writeNews = (run: Run, input: string, cursor: NewsCursor, t: IssueWithPull) =>
-  writeInput(run, join(input, 'news.md'), `${formatNews(t, cursor).text || 'Nothing new yet.'}\n`);
+const formatCall = (m: VerbCall) => `@${m.source.actor}: ${m.input.text ?? m.input.why ?? ''}`;
 
-export const findUngranted = (step: string, proposals: readonly AgentProposal[], granted: readonly string[]) =>
-  proposals.filter(p => !granted.includes(p.kind)).map(p => `${step} may not propose ${p.kind}`);
+const formatCalls = (news: string, calls: readonly VerbCall[]) =>
+  calls.length ? formatParagraphs([news || '## New since you last looked', ...calls.map(formatCall)]) : news;
 
-export const findRetroFollowUps = (w: Pick<Workflow, 'on'>, proposals: readonly AgentProposal[]) =>
-  w.on.feedback && proposals.some(p => p.kind === 'issue' && p.relation === 'follow-up')
-    ? ['a retro files graph issues only; follow-ups come from the aside that answers the comment']
-    : [];
+const writeNews = (run: Run, input: string, news: string, calls: readonly VerbCall[] = []) =>
+  writeInput(run, join(input, 'news.md'), `${formatCalls(news, calls) || 'Nothing new yet.'}\n`);
+
+const callCount = { calls: { op: 'count', of: ['call.id'] } } as const;
 
 const fail = (problems: string[]) => ({
   outcome: { kind: 'failed', checks: [], proposals: [], problems } satisfies Outcome,
@@ -177,82 +84,32 @@ const fail = (problems: string[]) => ({
 /** @internal */
 export const pickTryOutcome = (o: {
   step: Step;
-  w?: Pick<Workflow, 'steps'>;
-  graph: Graph;
-  run: Pick<Run, 'onto' | 'stackBase'>;
-  own: string | undefined;
-  base: string;
-  proposals: AgentProposal[];
+  run: Pick<Run, 'onto'>;
+  proposals: readonly (typeof EngineProposal.Type)[];
   problems: string[];
-  replying: boolean;
-  held: boolean;
-  needsPull: boolean;
-  merges: Record<number, string | undefined>;
   diff: string;
-  untouched: boolean;
-  dirty: boolean;
-  replaces?: number;
+  verdict: NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']>;
+  plan: (typeof Frozen.Type)['world']['plan'];
 }) => {
-  const { step, proposals, own, run } = o;
-  const returns = getStepReturns(step, o.graph.agents, o.w);
-  const ungranted = findUngranted(step.name, proposals, [
-    ...returns,
-    ...('agent' in step.does ? ['ask', ...(step.back ? ['back'] : [])] : []),
-  ]);
-  if (ungranted.length > 0) return fail([...o.problems, ...ungranted]);
-  const problems = [...o.problems];
-  for (const p of proposals) {
-    if ((p.kind === 'push' || p.kind === 'pull_request') && p.branch !== own)
-      problems.push(`branch ${p.branch} is not this run's branch ${own ?? '(none)'}`);
-    if (p.kind === 'pull_request' && !run.stackBase && p.base !== o.base)
-      problems.push(`pull request base ${p.base} is not this run's base ${o.base}`);
-    if (p.kind === 'merge' && (!own || o.merges[p.number] !== own))
-      problems.push(`merge #${p.number} is not from this run's branch ${own ?? '(none)'}`);
-  }
+  const { step, run, proposals, verdict: v } = o;
+  if (!step.back && proposals.some(p => p.kind === 'back'))
+    return fail([...o.problems, `${step.name} may not propose back`]);
   const marked = proposals.some(p => p.kind === 'push') ? findMarkedFiles(o.diff) : [];
-  if (marked.length > 0) problems.push(`conflict markers left in ${marked.join(', ')}`);
+  const problems = [...o.problems, ...(marked.length > 0 ? [`conflict markers left in ${marked.join(', ')}`] : [])];
   const ask = proposals.find(p => p.kind === 'ask');
   if (ask) return { outcome: { kind: 'ask', question: 'runner' in ask ? ask.runner : ask.question } satisfies Outcome };
-  const back = proposals.find(p => p.kind === 'back');
-  const world = proposals
-    .filter(p => p.kind !== 'ask' && p.kind !== 'back')
-    .map((p): Proposal => {
-      if (p.kind === 'push' && run.onto) return { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) };
-      if (p.kind !== 'pull_request') return p;
-      const body = formatParagraphs([
-        p.body
-          .replace(o.replaces ? /^(Stacks on|Replaces) #\d+\.?[ \t]*/gim : /^Stacks on #\d+\.?[ \t]*/gim, '')
-          .trim(),
-        o.replaces && `Replaces #${o.replaces}`,
-        run.stackBase && `Stacks on #${run.stackBase.pull}`,
-      ]);
-      return { ...p, base: o.base, body };
-    });
-  const commentsOnly = !back && world.every(p => p.kind === 'comment');
-  const commented = commentsOnly && world.length > 0;
-  const answered = commentsOnly && o.replying && o.held && o.untouched;
-  const unpushed = !answered && !back && returns.includes('push') && !world.some(p => p.kind === 'push') && o.dirty;
-  if (
-    unpushed ||
-    (o.replying && commented && !o.held && (returns.includes('push') || returns.includes('pull_request')))
-  )
-    return fail([
-      ...problems,
-      unpushed
-        ? 'files changed but nothing was pushed: end with a push proposal, which the engine commits and pushes, or ask'
-        : 'a pass needs a pull request or an ask',
-    ]);
-  if (
-    !back &&
-    !answered &&
-    returns.includes('pull_request') &&
-    o.needsPull &&
-    !proposals.some(p => p.kind === 'pull_request' || (p.kind === 'issue' && isPart(p)))
-  )
-    problems.push('a pass needs a pull request or an ask');
-  const idle = back || world.some(p => p.kind === 'issue') ? undefined : whyNoChange(returns, o.held);
-  if (idle && !o.diff.trim()) return fail([idle]);
-  return { world, back, problems, answered };
+  if (v.end) return fail(v.end.replace ? [...v.end.problems] : [...problems, ...v.problems, ...v.end.problems]);
+  const pushes = proposals.flatMap((p): (typeof Push.Type)[] =>
+    p.kind !== 'push' ? [] : [run.onto ? { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) } : p]
+  );
+  const controls = proposals.filter(p => p.kind === 'run' || p.kind === 'tell');
+  const world = { controls, pushes, plan: o.plan };
+  return {
+    world,
+    back: proposals.find(p => p.kind === 'back'),
+    problems: [...problems, ...v.problems],
+    answered: !!v.answer,
+  };
 };
 
 export const runAttempt = (
@@ -260,68 +117,181 @@ export const runAttempt = (
   run: Run,
   given: Graph,
   work: Checkout,
-  own?: string
+  own?: string,
+  list?: ReturnType<typeof findSubjects>
 ): Effect.Effect<
-  { outcome: Outcome; run: Run; tree?: string } | { failure: TrackerError; run: Run; tree?: string },
+  { outcome: Outcome; run: Run; tree?: string } | { failure: TrackerError | SandboxError; run: Run; tree?: string },
   SandboxError | SessionStop | TrackerError | StoreError,
   Services
 > =>
   Effect.gen(function* () {
     const store = yield* Store;
+    const sandbox = yield* Sandbox;
     const step = w.steps.find(s => s.name === run.step)!;
     const together = getStepsTogether(w.steps, step.name);
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     let tree: string | undefined;
     const done = (outcome: Outcome, next = run) => ({ outcome, run: next, ...(tree !== undefined && { tree }) });
-    const returns = getStepReturns(step, graph.agents, w);
-    const replying = returns.includes('comment') && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
-    const before = replying ? yield* writeCheckoutTree(work) : undefined;
-    const t = yield* readIssueWithPull(w, run, graph);
+    const tools = getStepTools(step, graph.agents, w);
+    const replying =
+      tools.some(t => t.endsWith('.comment')) && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
+    const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
+    const t = yield* readIssueWithPull(graph, run);
     yield* writeReceivedEvents(run, getEvents(t));
-    yield* writeInput(run, join(work.input, 'issue.md'), context(t));
     const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
     const base = run.stackBase?.branch ?? t.issue.pull?.base ?? formatTemplate(w.base, t.issue);
-    if ('wait' in step.does)
-      return done({
-        kind: 'ask',
-        question: pulled
-          ? `${step.name} waits for a human`
-          : `No pull request is open for branch ${own ?? formatTemplate(w.branch!, t.issue)}. Open one, or say what to do.`,
-      });
-
-    const replies: { step: string; text: string; output?: Result.Result<string, string> | undefined }[] = [];
-    let tried = run;
-    const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
-      Effect.map(readContinuedRun({ ...tried, eventCursor: cut.at }, cut.events), next => done(cut.outcome, next));
-    let spoke: string | undefined;
-    const readInterrupt = (by: Run, cursor: NewsCursor, input: string) =>
-      Effect.gen(function* () {
-        const now = yield* Effect.result(readIssueWithPull(w, run, graph));
-        if (Result.isFailure(now)) return yield* Effect.logWarning(`news for run ${run.id}`, now.failure);
-        yield* writeNews(run, input, cursor, now.success);
-        yield* writeReceivedEvents(run, getEvents(now.success)).pipe(
-          Effect.catch(e => Effect.logWarning(`received events for run ${run.id}`, e))
-        );
-        const cut = yield* readEventOutcome(graph, w, by, now.success).pipe(
-          Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined))
-        );
-        return cut && (cut.outcome.kind !== 'answer' || w.concurrency === 'cancel') ? cut : undefined;
-      });
-    const watch = (by: Run, cursor: NewsCursor, input: string) =>
-      readInterrupt(by, cursor, input).pipe(
-        Effect.delay('1 minute'),
-        Effect.repeat({ until: cut => cut !== undefined }),
-        Effect.map(cut => cut!)
-      );
     const siblings = yield* store.list({ subject: run.subject });
     const held = pulled || siblings.some(r => r.workflow === w.name && r.status === 'done');
     const answering = replying && held;
+    const alone = together.length === 1 && step.each === undefined;
+    const reuse = 'agent' in step.does ? graph.agents[step.does.agent]!.session : undefined;
+    const keeps = reuse === 'same' || (alone && reuse !== 'fresh');
+    const kept = keeps ? run.sessions[step.name] : undefined;
+    const looked = siblings.filter(r => r.started < run.started && isDeliveredTo(graph, r.workflow));
+    const isFiling = (s: Step) => 'agent' in s.does && getStepTools(s, graph.agents).some(t => t.endsWith('.issue'));
+    const text = yield* readContext(run.subject, {
+      read: t,
+      ...(!run.passed && together.some(isFiling) && { listing: yield* findSubjects({ state: 'open' }) }),
+      run: {
+        started: run.started,
+        sessions: run.sessions,
+        since: pickNewest(...looked.map(r => r.ended ?? r.started)) ?? '',
+        base,
+        ...(w.branch && { branch: own ?? formatTemplate(w.branch, t.issue) }),
+        pulled,
+        answering,
+      },
+      cursors: [kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' }, { at: run.started }],
+    });
+    yield* writeInput(run, join(work.input, 'issue.md'), text.context);
+    if ('wait' in step.does) return done({ kind: 'ask', question: text.ask ?? `${step.name} waits for a human` });
+
+    const replies: { step: string; text: string; refused?: readonly string[] }[] = [];
+    let tried = run;
+    const takeCut = (cut: { outcome: Outcome; at: string; events: VerbCall[] }) =>
+      Effect.gen(function* () {
+        yield* writeHandled(tried, cut.events);
+        return done(cut.outcome, tried);
+      });
+    let spoke: string | undefined;
+    const land = (world: (typeof Frozen.Type)['world'], marked: Run, tree: string) =>
+      Effect.gen(function* () {
+        const { passed, ...unmarked } = marked;
+        const reported = Object.fromEntries(together.map(({ name }) => [name, marked.reported?.[name] ?? '']));
+        let tried: Run = unmarked;
+        const runs = world.controls.filter(p => p.kind === 'run');
+        const tells = yield* Effect.forEach(
+          world.controls.filter(p => p.kind === 'tell'),
+          (p, i) =>
+            Effect.gen(function* () {
+              const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
+              const prior = yield* findAppliedBefore(tried, key);
+              const stored = prior?.id ? yield* store.get(prior.id) : undefined;
+              const at = new Date().toISOString();
+              const { kind: _kind, ...called } = p;
+              const source = { origin: 'run', actor: run.id, trusted: true } as const;
+              const { call, placed } = yield* readOwner(graph, { ...called, id: `tell-${key}`, at, source }, list);
+              return { p, key, call, to: yield* pickCallRun(graph, call, stored ?? placed) };
+            })
+        );
+        const refused = [
+          ...(yield* findUndispatchable(graph, run, runs)),
+          ...tells.flatMap(({ p, to }): Applied[] =>
+            'run' in to && to.run
+              ? []
+              : [{ proposal: p, ok: false, reason: 'why' in to ? to.why : `no live run on #${p.issue} to tell` }]
+          ),
+        ];
+        if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
+        const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
+          const target = (to as { run: Run }).run;
+          const named = call.verb === 'stop' ? call : { ...call, run: target.id };
+          return writeOnce(
+            tried,
+            p.issue,
+            key,
+            Effect.as(queueVerbCall(target, named), { proposal: p, ok: true, id: target.id })
+          );
+        });
+        const landed = yield* Effect.gen(function* () {
+          const { applied, start } = yield* writeProposals(tried, world.pushes, world.plan, { work, tree });
+          yield* startParts(graph, w, start);
+          return applied;
+        }).pipe(
+          useRunLink(tried, spoke),
+          Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
+        );
+        if ('failure' in landed) return { failure: landed.failure, run: { ...tried, ...(passed && { passed }) }, tree };
+        if (landed.some(a => a.ok)) tried = removeThreads(tried);
+        if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
+          const { onto: _landed, ...rest } = tried;
+          tried = rest;
+        }
+        const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
+        const child = proposed && (yield* startWorkflowRun(graph, proposed, { parent: tried.id }));
+        const dispatched: Applied[] = !proposed
+          ? []
+          : child
+            ? [{ proposal: proposed, ok: true, id: child.id }]
+            : [{ proposal: proposed, ok: false, reason: 'a live run holds its issue or its run id was taken' }];
+        const applied = [...landed, ...delivered, ...dispatched];
+        const failed = [...landed, ...dispatched].filter(a => !a.ok);
+        const waiting = child && { on: 'run' as const, id: child.id };
+        yield* writeAppliedTrace(run.id, step.name, applied);
+        return done(
+          failed.length
+            ? { kind: 'failed', checks: [], proposals: failed, problems: [] }
+            : waiting
+              ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
+              : { kind: 'pass', reported, ...(passed?.answered && { answered: true as const }) },
+          tried
+        );
+      });
+    if (run.passed) {
+      const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
+      tree = run.passed.tree;
+      yield* sandbox.restoreWorkspace({ work, to: tree });
+      return yield* land('findings' in frozen ? { controls: [], pushes: [], plan: [] } : frozen.world, run, tree);
+    }
+    const readInterrupt = (by: Run, news: string, input: string, issue = false) =>
+      Effect.gen(function* () {
+        const { queued: cut } = yield* readQueuedOutcome(graph, w, by, issue);
+        if (cut?.outcome.kind !== 'answer') return cut;
+        yield* writeNews(run, input, news, cut.events);
+        return undefined;
+      }).pipe(Effect.catch(e => Effect.as(Effect.logWarning(`interrupt for run ${run.id}`, e), undefined)));
+    const runDir = store.getRunDir(run.id);
+    const watch = (by: Run, news: string, input: string) =>
+      Effect.gen(function* () {
+        let counted: unknown;
+        for (;;) {
+          const { value } = yield* readTotal(runDir, callCount);
+          const cut = value.calls === counted ? undefined : yield* readInterrupt(by, news, input);
+          if (cut) return cut;
+          counted = value.calls;
+          yield* Effect.raceFirst(waitForCall(runDir), Effect.sleep('1 minute'));
+        }
+      }).pipe(Effect.catch(e => Effect.andThen(Effect.logWarning(`news for run ${run.id}`, e), Effect.never)));
     if ('run' in step.does) {
       const started = Date.now();
-      const reads = step.does.reads === 'traces';
-      if (reads) yield* writeTraces(graph, run.subject, run.id, work);
-      const env = { ...makeScriptEnv(work, run.subject), ...(reads && getTraceFiles(sandboxPaths.input)) };
-      const out = yield* runShell(step.does.run, graph, work.dir, env);
+      const { run: script, tools } = step.does;
+      const replay = tools.length ? yield* findReplay(work.dir) : undefined;
+      const { out, refused, reply } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const mcp = yield* startRunTools(graph, tools, {
+            id: run.id,
+            step: step.name,
+            key: randomUUID().slice(0, 8),
+            dir: work.dir,
+            write: line => store.trace(run.id, line),
+          });
+          const env = makeScriptEnv(work, run.subject);
+          const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
+          const { refused, reply } =
+            replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
+          return { out, refused, reply };
+        })
+      );
       const result: CheckResult = {
         check: step.name,
         pass: out.code === 0,
@@ -340,54 +310,39 @@ export const runAttempt = (
         ...(log && { log }),
       });
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
-      replies.push({ step: step.name, text: out.output });
+      replies.push({ step: step.name, text: reply, refused });
     } else {
-      const alone = together.length === 1 && step.each === undefined;
-      const looked = siblings.filter(
-        r => r.started < run.started && !isRetro(graph, r) && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
-      );
-      const request = formatRequest(t, run, pickNewest(...looked.map(r => r.eventCursor ?? r.started)) ?? '');
       const brief = (member: Step & { does: { agent: string; skill?: string } }) =>
         Effect.gen(function* () {
           const agent = graph.agents[member.does.agent]!;
-          const kinds = [
-            ...agent.returns.filter(k => k !== 'ask' && k !== 'back'),
-            'ask',
-            ...(member.back ? ['back'] : []),
-          ];
           const diff = member.back && !member.each ? yield* readCheckoutDiff(work) : '';
-          if (agent.reads) yield* writeTraces(graph, run.subject, run.id, work);
-          const ending = [
-            'End your reply with a fenced agentgraph block holding a JSON array of proposals. The engine commits, pushes,',
-            'opens pull requests and posts comments from them, so do not commit, push or run gh yourself. The shape of each kind:',
-            ...kinds.map(k => proposalExamples[k as keyof typeof proposalExamples]),
-          ].join('\n');
+          if (agent.reads) yield* writeTraces(run.subject, run.id, work);
+          const ending =
+            'Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself.';
           const outside = [
-            `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new, refreshed every minute. Read it before you finish.`,
+            `People may comment while you work: ${sandboxPaths.input}/news.md holds what is new. Read it before you finish.`,
             agent.reads && tracesPrompt,
           ];
           const change =
             diff && `## The change on the branch\n\n\`\`\`\`diff\n${formatSqueezed(diff, 20_000)}\n\`\`\`\``;
           const prompt = formatParagraphs([
-            request.text,
+            text.request?.text,
             ...[member.does.skill, ...(graph.skills[member.does.skill ?? '']?.uses ?? [])].map(
               s => s && graph.skills[s]?.body
             ),
             w.body,
-            context(t, request.shown),
+            text.request?.context,
             change,
-            w.branch &&
-              `Work on the branch ${own ?? formatTemplate(w.branch, t.issue)}; pull requests go into ${base}.`,
-            member.back?.until && `Propose back with a reason while this does not hold: ${member.back.until}`,
+            text.branch,
+            member.back?.until && `Call back with a reason while this does not hold: ${member.back.until}`,
             member.checks.length > 0 &&
               `When you stop, the engine checks the change: ${member.checks
                 .map(n => (graph.checks[n]?.run ? `${n} runs \`${graph.checks[n].run}\`` : n))
                 .join(', ')}.`,
-            answering &&
-              'A comment started this run. When it does not ask for work, answer it with comment proposals only; that ends the run. When a later reply already settles it, propose nothing.',
+            text.answer,
             `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
             ...outside,
-            agent.returns.includes('issue') && (yield* readFiledIssues(t.issue.number)),
+            isFiling(member) && text.filed,
             run.feedback,
             ending,
           ]);
@@ -398,8 +353,6 @@ export const runAttempt = (
         brief
       );
       const lead = briefs.find(b => b.member.name === step.name)!;
-      const keeps = lead.agent.session === 'same' || (alone && lead.agent.session !== 'fresh');
-      const kept = keeps ? run.sessions[step.name] : undefined;
       const listed: (string | undefined)[] = step.each
         ? yield* findFanOutItems(step.each, graph, work).pipe(
             Effect.catchTag('EachFailed', e => Effect.fail(makeInfraError(`each failed: ${e.detail}`)))
@@ -408,8 +361,7 @@ export const runAttempt = (
       const items = listed.length > defaultEachMax ? [listed.join('\n\n')] : listed;
       const jobs =
         briefs.length > 1 ? briefs.map(b => ({ b, item: undefined })) : items.map(item => ({ b: lead, item }));
-      const caught = formatNews(t, kept ? (kept.newsCursor ?? { at: run.started }) : { at: '' });
-      tried = { ...tried, eventCursor: pickNewest(run.eventCursor, run.started, pickLastReceived(t))! };
+      const caught = text.news[0]!;
       const talk = (
         { member, agent }: (typeof briefs)[number],
         prompt: string,
@@ -425,6 +377,7 @@ export const runAttempt = (
             member.name,
             {
               ...makeAgentSessionSpec(graph, member.does.agent, work),
+              tools: [...new Set([...agent.tools, 'workflow.ask', ...(member.back ? ['workflow.back'] : [])])],
               prompt,
               read: [sandboxPaths.input],
               ...(resume && { resume }),
@@ -432,16 +385,12 @@ export const runAttempt = (
             {
               item,
               from: work.input,
-              until: input => watch(tried, cursor, input),
-              first: input => Effect.andThen(writeNews(run, input, cursor, t), readInterrupt(tried, cursor, input)),
+              until: input => watch(tried, '', input),
+              first: input => Effect.andThen(writeNews(run, input, ''), readInterrupt(tried, '', input, true)),
               fresh,
             }
           );
           spoke = r.id ?? spoke;
-          tried = yield* readContinuedRun(
-            tried,
-            getEvents(t).filter(m => m.at > (run.eventCursor ?? run.started))
-          );
           tried = {
             ...tried,
             ...((alone || keeps) &&
@@ -477,76 +426,72 @@ export const runAttempt = (
               item !== undefined && `## Item\n\n${item}`,
               b.ending,
             ];
-            const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.newsCursor, resume, item);
+            const r = yield* talk(b, resume ? formatParagraphs(turn) : first, first, caught.cursor, resume, item);
             if (r.cut) return yield* Effect.fail(r.cut);
-            return { step: b.member.name, text: r.final, output: r.output };
+            return { step: b.member.name, text: r.final, refused: r.refused };
           }),
         { concurrency: briefs.length > 1 ? 'unbounded' : 1 }
       ).pipe(Effect.catchIf((e): e is Extract<typeof e, { outcome: Outcome }> => 'outcome' in e, takeCut));
       if (!Array.isArray(settled)) return settled;
       replies.push(...settled);
       const session = alone ? tried.sessions[step.name] : undefined;
-      const now = session && Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run, graph)));
-      if (now) yield* writeReceivedEvents(run, getEvents(now));
-      const late = now ? yield* readEventOutcome(graph, w, tried, now) : undefined;
+      const late = session && (yield* readCallOutcome(w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
-      if (now && late && w.concurrency === 'steer') {
-        const since = formatNews(now, caught.newsCursor);
-        const steer = `${since.text}\n\nTake this into account, then end your reply with the whole agentgraph block again.`;
-        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, since.newsCursor, session);
+      const steering = late ? late.events.filter(m => !m.input.comment) : [];
+      if (steering.length) {
+        const steer = `${formatCalls('', steering)}\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.`;
+        yield* writeHandled(tried, steering);
+        yield* store.put((tried = { ...tried, attempt: randomUUID() }));
+        const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.cursor, session);
         if (r.cut) return yield* takeCut(r.cut);
-        replies.splice(0, replies.length, { step: step.name, text: r.final, output: r.output });
-        tried = yield* readContinuedRun(
-          { ...tried, eventCursor: pickNewest(tried.eventCursor, late.at, pickLastReceived(now))! },
-          late.events
-        );
+        replies.splice(0, replies.length, { step: step.name, text: r.final, refused: r.refused });
       }
     }
 
-    const parsed = replies.map(r => parseProposals(r.text, !('run' in step.does), r.output));
-    const proposals = parsed.flatMap(p => p.proposals);
-    const merging = own ? proposals.flatMap(p => (p.kind === 'merge' ? [p.number] : [])) : [];
-    const merges = yield* Effect.all(
-      Object.fromEntries(
-        merging.map(n => [
-          n,
-          readSubject(n).pipe(
-            Effect.catchIf(
-              e => e.status === 404,
-              () => Effect.succeed(undefined)
-            ),
-            Effect.map(target => target?.pull?.branch)
-          ),
-        ])
-      )
+    const reported = Object.fromEntries(
+      together.map(({ name }) => [
+        name,
+        formatParagraphs(replies.flatMap(r => (r.step === name ? [r.text.trim()] : []))),
+      ])
     );
-    tree = yield* writeCheckoutTree(work);
+    tried = { ...tried, reported: { ...tried.reported, ...reported } };
+    tree = yield* sandbox.readSnapshot({ work });
     const diff = yield* readCheckoutDiff(work);
-    const published = yield* readGit(work.git, ['rev-parse', `${work.published ?? work.head ?? work.base}^{tree}`]);
-    const earlier =
-      own && w.branch && proposals.some(p => p.kind === 'pull_request')
-        ? yield* readEarlierBranch(w, run, formatTemplate(w.branch, t.issue))
-        : undefined;
-    const verdict = pickTryOutcome({
-      w,
-      ...(earlier?.branch !== own && earlier?.pull?.state === 'closed' && { replaces: earlier.pull.number }),
-      step,
-      graph,
-      run,
-      own,
+    const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
+    const { drafts, verdict, plan } = yield* runDraftHooks(graph, tried, {
+      ensure: true,
+      tools,
+      ...(replying && { replying }),
+      ...(held && { held }),
+      ...(pulled && { pulled }),
+      ...(tree === before && { untouched: true }),
+      ...(diff.trim() && { changed: true }),
+      ...(tree !== published && { dirty: true }),
       base,
-      proposals,
-      problems: [...parsed.flatMap(p => p.problems), ...findRetroFollowUps(w, proposals)],
-      replying,
-      held,
-      needsPull: !pulled,
-      merges,
-      diff,
-      untouched: tree === before,
-      dirty: tree !== published,
+      ...(t.pull && { to: t.pull.number }),
     });
-    if ('outcome' in verdict) return done(verdict.outcome, tried);
-    const { world, back, problems, answered } = verdict;
+    const drafted = drafts.map(d => d.draft).filter(Schema.is(EngineProposal));
+    const picked = pickTryOutcome({
+      step,
+      run,
+      proposals: drafted,
+      problems: replies.flatMap(r => r.refused ?? []),
+      diff,
+      verdict,
+      plan,
+    });
+    const blocked = isQuiet(w) && drafted.find(p => p.kind === 'ask' && 'runner' in p);
+    if (blocked && 'runner' in blocked)
+      return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
+    if ('outcome' in picked) return done(picked.outcome, tried);
+    const { world, back, problems, answered } = picked;
+    if (tried.attempt) {
+      const path = getFrozenPath(store.getRunDir(run.id), tried.attempt);
+      yield* Effect.try({
+        try: () => writeFileAtomic(path, { drafts, world }, { mode: 0o600 }),
+        catch: cause => new StoreError({ path, cause }),
+      });
+    }
     const checked = answered
       ? { outcome: { kind: 'pass' } as const }
       : yield* Effect.raceFirst(
@@ -556,18 +501,17 @@ export const runAttempt = (
               run: run.id,
               ...work,
               subject: run.subject,
-              context: context(t),
+              context: text.context,
               reply: replies.map(r => r.text).join('\n\n'),
-              proposals: world,
+              drafts,
               ...(run.answers && { answers: run.answers }),
               ...(run.judges && { judges: run.judges }),
             },
-            graph,
-            w
+            graph
           ),
-          Effect.map(watch(tried, { at: tried.eventCursor ?? run.started }, work.input), cut => ({ cut }))
+          Effect.map(watch(tried, text.news[1]!.text, work.input), cut => ({ cut }))
         );
-    if (!answered && step.checks.length > 0) tree = yield* writeCheckoutTree(work);
+    if (!answered && step.checks.length > 0) tree = yield* sandbox.readSnapshot({ work });
     if ('cut' in checked) return yield* takeCut(checked.cut);
     const { outcome: gated } = checked;
     if ('judges' in checked && checked.judges) tried = { ...tried, judges: { ...tried.judges, ...checked.judges } };
@@ -581,90 +525,13 @@ export const runAttempt = (
     if (gated.kind !== 'pass') return done(gated, tried);
     if (back) return done({ kind: 'back', why: back.why }, tried);
 
-    const to = t.pull?.number;
-    const runs = world.filter(p => p.kind === 'run');
-    const tells = yield* Effect.forEach(
-      world.filter(p => p.kind === 'tell'),
-      (p, i) =>
-        Effect.gen(function* () {
-          const key = getOperationKey(tried, p.issue, p, `tell:${i}`);
-          const prior = yield* findAppliedBefore(tried, p.issue, key);
-          const stored = prior?.id ? yield* store.get(prior.id) : undefined;
-          const at = new Date().toISOString();
-          const { kind: _kind, ...called } = p;
-          const call = {
-            ...called,
-            id: `tell-${key}`,
-            at,
-            source: { origin: 'run', actor: run.id, trusted: true },
-          } as const;
-          return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
-        })
-    );
-    const refused = [
-      ...(yield* findUndispatchable(graph, run, runs)),
-      ...tells.flatMap(({ p, to }): Applied[] =>
-        'run' in to && to.run
-          ? []
-          : [{ proposal: p, ok: false, reason: 'why' in to ? to.why : `no live run on #${p.issue} to tell` }]
-      ),
-    ];
-    if (refused.length > 0) return done({ kind: 'failed', checks: [], proposals: refused, problems: [] }, tried);
-    const delivered = yield* Effect.forEach(tells, ({ p, key, call, to }) => {
-      const target = (to as { run: Run }).run;
-      return writeOnce(
-        tried,
-        p.issue,
-        key,
-        Effect.as(queueVerbCall(target, call), { proposal: p, ok: true, id: target.id })
-      );
-    });
-    const children = world.filter((p): p is IssueProposal => p.kind === 'issue');
-    const rest = world.filter(p => p.kind !== 'issue' && p.kind !== 'run' && p.kind !== 'tell');
-    const landed = yield* Effect.gen(function* () {
-      const applied = yield* writeProposals(tried, rest, to, { work, tree });
-      if (applied.some(a => !a.ok && a.proposal.kind === 'push'))
-        return [
-          ...applied,
-          ...children.map((proposal): Applied => ({ proposal, ok: false, reason: 'push failed; not applied' })),
-        ];
-      return [...applied, ...(yield* createIssues(w, tried, children))];
-    }).pipe(
-      useRunLink(tried, spoke),
-      Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
-    );
-    if ('failure' in landed) return { failure: landed.failure, run: tried, tree };
-    if (landed.some(a => a.ok)) tried = removeThreads(tried);
-    if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
-      const { onto: _landed, ...rest } = tried;
-      tried = rest;
-    }
-    const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
-    const child = proposed && (yield* startProposedRun(graph, tried, proposed));
-    const dispatched: Applied[] = !proposed
-      ? []
-      : child
-        ? [{ proposal: proposed, ok: true, id: child.id }]
-        : [{ proposal: proposed, ok: false, reason: 'its run id was taken' }];
-    const applied = [...landed, ...delivered, ...dispatched];
-    const failed = [...landed, ...dispatched].filter(a => !a.ok);
-    const waiting = child && { on: 'run' as const, id: child.id };
-    yield* writeAppliedTrace(run.id, step.name, applied);
-    return done(
-      failed.length
-        ? { kind: 'failed', checks: [], proposals: failed, problems: [] }
-        : waiting
-          ? { kind: 'ask', question: formatReason({ waiting })!, waiting }
-          : {
-              kind: 'pass',
-              reported: Object.fromEntries(
-                together.map(({ name }) => [
-                  name,
-                  formatParagraphs(replies.flatMap(r => (r.step === name ? [r.text.replace(block, '').trim()] : []))),
-                ])
-              ),
-              ...(answered && { answered: true as const }),
-            },
-      tried
-    );
+    yield* sandbox.saveWorkspace({ run: run.id, work, tree });
+    const pin = {
+      ...(answered && { answered: true as const }),
+      tree,
+      ...(work.head && { head: work.head }),
+      base: work.base,
+    };
+    yield* store.put((tried = { ...tried, passed: pin }));
+    return { ...(yield* land(world, tried, tree)), saved: true as const };
   });

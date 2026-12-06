@@ -1,0 +1,44 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`restart after a closed pull request > starts a new branch from the base, keeps the old branch and pull request, and links them 1`] = `
+"## What you were asked
+
+@morgan: /agent:restart
+
+@morgan: 
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+You are implement.
+
+A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Timeline
+
+@morgan: /agent
+
+Work on the branch agentgraph/7-2; pull requests go into main.
+
+A comment started this run. When it does not ask for work, answer it with comments only; that ends the run. When a later reply already settles it, call no tool.
+
+Use /scratch for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.
+
+People may comment while you work: /input/news.md holds what is new. Read it before you finish.
+
+## The earlier attempt
+
+Pull request #8 from agentgraph/7 was closed without merging: <root>/tracker/8/issue.md. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.
+
+Its run: issue on #7 is done.
+
+## #8 Add hello
+
+Closes #7
+
+Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself."
+`;

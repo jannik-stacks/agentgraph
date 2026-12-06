@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import type { Event } from './event.ts';
-import type { CheckEntry, RunRecord, Trace } from './types.ts';
+import type { CheckEntry, RunRecord, Trace } from './record.ts';
 
 const Tone = Schema.Literals(['amber', 'emerald', 'rose', 'violet', 'zinc']);
 

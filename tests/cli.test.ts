@@ -87,11 +87,11 @@ describe('agi arguments', () => {
     [['label', 'run-1', 'arm=v2', 'old-'], { verb: 'label', rest: ['run-1', 'arm=v2', 'old-'] }],
     [['label', 'run-1'], { verb: 'label', rest: ['run-1'] }],
     [
-      ['import', 'HEAD', 'issue.md', '--from', 'HEAD~1', '--meta', 'm.json'],
+      ['import', 'HEAD', 'issue.md', '--from', 'HEAD~1'],
       {
         verb: 'import',
         rest: ['HEAD', 'issue.md'],
-        values: { from: 'HEAD~1', meta: 'm.json' },
+        values: { from: 'HEAD~1' },
       },
     ],
     [
@@ -99,7 +99,7 @@ describe('agi arguments', () => {
       {
         verb: 'import',
         rest: ['p.diff'],
-        values: { from: undefined, meta: undefined },
+        values: { from: undefined },
       },
     ],
     [
@@ -132,10 +132,7 @@ describe('agi arguments', () => {
         },
       },
     ],
-    [
-      ['import', 'HEAD', '--from', 'a', '--meta', 'm1', '--from', 'b', '--meta', 'm2'],
-      { verb: 'import', values: { from: 'b', meta: 'm2' } },
-    ],
+    [['import', 'HEAD', '--from', 'a', '--from', 'b'], { verb: 'import', values: { from: 'b' } }],
     [['say', '1', '--read-only', 'yes'], { verb: 'say', rest: ['1', 'yes'], values: { 'read-only': true } }],
     [
       ['start', '--read-only', 'false', 'Fix it'],
@@ -146,6 +143,7 @@ describe('agi arguments', () => {
       },
     ],
     [['show', '--read-only', '1'], { verb: 'show', rest: ['1'], values: { 'read-only': true } }],
+    [['check'], { verb: 'check', rest: [] }],
     [['check', '--runs', '1'], { verb: 'check', rest: ['1'], values: { runs: true } }],
     [['export', '--save', '0'], { verb: 'export', rest: ['0'], values: { save: true } }],
     [['loop', '--once', '--once'], { verb: 'loop', values: { once: true } }],
@@ -243,7 +241,7 @@ describe('the agi command', () => {
     ['open', ['--workflow', '--label', '--run-label', '--dir'], ['--runs', '--apply', '--from']],
     ['merge', ['--data', '--config'], ['--once', '--workflow', '--run-label', '--tracker']],
     ['label', ['--data', '--config'], ['--run-label', '--workflow', '--meta']],
-    ['import', ['--from', '--meta', '--data'], ['--run-label', '--workflow', '--once']],
+    ['import', ['--from', '--data'], ['--run-label', '--workflow', '--once', '--meta']],
   ])('prints the flags %s takes', (verb, shown, hidden) => {
     const ran = run(verb, '--help');
     expect(ran.status).toBe(0);

@@ -1,4 +1,4 @@
-import { formatReason, type Run } from './types.ts';
+import { formatReason, type Run } from './record.ts';
 
 export const findRunsWaitingOnPeople = <R extends Pick<Run, 'id' | 'status' | 'waiting' | 'parent' | 'started'>>(
   runs: readonly R[]
@@ -28,10 +28,12 @@ export const formatNextSteps = (
   const n = run.subject.id;
   return [
     `${run.id} ${run.workflow} #${n} is ${run.status}${reason ? `: ${reason}` : ''}`,
-    ...(issue
-      ? [reason ? `  Answer at ${issue}` : `  Review the PR linked from ${issue}`]
-      : (reason ? [`say ${n} "<answer>"`] : [`merge ${n}`, `review ${n} changes "<why>"`])
-          .filter(step => verbs.includes(step.split(' ')[0]!))
-          .map(step => `  agi ${step}${flags}`)),
+    ...(run.waiting && 'why' in run.waiting
+      ? []
+      : issue
+        ? [reason ? `  Answer at ${issue}` : `  Review the PR linked from ${issue}`]
+        : (reason ? [`say ${n} "<answer>"`] : [`merge ${n}`, `review ${n} changes "<why>"`])
+            .filter(step => verbs.includes(step.split(' ')[0]!))
+            .map(step => `  agi ${step}${flags}`)),
   ];
 };

@@ -1,34 +1,27 @@
-import { isRunOn } from './event.ts';
+import { type Instruction, isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
-import type { Syntax } from './plugin.ts';
 import { Effect, Layer, Schedule, Stream } from 'effect';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
-import type { Instruction } from './run/instruction.ts';
-import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { findSubjects, readSubject, readSubjectEvents, Subjects, writeProposal } from './subjects.ts';
-import { PullRead, runPullRequest } from './trackers.ts';
+import { fileStore, getRecordPath, pruneLogs, Store, type InstanceHost } from './store.ts';
+import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
+import { ReadEvents } from './plugins/requests.ts';
+import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
-import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
+import { type Run, type RunRecord } from './record.ts';
 
-export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>
-  Effect.map(
-    Effect.forEach(
-      runs.filter(run => run.status === 'waiting' && run.retried),
-      run =>
-        Effect.map(Stream.runCollect(store.read(run.id)), trace => [
-          `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
-          `trace    ${getRecordPath(data, run.id, 'trace')}`,
-        ])
-    ),
-    lines => lines.flat()
+export const readEngineErrors = (data: string, runs: readonly Run[]) =>
+  runs.flatMap(run =>
+    run.status === 'waiting' && run.retried
+      ? [`cause    ${run.reason ?? 'not traced'}`, `trace    ${getRecordPath(data, run.id, 'trace')}`]
+      : []
   );
 
 export const makeInstanceHost = (
-  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
-  tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
+  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
+  tracker?: { layer: Layer.Layer<Subjects> },
   local?: { drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
@@ -54,31 +47,19 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* listOn(issue);
-        const pull = issue
-          ? yield* provided(
-              Effect.flatMap(Subjects, subjects =>
-                subjects.handles(PullRead) ? runPullRequest(PullRead, data, issue, {}) : Effect.succeed(undefined)
-              )
-            )
-          : undefined;
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
-            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
-                Effect.map(provided(readSubject(n)), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
+            : yield* provided(
+                Effect.flatMap(Subjects, s =>
+                  s.handles(ReadSubjectView)
+                    ? runSubjectRequest(ReadSubjectView, issue, { runs })
+                    : Effect.map(readSubject(issue), (t): Rpc.Success<typeof ReadSubjectView> => [t])
+                )
               );
-        return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
+        return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
-    say: ({ issue, text }) =>
-      (!tracker || tracker.local
-        ? provided(
-            writeProposal(issue, {
-              kind: 'comment',
-              body: config.format?.({ verb: 'answer', input: { text } }) ?? text,
-            })
-          )
-        : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
-      ).pipe(Effect.asVoid, Effect.mapError(fail)),
+    say: ({ issue, text }) => provided(runSubjectRequest(SaySubject, issue, { text })).pipe(Effect.mapError(fail)),
     log: ({ hash }) =>
       store.readLog(hash).pipe(
         Effect.map(text => text ?? null),
@@ -100,7 +81,7 @@ export const makeInstanceHost = (
     ...(config.checks && { checks: config.checks }),
     store,
     tracker: {
-      readEvents: (cursor: string, columns?: readonly string[]) => provided(readSubjectEvents(cursor, columns)),
+      readEvents: (cursor: string) => provided(Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }))),
     },
     actions,
   };

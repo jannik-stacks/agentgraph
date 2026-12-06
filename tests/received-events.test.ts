@@ -2,13 +2,13 @@ import { makeCliCall } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
-import { Store, fileStore } from '../src/store.ts';
-import { startRun } from '../src/run/start.ts';
-import { readEventOutcome, readIssueWithPull, writeReceivedEvents } from '../src/run/events.ts';
+import { Store, fileStore, startRun } from '../src/store.ts';
+import { queueVerbCall } from '../src/run/start.ts';
+import { readCallOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
-import { type Run, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/record.ts';
 import { tmp } from './kit.ts';
 import { fresh, graph, makeTestEvent, w, world } from './world.ts';
 
@@ -66,19 +66,52 @@ it('adds back only CLI lines to the timeline a run reads, so recorded tracker ev
   const t = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
-      const before = yield* readIssueWithPull(w, run, graph);
+      const before = yield* readIssueWithPull({ workflows: { [run.workflow]: w } }, run);
       yield* writeReceivedEvents(run, before.issue.events);
       yield* (yield* Store).trace(run.id, {
         at: run.started,
         step: run.step,
         call: { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started },
       });
-      return yield* readIssueWithPull(w, run, graph);
+      return yield* readIssueWithPull({ workflows: { [run.workflow]: w } }, run);
     }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
   );
   expect(t.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body])).toEqual([
     ['tracker', '/agent'],
     ['cli', 'go'],
+  ]);
+});
+
+it('gives admission hooks and the recorded events the timeline with the typed start and typed calls', async () => {
+  const where = world();
+  const run = fresh();
+  const opened = '2026-10-16T00:00:00.000Z';
+  const source = { origin: 'comments', actor: 'morgan', trusted: true };
+  const start = {
+    id: 'c-start',
+    verb: 'start',
+    workflow: 'issue',
+    issue: 7,
+    at: opened,
+    input: { comment: opened },
+    source,
+  };
+  const cli = { ...makeCliCall('answer', { issue: 7, input: { text: 'go' } }), id: 'cli-1', at: run.started };
+  const { t, trace } = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* startRun(run);
+      const store = yield* Store;
+      yield* store.trace(run.id, ...[start, cli].map(call => ({ at: call.at, step: run.step, call })));
+      const { t } = yield* readQueuedOutcome(graph, w, run, true);
+      return { t, trace: yield* Stream.runCollect(store.read(run.id)) };
+    }).pipe(Effect.provide([fileStore(where.data), makeFolderLayer(where.tracker)]))
+  );
+  expect(t!.issue.events.map(m => [m.source ?? 'tracker', m.comment?.body, m.call?.verb])).toEqual([
+    ['tracker', '/agent', 'start'],
+    ['cli', 'go', 'answer'],
+  ]);
+  expect(trace.flatMap(l => ('event' in l ? [[l.event.comment?.body, l.event.call?.verb]] : []))).toEqual([
+    ['/agent', 'start'],
   ]);
 });
 
@@ -111,9 +144,10 @@ it('counts each human action once across runs, inside each run, and only waits f
       received(31),
       saved(6, { status: 'waiting', reason: 'Done?' }),
       saved(10, { status: 'running' }, ['reason']),
-      saved(11, { status: 'waiting', waiting: { on: 'engine', error: 'SessionStop' } }),
+      saved(11, { status: 'waiting', waiting: { on: 'engine' } }),
       saved(12, { status: 'waiting', waiting: { on: 'run', id: 'child' } }),
-      saved(13, { status: 'waiting' }, ['waiting']),
+      saved(13, { status: 'waiting', waiting: { why: 'plugin refusal' } }),
+      saved(15, { status: 'waiting' }, ['waiting']),
     ],
   };
   const second = {
@@ -126,49 +160,21 @@ it('counts each human action once across runs, inside each run, and only waits f
     reviews: 2,
     labels: 1,
     requests: 1,
-    waitSeconds: (4 + 17 + 20) * 60,
+    waitSeconds: (4 + 15 + 20) * 60,
     openWaitSeconds: 20 * 60,
   });
 });
 
-it('sends a changes-requested review back with its line comments when the review has no body', async () => {
-  const run: Run = { ...fresh(), step: 'merge', status: 'waiting', eventCursor: '2026-10-16T00:00:02.000Z' };
-  const sent = '2026-10-16T00:05:00.000Z';
-  const said = (id: string, kind: Event['kind'], body: string, place = {}) =>
-    makeTestEvent({
-      id,
-      issue: 9,
-      kind,
-      actor: 'morgan',
-      trusted: true,
-      at: sent,
-      comment: { id, author: 'morgan', body, at: sent, ...place },
-    });
-  const pull = {
-    number: 9,
-    title: 'fix',
-    body: '',
-    state: 'open' as const,
-    labels: [],
-    author: 'helper[bot]',
-    url: '',
-  };
-  const events = [
-    said('1', 'comment', 'throw when not ready', { path: 'signing.mdx', line: 20 }),
-    said('r1', 'changes_requested', ''),
-    said('2', 'comment', 'find another word', { path: 'signing.mdx', line: 52 }),
-  ];
+it('lets a run on a conflict workflow take a stop call and still ignore comments', async () => {
+  const run = fresh();
+  const quiet = { ...w, on: { ...w.on, conflict: {} } };
+  const later = new Date(Date.parse(run.started) + 1000).toISOString();
   const heard = await Effect.runPromise(
     Effect.gen(function* () {
       yield* startRun(run);
-      return yield* readEventOutcome(graph, w, run, {
-        issue: { ...pull, number: 7, events: [] },
-        pull: { ...pull, events },
-      });
-    }).pipe(Effect.provide([fileStore(tmp('heard-review')), makeFolderLayer(tmp('heard-review-tracker'))]))
+      yield* queueVerbCall(run, makeCliCall('stop', { run: run.id, issue: 7, at: later, input: { why: 'enough' } }));
+      return yield* readCallOutcome(quiet, run);
+    }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
-  expect(heard?.outcome).toEqual({
-    kind: 'back',
-    why: 'changes requested\nsigning.mdx:20, id 1: throw when not ready\nsigning.mdx:52, id 2: find another word',
-  });
+  expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });
 });

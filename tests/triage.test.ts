@@ -1,26 +1,41 @@
+import { engine } from '../src/requests.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Deferred, Effect, Layer, Stream } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 
 import { type Event, readIssueNumber } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { type Graph } from '../src/folder.ts';
-import type { Sandbox } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
+import { makeInfraError } from '../src/exec.ts';
 import type { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
-import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects, wrapRequest } from './fixtures.ts';
+import {
+  findSubjects,
+  makeOpenListing,
+  readSubject,
+  writeSubject,
+  Subjects,
+  type TrackerError,
+} from '../src/subjects.ts';
+import { harnesses, makeCliCall, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { type Run, type SessionEvent } from '../src/types.ts';
-import { graph as plain, makeTestEvent } from './world.ts';
+import { type Run } from '../src/record.ts';
+import { type SessionEvent } from '../src/schemas.ts';
+import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
+import { readOwner, startParts } from '../src/run/start.ts';
+import { getSha } from '../src/hash.ts';
+import { readCheckoutWait } from '../src/plugins/checkout.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
+import type { RequestHost } from '../src/define.ts';
 
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -52,7 +67,7 @@ const world = (issues: [number, string, number?][] = [[1, 'morgan']]) => {
   return { origin: join(tracker, 'origin.git'), tracker, data, label };
 };
 
-const turn = (...proposals: unknown[]): SessionEvent[] => [start('s'), reply(...proposals)];
+const turn = (...proposals: Parameters<typeof reply>): SessionEvent[] => [start('s'), reply(...proposals)];
 
 const part = (title: string, size: string, more: object = {}) => ({
   kind: 'issue',
@@ -79,17 +94,17 @@ const splitIntoPartsAndDocsFollowUp = () => [
   ),
 ];
 
-const run = <A, E>(
+const run = async <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
+  effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>,
+  sandbox: Layer.Layer<Sandbox> = hostSandbox(where.origin),
+  spy?: Parameters<typeof spySubjects>[0]
 ) => {
-  const layer = Layer.mergeAll(
-    makeFolderLayer(where.tracker),
-    fileStore(where.data),
-    hostSandbox(where.origin),
-    replaySession(turns)
-  );
+  const folder = makeFolderLayer(where.tracker);
+  const subjects = spy ? spySubjects(spy).pipe(Layer.provideMerge(folder)) : folder;
+  const layer = Layer.mergeAll(subjects, fileStore(where.data), sandbox, replaySession(turns));
+  await takeStarts(where, services(where, []).run, graph);
   return Effect.runPromise(effect.pipe(Effect.provide(layer))).then(value => ({ value }));
 };
 
@@ -99,6 +114,15 @@ const issue = (where: ReturnType<typeof world>, n: number) =>
   Effect.runPromise(readSubject(n).pipe(Effect.provide(makeFolderLayer(where.tracker))));
 const runs = (where: ReturnType<typeof world>) =>
   Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(where.data))));
+
+const readRefusals = async (where: ReturnType<typeof world>) => {
+  const [first] = await runs(where);
+  return readFileSync(join(where.data, first!.id, 'trace.jsonl'), 'utf8')
+    .split('\n')
+    .flatMap(line =>
+      line && JSON.parse(line).sessionEvent?.type === 'text' ? [JSON.parse(line).sessionEvent.text] : []
+    );
+};
 
 const countFiledIssues = async (body: string) => {
   const where = world();
@@ -123,7 +147,8 @@ describe('triage', () => {
     where.label(1);
     const { value } = await run(where, Array(3).fill(turn({ kind: 'comment', body: 'small' })), syncIssue(graph));
     expect(value[0]).toMatchObject({ subject: { id: '1' }, status: 'waiting' });
-    expect(value[0]!.reason).toContain('triage may not propose comment');
+    expect(value[0]!.reason).toContain('sized: No size label proposed');
+    expect((await issue(where, 1)).events.filter(m => m.comment?.body === 'small')).toEqual([]);
   });
 
   it('treats an actor outside the trust list as untrusted in the tracker folder', async () => {
@@ -136,24 +161,6 @@ describe('triage', () => {
     expect((await read(['ana'])).title).toMatch(/withheld/);
   });
 
-  it('starts runs only on issues in the graph milestone', async () => {
-    const where = world([
-      [1, 'morgan'],
-      [2, 'morgan'],
-    ]);
-    const file = issuePath(where.tracker, 1);
-    writeFileSync(file, readFileSync(file, 'utf8').replace('labels: []', 'labels: []\nmilestone: v1'));
-    where.label(1);
-    where.label(2);
-    const scoped = { ...graph, milestone: 'v1' };
-    const first = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(scoped));
-    expect(first.value.map(r => readIssueNumber(r.subject))).toEqual([1]);
-    const swept = await run(where, [], scanIssuesAndRunningRuns(scoped));
-    expect(swept.value.map(r => readIssueNumber(r.subject))).toEqual([]);
-    const rest = await run(where, [turn({ kind: 'label', add: ['size/S'] })], syncIssue(graph));
-    expect(rest.value.map(r => readIssueNumber(r.subject))).toEqual([2]);
-  });
-
   it('posts each part and follow-up once when the engine stopped after posting and before recording it', async () => {
     const where = world([
       [1, 'morgan'],
@@ -164,24 +171,18 @@ describe('triage', () => {
       '---\ntitle: the docs\nstate: open\nauthor: agentgraph[bot]\nlabels: [follow-up]\n---\n\nDocs.\n\nFound while working on #1\n'
     );
     where.label(1);
+    await takeStarts(where, services(where, []).run, unbounded);
     const crash = (after: (p: Proposal) => boolean) =>
       Effect.runPromise(
         Effect.gen(function* () {
           const posted = yield* Deferred.make<'posted'>();
-          const stopping = Layer.effect(
-            Subjects,
-            Effect.map(Subjects, s =>
-              wrapRequest(WriteSubject, (payload, _, send) =>
-                send.pipe(
-                  Effect.tap(() =>
-                    after(payload.proposal)
-                      ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never)
-                      : Effect.void
-                  )
-                )
-              )(s)
+          const stopping = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+            send.pipe(
+              Effect.tap(() =>
+                after(payload.proposal) ? Effect.andThen(Deferred.succeed(posted, 'posted'), Effect.never) : Effect.void
+              )
             )
-          ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+          );
           const layer = Layer.mergeAll(
             stopping,
             fileStore(where.data),
@@ -231,6 +232,24 @@ describe('triage', () => {
     ]);
   });
 
+  it('starts the XL child under an id its filing names, so a second start after a crash starts nothing', async () => {
+    const where = world();
+    where.label(1);
+    await run(where, [turn({ kind: 'label', add: ['size/XL'] }, part('the docs', 'XL'))], syncIssue(unbounded));
+    const [parent] = (await runs(where)).filter(r => readIssueNumber(r.subject) === 1);
+    const [operation] = readTrace(where.data, parent!.id).flatMap(t =>
+      'applied' in t && t.applied.proposal.kind === 'issue' ? [t.applied.operation!] : []
+    );
+    const children = async () => (await runs(where)).filter(r => readIssueNumber(r.subject) === 2).map(r => r.id);
+    expect(await children()).toEqual([`triage-2-${getSha(operation!, 12)}`]);
+    const again = Effect.provide(
+      startParts(unbounded, unbounded.workflows.triage!, [{ issue: 2, operation: operation! }]),
+      Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data))
+    );
+    expect(await Effect.runPromise(again)).toEqual([undefined]);
+    expect(await children()).toHaveLength(1);
+  });
+
   it('files a follow-up as a plain issue, and starts no run on it or on the bot own label or comment', async () => {
     const where = world();
     where.label(1);
@@ -255,11 +274,12 @@ describe('triage', () => {
   });
 
   it('files a follow-up only under the "## Done when" heading triage-brief reads, CRLF or not', async () => {
-    const counts = await Promise.all(
-      ['Tidy it.\n\n### Done when\n\n- it is tidy', 'Tidy it.\r\n\r\n## Done when\r\n\r\n- it is tidy'].map(
-        countFiledIssues
-      )
-    );
+    const counts = [];
+    for (const body of [
+      'Tidy it.\n\n### Done when\n\n- it is tidy',
+      'Tidy it.\r\n\r\n## Done when\r\n\r\n- it is tidy',
+    ])
+      counts.push(await countFiledIssues(body));
     expect(counts).toEqual([1, 2]);
   });
 
@@ -306,7 +326,8 @@ describe('triage', () => {
       Array(3).fill(turn({ kind: 'label', add: ['size/S', 'triage'] })),
       syncIssue(graph)
     );
-    expect(marked.value[0]!.reason).toContain('label failed: only a human adds or removes triage');
+    expect(marked.value[0]).toMatchObject({ status: 'waiting' });
+    expect((await readRefusals(where)).join('\n')).toContain('only a human adds or removes triage');
     expect((await issues(where)).map(t => t.number)).toEqual([1]);
   });
 
@@ -315,14 +336,14 @@ describe('triage', () => {
       { kind: 'label', add: ['size/S', 'agent:usd-per-run:99'] },
       { kind: 'label', remove: ['agent:minutes:5'] },
     ];
-    const marked = await Promise.all(
-      proposals.map(p => {
-        const where = world();
-        where.label(1);
-        return run(where, Array(3).fill(turn(p)), syncIssue(graph));
-      })
-    );
-    expect(marked.map(m => m.value[0]?.reason?.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
+    const marked = [];
+    for (const p of proposals) {
+      const where = world();
+      where.label(1);
+      await run(where, Array(3).fill(turn(p)), syncIssue(graph));
+      marked.push((await readRefusals(where)).join('\n'));
+    }
+    expect(marked.map(m => m.match(/only a human adds or removes [^\n.]*/)?.[0])).toEqual([
       'only a human adds or removes agent:usd-per-run:99',
       'only a human adds or removes agent:minutes:5',
     ]);
@@ -385,18 +406,26 @@ describe('ordering', () => {
     const waiting = begin(implement, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value).toEqual([]);
-    expect((await runs(where)).map(r => [r.id, r.step, r.status, r.reason, r.tries])).toEqual([
-      ['issue-2', 'implement', 'running', 'until #1 has a pull request', 0],
-    ]);
-    expect((await issue(where, 2)).events.filter(m => m.actor.endsWith('[bot]'))).toEqual([]);
+    expect(value).toHaveLength(1);
+    expect(
+      (await runs(where)).map(r => [
+        r.id,
+        r.step,
+        r.status,
+        r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason,
+        r.tries,
+      ])
+    ).toEqual([['issue-2', 'implement', 'waiting', 'until #1 has a pull request', 0]]);
+    expect((await issue(where, 2)).events.some(m => m.comment?.body.includes('until #1 has a pull request'))).toBe(
+      true
+    );
 
     writeIssueAt(issuePath(where.tracker, 1), '---\ntitle: Issue 1\nstate: closed\nauthor: morgan\n---\n\nDone.\n');
     const after = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(after.value).toEqual([]);
-    expect((await runs(where)).map(r => [r.status, r.reason, r.checkout])).toEqual([
-      ['running', '#1, which it stacks on, closed without a merged pull request', undefined],
-    ]);
+    expect(after.value).toHaveLength(1);
+    expect(
+      (await runs(where)).map(r => [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout])
+    ).toEqual([['waiting', '#1, which it stacks on, closed without a merged pull request', undefined]]);
   });
 
   it('drives a stacked run on the base once the work it stacks on is merged', async () => {
@@ -418,7 +447,9 @@ describe('ordering', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
     const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value.map(r => [r.status, r.reason, r.checkout?.base])).toEqual([['waiting', question, 'main']]);
+    expect(
+      value.map(r => [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout?.base])
+    ).toEqual([['waiting', question, 'main']]);
   });
 
   it('drives a run that says "Stacks on" an open issue when the graph does not stack', async () => {
@@ -435,9 +466,9 @@ describe('ordering', () => {
       [turn({ kind: 'ask', question })],
       syncIssue({ ...graph, stacks: false }, { issue: 2, marked: true })
     );
-    expect(value.map(r => [r.id, r.status, r.reason, r.checkout?.base])).toEqual([
-      ['issue-2', 'waiting', question, 'main'],
-    ]);
+    expect(
+      value.map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout?.base])
+    ).toEqual([['issue-2', 'waiting', question, 'main']]);
   });
 
   it('drives a run that stacks on nothing on the base, whatever pull requests are open', async () => {
@@ -472,8 +503,10 @@ describe('ordering', () => {
     const waiting = begin(implement, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value).toEqual([]);
-    expect((await runs(where)).map(r => r.reason)).toEqual(['until #1 closes']);
+    expect(value).toHaveLength(1);
+    expect((await runs(where)).map(r => (r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason))).toEqual([
+      'until #1 closes',
+    ]);
   });
 
   it('keeps driving the other runs while many runs wait on open issues, and drives each once it is free', async () => {
@@ -501,11 +534,18 @@ describe('ordering', () => {
       [turn({ kind: 'ask', question })],
       scanIssuesAndRunningRuns({ ...graph, limits: { ...graph.limits, parallel: 1 } })
     );
-    expect(first.value.map(r => [r.id, r.status])).toEqual([['issue-5', 'waiting']]);
-    expect((await runs(where)).map(r => [r.id, r.status, r.reason])).toEqual([
-      ['issue-2', 'running', 'until #1, #5 close'],
-      ['issue-3', 'running', 'until #1, #5 close'],
-      ['issue-4', 'running', 'until #1, #5 close'],
+    expect(first.value.map(r => [r.id, r.status])).toEqual([
+      ['issue-2', 'waiting'],
+      ['issue-3', 'waiting'],
+      ['issue-4', 'waiting'],
+      ['issue-5', 'waiting'],
+    ]);
+    expect(
+      (await runs(where)).map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason])
+    ).toEqual([
+      ['issue-2', 'waiting', 'until #1, #5 close'],
+      ['issue-3', 'waiting', 'until #1, #5 close'],
+      ['issue-4', 'waiting', 'until #1, #5 close'],
       ['issue-5', 'waiting', question],
     ]);
 
@@ -519,7 +559,7 @@ describe('ordering', () => {
       Array(3).fill(turn({ kind: 'ask', question })),
       scanIssuesAndRunningRuns({ ...graph, limits: { ...graph.limits, parallel: 1 } })
     );
-    expect(after.value.map(r => [r.id, r.status, r.reason])).toEqual([
+    expect(after.value.map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason])).toEqual([
       ['issue-2', 'waiting', question],
       ['issue-3', 'waiting', question],
       ['issue-4', 'waiting', question],
@@ -602,6 +642,122 @@ describe('dispatch', () => {
     ]);
     await run(where, [], syncIssue(graph));
     expect((await runs(where)).find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped' });
+  });
+
+  it('tells a live triage with no tracker listing beyond the sync pass', async () => {
+    const where = world();
+    const triage = {
+      ...begin(graph.workflows.triage!, { id: 'triage-1', subject: makeIssueSubject(1), started: at(0) }),
+      status: 'waiting' as const,
+      reason: 'Which size?',
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
+    mention(where, '/agent stop the triage, it is not needed');
+    const asked: string[] = [];
+    const counted = syncIssue(graph).pipe(Effect.provide(spySubjects(tag => void asked.push(tag))));
+    await run(where, [turn(makeTell(1, ':stop not needed'))], counted);
+    expect(asked.filter(tag => tag === 'subjects.find').length).toBe(2);
+  });
+
+  it('tells the owner of a pull request opened by a write earlier in the same pass', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [7, 'morgan'],
+    ]);
+    const owner = {
+      ...begin(graph.workflows.issue!, { id: 'issue-7', subject: makeIssueSubject(7), started: at(0) }),
+      step: 'merge',
+      status: 'waiting' as const,
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(owner)).pipe(Effect.provide(fileStore(where.data))));
+    mention(where, '/agent say hello');
+    appendIssueAt(
+      issuePath(where.tracker, 2, 'events.jsonl'),
+      `${JSON.stringify(makeTestEvent({ issue: 2, kind: 'comment', actor: 'morgan', trusted: true, at: at(2), comment: { id: 'c2', author: 'morgan', body: '/agent stop the pull request', at: at(2) } }))}\n`
+    );
+    const openPull = () => {
+      writeIssueAt(
+        issuePath(where.tracker, 8),
+        '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+      );
+      writeIssueAt(
+        issuePath(where.tracker, 8, 'pull.json'),
+        JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'x', baseSha: 'b1' })
+      );
+    };
+    const openOnWrite = Layer.effect(
+      Subjects,
+      Effect.map(Subjects, s =>
+        Subjects.of({
+          ...s,
+          send: (request, payload, subject, operation) =>
+            Effect.tap(s.send(request, payload, subject, operation), landed =>
+              Effect.sync(() => JSON.stringify(landed).includes('"ok":true') && openPull())
+            ),
+        })
+      )
+    );
+    const one = { ...graph, limits: { ...graph.limits, parallel: 1 } };
+    const turns = [turn({ kind: 'comment', body: 'Hello.' }), turn(makeTell(8, ':stop not needed', ['issue']))];
+    await run(where, turns, syncIssue(one).pipe(Effect.provide(openOnWrite)));
+    expect(readTrace(where.data, 'issue-7').flatMap(t => ('call' in t ? [t.call.verb] : []))).toEqual(['stop']);
+  });
+
+  it('tells the owner of a pull request opened while the listing was being fetched', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [7, 'morgan'],
+    ]);
+    const owner = {
+      ...begin(graph.workflows.issue!, { id: 'issue-7', subject: makeIssueSubject(7), started: at(0) }),
+      step: 'merge',
+      status: 'waiting' as const,
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(owner)).pipe(Effect.provide(fileStore(where.data))));
+    const fetching = Effect.runSync(Deferred.make<void>());
+    const release = Effect.runSync(Deferred.make<void>());
+    let finds = 0;
+    const deferred = Layer.effect(
+      Subjects,
+      Effect.map(Subjects, s =>
+        Subjects.of({
+          ...s,
+          find: filter =>
+            Effect.suspend(() =>
+              ++finds === 2
+                ? Effect.tap(s.find(filter), () =>
+                    Effect.andThen(Deferred.succeed(fetching, undefined), Deferred.await(release))
+                  )
+                : s.find(filter)
+            ),
+        })
+      )
+    );
+    const land = (cached: Subjects['Service']) =>
+      Effect.provideService(writeSubject(1, { kind: 'comment', body: 'Noted.' }), Subjects, cached);
+    const owned = Effect.gen(function* () {
+      const { listing, cached } = yield* makeOpenListing();
+      yield* listing;
+      yield* land(cached);
+      const tell = yield* Effect.forkChild(readOwner(graph, makeCliCall('stop', { issue: 8 }), listing));
+      yield* Deferred.await(fetching);
+      writeIssueAt(
+        issuePath(where.tracker, 8),
+        '---\ntitle: Add hello\nstate: open\nauthor: agentgraph[bot]\n---\n\nCloses #7\n'
+      );
+      writeIssueAt(
+        issuePath(where.tracker, 8, 'pull.json'),
+        JSON.stringify({ branch: 'agentgraph/7', base: 'main', head: 'x', baseSha: 'b1' })
+      );
+      yield* land(cached);
+      yield* Deferred.succeed(release, undefined);
+      return (yield* Fiber.join(tell)).call;
+    });
+    const layer = Layer.mergeAll(deferred.pipe(Layer.provide(makeFolderLayer(where.tracker))), fileStore(where.data));
+    expect(await Effect.runPromise(owned.pipe(Effect.provide(layer)))).toMatchObject({ issue: 7, on: 8 });
   });
 
   it('refuses a tell where no run is live', async () => {
@@ -706,7 +862,7 @@ describe('dispatch', () => {
     ]);
   });
 
-  it('refuses a run of a workflow without on: dispatch, and a run from an agent that does not return run', async () => {
+  it('refuses a run of a workflow without on: dispatch, and a run from an agent without the start tool', async () => {
     const where = world();
     mention(where, '/agent build this');
     const { value } = await run(where, [turn({ kind: 'run', workflow: 'issue', issue: 1 })], syncIssue(graph));
@@ -714,12 +870,8 @@ describe('dispatch', () => {
 
     const other = world();
     other.label(1);
-    const tried = await run(
-      other,
-      Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })),
-      syncIssue(unbounded)
-    );
-    expect(tried.value[0]!.reason).toContain('triage may not propose run');
+    await run(other, Array(3).fill(turn({ kind: 'run', workflow: 'triage', issue: 1 })), syncIssue(unbounded));
+    expect((await readRefusals(other)).join('\n')).toContain('start refused');
     expect((await runs(other)).map(r => r.workflow)).toEqual(['triage']);
   });
 });
@@ -873,7 +1025,7 @@ describe('a run parked by an engine error', () => {
     await putRun(where, {
       ...begin(graph.workflows.router!, { id: 'router-1', subject: makeIssueSubject(1), started: at(0) }),
       status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
+      waiting: { on: 'engine' },
       retried: true,
     });
     const step = 'router';
@@ -881,7 +1033,7 @@ describe('a run parked by an engine error', () => {
       ...Array.from({ length: tries }, () => ({
         at: at(1),
         step,
-        outcome: { kind: 'answer' as const, text: retried },
+        outcome: { kind: 'answer' as const, text: retried, retried: true as const },
         run: { step, status: 'running' as const, tries: 0, rounds: {} },
       })),
       { at: last(), step, saved: { status: 'waiting' as const } },
@@ -903,7 +1055,7 @@ describe('a pass', () => {
     await putRun(where, {
       ...begin(graph.workflows.router!, { id: 'router-2', subject: makeIssueSubject(2), started: at(0) }),
       status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
+      waiting: { on: 'engine' },
     });
     await Effect.runPromise(
       Effect.flatMap(Store, s => s.trace('router-2', { at: at(9), step: 'router', saved: { status: 'waiting' } })).pipe(
@@ -911,8 +1063,8 @@ describe('a pass', () => {
       )
     );
     const slowLook = Effect.runSync(Deferred.make<void>());
-    const stalled = spySubjects((tag, _, payload) =>
-      tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload && !payload.cursor
+    const stalled = spySubjects((tag, subject) =>
+      tag === 'subject.read' && subject?.id === '1'
         ? Effect.andThen(Deferred.succeed(slowLook, undefined), Effect.never)
         : undefined
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
@@ -931,15 +1083,366 @@ describe('a pass', () => {
     );
     expect((await runs(where)).find(r => r.id === 'router-2')!.status).toBe('done');
   });
+
+  it('reads the tracker again after a write in the pass, so later looks see it', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    where.label(1);
+    where.label(2);
+    const asked: string[] = [];
+    const counted = spySubjects(tag => void asked.push(tag)).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const layer = Layer.mergeAll(
+      counted,
+      fileStore(where.data),
+      hostSandbox(where.origin),
+      replaySession([turn({ kind: 'label', add: ['size/S'] }), turn({ kind: 'label', add: ['size/M'] })])
+    );
+    await takeStarts(where, services(where, []).run, graph);
+    const one = { ...graph, limits: { ...graph.limits, parallel: 1 } };
+    const done = await Effect.runPromise(scanIssuesAndRunningRuns(one).pipe(Effect.provide(layer)));
+    expect(done.map(r => [readIssueNumber(r.subject), r.status])).toEqual([
+      [1, 'done'],
+      [2, 'done'],
+    ]);
+    expect({
+      finds: asked.filter(tag => tag === 'subjects.find').length,
+      reads: asked.filter(tag => tag === 'subject.read').length,
+    }).toEqual({ finds: 3, reads: 10 });
+  });
 });
 
 describe('who hears a comment directly', () => {
   it.each([
-    ['with a router, its runs hear a comment', graph, 'router', 'comment', true],
-    ['with a router, other workflows hear a comment only through it', graph, 'issue', 'comment', false],
-    ['with a router, every workflow hears a label', graph, 'issue', 'label', true],
-    ['without a router, every workflow hears a comment', plain, 'issue', 'comment', true],
-  ] as const)('%s', (_, g, name, kind, heard) => {
-    expect(isDeliveredTo(g, name, { kind })).toBe(heard);
+    ['with a router, its runs hear a comment', graph, 'router', true],
+    ['with a router, other workflows hear a comment only through it', graph, 'issue', false],
+    ['without a router, every workflow hears a comment', plain, 'issue', true],
+  ] as const)('%s', (_, g, name, heard) => {
+    expect(isDeliveredTo(g, name)).toBe(heard);
+  });
+});
+
+describe('checkout preparation', () => {
+  const question = 'Which way?';
+  const put = (where: ReturnType<typeof world>, ...rs: Run[]) =>
+    Effect.runPromise(
+      Effect.forEach(rs, r => Effect.flatMap(Store, s => s.put(r))).pipe(Effect.provide(fileStore(where.data)))
+    );
+  const earlier = (id: string, s: number, branch?: string, workflow = 'issue', n = 2): Run => ({
+    ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(n), started: at(s) }),
+    status: 'done',
+    ...(branch && { checkout: { base: 'main', branch } }),
+  });
+  const pullAt = (where: ReturnType<typeof world>, n: number, branch: string, state = 'closed') => {
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Pull ${n}\nstate: ${state}\nauthor: agentgraph[bot]\n---\n\nCloses #2\n`
+    );
+    writeIssueAt(issuePath(where.tracker, n, 'pull.json'), JSON.stringify({ branch, base: 'main', head: 'abc' }));
+  };
+  const drive = async (
+    where: ReturnType<typeof world>,
+    g: Graph = graph,
+    more: Partial<Run> = {},
+    sandbox?: Layer.Layer<Sandbox>,
+    spy?: Parameters<typeof spySubjects>[0]
+  ) => {
+    await put(where, {
+      ...begin(g.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) }),
+      ...more,
+    });
+    await run(where, [turn({ kind: 'ask', question })], syncIssue(g, { issue: 2, marked: true }), sandbox, spy);
+    return (await runs(where)).find(r => r.id === 'issue-2')!;
+  };
+  const two = () =>
+    world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+    ]);
+
+  it('keeps a branch the run already checked out, even when its pull request closed and the ref exists', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'agentgraph/2', 'main');
+    pullAt(where, 5, 'agentgraph/2');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const r = await drive(where, graph, { checkout: { base: 'main', branch: 'agentgraph/2' } });
+    expect([r.status, r.checkout?.branch, r.feedback]).toEqual(['waiting', 'agentgraph/2', undefined]);
+  });
+
+  it('reuses the branch of an earlier attempt whose pull request is still open', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2-5', 'open');
+    await put(where, earlier('old', 1, 'agentgraph/2-5'));
+    const r = await drive(where);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'main', branch: 'agentgraph/2-5' }]);
+  });
+
+  it('skips suffixes a run, a subject or a ref already uses after a closed pull request', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    pullAt(where, 6, 'agentgraph/2-3', 'merged');
+    git(where.origin, 'branch', 'agentgraph/2-4', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'), earlier('other', 2, 'agentgraph/2-2', 'triage', 1));
+    const r = await drive(where);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-5' });
+  });
+
+  it('keeps the closed pull request decision while it tries suffixes, reading it once through the engine', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    git(where.origin, 'branch', 'agentgraph/2-2', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const reopening = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({
+        ...s,
+        readHead: (input: Parameters<typeof s.readHead>[0]) =>
+          Effect.tap(s.readHead(input), () => Effect.sync(() => pullAt(where, 5, 'agentgraph/2', 'open'))),
+      }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const reads: string[] = [];
+    const r = await drive(where, graph, {}, reopening, (tag, subject) => {
+      if (tag === 'subject.read' && subject?.id === '5') reads.push(subject.id);
+    });
+    const prompt = readTrace(where.data, r.id).flatMap(t => ('prompt' in t ? [t.prompt.prompt] : []))[0];
+    expect([
+      r.checkout,
+      prompt?.includes('Pull request #5 from agentgraph/2 was closed without merging'),
+      reads,
+    ]).toEqual([{ base: 'main', branch: 'agentgraph/2-3' }, true, ['5']]);
+  });
+
+  it('counts a ref read that fails as a free suffix', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    git(where.origin, 'branch', 'agentgraph/2-2', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const failing = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({ ...s, readHead: () => Effect.fail(makeInfraError('no ref')) }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const r = await drive(where, graph, {}, failing);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-2' });
+  });
+
+  it('takes the template branch without a ref test when no earlier attempt exists', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'agentgraph/2', 'main');
+    const r = await drive(where);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'main', branch: 'agentgraph/2' }]);
+  });
+
+  it('picks the newest earlier attempt of the same workflow that started before and has a branch', async () => {
+    const where = two();
+    await put(
+      where,
+      earlier('a', 1, 'other/2', 'triage'),
+      earlier('b', 2, 'agentgraph/2-6'),
+      earlier('c', 3, 'agentgraph/2-7'),
+      earlier('d', 4),
+      earlier('e', 9, 'agentgraph/2-9')
+    );
+    const r = await drive(where);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-7' });
+  });
+
+  it('reads no extra open listing for a run that stacks on nothing when the graph stacks', async () => {
+    const countListings = async (g: Graph) => {
+      let listings = 0;
+      const r = await drive(two(), g, {}, undefined, (tag, _, filter) => {
+        if (tag === 'subjects.find' && JSON.stringify(filter) === '{"state":"open"}') listings++;
+      });
+      return [r.status, listings];
+    };
+    expect(await countListings(graph)).toEqual(await countListings({ ...graph, stacks: false }));
+  });
+
+  it.each([
+    ['without a default branch read', { find: () => Effect.succeed([]) }, 'agentgraph/{issue}'],
+    ['without a subject lookup when no branch is named', {}, undefined],
+  ])('prepares a checkout from the workflow base %s, reading no default branch', async (_, more, template) => {
+    let bases = 0;
+    const handlers = makeSubjectHandlers({
+      read: () => Effect.die('unused'),
+      ...(template === undefined && {
+        base: () => Effect.sync(() => void bases++).pipe(Effect.as('main')),
+      }),
+      ...more,
+    });
+    const prepared = await handlers['checkout.base']!.hook(
+      {
+        workflow: 'issue',
+        run: 'issue-2',
+        stacks: false,
+        ...(template && { template }),
+        base: 'dev',
+        issue: { number: 2, title: 'Two', body: '', state: 'open', labels: [], author: 'morgan', url: 'u' },
+        runs: [],
+        taken: [],
+        issues: [],
+        tried: [],
+      },
+      { subject: makeIssueSubject(2) } as RequestHost
+    );
+    expect([prepared, bases]).toEqual([{ base: 'dev', ref: 'dev', ...(template && { branch: 'agentgraph/2' }) }, 0]);
+  });
+
+  it('checks out from the base the workflow sets', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'dev', 'main');
+    const g = { ...graph, workflows: { ...graph.workflows, issue: { ...graph.workflows.issue!, base: 'dev' } } };
+    const r = await drive(where, g);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'dev', branch: 'agentgraph/2' }]);
+  });
+});
+
+describe('holds', () => {
+  const hold = async (where: ReturnType<typeof world>, g: Graph = graph, more: Partial<Run> = {}, n = 2) => {
+    const waiting = {
+      ...begin(g.workflows.issue!, { id: `issue-${n}`, subject: makeIssueSubject(n), started: at(5) }),
+      ...more,
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
+    await run(where, [turn({ kind: 'ask', question: 'Which way?' })], syncIssue(g, { issue: n, marked: true }));
+    const r = (await runs(where)).find(r => r.id === `issue-${n}`)!;
+    return [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason];
+  };
+  const issueAt = (where: ReturnType<typeof world>, n: number, state: string, body = '') =>
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Issue ${n}\nstate: ${state}\nauthor: morgan\n---\n\n${body}\n`
+    );
+  const pullAt = (where: ReturnType<typeof world>, n: number, branch: string, state: string) => {
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Pull ${n}\nstate: ${state}\nauthor: agentgraph[bot]\n---\n\nWork.\n`
+    );
+    writeIssueAt(issuePath(where.tracker, n, 'pull.json'), JSON.stringify({ branch, base: 'main', head: 'abc' }));
+  };
+  const done = (id: string, workflow: string, s: number, branch: string): Run => ({
+    ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(1), started: at(s) }),
+    status: 'done',
+    checkout: { base: 'main', branch },
+  });
+
+  it('holds nothing without a branch template or when the subject is not open', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\n');
+    const plainIssue = { ...graph.workflows.issue! };
+    delete plainIssue.branch;
+    expect(await hold(where, { ...graph, workflows: { ...graph.workflows, issue: plainIssue } })).toEqual([
+      'waiting',
+      'Which way?',
+    ]);
+    issueAt(where, 3, 'closed', 'Depends on #1');
+    expect(await hold(where, graph, {}, 3)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('counts a stack parent that is itself a merged pull request as landed', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #1\n');
+    pullAt(where, 1, 'feature', 'merged');
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('looks up the newest run of any workflow on a closed stack parent', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #1\n');
+    issueAt(where, 1, 'closed', 'Done.');
+    pullAt(where, 3, 'agentgraph/1', 'closed');
+    pullAt(where, 4, 'other/1', 'merged');
+    await Effect.runPromise(
+      Effect.forEach([done('old', 'issue', 1, 'agentgraph/1'), done('new', 'triage', 2, 'other/1')], r =>
+        Effect.flatMap(Store, s => s.put(r))
+      ).pipe(Effect.provide(fileStore(where.data)))
+    );
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('counts a stack parent it cannot read as landed', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #99\n');
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it.each([
+    [
+      'throws',
+      () => {
+        throw new Error('boom');
+      },
+    ],
+    ['dies', () => Effect.die('boom')],
+  ])('counts a stack parent as landed when its branch lookup %s', async (_, find) => {
+    const makeIssue = (n: number, state: 'open' | 'closed', more = {}) => ({
+      number: n,
+      title: `Issue ${n}`,
+      body: '',
+      state,
+      labels: [],
+      author: 'morgan',
+      url: `https://example.com/${n}`,
+      ...more,
+    });
+    const r = begin(graph.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
+    const holds = await readCheckoutWait(
+      { run: { id: r.id, instance: 'app' }, spend: { usd: 0, input: 0, output: 0 }, minutes: 1 },
+      {
+        subject: r.subject,
+        tracker: { plugin: 'folder' },
+        call: async request => {
+          if (request._tag === engine.readInstances._tag)
+            return [{ name: 'app', branches: { issue: 'agentgraph/{issue}' }, stacks: true }] as never;
+          if (request._tag === engine.readRun._tag) return { run: r } as never;
+          if (request._tag === engine.listRuns._tag) return [r] as never;
+          throw new Error(`unexpected request ${request._tag}`);
+        },
+      },
+      () => ({
+        read: n =>
+          Effect.succeed({ ...makeIssue(n, n === 1 ? 'closed' : 'open', n === 2 ? { stacksOn: 1 } : {}), events: [] }),
+        find: filter =>
+          filter.branch
+            ? (find() as Effect.Effect<never, TrackerError>)
+            : Effect.succeed([makeIssue(2, 'open', { stacksOn: 1 })]),
+      })
+    );
+    expect(holds).toBeUndefined();
+  });
+
+  it('keeps a dependency hold after checkout but drops the stack hold', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
+    expect(await hold(where, graph, { checkout: { base: 'main', branch: 'agentgraph/2' } })).toEqual([
+      'waiting',
+      'until #1 closes',
+    ]);
+  });
+
+  it('joins reasons with "and" inside the wait and "; " after it', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+      [4, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
+    expect(await hold(where)).toEqual(['waiting', 'until #1 closes and #3 has a pull request']);
+    issueAt(where, 5, 'closed', 'Done.');
+    appendIssueAt(issuePath(where.tracker, 4), '\nDepends on #1\nStacks on #5\n');
+    expect(await hold(where, graph, {}, 4)).toEqual([
+      'waiting',
+      'until #1 closes; #5, which it stacks on, closed without a merged pull request',
+    ]);
   });
 });

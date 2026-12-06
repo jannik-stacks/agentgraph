@@ -91,7 +91,6 @@ describe('loadGraph', () => {
     expect(graph.agents.implementor).toEqual({
       harness: 'opencode',
       tools: [],
-      returns: ['comment'],
       name: 'implementor',
       path: 'agents/implementor.md',
       body: 'You are implementor.',
@@ -222,6 +221,29 @@ describe('loadGraph', () => {
     );
   });
 
+  it.each([
+    ['milestone', 'settings.yaml: milestone: is unexpected', { 'settings.yaml': 'milestone: v1\n' }],
+    [
+      'branches',
+      'workflows/w.md: on.issues.branches: is unexpected',
+      { 'workflows/w.md': '---\non: { issues: { branches: [main] } }\n---\n' },
+    ],
+    [
+      'feedback',
+      'workflows/w.md: on.feedback: no listed plugin claims feedback',
+      { 'workflows/w.md': '---\non: feedback\n---\n' },
+    ],
+    ['agent', 'workflows/w.md: agent: is unexpected', { 'workflows/w.md': '---\non: issues\nagent: a\n---\n' }],
+    [
+      'reads',
+      'workflows/w.md: steps.x.reads: is unexpected',
+      { 'workflows/w.md': "---\non: issues\nsteps:\n  x: { run: 'true', reads: traces }\n---\n" },
+    ],
+  ])('refuses %s', async (_key, start, files) => {
+    const found = await problems(graphDir({ 'agents/a.md': '---\n---\n', ...files }));
+    expect(found).toContainEqual(expect.stringMatching(new RegExp(`^${start.replaceAll('.', '\\.')}`)));
+  });
+
   it('checks each agent harness against the config and asks the harness about its tools', async () => {
     const found = await problems(
       graphDir({
@@ -342,7 +364,7 @@ describe('loadGraph', () => {
     ]);
   });
 
-  it('fails on a check and an agent no step names, and on a body naming a kind the engine lacks', async () => {
+  it('fails on a check and an agent no step names, and leaves a kind named in a body alone', async () => {
     const dir = graphDir({
       'agents/a.md': '---\nharness: opencode\n---\n',
       'agents/idle.md': '---\nharness: opencode\n---\nEnd with a `comment`.\n',
@@ -353,7 +375,6 @@ describe('loadGraph', () => {
       'workflows/w.md': '---\non: issues\nsteps:\n  x: { agent: a, skill: s, checks: [used] }\n---\n',
     });
     expect(await problems(dir)).toEqual([
-      'skills/s.md: names the proposal kind merge-request, which the engine does not have',
       'checks/idle.md: no step or workflow names idle in its checks; name it in one or remove it',
       'agents/idle.md: no step or check names idle as its agent; name it in a step or remove it',
     ]);
@@ -376,28 +397,31 @@ describe('loadGraph', () => {
     ]);
   });
 
-  it('reads the milestone, the trust list and status, unset by default', async () => {
+  it('reads the trust list, unset by default, and leaves status to the tracker plugin', async () => {
     const set = await Effect.runPromise(
-      readConfiguredGraph(
-        graphDir({ 'settings.yaml': 'milestone: v1\nstatus: false\n' }),
-        (await readInstanceEnv()).settings,
-        {
-          trust: ['ana', 'bob'],
-        }
+      readConfiguredGraph(graphDir({ 'settings.yaml': '{}' }), (await readInstanceEnv()).settings, {
+        trust: ['ana', 'bob'],
+      })
+    );
+    expect(set.trust).toEqual(['ana', 'bob']);
+    const moved = await Effect.runPromise(
+      Effect.flip(
+        readConfiguredGraph(graphDir({ 'settings.yaml': 'status: false\n' }), (await readInstanceEnv()).settings)
       )
     );
-    expect(set.status).toBe(false);
-    expect(set.milestone).toBe('v1');
-    expect(set.trust).toEqual(['ana', 'bob']);
+    expect(String(moved)).toContain('status: is unexpected, no listed plugin claims it');
     const unset = await Effect.runPromise(loadShippedGraph(graphDir({ 'settings.yaml': '{}' }), harnesses));
-    expect([unset.milestone, unset.trust]).toEqual([undefined, undefined]);
+    expect(unset.trust).toBeUndefined();
   });
 
   it('reads who may use each command, and refuses a command workflow or an entry no verb or comment workflow has', async () => {
     const { dir } = fromFixture('kit');
-    writeFileSync(join(dir, 'settings.yaml'), 'commands: { restart: [ana], stop: false, plan: true }\n');
+    writeFileSync(
+      join(dir, 'settings.yaml'),
+      'commands: { restart: [ana], stop: false, plan: true, archive: [ana], unarchive: false }\n'
+    );
     const graph = await Effect.runPromise(loadShippedGraph(dir, harnesses));
-    expect(graph.commands).toEqual({ restart: ['ana'], stop: false, plan: true });
+    expect(graph.commands).toEqual({ restart: ['ana'], stop: false, plan: true, archive: ['ana'], unarchive: false });
     writeFileSync(join(dir, 'settings.yaml'), 'commands: { merge: true }\n');
     cpSync(join(dir, 'workflows/plan.md'), join(dir, 'workflows/restart.md'));
     expect(await problems(dir)).toEqual([

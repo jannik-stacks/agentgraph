@@ -1,5 +1,5 @@
 ---
-on: { pull_request: { branches: ['agentgraph/*'] } }
+on: pull_request
 steps:
   merge: { run: node "$AGENTGRAPH_DIR/scripts/merge-next.mjs", checks: [types, tests] }
 ---

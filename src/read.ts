@@ -2,7 +2,7 @@ import { constants, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
-import { Result, Schema } from 'effect';
+import { Config, Formatter, Result, Schema } from 'effect';
 
 export const readDirOrEmpty = (dir: string) => readDirEntriesOrEmpty(dir).map(e => e.name);
 
@@ -114,3 +114,24 @@ export const writeFileUnder = async (root: string, path: string, text: string) =
   await writeFile(`${file}.${process.pid}.tmp`, text);
   await rename(`${file}.${process.pid}.tmp`, file);
 };
+
+export const formatCause = (cause: unknown): string => {
+  try {
+    if (cause instanceof Error) return cause.message;
+    if (typeof cause === 'string') return cause;
+    const util = globalThis.process?.getBuiltinModule?.('node:util');
+    return util ? util.inspect(cause, { depth: 2 }) : Formatter.format(cause);
+  } catch {
+    return 'an unprintable value';
+  }
+};
+
+export const readPluginEnv = (names: readonly string[]) =>
+  Config.all(
+    names.map(name =>
+      Config.String(name).pipe(
+        Config.orElse(() => Config.String(`${name}_FILE`).pipe(Config.map(file => readFileSync(file, 'utf8')))),
+        Config.withDefault('')
+      )
+    )
+  ).pipe(Config.map(values => Object.fromEntries(names.flatMap((name, i) => (values[i] ? [[name, values[i]]] : [])))));

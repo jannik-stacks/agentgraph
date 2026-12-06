@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -9,13 +9,17 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { schedule } from '../src/plugins/index.ts';
+import { readTrackerKey } from '../src/plugins/outcomes.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
 import { Look } from './fixtures/remote/finder.ts';
 import { First } from './fixtures/remote/relay.ts';
 import { Fail, PairPid } from './fixtures/remote/pair.ts';
 import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
 import echo, { Echo } from './fixtures/remote/echo.ts';
+import { Go } from './fixtures/remote/runs.ts';
+import { Later } from './fixtures/remote/sneak.ts';
 import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
+import '../src/run/watch.ts';
 import { makeTestTracker, tmp, write } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
@@ -38,12 +42,24 @@ const readMarker = async (path: string, text = 'true') => {
   return readFileSync(path, 'utf8');
 };
 
+const openTooled = async (run: object, container: object | true = true) => {
+  const registry = await readPlugins([], { './tooled.ts': { container } }, { dir, launch: makeProcessArgs });
+  const host = registry.openRequests('tooled', { data, env: {} });
+  const asked: unknown[] = [];
+  const send: typeof host.send = async (tag, digest, input, signal) => {
+    if (tag !== 'run.read') return host.send!(tag, digest, input, signal);
+    asked.push(input);
+    return { run };
+  };
+  return { registry, asked, host: { ...host, send } };
+};
+
 describe('a plugin listed with container', () => {
   it('streams items while the served handler runs and stops it on abort', async () => {
     const registry = await connect();
     const controller = new AbortController();
     const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
-    const items = (await host.need('wire.count', { from: 3 }, Count)) as AsyncIterable<number>;
+    const items = (await host.call(Count, { from: 3 })) as AsyncIterable<number>;
     const iterator = items[Symbol.asyncIterator]();
     expect(await iterator.next()).toEqual({ done: false, value: 3 });
     controller.abort();
@@ -55,7 +71,7 @@ describe('a plugin listed with container', () => {
     const registry = await connect();
     const controller = new AbortController();
     const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
-    const waited = host.need('wire.wait', { marker: 'waited' }, Wait).catch((e: unknown) => e);
+    const waited = host.call(Wait, { marker: 'waited' }).catch((e: unknown) => e);
     await readMarker(join(data, 'plugins', 'wire', 'waited'), 'started');
     controller.abort();
     await waited;
@@ -65,7 +81,7 @@ describe('a plugin listed with container', () => {
   it('carries a declared error back as its class', async () => {
     const registry = await connect();
     const host = registry.openRequests('engine', { data, env: {} });
-    const failed = await host.need('wire.bind', { caller: 'engine', refuse: true }, Bind).catch((e: unknown) => e);
+    const failed = await host.call(Bind, { caller: 'engine', refuse: true }).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(Refused);
     expect((failed as Refused).reason).toBe('wire refuses engine');
   });
@@ -73,21 +89,19 @@ describe('a plugin listed with container', () => {
   it('binds caller and operation on the engine side, also for the needs it calls back', async () => {
     const registry = await connect();
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('wire.bind', { caller: 'forged' }, Bind)).toEqual({
+    expect(await host.call(Bind, { caller: 'forged' })).toEqual({
       caller: 'engine',
       operation: host.operation,
       said: 'wire',
     });
   });
 
-  it('answers needs only through the engine, which checks them again', async () => {
+  it('refuses a served call that no plugin handles', async () => {
     const registry = await connect([], {});
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'nobody' });
-    const forged = { ...registry.openRequests('wire', { data, env: {} }), handled: ['echo.say'] };
-    await expect(registry.handlers.get('wire.bind')!.handle({ caller: 'engine' }, forged)).rejects.toThrow(
-      /echo.say, which no listed plugin handles/
-    );
+    expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({
+      said: 'plugin wire calls echo.say, which no plugin handles',
+    });
   });
 
   it('routes the reads a served plugin needs to the subject plugin, else to the tracker plugin', async () => {
@@ -99,55 +113,49 @@ describe('a plugin listed with container', () => {
     const look = (plugin: string, subject?: { plugin: string; id: string }) =>
       registry
         .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin, as: 'bot' } }, undefined, subject)
-        .need('finder.look', { query: 'q' }, Look);
+        .call(Look, { query: 'q' });
     expect(await look('beta')).toEqual(['2 by beta']);
     expect(await look('beta', { plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
     expect(await look('boxed')).toEqual(['3 by boxed as bot for o/r']);
   });
 
-  it('compares the digests it reads at connect with the listed handlers', async () => {
+  it('refuses a served call whose schema differs from the handler', async () => {
     const other = definePlugin({
       name: 'echo',
       handles: [Rpc.make('echo.say', { payload: { text: Schema.Number } })],
       hooks: { 'echo.say': async () => undefined },
     });
-    await expect(connect([other], {})).rejects.toThrow(/wire needs echo.say with another schema/);
+    const host = (await connect([other], {})).openRequests('engine', { data, env: {} });
+    expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({
+      said: 'plugin wire calls echo.say with another schema than plugin echo handles',
+    });
   });
 
-  it('pumps a served events stream into deliveries and stops it', async () => {
+  it('runs a served loop from instances.changed, reopens it with the last list after a crash and stops it', async () => {
     const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: makeProcessArgs });
-    const delivered = Promise.withResolvers<unknown>();
-    const stop = await registry.watches.ticker!({
-      data,
-      env: {},
-      readInstances: async () => [],
-      deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
-    });
-    expect(await delivered.promise).toMatchObject({ instance: 'a', events: [{ id: 'tick', issue: 7 }] });
-    await stop();
+    const ticked = join(data, 'plugins', 'ticker', 'ticked');
+    const readTicked = () => JSON.parse(readFileSync(ticked, 'utf8'));
+    const instances = [{ name: 'a', repo: 'o/r', every: 5, data: 'data', on: { issue: { issues: {} } } }];
+    rmSync(join(data, 'plugins', 'ticker'), { recursive: true, force: true });
+    await registry.instancesChanged.ticker!({ data, env: {}, instances });
+    const { pid } = readTicked();
+    process.kill(pid, 'SIGKILL');
+    for (let i = 0; i < 100 && readTicked().pid === pid; i++) await sleep(50);
+    expect([readTicked().pid === pid, readTicked().instances]).toEqual([false, instances]);
+    await registry.instancesChanged.ticker!({ data, env: {}, instances: [] });
     expect(await readMarker(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
   });
 
-  it('lets a served watch read instances only when it lists instances.read, through the engine', async () => {
-    const registry = await readPlugins(
-      [],
-      { './lister.ts': { container: true }, './sneak.ts': { container: true } },
-      { dir, launch: makeProcessArgs }
-    );
-    const watchOnce = async (name: string) => {
-      const delivered = Promise.withResolvers<{ instance: string }>();
-      const stop = await registry.watches[name]!({
-        data,
-        env: {},
-        readInstances: async () => [{ name: 'main', on: {} }] as never,
-        deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
-      });
-      const { instance } = await delivered.promise;
-      await stop();
-      return instance;
-    };
-    expect(await watchOnce('lister')).toBe('main');
-    expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  it('lets a served plugin call the engine after its hook returned', async () => {
+    const registry = await readPlugins([], { './sneak.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const later = join(data, 'plugins', 'sneak', 'later.json');
+    rmSync(later, { force: true });
+    await registry.openRequests('engine', { data, env: {} }).call(Later, undefined);
+    for (let i = 0; i < 100 && !existsSync(later); i++) await sleep(50);
+    expect(JSON.parse(readFileSync(later, 'utf8'))).toEqual([
+      '[]',
+      'refused: plugin sneak calls sneak.nobody, which no plugin handles',
+    ]);
   });
 
   it('gives a served plugin a streaming need it can read and cancel across the wire', async () => {
@@ -158,7 +166,7 @@ describe('a plugin listed with container', () => {
       { dir, launch: makeProcessArgs }
     );
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await host.call(First, { from: 5 })).toEqual([5]);
     expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
   });
 
@@ -171,13 +179,13 @@ describe('a plugin listed with container', () => {
       { dir, launch: makeProcessArgs }
     );
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await host.call(First, { from: 5 })).toEqual([5]);
     expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
   });
 
   it('runs a shipped plugin by its bare name', async () => {
     const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
-    expect(Object.keys(registry.watches)).toEqual(['schedule']);
+    expect(Object.keys(registry.instancesChanged)).toEqual(['schedule', 'git']);
   });
 
   it('refuses a key that is no listed name, ./path or npm: package', async () => {
@@ -189,7 +197,91 @@ describe('a plugin listed with container', () => {
   it('imports a ./path plugin in process without container', async () => {
     const registry = await readPlugins([echo], { echo: { key: 'k' }, './wire.ts': { greeting: 'hi' } }, { dir });
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
+    expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({ said: 'wire' });
+  });
+
+  const view = { id: 'r1', workflow: 'issue', step: 'a', status: 'running', tries: 0, rounds: {}, sessions: {} };
+  it('lists the tools of a served plugin by qualified name and calls them over the wire', async () => {
+    const registry = await readPlugins([], { './tooled.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const shout = registry.tools['tooled.shout']!;
+    expect([shout.plugin, shout.description]).toEqual(['tooled', 'Shout the text']);
+    const host = registry.openRequests('tooled', { data, env: {} });
+    const call = { id: 'missing', session: 's1' };
+    await expect(shout.call({ ...call, input: { text: 'hi' } }, host)).rejects.toThrow('no run missing');
+    await expect(shout.call({ ...call, input: { text: 1 } }, host)).rejects.toThrow('tooled.shout: Expected string');
+  });
+
+  it('runs a served tool with the subject and instance of its run', async () => {
+    const subject = { plugin: 'folder', id: '7' };
+    const { registry, asked, host } = await openTooled({
+      ...view,
+      subject,
+      started: '2026-12-05T00:00:00.000Z',
+      instance: 'other',
+    });
+    const where = registry.tools['tooled.where']!.call(
+      { id: 'r1', instance: 'other', session: 's1', input: {} },
+      { ...host, subject }
+    );
+    await expect(where).resolves.toBe('other r1 on #7');
+    expect(asked).toEqual([{ id: 'r1', instance: 'other' }]);
+  });
+
+  it('binds a served tool call to its attempt only while that attempt is in progress', async () => {
+    const subject = { plugin: 'folder', id: '7' };
+    const open = (status: string) =>
+      openTooled({ ...view, status, subject, started: '2026-12-05T00:00:00.000Z', attempt: 'a2' });
+    const running = await open('running');
+    const bound = running.registry.tools['tooled.bound']!;
+    await expect(bound.call({ id: 'r1', attempt: 'a2', session: 's1', input: {} }, running.host)).resolves.toBe(
+      'a2 s1'
+    );
+    await expect(bound.call({ id: 'r1', attempt: 'a1', session: 's1', input: {} }, running.host)).resolves.toBe(
+      'undefined s1'
+    );
+    await expect(bound.call({ id: 'r1', session: 's2', input: {} }, running.host)).resolves.toBe('undefined s2');
+    const ended = await open('done');
+    await expect(
+      ended.registry.tools['tooled.bound']!.call({ id: 'r1', attempt: 'a2', session: 's3', input: {} }, ended.host)
+    ).resolves.toBe('undefined s3');
+  });
+
+  it('gives a served tool its declared env, the repo and its own files', async () => {
+    const secret = join(tmp('serve-env'), 'key');
+    writeFileSync(secret, 'from-file');
+    process.env.TOOLED_KEY_FILE = secret;
+    try {
+      const { registry, host } = await openTooled(
+        { ...view, subject: { plugin: 'folder', id: '7' }, started: '2026-12-05T00:00:00.000Z' },
+        { environment: ['TOOLED_KEY_FILE'] }
+      );
+      const stored = registry.tools['tooled.stored']!;
+      await expect(stored.call({ id: 'r1', session: 's1', input: {} }, { ...host, repo: 'acme/app' })).resolves.toEqual(
+        ['kept', 'acme/app', 'from-file']
+      );
+    } finally {
+      delete process.env.TOOLED_KEY_FILE;
+    }
+  });
+
+  it('reads its own tracker key at settings, workflow and step the same served and in process', async () => {
+    const subject = { plugin: 'folder', id: '7' };
+    const run = { ...view, subject, started: '2026-12-05T00:00:00.000Z', instance: 'main' };
+    const { registry, host } = await openTooled(run);
+    const blocks: Record<string, object> = {
+      'settings//': { status: { done: 'shipped' }, ensure: ['label'] },
+      'workflow/issue/': { ensure: ['openPr'] },
+      'step/issue/a': { ensure: ['comment'] },
+    };
+    const claim = async (at: string, name: string, key: string, step?: string) =>
+      key === 'tooled' ? blocks[`${at}/${name}/${step ?? ''}`] : undefined;
+    const served = await registry.tools['tooled.keyed']!.call(
+      { id: 'r1', instance: 'main', session: 's1', input: {} },
+      { ...host, claim, subject }
+    );
+    const local = await readTrackerKey('tooled', run as never, claim);
+    expect(local).toEqual({ status: { done: 'shipped' }, ensure: ['comment'] });
+    expect(served).toEqual(local);
   });
 
   it('reads the settings key of a plugin keyed by its path under its name', () => {
@@ -214,13 +306,15 @@ describe('a plugin listed with container', () => {
     );
   });
 
-  it('refuses a plugin that needs command.run, served or in process, but not a runner that handles it', async () => {
+  it('refuses command.run from a plugin, served or in process, but loads a runner that handles it', async () => {
     const refused = await Promise.all(
-      [{ './runs.ts': { container: true } }, { './runs.ts': {} }].map(settings =>
-        readPlugins([], settings, { dir, launch: makeProcessArgs }).catch((e: Error) => e.message)
+      [{ './runs.ts': { container: true } }, { './runs.ts': {} }].map(async settings =>
+        (await readPlugins([], settings, { dir, launch: makeProcessArgs }))
+          .openRequests('engine', { data, env: {} })
+          .call(Go, undefined)
       )
     );
-    expect(refused).toEqual(Array(2).fill('plugin runs needs command.run; only the engine sends it'));
+    expect(refused).toEqual(Array(2).fill('plugin runs calls command.run; only the engine sends it'));
     await expect(
       readPlugins([], { './process.ts': { container: true } }, { dir, launch: makeProcessArgs })
     ).resolves.toMatchObject({
@@ -274,7 +368,7 @@ describe('a plugin listed with container', () => {
     );
     expect(status).toBe(405);
     const host = registry.openRequests('engine', { data, env: {} });
-    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
+    expect(await host.call(Bind, { caller: 'engine' })).toMatchObject({ said: 'wire' });
   });
 
   it('lets the engine exit while a served plugin is loaded', () => {
@@ -319,15 +413,15 @@ await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { di
         { data, env: {} }
       );
     const first = await open();
-    const pid = await first.need('crash.pid', undefined, Pid);
+    const pid = await first.call(Pid, undefined);
     const own = join(
       sockets,
       readdirSync(sockets).find(name => !before.has(name))!
     );
-    await first.need('crash.exit', undefined, Exit).catch(() => {});
+    await first.call(Exit, undefined).catch(() => {});
     for (let i = 0; i < 100 && existsSync(own); i++) await sleep(50);
     expect(existsSync(own)).toBe(false);
-    expect(await (await open()).need('crash.pid', undefined, Pid)).not.toBe(pid);
+    expect(await (await open()).call(Pid, undefined)).not.toBe(pid);
   });
 
   it('reports the last error a plugin prints before it exits', async () => {
@@ -355,7 +449,8 @@ const runEngine = (own: string, module: string, end = '') => {
 import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
 const registry = await readPlugins([], { './${module}': { container: true } }, { dir: '${dir}', launch: makeProcessArgs, stopMs: 200 });
 const host = registry.openRequests('engine', { data: '${own}', env: {} });
-if (registry.handlers.has('crash.pid')) console.log(await host.need('crash.pid', undefined));
+const pid = registry.handlers.get('crash.pid');
+if (pid) console.log(await host.send('crash.pid', pid.digest, undefined));
 ${end}`;
   return spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     env: { ...process.env, AGENTGRAPH_DATA: own },
@@ -379,9 +474,15 @@ const waitGone = async (pid: number) => {
   return !alive();
 };
 
-const cwd = async (settings: Record<string, unknown>) => (await load(settings)).need('crash.cwd', undefined, Cwd);
+const cwd = async (settings: Record<string, unknown>) => (await load(settings)).call(Cwd, undefined);
 const source = (extra: string) =>
   `import { Schema } from 'effect';\nimport { Rpc } from 'effect/rpc';\nimport { definePlugin } from '@jannik-stacks/agi/plugins';\nconst Pid = Rpc.make('shift.pid', { success: Schema.Int });\nconst Exit = Rpc.make('shift.exit');\n${extra}\nexport default definePlugin({ name: 'shift', handles: [Pid, Exit${extra ? ', More' : ''}], hooks: { 'shift.pid': async () => process.pid, 'shift.exit': async () => process.exit(1)${extra ? ", 'shift.more': async () => undefined" : ''} } });\n`;
+
+const Shift = {
+  pid: Rpc.make('shift.pid', { success: Schema.Int }),
+  exit: Rpc.make('shift.exit'),
+  more: Rpc.make('shift.more'),
+};
 
 describe('a plugin group', () => {
   it('serves the plugins of one group from one process, each with its own files and settings', async () => {
@@ -390,18 +491,18 @@ describe('a plugin group', () => {
       './pair.ts': { group: 'one' },
       './echo.ts': { group: 'one', key: 'k' },
     });
-    const pid = await host.need('crash.pid', undefined, Pid);
-    expect(await host.need('pair.pid', undefined, PairPid)).toBe(pid);
-    expect(await host.need('echo.say', { text: 'hi' }, Echo)).toMatchObject({
+    const pid = await host.call(Pid, undefined);
+    expect(await host.call(PairPid, undefined)).toBe(pid);
+    expect(await host.call(Echo, { text: 'hi' })).toMatchObject({
       dir: join(data, 'plugins', 'echo'),
       key: 'k',
     });
-    expect(await (await load({ './crash.ts': { group: 'two' } })).need('crash.pid', undefined, Pid)).not.toBe(pid);
+    expect(await (await load({ './crash.ts': { group: 'two' } })).call(Pid, undefined)).not.toBe(pid);
   });
 
   it('never puts a plugin with container and no group into an explicit group of the same name', async () => {
     const host = await load({ './crash.ts': { container: true }, './pair.ts': { group: 'crash', container: true } });
-    expect(await host.need('crash.pid', undefined, Pid)).not.toBe(await host.need('pair.pid', undefined, PairPid));
+    expect(await host.call(Pid, undefined)).not.toBe(await host.call(PairPid, undefined));
   });
 
   it('runs a group of one in its files folder and a larger group in the plugins folder', async () => {
@@ -435,31 +536,31 @@ describe('a plugin group', () => {
         { data, env: {} }
       );
     const host = await open();
-    const pid = (await host.need('shift.pid', undefined)) as number;
+    const pid = await host.call(Shift.pid, undefined);
     write(own, { 'shift.ts': source("const More = Rpc.make('shift.more');") });
-    await host.need('shift.exit', undefined).catch(() => {});
+    await host.call(Shift.exit, undefined).catch(() => {});
     expect(await waitGone(pid)).toBe(true);
     await sleep(100);
-    await expect(host.need('shift.pid', undefined)).rejects.toThrow('describes other plugins');
-    expect(await (await open()).need('shift.more', undefined)).toBeUndefined();
+    await expect(host.call(Shift.pid, undefined)).rejects.toThrow('describes other plugins');
+    expect(await (await open()).call(Shift.more, undefined)).toBeUndefined();
   });
 
   it('keeps answering one plugin after a handler of another fails', async () => {
     const host = await load({ './crash.ts': { group: 'fails' }, './pair.ts': { group: 'fails' } });
-    const pid = await host.need('crash.pid', undefined, Pid);
-    await expect(host.need('pair.fail', undefined, Fail)).rejects.toThrow();
-    expect(await host.need('crash.pid', undefined, Pid)).toBe(pid);
+    const pid = await host.call(Pid, undefined);
+    await expect(host.call(Fail, undefined)).rejects.toThrow();
+    expect(await host.call(Pid, undefined)).toBe(pid);
   });
 
   it('starts a group that exited again on the next call', async () => {
     const host = await load({ './crash.ts': { group: 'restarts' }, './pair.ts': { group: 'restarts' } });
-    const pid = (await host.need('pair.pid', undefined, PairPid)) as number;
-    await host.need('crash.exit', undefined, Exit).catch(() => {});
+    const pid = (await host.call(PairPid, undefined)) as number;
+    await host.call(Exit, undefined).catch(() => {});
     expect(await waitGone(pid)).toBe(true);
     await sleep(100);
-    const next = await host.need('pair.pid', undefined, PairPid);
+    const next = await host.call(PairPid, undefined);
     expect(next).not.toBe(pid);
-    expect(await host.need('crash.pid', undefined, Pid)).toBe(next);
+    expect(await host.call(Pid, undefined)).toBe(next);
   });
 
   it('refuses plugins of one group with different container settings', async () => {

@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import type { Graph } from '../src/folder.ts';
+import { makeGitCalls } from '../src/plugins/git.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore } from '../src/store.ts';
 import { makeTestGraph, reply, result, start, stop } from './fixtures.ts';
 import { git, tmp, makeIssueSubject } from './kit.ts';
-import { fresh, readChecks, removeAfter, services, world } from './world.ts';
+import { fresh, readChecks, removeAfter, services, world, driveStored } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { runSteps } from '../src/run/steps.ts';
 
 const measureChecks = async (sessions: number, judged = false) => {
   const root = tmp('check-gate');
@@ -23,6 +23,7 @@ const measureChecks = async (sessions: number, judged = false) => {
   const base = makeTestGraph('graph');
   const graph = {
     ...base,
+    agents: { ...base.agents, reviewer: { ...base.agents.reviewer!, tools: [] } },
     checks: Object.fromEntries(
       ['first', 'second', 'third', 'fourth', 'fifth'].map(name => [
         name,
@@ -54,10 +55,15 @@ const measureChecks = async (sessions: number, judged = false) => {
     ),
     Effect.andThen(Deferred.await(full))
   );
+  const { open: _, ...calls } = makeGitCalls({ data: join(root, 'git'), origin: root });
   const sandbox = Layer.succeed(Sandbox, {
+    ...calls,
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('unexpected readHead'),
     removeBranch: () => Effect.die('unexpected cleanup'),
+    removeIdleBranches: () => Effect.die('unexpected cleanup'),
+    writeGraph: () => Effect.die('unexpected graph save'),
+    saveWorkspace: () => Effect.die('unexpected workspace save'),
     checkout: () => Effect.die('unexpected checkout'),
     lines: () => Stream.die('unexpected lines'),
     exec: command =>
@@ -65,9 +71,13 @@ const measureChecks = async (sessions: number, judged = false) => {
         yield* occupy;
         scripts++;
         const name = command.args[1]!;
-        return { code: !judged && name === 'second' ? 1 : 0, output: `${name} finding` };
+        return {
+          code: !judged && name === 'second' ? 1 : 0,
+          output: `${name} finding`,
+        };
       }),
   });
+
   const session = Layer.succeed(Session, {
     open: () =>
       Stream.unwrap(
@@ -87,15 +97,23 @@ const measureChecks = async (sessions: number, judged = false) => {
       ],
       (checks, index) => {
         const run = `run-${index}`;
-        const small = { ...graph, repo: `repo-${index}`, limits: { ...graph.limits, sessions, parallel: sessions } };
+        const small = {
+          ...graph,
+          repo: `repo-${index}`,
+          limits: { ...graph.limits, sessions, parallel: sessions },
+        };
         return runStepChecks(
-          { name: 'implement', does: { agent: 'implementor' }, tries: 1, checks },
+          {
+            name: 'implement',
+            does: { agent: 'implementor' },
+            tries: 1,
+            checks,
+          },
           {
             run,
             subject: makeIssueSubject(index),
             context: '',
             reply: '',
-            proposals: [],
             dir: work,
             base: 'HEAD',
             git: { GIT_DIR: join(work, '.git'), GIT_WORK_TREE: work },
@@ -154,13 +172,16 @@ it('caps checks across runs and repositories without changing results or deadloc
   const graph: Graph = {
     ...base,
     limits: { ...base.limits, sessions: 1 },
-    agents: { ...base.agents, implementor: { ...base.agents.implementor!, returns: ['comment'] } },
+    agents: {
+      ...base.agents,
+      implementor: { ...base.agents.implementor!, tools: ['folder.comment'] },
+    },
   };
   const { run, specs } = services(where, [
     [start('implementor'), reply({ kind: 'comment', body: 'Checked.' })],
     [result({ pass: true }), stop],
   ]);
-  const ended = await run(runSteps(graph.workflows.issue!, { ...fresh(), step: 'implement' }, graph));
+  const ended = await run(driveStored(graph.workflows.issue!, { ...fresh(), step: 'implement' }, graph));
   expect(ended).toMatchObject({ status: 'done' });
   expect(specs.map(spec => spec.agent)).toEqual(['implementor', 'reviewer']);
   expect(

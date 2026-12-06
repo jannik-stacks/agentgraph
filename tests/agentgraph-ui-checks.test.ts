@@ -364,7 +364,7 @@ describe('rules check, retired names', () => {
     expect(ok).toBe(false);
     expect(out).toContain('src/executors/pi.ts:1: executor; find a clearer word, for example harness');
     expect(out).toContain('examples/graph/agents/triager.md:2: soul; find a clearer word, for example agent');
-    expect(out).toContain('examples/graph/agents/triager.md:3: `can:`; find a clearer word, for example `returns:`');
+    expect(out).toContain('examples/graph/agents/triager.md:3: `can:`; find a clearer word, for example `tools:`');
     expect(out).toContain('docs/loop.md:1: for-each; find a clearer word, for example `each:`');
   });
 

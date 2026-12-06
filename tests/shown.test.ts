@@ -1,11 +1,12 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
-import { comments } from '../examples/plugins/comments.ts';
-import { context, findIssueStatus, formatStatusHeader, proposeQuestion, type IssueWithPull } from '../src/context.ts';
+import { formatContext, formatSubjectContext } from '../src/plugins/context.ts';
+import type { IssueWithPull } from '../src/subjects.ts';
+import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../src/plugins/status.ts';
 import { type Issue } from '../src/event.ts';
 
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 
 const run: Run = {
   id: 'issue-7',
@@ -40,7 +41,7 @@ const on = (pull?: Issue, events = [spoke('maintainer'), spoke('bot[bot]')]): Is
   ...(pull && { pull: { ...pull, events: [] } }),
 });
 const bodies = (before: Run | undefined, now: Run, t = on(), runs: Run[] = []) =>
-  proposeQuestion(before, now, t, runs, 'http://studio:5492/', comments().syntax!).map(p => p.body);
+  proposeQuestion(before, now, t, runs, 'http://studio:5492/').map(p => p.body);
 
 describe('the issue status', () => {
   it('comes from the runs on the issue', () => {
@@ -123,11 +124,7 @@ describe('the question', () => {
   it('is asked once, mentioning who last spoke', () => {
     const asked = { ...run, status: 'waiting' as const, reason: 'Which one?' };
     expect(bodies(run, asked, on())).toEqual([
-      '@maintainer Which one?\n\nTo answer, reply `/agent` and your answer. To end the run, reply `/agent:stop`.\n\nRun: http://studio:5492/runs/issue-7',
-    ]);
-    const labels = { ...comments().syntax!, gesture: (verb: string) => `add the \`agent:${verb}\` label` };
-    expect(proposeQuestion(run, asked, on(), [], undefined, labels, 'agent:ready').map(p => p.body)).toEqual([
-      '@maintainer Which one?\n\nTo answer, add the `agent:answer` label. To end the run, add the `agent:stop` label.',
+      '@maintainer Which one?\n\nTo answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.\n\nRun: http://studio:5492/runs/issue-7',
     ]);
     expect(proposeQuestion(run, asked, on(), []).map(p => p.body)).toEqual([
       '@maintainer Which one?\n\nTo answer, run `agi answer 7` and your answer. To end the run, run `agi stop 7`.',
@@ -142,7 +139,7 @@ describe('the question', () => {
   it('says a parked run waits on a retry, and nothing for a run waiting on its own child', () => {
     const parked = { ...run, status: 'waiting' as const, waiting: { on: 'engine' as const }, retried: true as const };
     expect(bodies(run, parked)[0]).toBe(
-      '@maintainer Paused on an agentgraph problem, not this change. To retry, reply `/agent:resume`.\n\nRun: http://studio:5492/runs/issue-7'
+      '@maintainer Paused on an agentgraph problem, not this change. To retry, run `agi resume issue-7`.\n\nRun: http://studio:5492/runs/issue-7'
     );
     const child = { ...run, id: 'child', parent: run.id };
     expect(bodies(run, { ...run, status: 'waiting', waiting: { on: 'run', id: 'child' } }, on(), [child])).toEqual([]);
@@ -150,9 +147,9 @@ describe('the question', () => {
 
   it('posts what to do for a run waiting on its limits, once per reason', () => {
     const why = 'Spent $10.00 of the $10 usd-per-run limit, from settings.yaml. Add agent:usd-per-run:15.';
-    const over = { ...run, status: 'waiting' as const, waiting: { on: 'limits' as const, why } };
+    const over = { ...run, status: 'waiting' as const, waiting: { why } };
     expect(bodies(run, over)).toEqual([
-      `@maintainer ${why}\n\nTo end the run, reply \`/agent:stop\`.\n\nRun: http://studio:5492/runs/issue-7`,
+      `@maintainer ${why}\n\nTo end the run, run \`agi stop 7\`.\n\nRun: http://studio:5492/runs/issue-7`,
     ]);
     expect(bodies(over, over)).toEqual([]);
   });
@@ -185,6 +182,12 @@ describe('the status header', () => {
     expect(line([{ ...run, status: 'stopped' }])).toBe(`${mark} Stopped at implement, step 2 of 3`);
     expect(line([{ ...run, status: 'done' }])).toBe(`${mark} 3 of 3 steps done`);
     expect(line([{ ...run, status: 'done' }], false, () => ['implement'])).toBe(`${mark} Done`);
+    const refused = { ...run, status: 'waiting' as const, waiting: { why: 'until checks pass' } };
+    expect([findIssueStatus([refused], true), line([refused])]).toEqual([
+      'working',
+      `${mark} Waiting at implement, step 2 of 3`,
+    ]);
+    expect(header([refused])).toContain('waiting: until checks pass');
     expect(line([run], false, () => ['implement'])).toBe(`${mark} Working on implement`);
     expect(header([])).toBe('');
   });
@@ -250,7 +253,7 @@ describe('the agent context', () => {
       comment: { id: at, author: actor, body, at },
     });
     const long = `${'a'.repeat(200)}\n${'b'.repeat(30_000)}`;
-    const text = context({
+    const text = formatContext({
       issue: {
         ...issue,
         events: [
@@ -273,9 +276,28 @@ describe('the agent context', () => {
       comment: { id: at, author: 'maintainer', body, at },
     });
     const request = said('/agent rename the helper', '2026-10-22T10:01:00Z');
-    const text = context({ issue: { ...issue, events: [request, said('Thanks', '2026-10-22T10:03:00Z')] } }, [request]);
+    const text = formatContext({ issue: { ...issue, events: [request, said('Thanks', '2026-10-22T10:03:00Z')] } }, [
+      request,
+    ]);
     expect(text).not.toContain('rename the helper');
     expect(text).toContain('Thanks');
+  });
+
+  it('formats aside remarks from the queued calls', () => {
+    const source = { origin: 'folder', actor: 'morgan', trusted: true };
+    const remark = { id: 'k1', verb: 'answer', input: { text: 'rename it', comment: 'c1' }, at: run.started, source };
+    const { header } = formatSubjectContext(
+      {
+        read: { issue: { ...issue, events: [] } },
+        remarks: [
+          { ...remark, issue: 7 },
+          { ...remark, id: 'k2', verb: 'stop', input: { why: 'enough' } },
+        ],
+        aside: { open: false, step: 'review' },
+      },
+      '7'
+    );
+    expect(header?.split('\n\n').slice(1, 3)).toEqual(['id 7:c1, @morgan: rename it', 'id 0:k2, @morgan: enough']);
   });
 });
 

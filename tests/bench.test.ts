@@ -725,8 +725,8 @@ describe('arm graphs', () => {
     const alpha = makeBenchInput(c, 'v2', 1, { graph }).graph;
     renameSync(join(graph, 'skills', 'alpha'), join(graph, 'skills', 'beta'));
     expect(makeBenchInput(c, 'v2', 1, { graph }).graph).not.toBe(alpha);
-    expect(getBenchSlot(makeBenchInput(c, 'v2', 1, { graph, labels: { cand: 'a' } }))).not.toBe(
-      getBenchSlot(makeBenchInput(c, 'v2', 1, { graph, labels: { cand: 'b' } }))
+    expect(getBenchSlot(makeBenchInput(c, 'v2', 1, { graph, labels: { variant: 'a' } }))).not.toBe(
+      getBenchSlot(makeBenchInput(c, 'v2', 1, { graph, labels: { variant: 'b' } }))
     );
     expect(makeBenchInput(c, 'human', 1, { point: 'opencode:luna', graph })).toEqual({
       case: 'demo',

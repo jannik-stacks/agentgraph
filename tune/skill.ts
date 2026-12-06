@@ -60,7 +60,7 @@ const start = async (like: string, o: Pick<Options, 'version' | 'name' | 'parall
   const dir = join(dirname(like), name);
   if (!existsSync(join(dir, 'tune.json'))) {
     cpSync(join(like, 'cases'), join(dir, 'cases'), { recursive: true });
-    cpSync(join(like, 'cands', first.id, 'graph'), join(dir, 'cands/i000-init/graph'), { recursive: true });
+    cpSync(join(like, 'variants', first.id, 'graph'), join(dir, 'variants/i000-init/graph'), { recursive: true });
     const reused = idsOf(t.cases, 'fit', 'validate');
     const slots = readBenchSlots(like);
     for (const row of (io?.rows ?? readVariantRows)(like, first.id).filter(r => reused.includes(r.case))) {
@@ -96,7 +96,7 @@ const workspace = (dir: string, w: string, k: number, io?: Io) => {
   const visible = idsOf(t.cases, 'mine', 'fit');
   const hidden = idsOf(t.cases, 'validate', 'test');
   const redact = (text: string) => hidden.reduce((s, id) => s.replaceAll(id, 'a held-out case'), text);
-  cpSync(join(dir, 'cands', inc.id, 'graph'), join(w, 'graph'), { recursive: true });
+  cpSync(join(dir, 'variants', inc.id, 'graph'), join(w, 'graph'), { recursive: true });
   for (const id of visible) cpSync(join(dir, 'cases', id), join(w, 'cases', id), { recursive: true });
   writeFileAtomic(join(w, 'cases.json'), Object.fromEntries(visible.map(id => [id, t.cases[id]])));
   const fit = idsOf(t.cases, 'fit');

@@ -4,31 +4,31 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import { Duration, Effect, Exit, Layer, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { Duration, Effect, Exit, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { makeBlockReplay } from './replay.ts';
 import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
-import { getCachePath } from '../../mirror.ts';
-import { hostGit, indexLock, makeHostEnv } from '../../git.ts';
-import type { Graph } from '../../folder.ts';
-import { sandboxPaths, Runner } from '../../sandbox.ts';
-import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../types.ts';
+import { getCachePath, useIndexLock } from '../git.ts';
+import { hostGit, makeHostEnv } from '../../git.ts';
+import type { SandboxGraph, SandboxRunner } from '../../runner.ts';
+import { sandboxPaths } from '../../sandbox.ts';
+import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../exec.ts';
 
 const exitFrame = '\u0000agentgraph-exit ';
 const freshHeader = 'agentgraph-box-fresh';
 
-const whyBoxRefused = (graph: Graph) => {
+const whyBoxRefused = (graph: SandboxGraph) => {
   if (graph.image) return `a box runs one image; the graph names ${graph.image}`;
   const limits = [graph.limits, ...Object.values(graph.workflows).flatMap(w => w.steps.flatMap(s => s.limits ?? []))];
-  if (limits.some(l => l.memory !== undefined || l.cpus !== undefined))
-    return 'a box cannot enforce memory or cpus limits';
-  const agent = Object.values(graph.agents).find(a => a.tools.some(name => Object.hasOwn(graph.registry.tools, name)));
-  return agent && `${agent.path}: a box cannot serve host tools`;
+  return limits.some(l => l.memory !== undefined || l.cpus !== undefined)
+    ? 'a box cannot enforce memory or cpus limits'
+    : undefined;
 };
 
 type SyncedDir = { box: string; git: Record<string, string>; tracked?: Record<string, string> };
 
 export const makeBoxRunner = (
   data: string,
-  open: (...args: Parameters<Runner['Service']['open']>) => Effect.Effect<
+  open: (...args: Parameters<SandboxRunner['open']>) => Effect.Effect<
     {
       op: (
         name: 'init' | 'push' | 'pull' | 'put' | 'stop',
@@ -45,258 +45,257 @@ export const makeBoxRunner = (
     SandboxError,
     Scope.Scope
   >,
-  whyRefused?: Runner['Service']['whyRefused']
-): Layer.Layer<Runner> =>
-  Layer.effect(
-    Runner,
-    Effect.gen(function* () {
-      yield* Effect.promise(() => mkdir(getCachePath(data, 'sync'), { recursive: true }));
-      const homeDir = (home: string) =>
+  whyRefused?: SandboxRunner['whyRefused']
+): Effect.Effect<SandboxRunner> =>
+  Effect.gen(function* () {
+    yield* Effect.promise(() => mkdir(getCachePath(data, 'sync'), { recursive: true }));
+
+    return {
+      whyRefused: graph => whyBoxRefused(graph) ?? whyRefused?.(graph),
+      open: (work, graph) =>
         Effect.gen(function* () {
-          const git = { GIT_DIR: getCachePath(data, 'sync', `${basename(home)}.git`), GIT_WORK_TREE: home };
-          yield* hostGit({}, ['init', '-q', '--bare', git.GIT_DIR]);
-          yield* hostGit(git, ['config', 'core.bare', 'false']);
-          yield* Effect.promise(() => writeFile(join(git.GIT_DIR, 'info', 'exclude'), '/.cache/\n'));
-          return { box: `/homes/${basename(home)}`, git };
-        });
+          const scope = yield* Scope.make();
+          const box = yield* open(work, graph).pipe(
+            Scope.provide(scope),
+            Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))
+          );
+          const trees = new Map<string, string>();
+          const unfinished = new Map<string, SyncedDir | undefined>();
+          const sync = yield* Semaphore.make(1);
+          const provisioning = yield* Semaphore.make(1);
+          let graphDir: string | undefined;
+          let roots: string | undefined;
+          let ready = false;
+          let toolchain: SandboxCommand | undefined;
+          const syncIndex = getCachePath(data, 'sync', `${basename(work.dir)}.index`);
+          const workDir: SyncedDir = {
+            box: sandboxPaths.work,
+            git: { ...work.git, GIT_INDEX_FILE: syncIndex },
+            tracked: work.git,
+          };
 
-      return {
-        whyRefused: graph => whyBoxRefused(graph) ?? whyRefused?.(graph),
-        open: (work, graph) =>
-          Effect.gen(function* () {
-            const scope = yield* Scope.make();
-            const box = yield* open(work, graph).pipe(
-              Scope.provide(scope),
-              Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))
-            );
-            const trees = new Map<string, string>();
-            const unfinished = new Map<string, SyncedDir | undefined>();
-            const sync = yield* Semaphore.make(1);
-            const provisioning = yield* Semaphore.make(1);
-            let graphDir: string | undefined;
-            let roots: string | undefined;
-            let ready = false;
-            let toolchain: SandboxCommand | undefined;
-            const syncIndex = getCachePath(data, 'sync', `${basename(work.dir)}.index`);
-            const workDir: SyncedDir = {
-              box: sandboxPaths.work,
-              git: { ...work.git, GIT_INDEX_FILE: syncIndex },
-              tracked: work.git,
-            };
-
-            const push = (dir: SyncedDir, from: string[] = []) =>
-              Effect.gen(function* () {
-                if (dir.tracked) {
-                  const paths = yield* hostGit(dir.tracked, ['ls-files', '-z']);
-                  yield* hostGit(dir.git, ['update-index', '--add', '--remove', '-z', '--stdin'], { input: paths });
-                }
-                yield* hostGit(dir.git, ['add', '-A']);
-                const tree = (yield* hostGit(dir.git, ['write-tree'])).toString('utf8').trim();
-                const known = trees.get(dir.box);
-                if (tree === known) return;
-                const git = { GIT_DIR: dir.git.GIT_DIR! };
-                const objects = known ? [tree, '--not', known] : [...from, tree];
-                const list = yield* hostGit(git, ['rev-list', '--objects', '--no-walk', ...objects]);
-                const pack = yield* hostGit(git, ['pack-objects', '-q', '--stdout'], { input: list });
-                yield* box.op('push', [dir.box, tree, ...(known ? [] : from)], pack);
-                trees.set(dir.box, tree);
-              });
-
-            const pull = (dir: SyncedDir) =>
-              Effect.gen(function* () {
-                const known = trees.get(dir.box);
-                if (!known) return;
-                const body = Buffer.from(yield* box.op('pull', [dir.box, known]));
-                const end = body.indexOf(10);
-                const tree = body.subarray(0, end).toString('utf8');
-                if (end < 0 || !/^[0-9a-f]{40,64}$/.test(tree))
-                  return yield* makeInfraError(`box pull ${dir.box}: no tree`);
-                if (tree === known) return;
-                yield* hostGit({ GIT_DIR: dir.git.GIT_DIR! }, ['index-pack', '--stdin', '--strict'], {
-                  input: body.subarray(end + 1),
-                });
-                yield* indexLock.withPermits(1)(
-                  Effect.gen(function* () {
-                    yield* hostGit(dir.git, ['read-tree', '-u', '--reset', tree]);
-                    if (!dir.tracked) return;
-                    const forced = yield* hostGit(dir.git, [
-                      'ls-files',
-                      '-z',
-                      '--cached',
-                      '--ignored',
-                      '--exclude-standard',
-                    ]);
-                    if (forced.length > 0)
-                      yield* hostGit(dir.tracked, ['update-index', '--add', '-z', '--stdin'], { input: forced });
-                  })
-                );
-                trees.set(dir.box, tree);
-              });
-
-            const put = (from: string, to: string) =>
-              Effect.flatMap(
-                Effect.tryPromise({
-                  try: signal =>
-                    promisify(execFile)('tar', ['-c', '-f', '-', '-C', from, '.'], {
-                      encoding: 'buffer',
-                      maxBuffer: Infinity,
-                      signal,
-                      killSignal: 'SIGKILL',
-                      env: makeHostEnv({ COPYFILE_DISABLE: '1' }),
-                    }),
-                  catch: e => makeInfraError(`tar ${from}: ${(e as Error).message}`),
-                }),
-                tar => box.op('put', [to], tar.stdout)
-              );
-
-            const pullBack = (home?: SyncedDir) => Effect.andThen(pull(workDir), home ? pull(home) : Effect.void);
-
-            const recover = Effect.gen(function* () {
-              const left = [...unfinished];
-              yield* Effect.forEach(left, ([id]) => box.op('stop', [id]), { discard: true });
-              for (const [id, home] of left) {
-                yield* pullBack(home);
-                unfinished.delete(id);
+          const push = (dir: SyncedDir, from: string[] = []) =>
+            Effect.gen(function* () {
+              if (dir.tracked) {
+                const paths = yield* hostGit(dir.tracked, ['ls-files', '-z']);
+                yield* hostGit(dir.git, ['update-index', '--add', '--remove', '-z', '--stdin'], { input: paths });
               }
+              yield* hostGit(dir.git, ['add', '-A']);
+              const tree = (yield* hostGit(dir.git, ['write-tree'])).toString('utf8').trim();
+              const known = trees.get(dir.box);
+              if (tree === known) return;
+              const git = { GIT_DIR: dir.git.GIT_DIR! };
+              const objects = known ? [tree, '--not', known] : [...from, tree];
+              const list = yield* hostGit(git, ['rev-list', '--objects', '--no-walk', ...objects]);
+              const pack = yield* hostGit(git, ['pack-objects', '-q', '--stdout'], { input: list });
+              yield* box.op('push', [dir.box, tree, ...(known ? [] : from)], pack);
+              trees.set(dir.box, tree);
             });
 
-            const before = (c: SandboxCommand, home?: SyncedDir) =>
-              sync.withPermits(1)(
+          const pull = (dir: SyncedDir) =>
+            Effect.gen(function* () {
+              const known = trees.get(dir.box);
+              if (!known) return;
+              const body = Buffer.from(yield* box.op('pull', [dir.box, known]));
+              const end = body.indexOf(10);
+              const tree = body.subarray(0, end).toString('utf8');
+              if (end < 0 || !/^[0-9a-f]{40,64}$/.test(tree))
+                return yield* makeInfraError(`box pull ${dir.box}: no tree`);
+              if (tree === known) return;
+              yield* hostGit({ GIT_DIR: dir.git.GIT_DIR! }, ['index-pack', '--stdin', '--strict'], {
+                input: body.subarray(end + 1),
+              });
+              yield* useIndexLock(
+                dir.tracked ?? dir.git,
                 Effect.gen(function* () {
-                  if ((yield* box.op('init', [])).length > 0) {
-                    const lost = unfinished.size > 0;
-                    unfinished.clear();
-                    trees.clear();
-                    graphDir = undefined;
-                    ready = false;
-                    if (lost)
-                      return yield* makeInfraError(
-                        `the box restarted before its last work came back; look for kept/${basename(work.dir)}.tgz in the data bucket`
-                      );
-                  }
-                  yield* recover;
-                  const { base, head = base } = work;
-                  const from = [...new Set([head, base])];
-                  if (roots !== from.join(' ')) trees.delete(sandboxPaths.work);
-                  yield* push(workDir, from);
-                  roots = from.join(' ');
-                  if (home) yield* push(home);
-                  if (c.graph && graphDir !== c.graph) {
-                    yield* put(c.graph, sandboxPaths.graph);
-                    graphDir = c.graph;
-                  }
+                  yield* hostGit(dir.git, ['read-tree', '-u', '--reset', tree]);
+                  if (!dir.tracked) return;
+                  const forced = yield* hostGit(dir.git, [
+                    'ls-files',
+                    '-z',
+                    '--cached',
+                    '--ignored',
+                    '--exclude-standard',
+                  ]);
+                  if (forced.length > 0)
+                    yield* hostGit(dir.tracked, ['update-index', '--add', '-z', '--stdin'], { input: forced });
                 })
               );
+              trees.set(dir.box, tree);
+            });
 
-            const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
-              Stream.unwrap(
-                Effect.gen(function* () {
-                  const home = c.home ? yield* homeDir(c.home) : undefined;
-                  const late = () =>
-                    new SandboxError({ reason: 'timeout', detail: `no exit after ${c.minutes} minutes` });
-                  const bounded = { duration: Duration.minutes(c.minutes), orElse: () => Effect.failSync(late) };
-                  yield* Effect.timeoutOrElse(before(c, home), bounded);
-                  if (c !== toolchain) yield* provision;
-                  const input = put(c.input ?? work.input, sandboxPaths.input);
-                  yield* Effect.timeoutOrElse(input, bounded);
-                  yield* Effect.forkScoped(
-                    Effect.repeat(
-                      input.pipe(Effect.catch(e => Effect.logWarning('box input refresh failed', e))),
-                      Schedule.spaced('1 minute')
-                    )
-                  );
-                  const env = makeSandboxEnv(c, home?.box ?? sandboxPaths.tmp);
-                  const secrets = readSecretValues(c.secrets);
-                  const argv = [
-                    String(c.minutes),
-                    c.readonly ? 'ro' : 'rw',
-                    ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
-                    c.cmd,
-                    ...c.args,
-                  ];
-                  const id = randomUUID();
-                  let code: number | undefined;
-                  let pulled = false;
-                  yield* Effect.addFinalizer(() =>
-                    pulled
-                      ? Effect.void
-                      : Effect.timeout(
-                          Effect.interruptible(
-                            Effect.retry(sync.withPermits(1)(Effect.andThen(box.op('stop', [id]), pullBack(home))), {
-                              times: 2,
-                            })
-                          ),
-                          '5 minutes'
-                        ).pipe(Effect.catchCause(() => Effect.sync(() => unfinished.set(id, home))))
-                  );
-                  const ended = Effect.gen(function* () {
-                    if (code === undefined) return yield* makeInfraError('the box stream ended without an exit code');
-                    yield* sync.withPermits(1)(pullBack(home));
-                    pulled = true;
-                    return { code };
-                  });
-                  return box.run(argv, secrets, c.network, id).pipe(
-                    Stream.filter((piece): piece is string => {
-                      code = typeof piece === 'string' ? undefined : piece.code;
-                      return code === undefined;
-                    }),
-                    Stream.concat(Stream.fromEffect(ended)),
-                    Stream.interruptWhen(Effect.andThen(Effect.sleep(Duration.minutes(c.minutes)), Effect.fail(late())))
-                  );
-                })
-              );
+          const put = (from: string, to: string) =>
+            Effect.flatMap(
+              Effect.tryPromise({
+                try: signal =>
+                  promisify(execFile)('tar', ['-c', '-f', '-', '-C', from, '.'], {
+                    encoding: 'buffer',
+                    maxBuffer: Infinity,
+                    signal,
+                    killSignal: 'SIGKILL',
+                    env: makeHostEnv({ COPYFILE_DISABLE: '1' }),
+                  }),
+                catch: e => makeInfraError(`tar ${from}: ${(e as Error).message}`),
+              }),
+              tar => box.op('put', [to], tar.stdout)
+            );
 
-            const provision = provisioning.withPermits(1)(
+          const pullBack = (home?: SyncedDir) => Effect.andThen(pull(workDir), home ? pull(home) : Effect.void);
+
+          const recover = Effect.gen(function* () {
+            const left = [...unfinished];
+            yield* Effect.forEach(left, ([id]) => box.op('stop', [id]), { discard: true });
+            for (const [id, home] of left) {
+              yield* pullBack(home);
+              unfinished.delete(id);
+            }
+          });
+
+          const before = (c: SandboxCommand, home?: SyncedDir) =>
+            sync.withPermits(1)(
               Effect.gen(function* () {
-                if (ready || !toolchain) return;
-                const out = yield* Effect.scoped(
-                  Stream.runFold(
-                    lines(toolchain),
-                    () => ({ code: 0, output: '' }),
-                    (exit, piece) =>
-                      typeof piece === 'string'
-                        ? { ...exit, output: (exit.output + piece + '\n').slice(-2000) }
-                        : { ...exit, ...piece }
+                if ((yield* box.op('init', [])).length > 0) {
+                  const lost = unfinished.size > 0;
+                  unfinished.clear();
+                  trees.clear();
+                  graphDir = undefined;
+                  ready = false;
+                  if (lost)
+                    return yield* makeInfraError(
+                      `the box restarted before its last work came back; look for kept/${basename(work.dir)}.tgz in the data bucket`
+                    );
+                }
+                yield* recover;
+                const { base, head = base } = work;
+                const from = [...new Set([head, base])];
+                if (roots !== from.join(' ')) trees.delete(sandboxPaths.work);
+                yield* push(workDir, from);
+                roots = from.join(' ');
+                if (home) yield* push(home);
+                if (c.graph && graphDir !== c.graph) {
+                  yield* put(c.graph, sandboxPaths.graph);
+                  graphDir = c.graph;
+                }
+              })
+            );
+
+          const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const path = c.home;
+                const home = path
+                  ? yield* Effect.gen(function* () {
+                      const git = { GIT_DIR: getCachePath(data, 'sync', `${basename(path)}.git`), GIT_WORK_TREE: path };
+                      yield* hostGit({}, ['init', '-q', '--bare', git.GIT_DIR]);
+                      yield* hostGit(git, ['config', 'core.bare', 'false']);
+                      yield* Effect.promise(() => writeFile(join(git.GIT_DIR, 'info', 'exclude'), '/.cache/\n'));
+                      return { box: `/homes/${basename(path)}`, git };
+                    })
+                  : undefined;
+                const late = () =>
+                  new SandboxError({ reason: 'timeout', detail: `no exit after ${c.minutes} minutes` });
+                const bounded = { duration: Duration.minutes(c.minutes), orElse: () => Effect.failSync(late) };
+                yield* Effect.timeoutOrElse(before(c, home), bounded);
+                if (c !== toolchain) yield* provision;
+                const input = put(c.input ?? work.input, sandboxPaths.input);
+                yield* Effect.timeoutOrElse(input, bounded);
+                yield* Effect.forkScoped(
+                  Effect.repeat(
+                    input.pipe(Effect.catch(e => Effect.logWarning('box input refresh failed', e))),
+                    Schedule.spaced('1 minute')
                   )
                 );
-                if (out.code !== 0) return yield* makeInfraError(`toolchain exited ${out.code}: ${out.output.trim()}`);
-                ready = true;
+                const env = makeSandboxEnv(c, home?.box ?? sandboxPaths.tmp);
+                const secrets = readSecretValues(c.secrets);
+                const argv = [
+                  String(c.minutes),
+                  c.readonly ? 'ro' : 'rw',
+                  ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
+                  c.cmd,
+                  ...c.args,
+                ];
+                const id = randomUUID();
+                let code: number | undefined;
+                let pulled = false;
+                yield* Effect.addFinalizer(() =>
+                  pulled
+                    ? Effect.void
+                    : Effect.timeout(
+                        Effect.interruptible(
+                          Effect.retry(sync.withPermits(1)(Effect.andThen(box.op('stop', [id]), pullBack(home))), {
+                            times: 2,
+                          })
+                        ),
+                        '5 minutes'
+                      ).pipe(Effect.catchCause(() => Effect.sync(() => unfinished.set(id, home))))
+                );
+                const ended = Effect.gen(function* () {
+                  if (code === undefined) return yield* makeInfraError('the box stream ended without an exit code');
+                  yield* sync.withPermits(1)(pullBack(home));
+                  pulled = true;
+                  return { code };
+                });
+                return box.run(argv, secrets, c.network, id).pipe(
+                  Stream.filter((piece): piece is string => {
+                    code = typeof piece === 'string' ? undefined : piece.code;
+                    return code === undefined;
+                  }),
+                  Stream.concat(Stream.fromEffect(ended)),
+                  Stream.interruptWhen(Effect.andThen(Effect.sleep(Duration.minutes(c.minutes)), Effect.fail(late())))
+                );
               })
             );
 
-            if (work.git.GIT_INDEX_FILE && existsSync(work.git.GIT_INDEX_FILE))
-              copyFileSync(work.git.GIT_INDEX_FILE, syncIndex);
-            yield* Effect.addFinalizer(() =>
-              Effect.gen(function* () {
-                yield* Effect.ignore(Effect.timeout(Effect.interruptible(sync.withPermits(1)(recover)), '5 minutes'));
-                rmSync(syncIndex, { force: true });
-                if (unfinished.size > 0)
-                  return yield* Effect.logWarning(
-                    `kept the box of ${basename(work.dir)}: its last work did not come back`
-                  );
-                yield* Effect.ignore(Effect.timeout(Effect.interruptible(Scope.close(scope, Exit.void)), '1 minute'));
-              })
-            );
-            if (graph && !graph.readonly && work.base) {
-              const files = yield* hostGit(work.git, ['ls-tree', '--name-only', work.head ?? work.base]);
-              const steps = makeToolchainSetupCommands(files.toString('utf8').split('\n'), graph.toolchain);
-              if (steps.length > 0) {
-                toolchain = {
-                  cmd: 'sh',
-                  args: ['-ec', steps.join('\n')],
-                  dir: work.dir,
-                  env: {},
-                  network: 'open',
-                  minutes: 30,
-                };
-                yield* provision;
-              }
+          const provision = provisioning.withPermits(1)(
+            Effect.gen(function* () {
+              if (ready || !toolchain) return;
+              const out = yield* Effect.scoped(
+                Stream.runFold(
+                  lines(toolchain),
+                  () => ({ code: 0, output: '' }),
+                  (exit, piece) =>
+                    typeof piece === 'string'
+                      ? { ...exit, output: (exit.output + piece + '\n').slice(-2000) }
+                      : { ...exit, ...piece }
+                )
+              );
+              if (out.code !== 0) return yield* makeInfraError(`toolchain exited ${out.code}: ${out.output.trim()}`);
+              ready = true;
+            })
+          );
+
+          if (work.git.GIT_INDEX_FILE && existsSync(work.git.GIT_INDEX_FILE))
+            copyFileSync(work.git.GIT_INDEX_FILE, syncIndex);
+          yield* Effect.addFinalizer(() =>
+            Effect.gen(function* () {
+              yield* Effect.ignore(Effect.timeout(Effect.interruptible(sync.withPermits(1)(recover)), '5 minutes'));
+              rmSync(syncIndex, { force: true });
+              if (unfinished.size > 0)
+                return yield* Effect.logWarning(
+                  `kept the box of ${basename(work.dir)}: its last work did not come back`
+                );
+              yield* Effect.ignore(Effect.timeout(Effect.interruptible(Scope.close(scope, Exit.void)), '1 minute'));
+            })
+          );
+          if (graph && !graph.readonly && work.base) {
+            const files = yield* hostGit(work.git, ['ls-tree', '--name-only', work.head ?? work.base]);
+            const steps = makeToolchainSetupCommands(files.toString('utf8').split('\n'), graph.toolchain);
+            if (steps.length > 0) {
+              toolchain = {
+                cmd: 'sh',
+                args: ['-ec', steps.join('\n')],
+                dir: work.dir,
+                env: {},
+                network: 'open',
+                minutes: 30,
+              };
+              yield* provision;
             }
-            return { lines };
-          }),
-      };
-    })
-  );
+          }
+          return { lines, replay: makeBlockReplay() };
+        }),
+    };
+  });
 
 const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => void) =>
   Effect.tryPromise({
@@ -314,7 +313,7 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
     })
   );
 
-export const boxRunner = (o: { url: string; data: string }): Layer.Layer<Runner> =>
+export const makeRemoteRunner = (o: { url: string; data: string }): Effect.Effect<SandboxRunner> =>
   makeBoxRunner(o.data, (work, graph) =>
     Effect.gen(function* () {
       const url = `${o.url}/${basename(work.dir)}`;

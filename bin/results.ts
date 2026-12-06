@@ -1,11 +1,10 @@
 import type { Graph } from '../src/folder.ts';
-import { getRunOrigin } from '../src/meta.ts';
 import { findCheckFields, sumHumanInteractions } from '../src/results.ts';
 import { makeVersionLabels } from '../src/labels.ts';
 import type { RunResults } from '../studio/src/results/result.ts';
 import { readTraceSync } from '../src/store.ts';
 import { isRunDone } from '../src/workflow.ts';
-import { type RunRecord, type Trace, isOnSubject } from '../src/types.ts';
+import { type RunRecord, type Trace, isOnSubject } from '../src/record.ts';
 import { readStoredRuns } from '../bench/runs.ts';
 
 const findDeadReason = (run: RunRecord, trace: Trace[]) =>
@@ -39,7 +38,6 @@ const humans = {
 const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
   readStoredRuns({ data, checks: graph?.checks }).map(({ run, labels, latest }) => {
     const id = run.id;
-    const origin = getRunOrigin(run.meta);
     const trace = readTraceSync(data, id);
     const dead = isOnSubject(run) ? findDeadReason(run, trace) : undefined;
     const started = trace.flatMap(line =>
@@ -62,9 +60,7 @@ const readRuns = (data: string, graph?: Pick<Graph, 'checks'>): RunResults[] =>
         ...(run.graph && { graph: run.graph }),
         ...(dimensions('model') && { model: dimensions('model') }),
         ...(dimensions('harness') && { harness: dimensions('harness') }),
-        ...(origin && { plugin: origin.plugin, job: origin.job }),
       },
-      ...(run.meta && { meta: run.meta }),
       results: Object.fromEntries([
         [
           'humans',

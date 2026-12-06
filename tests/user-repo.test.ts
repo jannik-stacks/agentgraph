@@ -17,20 +17,20 @@ import { basename, delimiter, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
-import { findDeadCheckouts } from '../src/mirror.ts';
+import { findDeadCheckouts } from '../src/plugins/git.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
-import { mergePull, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
+import { mergePull, takeFolderStarts, writePullToRepo, writeReview } from './tracker-cli-fixtures.ts';
 import { ensureBase, ensureGraph, ensureInstance } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 
 import { start as main } from '../src/main.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const hooks = (
@@ -123,8 +123,9 @@ afterAll(() => {
   delete process.env.AGENTGRAPH_PROXY_KEYS;
 });
 
-const drive = async (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) =>
-  main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup: await readTestSetup() }, s =>
+const drive = async (i: { tracker: string; data: string; base: string }, turns: SessionEvent[][]) => {
+  const setup = await readTestSetup();
+  const services = (s: Parameters<NonNullable<Parameters<typeof main>[1]>>[0]) =>
     Layer.mergeAll(
       makeFolderLayer(s.trackerDir, undefined, s.trust),
       fileStore(s.data),
@@ -135,8 +136,10 @@ const drive = async (i: { tracker: string; data: string; base: string }, turns: 
         cache: '',
       }),
       replaySession(turns)
-    )
-  );
+    );
+  await takeFolderStarts(i.tracker, i.data, setup, services);
+  return main({ graph: sandboxGraph, issue: 1, data: i.data, marked: true, base: i.base, setup }, services);
+};
 
 const push = (message: string): Proposal => ({ kind: 'push', branch: 'agentgraph/1', message });
 const pull: Proposal = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };

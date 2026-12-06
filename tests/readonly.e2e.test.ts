@@ -6,7 +6,7 @@ import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { sandboxImage } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 import { git, tmp } from './kit.ts';
 
 const up = () =>
@@ -35,7 +35,7 @@ const run = (readonly: boolean) => {
     Sandbox.pipe(
       Effect.flatMap(s =>
         Effect.gen(function* () {
-          const work = yield* s.checkout('main');
+          const work = yield* s.checkout({ from: 'main' });
           const out = yield* s.exec({
             cmd: 'sh',
             args: ['-c', tries],

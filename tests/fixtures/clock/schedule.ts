@@ -1,8 +1,8 @@
 import { registerHooks } from 'node:module';
-import { makeHandler } from '../../../src/plugin.ts';
+import { makeHandler } from '../../../src/define.ts';
 import { Advance } from './advance.ts';
 
-let now = Date.parse('2026-01-01T00:00:00.000Z');
+let now = Date.parse('2099-01-01T00:00:00.000Z');
 const timers = new Set<{ at: number; run: () => unknown }>();
 Date.now = () => now;
 (globalThis as { fakeSleep?: unknown }).fakeSleep = (ms: number, value: unknown, options?: { signal?: AbortSignal }) =>
@@ -15,7 +15,7 @@ Date.now = () => now;
   });
 registerHooks({
   resolve: (specifier, context, nextResolve) =>
-    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/schedule.ts')
+    specifier === 'node:timers/promises' && context.parentURL?.endsWith('/plugins/poll.ts')
       ? { url: 'fake:timers', shortCircuit: true }
       : nextResolve(specifier, context),
   load: (url, context, nextLoad) =>

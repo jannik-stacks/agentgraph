@@ -5,7 +5,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { makeStudioPagesPlugin } from '../studio/plugins.ts';
-import type { BenchData, BenchRow } from '../studio/src/bench/data.ts';
+import type { BenchRow } from '../bench/runs.ts';
+import type { BenchData } from '../studio/src/bench/data.ts';
 import { getQuantile } from '../src/stats.ts';
 import { createStudioServer, runStudioAction, startStudioServer, studioDependency } from './studio.ts';
 import { makeRun, tmp, makeIssueSubject } from './kit.ts';
@@ -25,7 +26,7 @@ import {
   readBenchRowResults,
   summarise,
 } from '../bench/score.ts';
-import { type Trace } from '../src/types.ts';
+import { type Trace } from '../src/record.ts';
 
 type Row = BenchRow;
 const serveBench = (out: string, sets: string[]) => {
@@ -334,15 +335,14 @@ describe('the bench page data', () => {
     const input = { case: 'c', arm: 'v2', repeat: 1, attempt: 1 };
     const data = join(out, 'data');
     mkdirSync(join(data, 'issue-1'), { recursive: true });
-    const origin = { plugin: 'bench', version: 'v', job: 'set', input: null };
     const versions = { engine: 'abc123', harnesses: { opencode: '1.19.0' } };
     const run = makeRun({
       id: 'issue-1',
       started: at,
       workflow: 'issue',
-      meta: { engine: { origin }, bench: input },
       versions,
     });
+    writeFileSync(join(data, 'issue-1', 'bench.json'), JSON.stringify(input));
     writeFileSync(join(data, 'issue-1', 'run.json'), '{');
     writeFileSync(join(data, 'issue-1', 'labels.jsonl'), '{"key":"engine","value":"written"}\n');
     serveBench(out, [out]);
@@ -421,7 +421,7 @@ describe('bench spread', () => {
           keys: [],
           weighting: 'composite',
           tone: () => '',
-          rowCost: () => 0,
+          cacheOff: false,
           picked: p!.key,
           onPick: () => {},
         })
@@ -430,6 +430,28 @@ describe('bench spread', () => {
         'href="/runs/run-floor?data=%2Fb%2Fa%2Ffloor%2Fdata"',
         'href="/runs/run-v2?data=%2Fb%2Fa%2Fv2%2Fdata"',
       ]);
+      const mixed = summarise(
+        [
+          row({ hidden: 1, usd: 1, usdUncached: 2 }),
+          row({ repeat: 2, hidden: 0, usd: 3, usdUncached: 6 }),
+          row({ case: 'b', vsHuman: { opus: 1 }, usd: 2, usdUncached: 4 }),
+        ],
+        { ...lens, w: defaultBenchScoreWeights, by: [] }
+      )[0]!;
+      const cells = [
+        ...renderToStaticMarkup(
+          createElement(Forest, {
+            points: [mixed],
+            keys: [],
+            weighting: 'composite',
+            tone: () => '',
+            cacheOff: true,
+            picked: null,
+            onPick: () => {},
+          })
+        ).matchAll(/<td[^>]*>([^<]*)<\/td>/g),
+      ].map(m => m[1]);
+      expect(cells.slice(-4)).toEqual(['2', '50%', '$4.000 ± $1.633', '1.0 min']);
     } finally {
       vi.unstubAllGlobals();
       await server.close();

@@ -6,6 +6,7 @@ export default {
   providers: makeProviders(),
   plugins: [
     github(),
+    git(),
     folder(),
     local(),
     box(),
@@ -13,7 +14,6 @@ export default {
     token(),
     password(),
     defaults(),
-    eyes(),
     board(),
     limits(),
     schedule(),
@@ -21,37 +21,36 @@ export default {
 } satisfies HarnessSettings;
 ```
 
-The host imports these factories in `agentgraph.config.ts`. A plugin is a named entry that can supply a tracker, a runner, comment syntax, request handlers, triggers, a watch, tools, hooks or a page. The table below shows where each runs. The engine builds a registry from this list and calls hooks in list order. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
+The host imports these factories in `agentgraph.config.ts`. Each factory uses `definePlugin`. The engine builds a registry from this list and calls hooks in list order. The shipped `git` plugin answers every workspace request; the engine adds it when no listed plugin handles `workspace.open`, and `plugins.git` in settings.yaml sets its group or container either way. `AGENTGRAPH_CONFIG` selects another config file. The graph folder supplies the workflow and the values its plugins read. <!-- code: agentgraph.config.ts src/harnesses.ts#readConfigFile src/plugin.ts#readPlugins src/folder.ts#loadGraph -->
 
 ## Run
 
-| Part              | Input                                      | Work                                                                                                                     |
-| ----------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Graph loader      | Graph files and plugin registry            | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
-| Scheduler         | Tracker scan, inbox events and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
-| Run state machine | Workflow, current run and step outcome     | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
-| Run driver        | Current step                               | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
-| Store             | Run updates, checks and trace lines        | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
+| Part              | Input                                                      | Work                                                                                                                     |
+| ----------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Graph loader      | Graph files and plugin registry                            | Check keys and references. Compile each workflow into ordered steps and transitions.                                     |
+| Scheduler         | Tracker scan, [engine commands](events.md) and stored runs | Find work by issue. Start or wake a run. Keep one drive per run in the loop and limit concurrent checkouts and sessions. |
+| Run state machine | Workflow, current run and step outcome                     | Choose the next step and status. Set `running`, `waiting`, `done` or `stopped`.                                          |
+| Run driver        | Current step                                               | Open the checkout, run the agent or command, evaluate checks and apply allowed proposals. Save the transition.           |
+| Store             | Run updates, checks and trace lines                        | Replace `run.json` and append to `checks.jsonl` and `trace.jsonl`. Read the saved state on the next drive.               |
 
-<!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanInbox src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
+<!-- code: src/workflow.ts#compileWorkflow src/main.ts#start src/run/scan.ts#scanIssuesAndRunningRuns src/run/pool.ts#syncTracker src/workflow.ts#transition src/run/steps.ts#runSteps src/run/execute.ts#waitForSlot src/run/settle.ts#writeProposals src/store.ts#fileStore -->
 
-## Where plugin code runs
+## Plugins
 
-| Plugin field          | Where it runs              | Examples                                                                                   |
-| --------------------- | -------------------------- | ------------------------------------------------------------------------------------------ |
-| `tracker`             | Runs in engine             | `github`, `folder` read issues and apply writes.                                           |
-| `runner`              | Runs in engine             | `local`, `box` open the sandbox workspace for a checkout.                                  |
-| `command.run` handler | Runs where the plugin runs | `local`, `box` run each command and stream its lines.                                      |
-| `login.check` handler | Runs where the plugin runs | `token`, `password`, `none` decide who can use Studio.                                     |
-| `syntax`              | Runs in engine             | A labels plugin maps labels to verbs; [comments](plugin-examples.md#comments) parses commands. |
-| `triggers`            | Runs in engine             | `match` returns a call, `move` selects a review response, `columns` requests tracker data. |
-| `watch`               | Runs in engine             | The selected tracker watches for changes.                                                  |
-| `events` hook         | Runs where the plugin runs | `schedule` sends events for a workflow and issue.                                          |
-| `tools`               | Runs in engine             | An agent calls the tools its role selects.                                                 |
-| `on` hooks            | Runs where the plugin runs | `eyes` reacts to deliveries, `board` updates fields, `limits` checks spend and time.       |
-| `page.read`           | Runs in engine             | The example config adds `dashboard`. Studio renders its reply.                             |
+All plugins use `definePlugin`.
 
-A plugin runs in the engine process unless its `plugins` entry sets `group` or `container`; then it runs in a group process or container next to the engine and serves its requests and hooks over a socket. See [containers](plugins.md#containers). Bench and Results use readers and views in Studio. <!-- code: src/plugins/index.ts src/plugin.ts#readPlugins src/serve.ts#startGroup src/services.ts#pickTracker studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
+| Field | Execution |
+| --- | --- |
+| `keys` | Declare settings and workflow key schemas. |
+| `handles`, `hooks`, `handlers` | Serve requests and engine hooks in the plugin's process. |
+| `hooks['instances.changed']` | Start and stop the plugin's own loop. |
+| `tools` | Supply agent tools in process, in a group or in a container. |
+| `runner` | Open sandbox workspaces in the engine process. |
+| `page.read`, `cli` | Supply Studio pages and CLI verbs in the engine process. |
+
+`definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Pages, CLI verbs and runner factories run in the engine process. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
+
+The selected tracker handles `subject.read`. `command.run` handlers execute commands and stream their lines. `login.check` handlers decide who can use Studio. These are request handlers. The example config also adds a dashboard page. Bench and Results use readers and views in Studio. <!-- code: src/services.ts#pickTracker src/requests.ts#RunCommand src/requests.ts#CheckLogin src/plugins/index.ts studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 
 ## Terms
 
@@ -65,13 +64,13 @@ A plugin runs in the engine process unless its `plugins` entry sets `group` or `
 | Proposal         | An action an agent asks the engine to take.                                                                                      |
 | Check, result    | A script or judge produces a result. Its pass rule and mode control what happens next.                                           |
 | Sync, trace      | A sync reads changes and drives runs. A trace records what happened in one run.                                                  |
-| Retro            | A workflow that runs in response to `feedback`.                                                                                  |
+| Retro            | A workflow that looks back at earlier runs, for example on `closed` or `schedule`.                                               |
 
-<!-- code: src/folder.ts#Graph src/folder.ts#SkillFile src/workflow.ts#Step src/types.ts#Agent src/session.ts#Session src/proposal.ts#AgentProposal src/types.ts#Check src/types.ts#Run src/types.ts#Trace src/run/events.ts#isRetro -->
+<!-- code: src/folder.ts#Graph src/schemas.ts#SkillFile src/workflow.ts#Step src/schemas.ts#Agent src/session.ts#Session src/plugins/proposal.ts#Drafted src/schemas.ts#Check src/record.ts#Run src/record.ts#Trace -->
 
 ## Documentation
 
 - Define a graph with the [file reference](reference.md), [workflow rules](workflows.md), [checks](checks.md) and [proposals](proposals.md).
-- Review the [plugin interfaces](plugins.md), [sandbox and harnesses](sandbox.md), [stored runs](runs.md) and [Bench](bench.md).
+- Review [events](events.md), the [plugin interfaces](plugins.md), [sandbox and harnesses](sandbox.md), [stored runs](runs.md) and [Bench](bench.md).
 - Run an instance with the [local guide](local.md), [CLI](cli.md), [GitHub tracker](github.md) or [hosting guide](hosting.md).
 - Work on the repository with the [development tools](patterns.md).

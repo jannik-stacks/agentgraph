@@ -1,6 +1,6 @@
 import { useAtom } from 'jotai';
 import { lazy, Suspense, useMemo } from 'react';
-import { queryParam } from '../state.ts';
+import { makeQueryParamAtom } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from './ResultTable.tsx';
 import { ResultsData } from './data.ts';
@@ -9,8 +9,11 @@ import { Button, Help, Live, Loading, Muted, Select } from '../ui.tsx';
 const ResultChart = lazy(() => import('./ResultChart.tsx'));
 
 const params = Object.fromEntries(
-  ['view', 'by', 'trend', 'dead', 'y', 'x', 'color', 'facet', 'run'].map(k => [k, queryParam(k)])
-) as Record<'view' | 'by' | 'trend' | 'dead' | 'y' | 'x' | 'color' | 'facet' | 'run', ReturnType<typeof queryParam>>;
+  ['view', 'by', 'trend', 'dead', 'y', 'x', 'color', 'facet', 'run'].map(k => [k, makeQueryParamAtom(k)])
+) as Record<
+  'view' | 'by' | 'trend' | 'dead' | 'y' | 'x' | 'color' | 'facet' | 'run',
+  ReturnType<typeof makeQueryParamAtom>
+>;
 
 const optionHints: Record<string, string> = {
   none: 'All runs together.',
@@ -127,24 +130,6 @@ const Sheet = ({ value }: { value: Extract<typeof ResultsData.Type, { kind: 'rea
             </Button>
           )}
         </div>
-        {runs.some(r => r.meta) && (
-          <details className="text-xs">
-            <summary className="cursor-pointer">Run metadata</summary>
-            {runs
-              .filter(r => r.meta)
-              .map(r => (
-                <details key={r.key} className="ml-3 py-1">
-                  <summary className="cursor-pointer">{r.key}</summary>
-                  {Object.entries(r.meta!).map(([owner, data]) => (
-                    <div key={owner} className="p-2">
-                      <strong>{owner}</strong>
-                      <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(data, null, 2)}</pre>
-                    </div>
-                  ))}
-                </details>
-              ))}
-          </details>
-        )}
         {runs.length === 0 ? (
           <p className="text-xs text-zinc-500">No results here yet.</p>
         ) : view === 'chart' && field ? (

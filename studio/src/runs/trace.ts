@@ -1,17 +1,13 @@
-import { Struct } from 'effect';
-import { listedRunFields, type OpenedRun, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
+import { Option, Schema, Struct } from 'effect';
+import { listedRunFields, type RunLineCount, type ServedRun } from '../../../src/actions.ts';
 import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
 import { formatOutcomeDetail } from '../../../src/workflow.ts';
-import {
-  type CheckResult,
-  type Outcome,
-  type RunRecord,
-  type TimelineLine,
-  type Trace,
-  isOnSubject,
-} from '../../../src/types.ts';
+import type { Draft } from '../../../src/proposal.ts';
+import { Proposal } from '../../../src/plugins/proposal.ts';
+import { type CheckResult } from '../../../src/result.ts';
+import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/record.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6
@@ -36,7 +32,7 @@ export const formatCheckValue = ({ value, share }: Pick<CheckResult, 'value' | '
     ...(share === undefined ? [] : [`${Math.round(share * 100)}% of items passed`]),
   ].join(', ');
 
-export const detail = (o: Outcome) =>
+export const formatOutcome = (o: Outcome) =>
   o.kind === 'failed'
     ? [
         ...o.checks.map(c => `${c.check} failed`),
@@ -45,21 +41,42 @@ export const detail = (o: Outcome) =>
       ].join('; ')
     : formatOutcomeDetail(o);
 
+export const pickProposal = (draft: typeof Draft.Type): Proposal | undefined =>
+  Schema.is(Proposal)(draft) ? draft : undefined;
+
 export const findTraceLinks = (trace: Trace[]): { pull?: string; branch?: string } => {
   let pull: string | undefined;
   let branch: string | undefined;
   for (const line of trace) {
     if (!('applied' in line) || !line.applied.ok) continue;
-    const p = line.applied.proposal;
+    const { url } = line.applied;
+    const p = pickProposal(line.applied.proposal);
+    if (!p) continue;
     if ('branch' in p) branch = p.branch;
-    if (p.kind === 'pull_request') pull = line.applied.url ?? pull;
+    if (p.kind === 'pull_request') pull = url ?? pull;
     else if (p.kind === 'comment') pull = /^Pull request: (\S+)$/m.exec(p.body)?.[1] ?? pull;
   }
   return { ...(pull && { pull }), ...(branch && { branch }) };
 };
 
+const LimitLine = Schema.Struct({
+  plugin: Schema.Literal('limits'),
+  data: Schema.Struct({
+    usdPerRun: Schema.Struct({
+      label: Schema.optionalKey(Schema.Struct({ name: Schema.String, actor: Schema.String })),
+    }),
+  }),
+});
+
+export const findLimitSource = (lines: TimelineLine[]) => {
+  const line = lines.flatMap(l => Option.toArray(Schema.decodeUnknownOption(LimitLine)(l))).at(-1);
+  const label = line?.data.usdPerRun.label;
+  return line && (label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml');
+};
+
 export const makeRunSummary = (run: RunRecord, lines: TimelineLine[]) => ({
   ...getRunSpend(lines),
+  ...(findLimitSource(lines) && { limit: findLimitSource(lines)! }),
   ...(lines.length > 0 && { lastAt: lines.at(-1)!.at }),
   trail: isOnSubject(run) ? makeRunTrail(lines) : [],
   urls: lines.flatMap(line =>
@@ -74,8 +91,6 @@ export const pickListedRun = (run: RunRecord, body: boolean) =>
     run,
     listedRunFields.filter(k => body || k !== 'body')
   );
-
-export type { OpenedRun, ServedRun };
 
 export type TraceLineWithKey<K extends string> = Extract<TimelineLine, Record<K, unknown>>;
 
@@ -133,7 +148,7 @@ export const splitTraceIntoVisitedSteps = (trace: TimelineLine[]) => {
   return visits;
 };
 
-export const lineAt = (trace: TimelineLine[], at: string | null) =>
+export const findLineAt = (trace: TimelineLine[], at: string | null) =>
   at === null
     ? undefined
     : (trace.find(l => 'applied' in l && l.applied.at === at) ??
@@ -141,19 +156,19 @@ export const lineAt = (trace: TimelineLine[], at: string | null) =>
       trace.find(l => 'applied' in l && l.at >= at) ??
       trace.find(l => l.at >= at));
 
-export const makeDataHref = (href: string, data: string | null | undefined) =>
-  data ? `${href}${href.includes('?') ? '&' : '?'}data=${encodeURIComponent(data)}` : href;
+export const appendQueryParam = (href: string, key: string, value: string | null | undefined) =>
+  value ? `${href}${href.includes('?') ? '&' : '?'}${key}=${encodeURIComponent(value)}` : href;
 
 export const makeRunKey = (instance: string | undefined, id: string) => JSON.stringify([instance ?? '', id]);
 
-export const atLink = (run: string, at?: string, data?: string | null) =>
-  makeDataHref(`/runs/${encodeURIComponent(run)}${at ? `?at=${at}` : ''}`, data);
+export const makeRunLink = (run: string, at?: string, data?: string | null) =>
+  appendQueryParam(`/runs/${encodeURIComponent(run)}${at ? `?at=${at}` : ''}`, 'data', data);
 
-export const graphLink = (r: ServedRun, step: string) =>
+export const makeGraphLink = (r: ServedRun, step: string) =>
   `/graph?run=${encodeURIComponent(`${r.fixture}:${r.run.id}`)}&step=${encodeURIComponent(`${r.run.workflow}/${step}`)}`;
 
-export const locatedLink = (found: Located) =>
-  'run' in found ? atLink(found.run, found.at) : `/runs?issue=${found.issue}`;
+export const makeLocatedLink = (found: Located) =>
+  'run' in found ? makeRunLink(found.run, found.at) : `/runs?issue=${found.issue}`;
 
 export const isGitHubRef = (text: string) =>
   /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/(?:issues|pull)\/\d+\S*$/.test(text) || /^\d{7,}$/.test(text);

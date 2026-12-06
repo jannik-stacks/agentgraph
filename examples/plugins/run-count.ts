@@ -1,6 +1,6 @@
-import { makePlugin, PageData } from '@jannik-stacks/agi/plugins';
+import { definePlugin, PageData } from '@jannik-stacks/agi/plugins';
 
-export default makePlugin({
+export default definePlugin({
   name: 'run-count',
   page: {
     title: 'Run count',

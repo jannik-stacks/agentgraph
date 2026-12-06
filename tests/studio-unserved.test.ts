@@ -56,7 +56,7 @@ it('sends a change for a run record but not for a run checkout', async () => {
     root: data,
     cacheDir: join(dir, 'vite'),
     plugins: [makeStudioPagesPlugin()],
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, watch: { usePolling: true } },
     optimizeDeps: { noDiscovery: true },
     logLevel: 'silent',
   });

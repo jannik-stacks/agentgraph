@@ -167,17 +167,13 @@ reread this list and ask whether a restructure or rename would remove an excepti
 one without that check.
 
 - **Layer constructors are named `<how><Service>`, without a verb:**
-  `fileStore`, `harnessSession`, `dockerRunner`, `boxRunner`, `hostSandbox` and the test double `replaySession`.
+  `fileStore`, `harnessSession`, `hostSandbox` and the test double `replaySession`.
   They read as values handed to `Effect.provide`. `bin/style.mjs` exempts exactly the ones it
   would flag.
 - **Plugins are named after what they are:** `opencode()`, `claude()`, `pi()`, `github()`, `token()`
   and the other built-ins read in `agentgraph.config.ts` the way Vite's `vue()` does. The auth names
   are also the values of `AGENTGRAPH_AUTH`. The harness schema helper `some` reads as
   `some(Str, 'type', 'id')`, a list of optional fields. `bin/style.mjs` exempts these names.
-- **The public `tool()` helper keeps the AI SDK name:** plugin files use the same spelling as the
-  SDK definition it delegates to. `bin/style.mjs` exempts this helper.
-- **`optional()` marks a need that may have no handler:** it reads as `needs: { setField: optional(SetField) }`,
-  the way `Schema.optional` marks a field. `bin/style.mjs` exempts it.
 
 ## Commits
 
@@ -197,7 +193,8 @@ Each rule here names the check that enforces it. A `bin/ratchets.mjs` count fail
 `bin/ratchets.json` and below it until `node bin/ratchets.mjs --write` lowers the number, so the limit follows the tree down.
 
 60. Tracker words (GitHub, pull request, Octokit) belong in tracker plugins; their count in the engine, `src/`
-    outside `src/plugins/`, only goes down (`tracker-words`).
+    outside `src/plugins/`, only goes down (`tracker-words`). The same count in `studio/src` and `bin/`, which also
+    counts `pull_request` and `issue_comment`, only goes down too (`studio-cli-tracker-words`).
 61. The engine does not grow: its line count stays at or under the committed number (`engine-lines`).
 62. Exports serve production code and tests go through them; knip's `@internal` tag, which keeps a test-only
     export alive, only goes down (`internal-tags`).

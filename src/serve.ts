@@ -25,13 +25,13 @@ import {
 } from 'effect';
 import { FetchHttpClient, HttpRouter } from 'effect/http';
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
-import { makeWatch, type RequestHook, type RequestHost } from './define.ts';
+import type { RequestHook, RequestHost } from './define.ts';
 import { Subject } from './event.ts';
-import { keyLocations } from './keys.ts';
+import { type KeyLocation, keyLocations } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { parseJson } from './read.ts';
-import { readDigest, RequestFailure, sent } from './requests.ts';
-import { dockerRunArgs, sandboxImage } from './types.ts';
+import { Handle, readDigest, Refused, RequestFailure, sent, TrackerBinding } from './requests.ts';
+import { dockerRunArgs, sandboxImage } from './exec.ts';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -42,7 +42,7 @@ registerHooks({
     }[specifier];
     if (local)
       return { url: new URL(`./${local}${extname(import.meta.filename)}`, import.meta.url).href, shortCircuit: true };
-    if (['effect', 'ai', 'jose'].some(name => specifier === name || specifier.startsWith(`${name}/`))) {
+    if (['effect', 'jose'].some(name => specifier === name || specifier.startsWith(`${name}/`))) {
       if (context.conditions.includes('require')) return { url: import.meta.resolve(specifier), shortCircuit: true };
       return nextResolve(specifier, { ...context, parentURL: import.meta.url });
     }
@@ -60,14 +60,8 @@ export const SchemaDocument = Schema.declare(
 const readSchema = (document: JsonSchema.Document<'draft-2020-12'>) =>
   SchemaRepresentation.fromJsonSchemaDocument(document, { patterns: 'apply' }) as Schema.Codec<unknown, unknown>;
 
-export const Handle = Schema.Struct({ digest: Schema.String, stream: Schema.optionalKey(Schema.Literal(true)) });
-
 export const PluginDescription = Schema.Struct({
   name: Schema.String,
-  needs: Schema.Record(
-    Schema.String,
-    Schema.Struct({ ...Handle.fields, request: Schema.String, optional: Schema.optionalKey(Schema.Literal(true)) })
-  ),
   handles: Schema.Record(Schema.String, Handle),
   settings: Schema.optionalKey(SchemaDocument),
   claims: Schema.Array(
@@ -79,20 +73,9 @@ export const CallContext = Schema.Struct({
   caller: Schema.String,
   subject: Schema.NullOr(Subject),
   operation: Schema.String,
-  handled: Schema.Array(Schema.String),
   repo: Schema.optionalKey(Schema.String),
-  tracker: Schema.optionalKey(
-    Schema.Struct({
-      plugin: Schema.String,
-      dir: Schema.optionalKey(Schema.String),
-      trust: Schema.optionalKey(Schema.Array(Schema.String)),
-      as: Schema.optionalKey(Schema.String),
-      studio: Schema.optionalKey(Schema.String),
-    })
-  ),
-  meta: Schema.optionalKey(Schema.Unknown),
+  tracker: Schema.optionalKey(TrackerBinding),
   key: Schema.optionalKey(Schema.Unknown),
-  claims: Schema.Record(Schema.String, Schema.Unknown),
 });
 
 export const pluginEnv = ['AGENTGRAPH_PLUGIN_SECRET', 'AGENTGRAPH_PLUGIN_SOCKETS'];
@@ -309,9 +292,12 @@ type GroupSpec = {
   stopMs: number;
 };
 
+export const callRoutes = { call: {}, 'call.stream': { stream: true }, claim: {} } as const;
+
 const openGroup = async (
   spec: GroupSpec,
   launch: (launch: GroupLaunch) => string[],
+  openHost: (plugin: string) => RequestHost,
   evict: () => void,
   known?: readonly (typeof PluginDescription.Type)[]
 ) => {
@@ -374,27 +360,25 @@ const openGroup = async (
     );
     const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
     const calls = new Map<string, RequestHost>();
-    const needs = descriptions.flatMap(({ name, needs }) =>
-      Record.values(needs).map(
-        ({ request, stream }) =>
-          [
-            request,
-            {
-              ...(stream && { stream }),
-              run: async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
-                const host = calls.get(headers[callHeader] ?? '');
-                if (!host) throw new Error(`plugin ${name} calls ${request} outside a call the engine made`);
-                return host.need(request, payload, undefined, AbortSignal.any([host.signal, signal]));
-              },
-            },
-          ] as const
-      )
-    );
-    const needed = makeWireHandler(Record.fromEntries(needs));
-    const server = await startSocket(join(sockets, 'engine.sock'), secret, request => needed.handler(request));
+    const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
+      const { plugin, tag, digest, input } = payload as Record<'plugin' | 'tag' | 'digest', string> & {
+        input: unknown;
+      };
+      const host = calls.get(headers[callHeader] ?? '') ?? openHost(plugin);
+      return host.send!(tag, digest, input, AbortSignal.any([host.signal, signal])).catch((error: unknown) => {
+        throw error instanceof Refused ? new RequestFailure(error.reason, Schema.encodeSync(Refused)(error)) : error;
+      });
+    };
+    const claim = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const { at, name, key, step } = payload as Record<'name' | 'key', string> & { at: KeyLocation; step?: string };
+      return calls.get(headers[callHeader] ?? '')?.claim?.(at, name, key, step);
+    };
+    const called = makeWireHandler({ call: { run }, 'call.stream': { stream: true, run }, claim: { run: claim } });
+    const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
+    const crashed = exited.then(() => running.has(sockets));
     void exited.then(() => (server.close(), close()));
-    return { descriptions, calls, call: plugin.call };
+    return { descriptions, calls, call: plugin.call, crashed };
   } catch (error) {
     await close();
     throw error;
@@ -404,24 +388,24 @@ const openGroup = async (
 type ServedGroup = Awaited<ReturnType<typeof openGroup>>;
 
 const makeServedPlugin = (
-  { name, needs, handles, settings, claims }: typeof PluginDescription.Type,
+  { name, handles, settings, claims }: typeof PluginDescription.Type,
   connect: () => Promise<ServedGroup>
 ) => {
-  const keys = claims.flatMap(claim => (claim.at === 'settings' && claim.key !== name ? [claim.key] : []));
+  let last: { instances: unknown[] } | undefined;
   const send =
     (tag: string): RequestHook =>
     async (payload, host) => {
       const group = await connect();
+      if (tag === 'instances.changed' && (last = payload as { instances: unknown[] }).instances.length)
+        void group.crashed.then(
+          again => again && last === payload && send(tag)(payload, host).catch((e: Error) => host.log(e.message))
+        );
       const call = randomUUID();
       group.calls.set(call, host);
       const context: typeof CallContext.Encoded = {
-        ...Struct.pick(host, ['caller', 'operation', 'handled', 'repo', 'tracker']),
+        ...Struct.pick(host, ['caller', 'operation', 'repo', 'tracker']),
         subject: host.subject ?? null,
-        meta: host.meta?.read(),
         key: host.key,
-        claims: Record.fromEntries(
-          await Promise.all(keys.map(async key => [key, await host.claim?.('settings', '', key)] as const))
-        ),
       };
       const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
       return group.call(`${name}/${tag}`, payload, headers, host.signal, () => group.calls.delete(call));
@@ -434,8 +418,6 @@ const makeServedPlugin = (
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
     ...(!Record.isEmptyRecord(on) && { on }),
-    ...(on.events && { watch: makeWatch(on.events) }),
-    needs,
     handles: Record.fromEntries(
       Record.collect(handles, (tag, handle) =>
         Object.hasOwn(sent, tag) ? [] : [[tag, { ...handle, hook: send(tag) }] as const]
@@ -444,7 +426,11 @@ const makeServedPlugin = (
   };
 };
 
-export const startGroup = (spec: GroupSpec, launch: (launch: GroupLaunch) => string[]) => {
+export const startGroup = (
+  spec: GroupSpec,
+  launch: (launch: GroupLaunch) => string[],
+  openHost: (plugin: string) => RequestHost
+) => {
   const key = JSON.stringify([spec, launch.name]);
   const known = groups.get(key);
   if (known) return known;
@@ -452,7 +438,7 @@ export const startGroup = (spec: GroupSpec, launch: (launch: GroupLaunch) => str
   let first: ServedGroup['descriptions'] | undefined;
   const connect = () => {
     if (open) return open;
-    const opening = openGroup(spec, launch, () => void (open === opening && (open = undefined)), first);
+    const opening = openGroup(spec, launch, openHost, () => void (open === opening && (open = undefined)), first);
     opening.catch(() => groups.get(key) === started && groups.delete(key));
     return (open = opening);
   };

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makePlugin, type Event, type Issue } from '@jannik-stacks/agi/plugins';
+import { definePlugin, type Event, type Issue } from '@jannik-stacks/agi/plugins';
 import { makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 import { Effect } from 'effect';
 
@@ -15,9 +15,9 @@ const readSubjects = (dir = '') =>
       return { issue: { ...fields, number: parseInt(file), url: path }, events };
     });
 
-export default makePlugin({
+export default definePlugin({
   name: 'json-files',
-  handles: makeSubjectHandlers({
+  handlers: makeSubjectHandlers({
     read: (_, { tracker, subject }) =>
       Effect.sync(() => {
         const found = readSubjects(tracker?.dir).find(({ issue }) => String(issue.number) === subject.id);

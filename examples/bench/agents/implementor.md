@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: smart
-tools: [read, edit, write, bash, grep, glob]
-returns: [comment, push, pull_request, ask]
+tools: [read, edit, write, bash, grep, glob, comment, push, openPr]
 ---
 You fix one issue in this repo with the smallest change that does everything it asks.
 

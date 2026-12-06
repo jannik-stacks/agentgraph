@@ -1,4 +1,5 @@
-import { existsSync, type FSWatcher, watch as watchFolder } from 'node:fs';
+import { readCheckoutWait } from '../../../src/plugins/checkout.ts';
+import { existsSync, watch as watchFolder } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -8,42 +9,47 @@ import type { Rpc } from 'effect/rpc';
 import { stringify } from 'yaml';
 import type { RequestHost } from '../../../src/define.ts';
 import { makeDispatch, makeHandlers } from '../../../src/dispatch.ts';
-import { type Applied, type Comment, Event, Issue, readIssueNumber } from '../../../src/event.ts';
-import { branchPrefix, hostGit, isAgentBranch, mergeTreeOnto, readGit } from '../../../src/git.ts';
+import { type Applied, type Comment, Event, Issue, readIssueNumber, type Subject } from '../../../src/event.ts';
+import { branchPrefix, hostGit, isAgentBranch, readGit } from '../../../src/git.ts';
+import git from '../../../src/plugins/git.ts';
+import * as push from '../../../src/plugins/git/push.ts';
 import { isAncestor, readInstance, runGit, runRepoGit, runTrackerGit, writeInstance } from '../../../src/instance.ts';
 import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
-import { makePlugin, makePluginFiles, type PluginWatch } from '../../../src/plugin.ts';
-import type { Proposal } from '../../../src/proposal.ts';
+import { definePlugin, engine, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
+import { ReadComment } from '../comments.ts';
+import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
 import { writeFileAtomic } from '../../../src/store.ts';
-import {
-  type FindWrite,
-  makeSubjectsLayer,
-  makeTrackerError,
-  type SetHeader,
-  type SetStatus,
-  type SubjectClose,
-  type SubjectFilter,
-  type SubjectWriteData,
-  type WriteSubject,
-} from '../../../src/subjects.ts';
-import { type Checkout, Checkpoint, TrackerError } from '../../../src/types.ts';
+import { makeSubjectsLayer, makeTrackerError, type SubjectClose, type SubjectFilter, type WriteSubject, TrackerError } from '../../../src/subjects.ts';
+import { Checkpoint } from '../../../src/record.ts';
+import { type Checkout } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
+import { makeRestorer, takeStartEvents } from '../../../src/plugins/starts.ts';
+import {
+  type SetHeader,
+  type SetStatus,
+  type StatusTracker,
+  writeWantedLabels,
+  readIssueStatus,
+  writeIssueStatus,
+} from '../../../src/plugins/status.ts';
+import { closedTrigger } from '../../../src/plugins/closed.ts';
+import {
+  takeOutcomeDrafts,
+  makeOutcomeTools,
+  readTrackerKey,
+  TrackerKey,
+} from '../../../src/plugins/outcomes.ts';
 import {
   getStatusHeader,
   isPostedBy,
   makeBodyWithStatus,
   makePostableProposal,
   makePushResult,
-  readPublished,
   removeRunLink,
-  whyUnpushable,
-  writePushTree,
-  writeRebasedTree,
-  commitPublishedTree,
 } from '../../../src/plugins/posts.ts';
 import {
   findPull,
@@ -53,12 +59,14 @@ import {
   type PullReview,
 } from '../../../src/plugins/pulls.ts';
 import {
+  type FindWrite,
   formatWithheldNote,
   isBotLogin,
   makeIssueFilter,
   makeSubjectHandlers,
   parseIssueLinks,
   parseIssueSearch,
+  type ProposalWrite,
   type SubjectBinding,
 } from '../../../src/plugins/subjects.ts';
 import { verbs } from './folder-cli.ts';
@@ -82,32 +90,155 @@ export const runLocked = async <A>(dir: string, f: () => Promise<A>): Promise<A>
   }
 };
 
-const watchTrackerEdits: PluginWatch = async context => {
-  const watchers = new Map<string, FSWatcher>();
-  const update = async () => {
-    const live = new Map((await context.readInstances()).flatMap(i => (i.dir ? [[i.name, i.dir] as const] : [])));
-    for (const [name, watcher] of watchers)
-      if (!live.has(name)) {
-        watcher.close();
-        watchers.delete(name);
-      }
-    for (const [name, dir] of live)
-      if (!watchers.has(name))
-        watchers.set(
-          name,
-          watchFolder(dir, { recursive: true }, (_, file) => {
-            if (file !== basename(dir) && !file?.startsWith('.tracker.lock'))
-              void context.deliver({ instance: name, events: [], sweep: true });
-          })
-        );
-  };
-  await update();
-  const timer = setInterval(() => void update(), 1000);
-  return async () => {
-    clearInterval(timer);
-    for (const watcher of watchers.values()) watcher.close();
+const writeFolder = (dir: string) => (issue: number, proposal: Proposal) =>
+  Effect.runPromise(
+    makeFolder({ plugin: 'folder', dir }).write({ proposal }, { subject: { plugin: 'folder', id: String(issue) }, operation: randomUUID() })
+  );
+
+const watchEdits = (dir: string, changed: () => void) => {
+  const watcher = watchFolder(dir, { recursive: true }, (_, file) => {
+    if (file !== basename(dir) && !file?.startsWith('.tracker.lock')) changed();
+  });
+  return () => watcher.close();
+};
+
+const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTracker | undefined => {
+  if (!tracker?.dir) return undefined;
+  const folder = makeFolder(tracker);
+  const on = (n: number) => ({ subject: { plugin: 'folder', id: String(n) }, operation: '' });
+  return {
+    read: folder.read,
+    find: folder.find,
+    setStatus: (n, payload) => folder.setStatus(payload, on(n)),
+    setHeader: (n, payload) => folder.setHeader(payload, on(n)),
+    write: (n, proposal, link) =>
+      Effect.gen(function* () {
+        const at = { ...on(n), operation: link.operation };
+        if (!(yield* folder.findWrite({ proposal }, at))) return yield* folder.write({ proposal, link }, at);
+        return undefined;
+      }),
+    ...(tracker.studio && { studio: tracker.studio }),
   };
 };
+
+type Written = Effect.Effect<Rpc.Success<typeof WriteSubject>, TrackerError>;
+type WrapWrite = (payload: ProposalWrite, subject: Subject, send: Written) => Written;
+
+export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
+  definePlugin({
+    name: 'folder',
+    keys: {
+      ...reviewTriggers,
+      closed: closedTrigger,
+      folder: { at: ['settings', 'workflow', 'step'], schema: TrackerKey },
+    },
+    tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
+    hooks: {
+      'session.checked': (input, host) => readCheckoutWait(input, host, () => makeFolder(host.tracker)),
+      'drafts.freeze': (input, { call, files, log, claim }) =>
+        takeOutcomeDrafts(input, { plugin: 'folder', call, files, log, claim, open: openStatus }),
+      'status.changed': async (change, { call, files, log, claim, tracker }) => {
+        const key = await readTrackerKey('folder', change.run, claim);
+        const open = (i: { tracker?: RequestHost['tracker'] }) =>
+          openStatus({
+            tracker: i.tracker && {
+              ...i.tracker,
+              ...(tracker?.as && { as: tracker.as }),
+              ...(tracker?.studio && { studio: tracker.studio }),
+            },
+          });
+        return writeIssueStatus(change, { plugin: 'folder', call, files, log, open, settings: key });
+      },
+      'instances.changed': async ({ instances }, { call, files, log }) => {
+        const restores: (() => Promise<void>)[] = [];
+        const open = instances.flatMap(i => {
+          const tracker = i.tracker?.dir ? { ...i.tracker, dir: i.tracker.dir } : undefined;
+          if (!tracker) return [];
+          const dir = join(files.dir, i.name);
+          const folder = makeFolder(tracker);
+          const read = (n: number) => Effect.runPromise(folder.read(n));
+          const write = writeFolder(tracker.dir);
+          const command = async (m: Event) => {
+            const c = m.comment!;
+            const branch = (await read(m.issue)).pull?.branch;
+            const under = c.path === undefined ? c.under : (c.under ?? c.id);
+            const asked = await call(ReadComment, {
+              instance: i.name,
+              subject: String(m.issue),
+              body: c.body,
+              actor: m.actor,
+              comment: c.id,
+              at: m.at,
+              ...(c.edited && { edited: c.edited }),
+              ...(under && { under }),
+              ...(branch && { branch }),
+            }).catch((e: unknown): { command?: string; refused?: string } | undefined => {
+              if (!(e instanceof Refused)) throw e;
+              return e.busy ? undefined : {};
+            });
+            if (!asked) return false;
+            if (asked.refused)
+              await write(m.issue, { kind: 'comment', body: asked.refused }).catch((e: Error) =>
+                log(`${i.name} #${m.issue} refusal: ${e.message}`)
+              );
+            return asked.command !== undefined || asked.refused !== undefined || undefined;
+          };
+          const starts = { call, log, instance: i, write, read, self: async () => me, command };
+          let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
+          const readKept = () => (kept ??= Effect.runPromise(folder.restore));
+          restores.push(makeRestorer(starts, readKept));
+          const restore = makeRestorer(starts, () => Effect.runPromise(folder.restore));
+          let first = true;
+          const poll = async (since: string) => {
+            await restore();
+            await writeWantedLabels(dir, openStatus(i)!);
+            const found = await Effect.runPromise(folder.events(since));
+            const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
+            first = false;
+            await takeStartEvents(starts, events, { dir, since });
+          };
+          const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
+          const from = async () =>
+            [
+              ...(await call(engine.listRuns, { instance: i.name, live: true })),
+              ...(await readKept().catch((e: Error) => (log(`${i.name} restore: ${e.message}`), []))),
+            ]
+              .filter(r => r.status === 'running' || r.status === 'waiting')
+              .map(r => r.started)
+              .toSorted()[0];
+          return [[dir, () => ({ read: poll, from, everyMs: 60_000, watch })] as const];
+        });
+        for (const restore of restores) await restore();
+        return { due: (await pollEach(files.dir, new Map(open))).due };
+      },
+    },
+    env: ['AGENTGRAPH_TRACKER_DIR'],
+    cli: verbs,
+    handlers: makeSubjectHandlers({
+      read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
+      find: (filter, { tracker }) => makeFolder(tracker).find(filter),
+      events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
+      base: (_, { tracker }) => makeFolder(tracker).base,
+      readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
+      write: (payload, host) => wrap(payload, host.subject, makeFolder(host.tracker).write(payload, host)),
+      findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
+      setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
+      setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
+      status: ({ run }, { call }) =>
+        Effect.tryPromise({
+          try: () => readIssueStatus(run, { plugin: 'folder', call, open: openStatus }),
+          catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
+        }),
+      reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
+      mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
+      exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),
+      close: (payload, host) => makeFolder(host.tracker).close(payload, host),
+      tracker: (_, { tracker }) => {
+        const mirror = join(makeFolder(tracker).dir, 'origin.git');
+        return Effect.succeed({ origin: mirror, mirror, local: true as const });
+      },
+    }),
+  });
 
 type IssueFrontmatter = Pick<Issue, 'title' | 'author' | 'labels'> &
   Partial<Omit<Issue, 'number' | 'body' | 'url' | 'pull'>>;
@@ -143,6 +274,7 @@ export const writeIssueFile = (dir: string, front: IssueFrontmatter, body: strin
     const draft = join(dir, `.new-${randomUUID()}`);
     await mkdir(draft, { recursive: true });
     await writeFile(join(draft, 'issue.md'), formatIssueFile({ state: 'open', ...front }, body));
+    writeFileAtomic(join(draft, 'labels.json'), []);
     for (;;) {
       const number = Math.max(first - 1, ...findIssueNumbers(dir)) + 1;
       const made = await rename(draft, join(dir, String(number))).then(
@@ -192,13 +324,6 @@ const writeIssue = (dir: string, { number, body, url: _url, pull, ...front }: Is
   writePull(dir, number, pull);
 };
 
-const readItemData = async (dir: string, n: number) =>
-  parseJson(
-    Schema.Record(Schema.String, JsonValue),
-    (await readIssueFile(dir, n, 'data.json')) ?? '{}',
-    getIssuePath(dir, n, 'data.json')
-  );
-
 export const writeTimelineEvent = async (
   dir: string,
   m: Omit<Event, 'id' | 'bot' | 'at' | 'comment'> & { comment?: Pick<Comment, 'body' | 'path' | 'line' | 'under'> }
@@ -212,6 +337,8 @@ export const writeTimelineEvent = async (
 };
 
 const folders = new Map<string, { lock: Semaphore.Semaphore; held: Map<string, Set<string>> }>();
+
+type Workspace = { checkout: typeof Checkout.Type; call: RequestHost['call'] };
 
 const makeFolder = (tracker: RequestHost['tracker']) => {
   if (!tracker?.dir) throw new TrackerError({ message: 'the folder tracker needs the folder of an instance' });
@@ -232,15 +359,13 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
   const readEvents = async (n: number) =>
     parseJsonlRows(getIssuePath(dir, n, 'events.jsonl'), (await readIssueFile(dir, n, 'events.jsonl')) ?? '', Event);
   const labelsPath = (n: number) => getIssuePath(dir, n, 'labels.json');
-  const adopt = async (n: number) => {
-    const [t, file, stored, timeline] = await Promise.all([
+  const syncLabels = async (n: number) => {
+    const [t, file, stored] = await Promise.all([
       readIssue(dir, n),
       stat(getIssuePath(dir, n)).catch(readOrUndefined),
       readIssueFile(dir, n, 'labels.json'),
-      stat(getIssuePath(dir, n, 'events.jsonl')).catch(readOrUndefined),
     ]);
     if (!t || !file) return;
-    if (stored === undefined && timeline) return writeFileAtomic(labelsPath(n), t.labels);
     const was = stored === undefined ? [] : parseJson(Schema.Array(Schema.String), stored, labelsPath(n));
     const changed = [
       ...was.filter(l => !t.labels.includes(l)).map(label => ({ kind: 'unlabel' as const, label })),
@@ -257,7 +382,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
     writeFileAtomic(labelsPath(n), t.labels);
   };
   const readTimeline = async (n: number) => {
-    await adopt(n);
+    await syncLabels(n);
     return readEvents(n);
   };
   const readIssueEvents = async (n: number) =>
@@ -291,14 +416,12 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         e => new TrackerError({ message: e.detail })
       )
     );
-  const findPushProblem = async (work: typeof Checkout.Type, from: string, to: string) => {
-    const fields = (await git(work, 'diff-tree', '-r', '-z', '--no-renames', from, to)).split('\0');
-    for (let i = 0; i + 1 < fields.length; i += 2) {
-      const [oldMode, newMode] = fields[i]!.slice(1).split(' ');
-      const problem = whyUnpushable(fields[i + 1]!, [oldMode!, newMode!]);
-      if (problem) return problem;
-    }
-    return undefined;
+  const findPushProblem = async (work: Workspace, from: string, to: string) =>
+    (await work.call(push.readChanges, { work: work.checkout, from, to })).problems[0];
+  const rewind = async ({ checkout, call }: Workspace, tree: string, head: string) => {
+    await call(push.writeRebasedTree, { work: checkout, tree });
+    delete checkout.published;
+    checkout.head = head;
   };
   const say = (m: Omit<Parameters<typeof writeTimelineEvent>[1], 'actor' | 'trusted'>) =>
     writeTimelineEvent(dir, { ...m, actor: who, trusted: who !== me });
@@ -319,10 +442,22 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
   };
   const writeDiff = async (work: typeof Checkout.Type, k: number, base: string, head: string) =>
     writeFile(getIssuePath(dir, k, 'diff.patch'), await git(work, 'diff', `${await tip(work, base)}...${head}`));
-  const publish = async (work: typeof Checkout.Type, branch: string, was: string | undefined, head: string, tree: string) => {
+  const readOrigin = (...args: string[]) =>
+    Effect.runPromise(
+      Effect.mapError(readGit({ GIT_DIR: join(dir, 'origin.git') }, args), e => new TrackerError({ message: e.detail }))
+    );
+  const publish = async (
+    { checkout: work, call }: Workspace,
+    branch: string,
+    was: string | undefined,
+    head: string,
+    tree: string,
+    rebased?: true
+  ) => {
     const lease = `--force-with-lease=refs/heads/${branch}:${was ?? ''}`;
     await git(work, 'push', '-q', lease, 'origin', `${head}:refs/heads/${branch}`);
-    await Effect.runPromise(commitPublishedTree(work, tree, head));
+    if (rebased) await call(push.writeRebasedTree, { work, tree });
+    work.published = await call(push.writePublished, { work, tree, head });
     for (const pr of await readIssues(dir)) {
       if (pr.pull?.branch !== branch || pr.state !== 'open') continue;
       writeIssue(dir, { ...pr, pull: { ...pr.pull, head } });
@@ -331,7 +466,8 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
     return `${branch}@${head}`;
   };
 
-  const apply = async (n: number, p: Proposal, work?: typeof Checkout.Type): Promise<Applied> => {
+  const apply = async (n: number, p: Proposal, workspace?: Workspace): Promise<Applied> => {
+    const work = workspace?.checkout;
     const no = (reason: string, away?: true): Applied => ({ proposal: p, ok: false, reason, ...(away && { moved: away }) });
     if (p.kind === 'issue') {
       const k = await open({
@@ -344,7 +480,7 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       return { proposal: p, ok: true, url: getIssuePath(dir, k), id: String(k) };
     }
     const t = await must(n);
-    await adopt(n);
+    await syncLabels(n);
     switch (p.kind) {
       case 'comment': {
         const parent = p.under === undefined ? undefined : (await readEvents(n)).find(m => m.comment?.id === p.under);
@@ -366,32 +502,32 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       }
       case 'push': {
         if (!isAgentBranch(p.branch)) return no(`a push goes to a ${branchPrefix} branch`);
-        if (!work) return no('a push needs a worktree');
+        if (!work || !workspace) return no('a push needs a worktree');
         const reported = held.get(p.branch) ?? new Set<string>();
         held.set(p.branch, reported);
-        const last = (await Effect.runPromise(readPublished(work)))?.sha;
+        const last = (await workspace.call(push.readPublished, { work }))?.sha;
         const was = await tip(work, p.branch).catch(() => undefined);
         const onto = last === undefined ? p.onto : undefined;
         if (onto && was !== (work.head ?? was)) return no(`${p.branch} moved to ${was}`, true);
         const parent = last ?? work.head ?? work.base;
         if (was && was !== parent) return no(`${p.branch} is at ${was}, the checkout builds on ${parent}`, true);
         const parents = onto ? (p.merge ? [parent, onto] : [onto]) : [parent];
-        const from = await git(work, 'rev-parse', `${parent}^{tree}`);
-        const { tree, held: left } = await Effect.runPromise(
-          Effect.mapError(writePushTree(work, from), e => new TrackerError({ message: e.detail }))
-        );
+        const { from, tree, held: left } = await workspace.call(push.writePushTree, { work, from: parent });
         if (left.length && tree === from) return { proposal: p, ...makePushResult(undefined, left, reported) };
-        const problem = await findPushProblem(work, from, tree);
+        const problem = await findPushProblem(workspace, from, tree);
         if (problem) return no(problem);
         const head =
           !onto && tree === from
             ? parent
             : await git(work, 'commit-tree', tree, ...parents.flatMap(c => ['-p', c]), '-m', p.message);
-        return { proposal: p, ...makePushResult(await publish(work, p.branch, was, head, tree), left, reported) };
+        return {
+          proposal: p,
+          ...makePushResult(await publish(workspace, p.branch, was, head, tree), left, reported),
+        };
       }
       case 'rebase': {
         if (!isAgentBranch(p.branch)) return no(`a rebase goes to a ${branchPrefix} branch`);
-        if (!work) return no('a rebase needs a worktree');
+        if (!work || !workspace) return no('a rebase needs a worktree');
         const was = await tip(work, p.branch);
         if (p.head && was !== p.onto) return no(`${p.branch} moved to ${was}`, true);
         if (await git(work, 'rev-list', '--merges', `${p.from}..${p.head ?? was}`))
@@ -401,11 +537,14 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         for (const commit of (await git(work, 'rev-list', '--reverse', '--no-merges', `${p.from}..${p.head ?? was}`))
           .split('\n')
           .filter(Boolean)) {
-          const { tree: next, files } = await Effect.runPromise(
-            mergeTreeOnto(work, tree, `${commit}^{tree}`, `${commit}~1^{tree}`)
-          );
+          const { to: next, files } = await workspace.call(push.mergeTree, {
+            work,
+            onto: tree,
+            head: `${commit}^{tree}`,
+            base: `${commit}~1^{tree}`,
+          });
           if (files.length > 0) {
-            if (p.head) await Effect.runPromise(writeRebasedTree(work, next, p.onto));
+            if (p.head) await rewind(workspace, next, p.onto);
             return no(`${p.branch} conflicts with ${p.onto}`);
           }
           if (next === tree) continue;
@@ -413,18 +552,17 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
             tree = next;
             continue;
           }
-          const problem = await findPushProblem(work, tree, next);
+          const problem = await findPushProblem(workspace, tree, next);
           if (problem) return no(problem);
           const message = await git(work, 'log', '-1', '--format=%B', commit);
           head = await git(work, 'commit-tree', next, '-p', head, '-m', message);
           tree = next;
         }
         if (p.head) {
-          await Effect.runPromise(writeRebasedTree(work, tree, p.onto));
+          await rewind(workspace, tree, p.onto);
           return { proposal: p, ok: true };
         }
-        const url = await publish(work, p.branch, was, head, tree);
-        await git(work, 'read-tree', '-u', '--reset', tree);
+        const url = await publish(workspace, p.branch, was, head, tree, true);
         return { proposal: p, ok: true, url };
       }
       case 'pull_request': {
@@ -446,10 +584,12 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
           if (work && p.base !== pr.pull.base) await writeDiff(work, pr.number, p.base, await tip(work, p.branch));
           return { proposal: p, ok: true, url: pr.url };
         }
-        const head = work ? await tip(work, p.branch).catch(() => '') : '';
+        const ref = `refs/heads/${p.branch}`;
+        const head = await (work ? tip(work, p.branch) : readOrigin('rev-parse', '--verify', ref)).catch(() => '');
         if (!head) return no(`branch ${p.branch} is not pushed`);
         const k = await open({ title: p.title, body, pull: { branch: p.branch, base: p.base, head } });
         if (work) await writeDiff(work, k, p.base, head);
+        else await writeFile(getIssuePath(dir, k, 'diff.patch'), await readOrigin('diff', `refs/heads/${p.base}...${head}`));
         return { proposal: p, ok: true, url: getIssuePath(dir, k) };
       }
       case 'merge': {
@@ -510,9 +650,18 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
       Effect.map(out => out.replace(/^refs\/heads\//, '')),
       Effect.mapError(e => new TrackerError({ message: e.detail }))
     ),
-    write: ({ proposal, link, checkout }: Rpc.Payload<typeof WriteSubject>, host: SubjectBinding) =>
+    write: (
+      { proposal, link, checkout }: ProposalWrite,
+      host: SubjectBinding & Partial<Pick<RequestHost, 'call'>>
+    ) =>
       Effect.map(
-        locked(() => apply(Number(host.subject.id), makePostableProposal(proposal, link).posted, checkout)),
+        locked(() =>
+          apply(
+            Number(host.subject.id),
+            makePostableProposal(proposal, link).posted,
+            checkout && host.call && { checkout, call: host.call }
+          )
+        ),
         a => ({ ...a, proposal, ...(checkout && { checkout: Struct.pick(checkout, ['head', 'published']) }) })
       ),
     findWrite: ({ proposal: p }: Rpc.Payload<typeof FindWrite>, { subject, operation }: SubjectBinding) =>
@@ -556,17 +705,6 @@ const makeFolder = (tracker: RequestHost['tracker']) => {
         ).filter((r): r is typeof Checkpoint.Type => Schema.is(Checkpoint)(r) && r.subject.id === String(n));
       return (await Promise.all(open.map(t => read(t.number)))).flat();
     }),
-    readData: ({ subject }: SubjectBinding) =>
-      locked(async () => {
-        const n = Number(subject.id);
-        return { ...(await readItemData(dir, n)), folder: { labels: (await must(n)).labels } };
-      }),
-    writeData: ({ owner, value }: Rpc.Payload<typeof SubjectWriteData>, { subject }: SubjectBinding) =>
-      locked(async () => {
-        const n = Number(subject.id);
-        await must(n);
-        writeFileAtomic(getIssuePath(dir, n, 'data.json'), { ...(await readItemData(dir, n)), [owner]: value });
-      }),
     reviewPull: ({ branch, kind, comment }: Rpc.Payload<typeof PullReview>, { subject }: SubjectBinding) =>
       locked(async () => {
         const n = Number(subject.id);
@@ -681,41 +819,14 @@ const sendPack = async (dir: string, checkout: string, list: string) => {
   return join(packs, `pack-${id}.keep`);
 };
 
-export const folder = () =>
-  makePlugin({
-    name: 'folder',
-    env: ['AGENTGRAPH_TRACKER_DIR'],
-    data: { schema: Schema.Struct({ labels: Schema.Array(Schema.String) }) },
-    triggers: reviewTriggers,
-    watch: watchTrackerEdits,
-    cli: verbs,
-    handles: makeSubjectHandlers({
-      read: (_, { tracker, subject }) => makeFolder(tracker).read(readIssueNumber(subject)),
-      find: (filter, { tracker }) => makeFolder(tracker).find(filter),
-      events: ({ cursor }, { tracker }) => makeFolder(tracker).events(cursor),
-      base: (_, { tracker }) => makeFolder(tracker).base,
-      readPull: ({ branch }, { tracker, subject }) => makeFolder(tracker).readPull(readIssueNumber(subject), branch),
-      write: (payload, host) => makeFolder(host.tracker).write(payload, host),
-      findWrite: (payload, host) => makeFolder(host.tracker).findWrite(payload, host),
-      setStatus: (payload, host) => makeFolder(host.tracker).setStatus(payload, host),
-      setHeader: (payload, host) => makeFolder(host.tracker).setHeader(payload, host),
-      restore: (_, { tracker }) => makeFolder(tracker).restore,
-      reviewPull: (payload, host) => makeFolder(host.tracker).reviewPull(payload, host),
-      mergePull: (payload, host) => makeFolder(host.tracker).mergePull(payload, host),
-      exportPull: (payload, host) => makeFolder(host.tracker).exportPull(payload, host),
-      close: (payload, host) => makeFolder(host.tracker).close(payload, host),
-      readData: (_, host) => makeFolder(host.tracker).readData(host),
-      writeData: (payload, host) => makeFolder(host.tracker).writeData(payload, host),
-      tracker: (_, { tracker }) => {
-        const mirror = join(makeFolder(tracker).dir, 'origin.git');
-        return Effect.succeed({ origin: mirror, mirror, local: true as const });
-      },
-    }),
-  });
+export default folder();
 
-export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[]) => {
-  const handles = folder().handles ?? {};
-  const table = makeHandlers([{ name: 'folder', handles }]);
+export const makeFolderLayer = (dir: string, as?: string, trust?: readonly string[], wrap?: WrapWrite) => {
+  const handles = folder(wrap).handles ?? {};
+  const table = makeHandlers([
+    { name: 'folder', handles },
+    { name: 'git', handles: Struct.omit(git.handles ?? {}, ['tool.call']) },
+  ]);
   const tracker = { plugin: 'folder', dir, ...(trust && { trust }), ...(as && { as }) };
   return makeSubjectsLayer(
     tracker,

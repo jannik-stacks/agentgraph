@@ -1,5 +1,14 @@
 import { getSha } from './hash.ts';
-import { parseJson, parseJsonlRows, readDirOrEmpty, readJsonlRows, readOrUndefined, whyNotJson } from './read.ts';
+import {
+  formatCause,
+  parseJson,
+  parseJsonlRows,
+  readDirOrEmpty,
+  readDirEntriesOrEmpty,
+  readJsonlRows,
+  readOrUndefined,
+  whyNotJson,
+} from './read.ts';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -16,20 +25,20 @@ import { open, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gunzip, gzip, zstdCompress, zstdDecompress } from 'node:zlib';
-import { Context, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
+import { Context, Data, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
-import { PluginMetadata, getRunOrigin } from './meta.ts';
-import {
-  CheckEntry,
-  type StoredLog,
-  type Run,
-  RunRecord,
-  StoreError,
-  Trace,
-  type InstanceHost,
-  isOnSubject,
-} from './types.ts';
+import { type Check } from './schemas.ts';
+import type { Event } from './event.ts';
+import type { TrackerError } from './subjects.ts';
+import { CheckEntry, type StoredLog, type Run, RunRecord, Trace, isOnSubject } from './record.ts';
+
+export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
+  override get message() {
+    const cause = formatCause(this.cause);
+    return cause.startsWith(this.path) ? cause : `${this.path}: ${cause}`;
+  }
+}
 
 const changes = (before: RunRecord | undefined, next: RunRecord): Trace | undefined => {
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(next)])] as (keyof RunRecord)[];
@@ -73,6 +82,8 @@ export const writeFileAtomic = (path: string, v: unknown, o: { mode?: number; si
 
 export const checkLogs = ['all', 'failed', 'off'] as const;
 
+export const getRunInstance = (runDir: string) => basename(dirname(dirname(runDir)));
+
 export class Store extends Context.Service<
   Store,
   InstanceHost['store'] & {
@@ -80,12 +91,17 @@ export class Store extends Context.Service<
     put: (run: RunRecord) => Effect.Effect<void, StoreError>;
     trace: (id: string, ...lines: Trace[]) => Effect.Effect<void, StoreError>;
     addChecks: (id: string, ...entries: CheckEntry[]) => Effect.Effect<void, StoreError>;
-    lock: (name: string) => Effect.Effect<void, StoreError, Scope.Scope>;
+    lock: (name: string, space?: string) => Effect.Effect<void, StoreError, Scope.Scope>;
     log: (output: string, pass: boolean) => Effect.Effect<StoredLog | undefined, StoreError>;
     putFile: (bytes: Uint8Array, signal: AbortSignal) => Effect.Effect<string, StoreError>;
     getRunDir: (id: string) => string;
   }
 >()('agentgraph/Store') {}
+
+const traceListeners = new Map<string, () => Effect.Effect<void>>();
+
+export const startTraceWatch = (runDir: string, listener: () => Effect.Effect<void>) =>
+  void traceListeners.set(runDir, listener);
 
 export const readLockedRun = (id: string) =>
   Effect.gen(function* () {
@@ -200,7 +216,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
   };
   const readKept = (id: string) => Effect.catchIf(readRun(id), e => !Predicate.hasProperty(e.cause, 'code'), skip);
   const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
-    io(dir, async () => readDirOrEmpty(dir)).pipe(
+    io(dir, async () => readDirEntriesOrEmpty(dir).flatMap(e => (e.isDirectory() ? [e.name] : []))).pipe(
       Effect.flatMap(ids => Effect.forEach(ids, id => Effect.catch(readRun(id), skip), { concurrency: 8 })),
       Effect.map(runs =>
         runs.filter(
@@ -210,7 +226,10 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
         )
       )
     );
-  const trace = (id: string, ...lines: Trace[]) => appendJsonlRows(getRecordPath(dir, id, 'trace'), lines);
+  const trace = (id: string, ...lines: Trace[]) =>
+    appendJsonlRows(getRecordPath(dir, id, 'trace'), lines).pipe(
+      Effect.andThen(Effect.suspend(() => traceListeners.get(join(dir, id))?.() ?? Effect.void))
+    );
 
   const isHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
   const logFile = (hash: string) => join(dir, 'logs', `${hash}.gz`);
@@ -240,15 +259,13 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     get: id => readRun(id).pipe(Effect.map(run => (run && isOnSubject(run) ? run : undefined))),
     listRecords,
     list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnSubject))),
-    put: next =>
+    put: given =>
       Effect.gen(function* () {
+        const next = yield* io(getRecordPath(dir, given.id, 'run'), async () =>
+          Schema.decodeUnknownSync(RunRecord)(given)
+        );
         const before = yield* readKept(next.id);
         const path = getRecordPath(dir, next.id, 'run');
-        yield* io(path, async () => {
-          if (next.meta !== undefined && !Schema.is(PluginMetadata)(next.meta)) throw new Error('invalid run metadata');
-          if (before && !isDeepStrictEqual(getRunOrigin(before.meta), getRunOrigin(next.meta)))
-            throw new Error('engine origin cannot change after run creation');
-        });
         const { ended: _ended, ...open } = next;
         const ended = next.ended ?? before?.ended ?? new Date().toISOString();
         const run: RunRecord = isRunDone(next) ? { ...next, ended } : open;
@@ -263,11 +280,11 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       ),
     addChecks: (id, ...entries) => appendJsonlRows(getRecordPath(dir, id, 'checks'), entries),
     readChecks: id => readLines(getRecordPath(dir, id, 'checks'), CheckEntry),
-    lock: name => {
-      const path = join(dir, '.locks', `${name.replaceAll('/', '_')}.lock`);
+    lock: (name, space = '') => {
+      const path = join(dir, '.locks', space, `${name.replaceAll('/', '_')}.lock`);
       return Effect.asVoid(
         Effect.acquireRelease(
-          io(path, () => mkdir(join(dir, '.locks'), { recursive: true }).then(() => createLock(path))),
+          io(path, () => mkdir(dirname(path), { recursive: true }).then(() => createLock(path))),
           release => Effect.promise(release)
         )
       ).pipe(
@@ -300,4 +317,42 @@ export const pruneLogs = async (dir: string, apply = false) => {
     if (apply) await rm(path);
   }
   return unused;
+};
+
+export const startRun = <A extends RunRecord, E = never, R = never>(
+  run: A,
+  ready: (run: A) => Effect.Effect<A, E, R> = Effect.succeed,
+  resume = false
+) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const locked = yield* store.lock(run.id).pipe(
+      Effect.catchIf(
+        e => e.cause instanceof LockHeldError,
+        () => Effect.succeed(false)
+      )
+    );
+    if (locked === false) return;
+    const old = yield* store.getRecord(run.id);
+    if (old && !(resume && old.pendingStart)) return;
+    if (!old) yield* store.put(run);
+    const first = yield* ready(run);
+    if (first !== run || resume) yield* store.put(first);
+    return first;
+  }).pipe(Effect.scoped);
+
+export type InstanceHost = {
+  readonly data: string;
+  readonly checks?: Readonly<Record<string, Check & { version: string }>>;
+  readonly store: {
+    getRecord: (id: string) => Effect.Effect<RunRecord | undefined, StoreError>;
+    list: (filter?: Partial<Pick<Run, 'workflow' | 'subject' | 'status'>>) => Effect.Effect<Run[], StoreError>;
+    listRecords: (filter?: Parameters<InstanceHost['store']['list']>[0]) => Effect.Effect<RunRecord[], StoreError>;
+    read: (id: string, from?: number) => Stream.Stream<Trace, StoreError>;
+    readChecks: (id: string) => Effect.Effect<CheckEntry[], StoreError>;
+    readLog: (hash: string) => Effect.Effect<string | undefined, StoreError>;
+  };
+  readonly tracker: {
+    readEvents: (cursor: string) => Effect.Effect<Event[], TrackerError>;
+  };
 };

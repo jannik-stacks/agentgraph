@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findCheckVerdicts } from '../src/trace.ts';
-import type { CheckEntry } from '../src/types.ts';
+import type { CheckEntry } from '../src/record.ts';
 import { studioModule } from './studio.ts';
 
 type Opened = { kind: 'check' | 'agent'; name: string };
@@ -95,8 +95,8 @@ describe('a live run trail', async () => {
   const engine = await import('../src/workflow.ts');
   const { makeWorkflowGraph } = await import('../studio/src/graph/graph.ts');
   const { fixture } = await import('./fixtures.ts');
-  const { simulate } = await studioModule<{
-    simulate: (w: unknown, next: () => unknown, e: unknown) => { trace: unknown[]; run: { reason?: string } };
+  const { runScenario } = await studioModule<{
+    runScenario: (w: unknown, next: () => unknown, e: unknown) => { trace: unknown[]; run: { reason?: string } };
   }>('graph/scenarios.ts');
   const { makeRunTrail, makeWorkflowRunVisits, makeRunStory } = await studioModule<{
     makeRunTrail: (trace: unknown[]) => unknown[];
@@ -104,20 +104,20 @@ describe('a live run trail', async () => {
       graph: unknown,
       trail: unknown[],
       run: unknown
-    ) => { visits: { node: { step: string }; outOfRounds?: boolean }[] };
+    ) => { visits: { node: { step: { name: string } }; outOfRounds?: boolean }[] };
     makeRunStory: (visits: unknown) => string;
   }>('graph/visits.ts');
   const workflow = fixture('kit').workflows.issue!;
-  const graph = makeWorkflowGraph(workflow, {});
+  const graph = makeWorkflowGraph(workflow, fixture('kit').checks);
   const pass = { kind: 'pass' };
   const back = { kind: 'back', why: 'a hunk needs a change' };
   const replay = (outcomes: object[]) => {
     const queue = [...outcomes];
-    const { trace, run } = simulate(workflow, () => queue.shift(), engine);
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine);
     return {
       run,
       marked: makeWorkflowRunVisits(graph, makeRunTrail(trace), run).visits.flatMap(v =>
-        v.outOfRounds ? [v.node.step] : []
+        v.outOfRounds ? [v.node.step.name] : []
       ),
     };
   };
@@ -136,7 +136,7 @@ describe('a live run trail', async () => {
 
   it('takes a way back as out of rounds only when its own trace line says the run then asked', () => {
     const queue = [pass, pass, back, pass];
-    const { trace, run } = simulate(workflow, () => queue.shift(), engine) as {
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine) as {
       trace: { outcome: { kind: string }; run: { rounds: Record<string, number> } }[];
       run: object;
     };
@@ -144,15 +144,15 @@ describe('a live run trail', async () => {
       line.outcome.kind === 'back' ? { ...line, run: { ...line.run, rounds: {} } } : line
     );
     const visits = makeWorkflowRunVisits(graph, makeRunTrail(unmoved), run).visits;
-    expect(visits.flatMap(v => (v.outOfRounds ? [v.node.step] : []))).toEqual([]);
+    expect(visits.flatMap(v => (v.outOfRounds ? [v.node.step.name] : []))).toEqual([]);
   });
 
   const marks = (outcomes: object[], reason: string | undefined) => {
     const queue = [...outcomes];
-    const { trace, run } = simulate(workflow, () => queue.shift(), engine) as { trace: unknown[]; run: object };
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine) as { trace: unknown[]; run: object };
     const now = { ...run, reason };
     return makeWorkflowRunVisits(graph, makeRunTrail(trace), now).visits.flatMap(v =>
-      v.outOfRounds ? [v.node.step] : []
+      v.outOfRounds ? [v.node.step.name] : []
     );
   };
 
@@ -161,21 +161,29 @@ describe('a live run trail', async () => {
     expect(marks([...twice, back], undefined)).toEqual(['review']);
   });
 
+  it('names the agent that sent the run back in its story', () => {
+    const queue = [pass, pass, back, pass];
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine);
+    expect(makeRunStory(makeWorkflowRunVisits(graph, makeRunTrail(trace), run))).toBe(
+      'Triage passed, implement passed, reviewer sent it back to implement, implement passed, review working.'
+    );
+  });
+
   it('keeps a run whose steps left the graph, naming them in its story', () => {
     const queue = [pass, pass, back];
-    const { trace, run } = simulate(workflow, () => queue.shift(), engine) as {
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine) as {
       trace: { step: string }[];
       run: object;
     };
     const renamed = trace.map(line => (line.step === 'triage' ? { ...line, step: 'retired' } : line));
     const visits = makeWorkflowRunVisits(graph, makeRunTrail(renamed), { ...run, step: 'vanished' });
-    expect(visits.visits.map(v => v.node.step)).toEqual(['implement', 'review']);
+    expect(visits.visits.map(v => v.node.step.name)).toEqual(['implement', 'review']);
     expect(makeRunStory(visits)).toMatch(/\. Steps retired, vanished are not in the current graph\.$/);
   });
 
   it('names the step a run was sent back to even when the graph no longer has it', () => {
     const queue = [pass, pass, back, pass, pass, pass];
-    const { trace, run } = simulate(workflow, () => queue.shift(), engine) as {
+    const { trace, run } = runScenario(workflow, () => queue.shift(), engine) as {
       trace: { step: string }[];
       run: object;
     };

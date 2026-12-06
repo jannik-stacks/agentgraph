@@ -37,7 +37,7 @@ const fakeBench = (ran: { id: string; case: string; repeat?: number }[]) =>
           data: join(dir, 'data'),
           split: { agent: 0, tools: 0, setup: 0, checks: 0, infra: 0 },
           results: {},
-          hidden: +readFileSync(join(dir, 'cands', id, 'graph/agents/implementor.md'), 'utf8').includes(
+          hidden: +readFileSync(join(dir, 'variants', id, 'graph/agents/implementor.md'), 'utf8').includes(
             `Mind ${j.case}.`
           ) as 0 | 1,
           vsHuman: {},

@@ -1,9 +1,14 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { studioDir } from './studio.ts';
+
+const watchers: ChildProcess[] = [];
+afterEach(() => {
+  for (const watcher of watchers.splice(0)) watcher.kill();
+});
 
 it('exits with the studio status when the studio fails to start', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentgraph-watch-'));
@@ -30,6 +35,7 @@ it('exits with the status of a restarted studio that fails to start', async () =
      setInterval(() => {}, 1000);`
   );
   const watcher = spawn(process.execPath, [join(root, 'studio', 'watch.ts')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  watchers.push(watcher);
   const exited = new Promise<number | null>(done => watcher.on('exit', done));
   const timeout = setTimeout(() => watcher.kill(), 20_000);
   watcher.stdout.on('data', (chunk: Buffer) => {

@@ -31,3 +31,5 @@ const restart = () => {
   }, 100);
 };
 for (const dir of ['src', 'bin']) watch(join(import.meta.dirname, '..', dir), { recursive: true }, restart);
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit());
+process.on('exit', () => server.kill());

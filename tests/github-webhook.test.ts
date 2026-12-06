@@ -2,24 +2,14 @@ import { createHmac } from 'node:crypto';
 import { request } from 'node:http';
 import { connect, createServer, type Socket } from 'node:net';
 import { Redacted } from 'effect';
-import { afterEach, describe, expect, it } from 'vitest';
-import { type WatchInstance } from '../src/plugin.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readPlugins } from '../src/plugin.ts';
 import { github } from '../src/plugins/github.ts';
 import { startGithubWebhook } from '../src/plugins/webhook.ts';
-import { makeTestContext } from './kit.ts';
+import { tmp } from './kit.ts';
 
 const secret = 'webhook-test-secret';
 const sign = (body: string | Buffer, key = secret) => `sha256=${createHmac('sha256', key).update(body).digest('hex')}`;
-
-const writes: string[] = [];
-const makeInstance = (name: string, repo: string): WatchInstance => ({
-  name,
-  repo,
-  every: 5,
-  on: {},
-  files: { dir: '', read: async () => undefined, write: async path => void writes.push(path) },
-  readEvents: async () => [],
-});
 
 const stops: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -33,7 +23,10 @@ const startWebhook = async ({ timeoutMs, failLogin = false }: { timeoutMs?: numb
   const webhook = await startGithubWebhook(
     { port: 0, secret: Redacted.make(secret), ...(timeoutMs && { timeoutMs }) },
     {
-      readInstances: async () => [makeInstance('a', 'acme/app'), makeInstance('b', 'acme/other')],
+      readInstances: async () => [
+        { name: 'a', repo: 'acme/app' },
+        { name: 'b', repo: 'acme/other' },
+      ],
       log: line => void logs.push(line),
     },
     {
@@ -109,10 +102,10 @@ describe('github webhook', () => {
     expect(pokes).toEqual([]);
   });
 
-  it('pokes the instance of the signed repo, case-blind, and writes nothing', async () => {
+  it('pokes the instance of the signed repo, case-blind', async () => {
     const { port, pokes } = await startWebhook();
     expect((await post(port, delivery('Acme/App'))).status).toBe(202);
-    expect([pokes, writes]).toEqual([['a'], []]);
+    expect(pokes).toEqual(['a']);
   });
 
   it.each([
@@ -221,23 +214,26 @@ describe('github webhook', () => {
   });
 });
 
-describe('github watch', () => {
-  const watchContext = (env: Record<string, string>) => ({
-    ...makeTestContext(),
-    env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
-    readInstances: async () => [],
-    deliver: async () => ({ added: 0, dropped: 0 }),
-  });
+describe('github listener', () => {
   const env = { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key', AGENTGRAPH_APP_WEBHOOK_SECRET: secret };
+  const tell = async (plugin: ReturnType<typeof github>, vars: Record<string, string>, names = ['a']) => {
+    for (const name of Object.keys(env)) vi.stubEnv(name, vars[name] ?? '');
+    const registry = await readPlugins([plugin]);
+    const instances = names.map(name => ({ name, repo: 'acme/app', every: 5, data: 'data', on: {} }));
+    try {
+      return await registry.instancesChanged.github!({ data: tmp('github-listen'), env: {}, instances });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  };
 
   it('polls without a listener when listen is unset', async () => {
-    const stop = await github().watch!(watchContext({}));
-    await stop();
+    await tell(github(), {}, []);
   });
 
   it('fails to start a listener without the webhook secret', async () => {
     await expect(
-      github({ listen: { port: 0 } }).watch!(watchContext({ AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key' }))
+      tell(github({ listen: { port: 0 } }), { AGENTGRAPH_APP_ID: '1', AGENTGRAPH_APP_KEY: 'key' })
     ).rejects.toThrow('github listen needs AGENTGRAPH_APP_ID, AGENTGRAPH_APP_KEY and AGENTGRAPH_APP_WEBHOOK_SECRET');
   });
 
@@ -246,6 +242,6 @@ describe('github watch', () => {
     await new Promise<void>(resolve => taken.listen(0, '127.0.0.1', resolve));
     stops.push(() => new Promise(resolve => taken.close(resolve)));
     const port = (taken.address() as { port: number }).port;
-    await expect(github({ listen: { port } }).watch!(watchContext(env))).rejects.toThrow('EADDRINUSE');
+    await expect(tell(github({ listen: { port } }), env)).rejects.toThrow('EADDRINUSE');
   });
 });

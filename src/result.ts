@@ -1,4 +1,6 @@
-import { Option, Predicate, Schema } from 'effect';
+import { Option, Predicate, Schema, type Types } from 'effect';
+import { Flag } from './exec.ts';
+import { OptionalText } from './proposal.ts';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
 
@@ -31,11 +33,14 @@ export const ResultType = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   unit: Schema.optionalKey(Schema.Literals(['usd', 'minutes', 'seconds', 'tokens', 'share'])),
 }).check(
-  Schema.makeFilter(t => {
-    const type = t.type === 'integer' ? 'number' : t.type;
-    const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
-    return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
-  })
+  Schema.makeFilter(
+    t => {
+      const type = t.type === 'integer' ? 'number' : t.type;
+      const wrong = Object.entries(appliesTo).find(([key, applies]) => key in t && type && type !== applies);
+      return !wrong || `${wrong[0]} needs type ${wrong[1]}, not ${t.type}`;
+    },
+    { representation: { id: 'result-type-applies', payload: appliesTo } }
+  )
 );
 
 export type Result = Record<string, unknown>;
@@ -51,7 +56,7 @@ export const Watch = Schema.Struct({ measures: Schema.Record(Schema.String, Meas
 export type Watch = typeof Watch.Type;
 
 export const spendMeasures = {
-  usd: { op: 'sum', of: ['sessionEvent.usd', 'hook.usd', 'usd'] },
+  usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
   input: { op: 'sum', of: ['sessionEvent.input'], where: { 'sessionEvent.type': 'usage' } },
   output: { op: 'sum', of: ['sessionEvent.output'], where: { 'sessionEvent.type': 'usage' } },
@@ -188,3 +193,16 @@ export const readScriptResult = (output: string) =>
   Option.getOrUndefined(
     Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject))(output.trim().split('\n').at(-1) ?? '')
   );
+
+export const CheckResult = Schema.Struct({
+  check: Schema.String,
+  pass: Schema.Boolean,
+  value: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  share: Schema.optionalKey(Schema.Number),
+  empty: Flag,
+  na: Flag,
+  findings: OptionalText,
+  ms: Schema.Number,
+});
+
+export type CheckResult = Types.Mutable<typeof CheckResult.Type>;

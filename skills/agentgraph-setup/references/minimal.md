@@ -28,8 +28,7 @@ plugins:
 ```md
 <!-- agents/implementor.md -->
 ---
-tools: [read, edit, write, bash, grep, glob]
-returns: [comment, push, pull_request, ask]
+tools: [read, edit, write, bash, grep, glob, comment, push, openPr]
 ---
 You make the smallest change to this repo that does what the issue asks, with a test.
 ```

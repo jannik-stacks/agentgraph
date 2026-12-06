@@ -1,66 +1,33 @@
-import { tool, jsonSchema, type Tool, type InferSchema } from 'ai';
 import { request as httpRequest } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { loadShippedGraph } from './fixtures.ts';
 import { rmSync } from 'node:fs';
 import { Effect, Schema } from 'effect';
-import { makePlugin, tool as makeTool } from '../src/plugin.ts';
-
-import { makeTestContext, tmp, write } from './kit.ts';
+import { serveTestTool, tmp } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
 
 const endpoints: Awaited<ReturnType<typeof startTools>>[] = [];
 const credential = 'engine-credential-material';
 const directories: string[] = [];
-const startRegistered = async (
-  definitions: Parameters<typeof startTools>[0],
-  context: Parameters<typeof startTools>[1],
+const Query = Schema.Struct({ query: Schema.String });
+type Run = Parameters<typeof serveTestTool<typeof Query.Type>>[1];
+const startServed = async (
+  run: Run,
   trace: Parameters<typeof startTools>[2],
   route?: Parameters<typeof startTools>[4],
   hidden?: Parameters<typeof startTools>[5],
-  timeout?: Parameters<typeof startTools>[6]
+  timeout?: Parameters<typeof startTools>[6],
+  shown: Partial<Pick<Awaited<ReturnType<typeof serveTestTool>>['entry'], 'description' | 'input'>> = {},
+  lookup?: () => Promise<void>
 ) => {
-  const first = Object.values(definitions)[0]!;
-  const available: typeof definitions = { private: first, ...definitions };
   const dir = tmp('endpoint');
   directories.push(dir);
-  const fixture = makePlugin({
-    name: 'fixture',
-    tools: Object.fromEntries(
-      Object.keys(available).map(name => [
-        name,
-        makeTool({
-          description: 'Registered tool',
-          inputSchema: Schema.Struct({ query: Schema.optionalKey(Schema.String) }),
-          execute: () => undefined,
-        }),
-      ])
-    ),
-  });
-  write(dir, {
-    'settings.yaml': '{}',
-    'agents/reader.md': `---\nharness: fixture\ntools: [read, ${Object.keys(definitions).join(', ')}]\n---\n`,
-    'workflows/search.md': '---\non: issues\nagent: reader\n---\n',
-  });
-  const graph = await Effect.runPromise(
-    loadShippedGraph(
-      dir,
-      [{ name: 'fixture', package: 'fixture', classify: name => (name === 'read' ? 'read' : undefined) }],
-      undefined,
-      [fixture]
-    )
-  );
-  const selected = Object.fromEntries(
-    Object.keys(graph.registry.tools)
-      .filter(name => graph.agents.reader!.tools.includes(name))
-      .map(name => [name, available[name]!])
-  );
+  const { entry, context } = await serveTestTool(Query, run, lookup);
   return startTools(
-    selected,
+    { issues: { ...entry, ...shown } },
     context,
     trace,
     {
@@ -75,30 +42,18 @@ const startRegistered = async (
     timeout
   );
 };
-const schema = jsonSchema<{ query: string }>(
-  { type: 'object', properties: { query: { type: 'string' } } },
-  {
-    validate: async value =>
-      typeof (value as { query?: unknown })?.query === 'string'
-        ? { success: true, value: value as { query: string } }
-        : { success: false, error: new Error('query must be string') },
-  }
-);
-const open = async (
-  execute: NonNullable<Tool<InferSchema<typeof schema>, string>['execute']>,
-  timeout = 30000,
-  inputSchema = schema
-) => {
+const open = async (run: Run, timeout = 30000, lookup?: () => Promise<void>) => {
   const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
-  const endpoint = await startRegistered(
-    { issues: { tool: tool({ inputSchema, execute }), context: () => makeTestContext({}), plugin: 'issues' } },
-    { repo: 'owner/repo', need: () => async () => [], host: { data: '/unused', env: {} } },
+  const endpoint = await startServed(
+    run,
     event => {
       trace.push(event);
     },
     undefined,
     [credential],
-    timeout
+    timeout,
+    {},
+    lookup
   );
   endpoints.push(endpoint);
   const request = (body: unknown, headers: Record<string, string> = {}, method = 'POST') =>
@@ -229,15 +184,8 @@ it('rejects the wrong session path and peers outside its allowed subnet', async 
   const wrong = new URL(endpoint.url);
   wrong.pathname = '/unknown';
   expect((await readLocalHttp(wrong, { method: 'POST' })).status).toBe(404);
-  const blocked = await startRegistered(
-    {
-      issues: {
-        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
-        context: () => makeTestContext({}),
-        plugin: 'issues',
-      },
-    },
-    { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
+  const blocked = await startServed(
+    async () => 'ok',
     () => {},
     {
       host: '127.0.0.1',
@@ -252,23 +200,15 @@ it('scrubs a credential from a tool error in the result and the trace', async ()
   const { call, trace } = await open(async () => {
     throw new Error(credential);
   });
-  expect((await (await call('error')).json()).result).toMatchObject({
-    content: [{ text: '[redacted]' }],
-    isError: true,
-  });
-  expect(trace[0]?.output).toBe('[redacted]');
+  const { result } = await (await call('error')).json();
+  expect(result).toMatchObject({ content: [{ text: expect.stringMatching(/Error: \[redacted\]$/) }], isError: true });
+  expect(JSON.stringify([result, trace])).not.toContain(credential);
+  expect(trace[0]?.output).toMatch(/Error: \[redacted\]$/);
 });
 
 it('does not expose errors thrown by its trace sink', async () => {
-  const endpoint = await startRegistered(
-    {
-      issues: {
-        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
-        context: () => makeTestContext({}),
-        plugin: 'issues',
-      },
-    },
-    { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
+  const endpoint = await startServed(
+    async () => 'ok',
     () => {
       throw new Error(credential);
     }
@@ -295,18 +235,16 @@ it('does not expose errors thrown by its trace sink', async () => {
 });
 
 it('bounds and scrubs descriptions, schemas and large trace inputs', async () => {
-  const definition = tool({
-    description: `${credential} ${'x'.repeat(4096)}`,
-    inputSchema: jsonSchema({ type: 'object', properties: { query: { type: 'string', default: credential } } }),
-    execute: async () => 'ok',
-  });
-  const context = { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } };
-  const endpoint = await startRegistered(
-    { issues: { tool: definition, context: () => makeTestContext({}), plugin: 'issues' } },
-    context,
+  const endpoint = await startServed(
+    async () => 'ok',
     () => {},
     undefined,
-    [credential]
+    [credential],
+    undefined,
+    {
+      description: `${credential} ${'x'.repeat(4096)}`,
+      input: { type: 'object', properties: { query: { type: 'string', default: credential } } },
+    }
   );
   endpoints.push(endpoint);
   const response = await readLocalHttp(endpoint.url, {
@@ -322,12 +260,17 @@ it('bounds and scrubs descriptions, schemas and large trace inputs', async () =>
   expect(shown.description.length).toBe(2048);
   expect(shown.description).not.toContain(credential);
   expect(shown.inputSchema.properties.query.default).toBe('[redacted]');
-  const huge = tool({
-    inputSchema: jsonSchema({ type: 'object', description: 'x'.repeat(16385) }),
-    execute: async () => 'ok',
-  });
   await expect(
-    startRegistered({ huge: { tool: huge, context: () => makeTestContext({}), plugin: 'huge' } }, context, () => {})
+    startServed(
+      async () => 'ok',
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      {
+        input: { type: 'object', description: 'x'.repeat(16385) },
+      }
+    )
   ).rejects.toThrow('tool schema exceeds 16384 bytes');
   const opened = await open(async ({ query }) => query);
   await opened.call('x'.repeat(4096));
@@ -362,17 +305,9 @@ it('records a bounded failure when deeply nested input cannot be serialized', as
 it.each(['', '0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0'])(
   'refuses wildcard listen address %s',
   async host => {
-    const definitions = {
-      issues: {
-        tool: tool({ inputSchema: schema, execute: async () => 'ok' }),
-        context: () => makeTestContext({}),
-        plugin: 'issues',
-      },
-    };
     await expect(
-      startRegistered(
-        definitions,
-        { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
+      startServed(
+        async () => 'ok',
         () => {},
         {
           host,
@@ -383,7 +318,7 @@ it.each(['', '0.0.0.0', '::', '::0', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0'])(
   }
 );
 
-it('does not execute a tool when validation finishes after cancellation', async () => {
+it('does not run a tool whose run lookup finishes after cancellation', async () => {
   let release!: () => void;
   let started!: () => void;
   const ready = new Promise<void>(resolve => {
@@ -392,19 +327,12 @@ it('does not execute a tool when validation finishes after cancellation', async 
   const gate = new Promise<void>(resolve => {
     release = resolve;
   });
-  let validations = 0;
-  const delayed = jsonSchema<InferSchema<typeof schema>>(
-    { type: 'object' },
-    {
-      validate: async value => {
-        if (++validations === 4) started();
-        await gate;
-        return { success: true, value: value as InferSchema<typeof schema> };
-      },
-    }
-  );
-  const execute = vi.fn(async () => 'executed');
-  const { call } = await open(execute, 60, delayed);
+  let lookups = 0;
+  const run = vi.fn(async () => 'executed');
+  const { call } = await open(run, 60, async () => {
+    if (++lookups === 4) started();
+    await gate;
+  });
   const pending = Promise.all(Array.from({ length: 4 }, () => call('wait')));
   await ready;
   await pending;
@@ -412,13 +340,13 @@ it('does not execute a tool when validation finishes after cancellation', async 
     isError: true,
     content: [{ text: 'tool concurrency limit reached' }],
   });
-  expect(execute).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
   release();
   expect((await (await call('fresh')).json()).result).toMatchObject({
     isError: false,
     content: [{ text: 'executed' }],
   });
-  expect(execute).toHaveBeenCalledTimes(1);
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it('finishes cancellation tracing before closing without waiting for native work', async () => {
@@ -434,21 +362,11 @@ it('finishes cancellation tracing before closing without waiting for native work
   const gate = new Promise<void>(resolve => {
     release = resolve;
   });
-  const endpoint = await startRegistered(
-    {
-      issues: {
-        tool: tool({
-          inputSchema: schema,
-          execute: () => {
-            started();
-            return new Promise<string>(() => {});
-          },
-        }),
-        context: () => makeTestContext({}),
-        plugin: 'issues',
-      },
+  const endpoint = await startServed(
+    () => {
+      started();
+      return new Promise<string>(() => {});
     },
-    { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
     async () => {
       recorded();
       await gate;
@@ -490,10 +408,10 @@ it('releases request permits when clients disconnect', async () => {
   let started!: () => void;
   let stopped!: () => void;
   const { endpoint, request, trace } = await open(
-    async (_input, { abortSignal }) =>
+    async (_input, { signal }) =>
       new Promise<string>(resolve => {
         started();
-        abortSignal!.addEventListener(
+        signal.addEventListener(
           'abort',
           () => {
             stopped();
@@ -536,8 +454,8 @@ it('releases request permits when clients disconnect', async () => {
 });
 
 it('uploads binary files through the authenticated session route and reads copied bytes', async () => {
-  const { endpoint, call, trace } = await open(async ({ query }, { context }) => {
-    const file = await context.readFile(query);
+  const { endpoint, call, trace } = await open(async ({ query }, { readFile }) => {
+    const file = await readFile!(query);
     return JSON.stringify({ type: file.type, bytes: [...file.bytes] });
   });
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -675,8 +593,8 @@ it('cancels an incomplete binary upload when the session closes', async () => {
 
 it('rejects a read callback retained after its tool call ends', async () => {
   let read!: (ref: string) => Promise<unknown>;
-  const { call } = await open(async (_input, { context }) => {
-    read = context.readFile;
+  const { call } = await open(async (_input, { readFile }) => {
+    read = readFile!;
     return 'done';
   });
   await call('unused');
@@ -693,21 +611,11 @@ it('waits for detached file-read traces before closing the session', async () =>
     recorded = resolve;
   });
   let read: Promise<unknown> | undefined;
-  const endpoint = await startRegistered(
-    {
-      issues: {
-        tool: tool({
-          inputSchema: schema,
-          execute: async ({ query }, { context }) => {
-            read = context.readFile(query).catch((error: Error) => error.message);
-            return 'done';
-          },
-        }),
-        context: () => makeTestContext({}),
-        plugin: 'issues',
-      },
+  const endpoint = await startServed(
+    async ({ query }, { readFile }) => {
+      read = readFile!(query).catch((error: Error) => error.message);
+      return 'done';
     },
-    { repo: 'o/r', need: () => async () => [], host: { data: '/unused', env: {} } },
     async event => {
       if (event.name === 'file_read') {
         recorded();

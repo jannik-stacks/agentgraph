@@ -1,12 +1,12 @@
 import { Effect, Layer } from 'effect';
 import { expect, it } from 'vitest';
-import { Store, fileStore } from '../src/store.ts';
+import { Store, fileStore, startRun, StoreError } from '../src/store.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, type Workflow } from '../src/workflow.ts';
-import { startProposedRun, startRun } from '../src/run/start.ts';
+import { startWorkflowRun } from '../src/run/start.ts';
 import { tmp, makeIssueSubject } from './kit.ts';
-import { StoreError } from '../src/types.ts';
 import { Subjects } from '../src/subjects.ts';
+import { readPlugins } from '../src/plugin.ts';
 
 const w = {
   name: 'issue',
@@ -30,7 +30,7 @@ it('saves a new run once and finishes only the one it saves', async () => {
   });
 });
 
-const graph = { workflows: { issue: w } } as unknown as Graph;
+const graph = { workflows: { issue: w }, registry: await readPlugins([]) } as unknown as Graph;
 const proposal = { kind: 'run', workflow: 'issue', issue: 1 } as const;
 const failing = (dir: string) =>
   Layer.effect(
@@ -75,7 +75,7 @@ it.each([
 ])('starts a proposed run whose id another parent took under %s', async (_, times, by) => {
   const dir = tmp('start-run');
   const started = await Effect.runPromise(
-    startProposedRun(graph, { id: 'parent' }, proposal).pipe(
+    startWorkflowRun(graph, proposal, { parent: 'parent' }).pipe(
       Effect.provide(taken(dir, times)),
       Effect.provideService(Subjects, { tracker: { plugin: 'folder' } } as Subjects['Service'])
     )
@@ -86,7 +86,7 @@ it.each([
 
 it('records the listed tracker plugin as the subject of a proposed run', async () => {
   const started = await Effect.runPromise(
-    startProposedRun(graph, { id: 'parent' }, proposal).pipe(
+    startWorkflowRun(graph, proposal, { parent: 'parent' }).pipe(
       Effect.provide(fileStore(tmp('start-run'))),
       Effect.provideService(Subjects, { tracker: { plugin: 'my-folder' } } as Subjects['Service'])
     )

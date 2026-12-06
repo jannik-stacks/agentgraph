@@ -7,7 +7,6 @@ import { Effect } from 'effect';
 import { loadGraph, retiredIn } from '../src/folder.ts';
 import config from '../examples/plugins/agentgraph.config.ts';
 import { harnesses } from './fixtures.ts';
-import { mention } from './fixtures/triggers/mention.ts';
 import { tmp } from './kit.ts';
 
 const examples = join(import.meta.dirname, '..', 'examples');
@@ -16,7 +15,7 @@ const graphDirs = readdirSync(examples)
   .map(name => join(examples, name))
   .filter(dir => existsSync(join(dir, 'settings.yaml')))
   .concat(join(import.meta.dirname, 'fixtures', 'triggers'));
-const loadExample = (dir: string) => loadGraph(dir, harnesses, undefined, [...config.plugins, mention()]);
+const loadExample = (dir: string) => loadGraph(dir, harnesses, undefined, config.plugins);
 const readGraphAgents = async (dir: string) => Object.values((await Effect.runPromise(loadExample(dir))).agents);
 
 describe('example graphs', () => {
@@ -52,37 +51,38 @@ describe('merge grants check', () => {
   };
 
   it('passes agents that leave the merge to a human', () => {
-    expect(checkFiles({ 'agents/implementor.md': 'tools: [read]\nreturns: [push, pull_request, ask]' })).toEqual({
+    expect(checkFiles({ 'agents/implementor.md': 'tools: [read, push, openPr, mergeable.check]' })).toEqual({
       status: 0,
       stderr: '',
     });
   });
 
-  it('fails an agent that may return merge, naming its file and line', () => {
-    expect(checkFiles({ 'agents/merger.md': 'tools: [read]\nreturns:\n  - comment\n  - merge' })).toEqual({
+  it('fails an agent that may merge, short or qualified, naming its file and line', () => {
+    expect(checkFiles({ 'agents/merger.md': 'tools:\n  - read\n  - comment\n  - github.merge' })).toEqual({
       status: 1,
-      stderr: 'demo/agents/merger.md:5: an agent may return merge; only a human merges\n',
+      stderr: 'demo/agents/merger.md:5: an agent may merge; only a human merges\n',
     });
   });
 
   it('fails merge grants in files with CRLF line endings', () => {
     const files = {
-      'agents/merger.md': 'returns: [merge]',
-      'workflows/issue.md': 'on: issues\nsteps:\n  gate: { run: node land.mjs, returns: [merge] }',
+      'agents/merger.md': 'tools: [merge]',
+      'workflows/issue.md': 'on: issues\nsteps:\n  gate: { run: node land.mjs, tools: [folder.merge] }',
     };
     expect(checkFiles(files, '\r\n')).toEqual({
       status: 1,
       stderr:
-        'demo/agents/merger.md:2: an agent may return merge; only a human merges\n' +
-        'demo/workflows/issue.md:4: step gate may return merge; only a human merges\n',
+        'demo/agents/merger.md:2: an agent may merge; only a human merges\n' +
+        'demo/workflows/issue.md:4: step gate may merge; only a human merges\n',
     });
   });
 
-  it('fails a run step that may return merge, naming its file and line', () => {
-    const steps = 'steps:\n  gate:\n    run: node land.mjs\n    returns: [run, merge]\n  merge: { wait: human }';
+  it('fails a run step that may merge, naming its file and line', () => {
+    const steps =
+      'steps:\n  gate:\n    run: node land.mjs\n    tools:\n      - workflow.start\n      - github.merge\n  merge: { wait: human }';
     expect(checkFiles({ 'workflows/issue.md': `on: issues\n${steps}` })).toEqual({
       status: 1,
-      stderr: 'demo/workflows/issue.md:6: step gate may return merge; only a human merges\n',
+      stderr: 'demo/workflows/issue.md:8: step gate may merge; only a human merges\n',
     });
   });
 });

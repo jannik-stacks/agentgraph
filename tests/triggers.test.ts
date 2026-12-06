@@ -5,16 +5,14 @@ import { dirname, join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { loadGraph } from '../src/folder.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
-import { syncIssue } from '../src/run/sync.ts';
-import { findTriggerCalls } from '../src/verbs.ts';
 import { Store } from '../src/store.ts';
 import type { Event } from '../src/event.ts';
 import { reply, start } from './fixtures.ts';
-import { fresh, graph, makeTestEvent, say, services, w, world } from './world.ts';
+import { fresh, graph, makeTestEvent, say, services, world, syncWithStarts } from './world.ts';
 
 const edited = (body: string, at: string): Event =>
   makeTestEvent({
@@ -36,9 +34,9 @@ describe('triggers', () => {
   it('still accepts on: pull_request and starts nothing from it', async () => {
     const where = world();
     const merge = graph.workflows.merge!;
-    expect(merge.on).toEqual({ pull_request: { branches: ['agentgraph/*'] } });
+    expect(merge.on).toEqual({ pull_request: {} });
     const { specs, run } = services(where, []);
-    expect(await run(syncIssue({ ...graph, workflows: { merge } }))).toEqual([]);
+    expect(await syncWithStarts(where, run, { ...graph, workflows: { merge } })).toEqual([]);
     expect(specs).toEqual([]);
   });
 
@@ -49,14 +47,12 @@ describe('triggers', () => {
       ...fresh(),
       status: 'waiting' as const,
       reason: 'Which greeting?',
-      eventCursor: '2026-10-16T00:00:01.000Z',
     };
     await run(Effect.flatMap(Store, s => s.put(waiting)));
     say(where, edited('/agent use hi', '2026-10-16T00:00:05.000Z'));
-    const [answered] = await run(syncIssue(graph, { issue: 7 }));
+    const [answered] = await syncWithStarts(where, run, graph, { issue: 7 });
     expect(answered).toMatchObject({
       id: waiting.id,
-      eventCursor: '2026-10-16T00:00:05.000Z',
     });
   });
 
@@ -73,7 +69,7 @@ describe('triggers', () => {
       )
     );
     say(where, edited(body, '2026-10-16T00:00:05.000Z'));
-    expect(await run(syncIssue(graph, { issue: 7, marked: true }))).toEqual([]);
+    expect(await syncWithStarts(where, run, graph, { issue: 7, marked: true })).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })))).toHaveLength(1);
     expect(specs).toEqual([]);
   });
@@ -88,31 +84,10 @@ const makeGraphDir = async (files: Record<string, string>) => {
   return dir;
 };
 
-const stars = makePlugin({
-  name: 'stars',
-  triggers: {
-    starred: {
-      settingsSchema: Schema.Struct({ label: Schema.String }),
-      match: (event, { label }) => {
-        const claimed = { verb: 'start', input: {}, trusted: true, source: { trusted: true } };
-        return event.kind === 'label' && event.label === label ? claimed : undefined;
-      },
-    },
-  },
-});
-
-const starredGraph = async () => {
-  const { triggers } = await readPlugins([stars]);
-  const star = { ...w, name: 'star', on: { starred: { label: 'star' } } };
-  return { ...graph, workflows: { star }, registry: { ...graph.registry, triggers } };
-};
-
-const starred = (actor: string, trusted: boolean): Event =>
-  makeTestEvent({ issue: 7, kind: 'label', label: 'star', actor, trusted, at: '2026-10-16T00:00:03.000Z' });
-
 describe('plugin triggers', () => {
-  it('fails the graph load on an on key no listed plugin claims, naming a shipped plugin that does', async () => {
+  it('fails the graph load on an on key no listed plugin claims, naming a shipped plugin that does, but not on archived', async () => {
     const dir = await makeGraphDir({
+      'workflows/u.md': '---\non: archived\nsteps:\n  a: { run: make }\n---\n',
       'workflows/w.md': '---\non: { stars: {} }\nsteps:\n  a: { run: make }\n---\n',
       'workflows/v.md': '---\non: { approved: pass }\nsteps:\n  a: { run: make }\n---\n',
     });
@@ -141,34 +116,24 @@ describe('plugin triggers', () => {
   });
 
   it('loads review keys with only the folder tracker listed, and refuses two different triggers on one key', async () => {
-    const { triggers } = await readPlugins([folder(), makePlugin({ name: 'other', triggers: folder().triggers! })]);
+    const { triggers } = await readPlugins([
+      folder(),
+      definePlugin({
+        name: 'other',
+        keys: Object.fromEntries(
+          folder()
+            .claims!.filter(c => c.at === 'on')
+            .map(c => [c.key, { at: ['on'] as const, schema: c.schema }])
+        ),
+      }),
+    ]);
     expect([Object.keys(triggers), triggers.merged?.plugin]).toEqual([
-      ['approved', 'changes_requested', 'merged'],
+      ['archived', 'approved', 'changes_requested', 'merged', 'closed'],
       'folder',
     ]);
-    const twin = makePlugin({ name: 'twin', triggers: { merged: { settingsSchema: Schema.Null } } });
+    const twin = definePlugin({ name: 'twin', keys: { merged: { at: ['on'], schema: Schema.Null } } });
     await expect(readPlugins([folder(), twin])).rejects.toThrow(
       'plugin twin: trigger merged already defined in plugin folder'
     );
-  });
-
-  it('starts a run from a trigger a plugin registered', async () => {
-    const where = world();
-    say(where, starred('morgan', true));
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    const [begun] = await run(syncIssue(await starredGraph(), { issue: 7, marked: true }));
-    expect(begun).toMatchObject({ workflow: 'star', subject: { id: '7' }, status: 'waiting' });
-  });
-
-  it('copies actor and trust from the event, whatever the plugin returns', async () => {
-    const where = world();
-    const g = await starredGraph();
-    expect(findTriggerCalls(g, g.workflows.star, starred('mallory', false))).toEqual([
-      { verb: 'start', input: {}, source: { origin: 'stars', actor: 'mallory', trusted: false } },
-    ]);
-    say(where, starred('mallory', false));
-    const { specs, run } = services(where, []);
-    expect(await run(syncIssue(g, { issue: 7, marked: true }))).toEqual([]);
-    expect(specs).toEqual([]);
   });
 });

@@ -1,109 +1,101 @@
-import { Effect, Option } from 'effect';
-import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import { type Event, type Issue } from '../event.ts';
+import { randomUUID } from 'node:crypto';
+import { Effect, Struct } from 'effect';
+import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store } from '../store.ts';
-import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
-import { makeOutcomeLine } from '../trace.ts';
-import { isRemark, verbTable } from '../verbs.ts';
-import { getEvents } from '../context.ts';
-import { Sandbox } from '../sandbox.ts';
-import { ensureGraphRef, readGit, commitCheckout, readEngineVersions } from '../git.ts';
+import { Store, type StoreError } from '../store.ts';
 import {
-  readIssueWithPull,
-  readEventOutcome,
-  formatEventKey,
-  writeHandled,
-  readContinuedRun,
-  writeReceivedEvents,
-  findRouter,
-  runHooks,
-  runSessionHooks,
-} from './events.ts';
-import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
-import { writeStatus, runEndChecks } from './settle.ts';
-import { readOwnBranch } from './pull/closed.ts';
-import { readBaseGain, moveCheckoutOnto, moveSavedWork } from './pull/follow.ts';
-import { findStackBase } from './pull/branch.ts';
+  findSubjects,
+  ReadBase,
+  readNeededSubjects,
+  readSubject,
+  runSubjectRequest,
+  type Subjects,
+  type TrackerError,
+} from '../subjects.ts';
+import { makeOutcomeLine } from '../trace.ts';
+import { Sandbox } from '../sandbox.ts';
+import { readEngineVersions, readGit } from '../git.ts';
+import { readQueuedOutcome, writeHandled, findRouter } from './events.ts';
+import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
+import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
+import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
-import {
-  type Outcome,
-  type Run,
-  type SessionStop,
-  type StoreError,
-  type TrackerError,
-  formatCause,
-  makeInfraError,
-  type SandboxError,
-} from '../types.ts';
+import { type Outcome, type Run } from '../record.ts';
+import { type SessionStop } from '../schemas.ts';
+import { formatCause } from '../read.ts';
+import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
-export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Services> =>
+export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<typeof findSubjects>) =>
   Effect.gen(function* () {
     const store = yield* Store;
     let current = run;
     const settle = (outcome: Outcome, next: Run, failure?: SessionStop['reason']) =>
       Effect.gen(function* () {
         yield* store.trace(next.id, makeOutcomeLine(current.step, outcome, next, failure));
-        current = yield* writeStatus(w, next, graph);
-        yield* store.put(current);
+        current = yield* writeRun(graph, next);
       });
-    const deliverEvents = (all: boolean) =>
+    const deliverCalls = () =>
       Effect.gen(function* () {
-        const t = yield* Effect.option(readIssueWithPull(w, current, graph));
-        if (Option.isSome(t)) yield* writeReceivedEvents(current, getEvents(t.value));
-        const queued = Option.isSome(t) ? yield* readEventOutcome(graph, w, current, t.value) : undefined;
-        if (queued && (all || queued.outcome.kind !== 'answer' || w.concurrency === 'cancel')) {
-          current = yield* runHooks(graph, current, 'delivery', { events: queued.events });
-          const handled = queued.events.filter(isRemark).map(m => formatEventKey(m.issue, m));
-          yield* settle(
-            queued.outcome,
-            yield* readContinuedRun(
-              { ...transition(w, current, queued.outcome), eventCursor: queued.at, ended: queued.at },
-              queued.events
-            )
-          );
-          yield* writeHandled(current, handled);
+        const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
+        if (queued) {
+          const next = transition(w, current, queued.outcome);
+          yield* settle(queued.outcome, { ...next, ...(isRunDone(next) && { ended: queued.at }) });
+          yield* writeHandled(current, queued.events);
         }
-        if (current.status === 'running') yield* admit(Option.getOrUndefined(t)?.issue);
+        if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
-        const hookResult = yield* runSessionHooks(graph, current, {
+        const admitted = yield* runAdmission(graph, current, {
           ...(issue && { labels: issue.labels, events: issue.events }),
           ...(stop && { stop }),
         });
-        if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
-        const { call } = hookResult;
-        const outcome = call && verbTable[call.verb].apply(current, call.input, call);
-        if (outcome) yield* settle(outcome, transition(w, current, outcome));
-        return outcome !== undefined;
+        current = admitted.run;
+        return admitted.why !== undefined;
       });
     const walk = Effect.gen(function* () {
-      const base = w.base ?? (yield* readCheckoutBase);
       const issue = yield* readSubject(run.subject);
-      current = yield* writeStatus(w, { ...current, title: issue.title, body: issue.body, graph: graph.sha }, graph);
-      yield* store.put(current);
-      const stacked =
-        graph.stacks &&
-        !current.stackBase &&
-        issue.stacksOn !== undefined &&
-        findStackBase(w, issue.stacksOn, yield* findSubjects({ state: 'open' }));
-      if (stacked) yield* store.put((current = { ...current, stackBase: stacked }));
-      const { own, ...closed } = yield* readOwnBranch(w, current, w.branch && formatTemplate(w.branch, issue));
-      current = { ...current, ...closed };
-      const ref =
-        (own && issue.pull?.branch === own && issue.pull.base) ||
-        ((issue.state === 'open' ? issue.pull?.branch : undefined) ??
-          current.stackBase?.branch ??
-          formatTemplate(base, issue));
+      current = yield* writeRun(graph, { ...current, title: issue.title, body: issue.body, graph: graph.sha });
+      const sandbox = yield* Sandbox;
+      const runs = yield* store.list();
+      const listing =
+        graph.stacks && !current.stackBase && issue.stacksOn !== undefined
+          ? yield* findSubjects({ state: 'open' })
+          : undefined;
+      const taken: string[] = [];
+      const prepared = yield* readNeededSubjects(read =>
+        Effect.gen(function* () {
+          for (;;) {
+            const answer = yield* runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
+              workflow: w.name,
+              run: run.id,
+              stacks: !!graph.stacks,
+              ...(w.branch !== undefined && { template: w.branch }),
+              ...(w.base !== undefined && { base: w.base }),
+              issue,
+              ...(listing && { listing }),
+              runs,
+              taken,
+              ...read,
+            });
+            if ('need' in answer || !answer.fresh || !answer.branch) return answer;
+            if (!(yield* Effect.isSuccess(sandbox.readHead({ ref: answer.branch })))) return answer;
+            taken.push(answer.branch);
+          }
+        })
+      );
+      const { base, ref, branch: own, stackBase, feedback } = prepared;
+      if (stackBase && !current.stackBase) yield* store.put((current = { ...current, stackBase }));
+      current = { ...current, ...(feedback !== undefined && { feedback }) };
       yield* store.put((current = { ...current, checkout: { base: ref, ...(own && { branch: own }) } }));
       const readonly = w.steps.every(s => 'agent' in s.does && graph.agents[s.does.agent]?.readonly);
-      const made = yield* Effect.flatMap(Sandbox, s =>
-        s.checkout(ref, own, `refs/agentgraph/runs/${run.id}`, { ...graph, readonly })
-      ).pipe(waitForSlot(graph, 'parallel'));
+      const made = yield* sandbox
+        .checkout({ run: run.id, from: ref, ...(own && { branch: own }) }, { ...graph, readonly })
+        .pipe(waitForSlot(graph, 'parallel'));
       if (current.graphTree === undefined) {
         const { image } = made;
         const versions = {
@@ -115,27 +107,33 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
             ),
           }),
         };
-        yield* store.put((current = { ...current, graphTree: yield* ensureGraphRef(made.git, graph.dir), versions }));
+        yield* store.put(
+          (current = { ...current, graphTree: yield* sandbox.writeGraph({ dir: graph.dir }), versions })
+        );
       }
       if (own) current = yield* moveSavedWork(made, own, current);
       if (current.moved) {
         const { moved, ...rest } = current;
-        const gain = yield* readBaseGain(made.git, ref, moved.from, moved.onto);
+        const gain = yield* readBaseGain(current.subject, made, ref, moved.from, moved.onto);
         yield* store.put((current = { ...rest, feedback: formatParagraphs([rest.feedback, gain]) }));
       }
-      if (!w.on.feedback && !readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
+      if (!readonly) yield* runSetup(makeRunGraph(graph, current), made, current);
       const onto = current.onto?.sha ?? (made.saved && !made.head ? current.stackBase?.sha : undefined);
-      const work = onto ? yield* moveCheckoutOnto(made, onto, !current.onto || current.tries === 0) : made;
+      if (onto && (!current.onto || current.tries === 0)) yield* sandbox.moveWorkspace({ work: made, onto });
+      const work = onto ? Object.assign(made, { base: onto }) : made;
       current = { ...current, startCommit: work.base };
-      const attempts = `refs/agentgraph/attempts/${run.id}/`;
-      let count = (yield* readGit(work.git, ['rev-parse', `--glob=${attempts}*`])).split('\n').filter(Boolean).length;
+      const pin = current.passed;
+      const published = pin && work.head !== pin.head && findPublished(yield* readApplied(current));
+      const moved =
+        published &&
+        (yield* readGit(work.git, ['log', '-1', '--format=%T %b', published]).pipe(Effect.orElseSucceed(() => '')));
+      if (pin && (pin.base !== work.base || (work.head !== pin.head && moved !== `${pin.tree} ${work.head}`)))
+        current = Struct.omit(current, ['passed']);
       while (current.status === 'running') {
-        const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);
-        yield* commitCheckout({ ...work, ...(tried.tree && { tree: tried.tree }) }, `${attempts}${++count}`, '', [
-          work.head ?? work.base,
-          work.saved,
-          work.published,
-        ]);
+        yield* store.put((current = { ...current, attempt: (current.passed && current.attempt) || randomUUID() }));
+        const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own, list);
+        if (!('saved' in tried))
+          yield* sandbox.saveWorkspace({ run: run.id, work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {
           current = tried.run;
           return yield* tried.failure;
@@ -149,8 +147,12 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           return;
         }
 
-        yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
-        if (!isRunDone(current)) yield* deliverEvents(true);
+        const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
+        if (queued && queued.outcome.kind !== 'answer') {
+          yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
+          yield* writeHandled(current, queued.events);
+        } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
+        if (!isRunDone(current)) yield* deliverCalls();
       }
       const files = made.written && (yield* Effect.promise(made.written));
       if (files !== undefined)
@@ -173,7 +175,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (!current.retried && !host) return settle({ kind: 'ask', question: why }, { ...current, retried: true });
       return settle(
         { kind: 'ask', question: why },
-        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine', error: e._tag }, retried: true }
+        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine' }, retried: true, reason: why }
       );
     };
     const routes = w.name === findRouter(graph)?.name;
@@ -181,8 +183,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       routes ? undefined : { stage: w.steps.findIndex(s => s.name === current.step), started: run.started };
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
-    if (current.status !== 'running') return { run: current, drove: false };
-    yield* deliverEvents(false);
+    if (current.status !== 'running' && !(current.waiting && 'why' in current.waiting))
+      return { run: current, drove: false };
+    yield* deliverCalls();
     while (current.status === 'running')
       yield* walk.pipe(
         Effect.catchDefect(defect =>

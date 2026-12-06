@@ -1,16 +1,18 @@
-import { Result, Schema, SchemaRepresentation } from 'effect';
+import type { KeyLocation } from './keys.ts';
+import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Event, issueStatuses, type Subject } from './event.ts';
+import { Applied, Event, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
-import { OptionalText } from './proposal.ts';
+import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { CommandLimits, Positive, ResourceUsage, SandboxError } from './types.ts';
-
-export const Status = Schema.Literals(issueStatuses);
+import { Checkpoint, Frozen, Run, Write } from './record.ts';
+import { Checkout } from './types.ts';
+import { StopReason, Positive } from './schemas.ts';
+import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
-export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String }) {
+export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {
   override get message() {
     return this.reason;
   }
@@ -25,7 +27,11 @@ export const readRequest = ({ payloadSchema, successSchema, errorSchema }: Plugi
   return { payload: payloadSchema as Codec, success: success as Codec, error: error as Codec, stream };
 };
 
+const digests = new WeakMap<PluginRequest, string>();
+
 export const readDigest = (request: PluginRequest) => {
+  const known = digests.get(request);
+  if (known) return known;
   const { payload, success, error, stream } = readRequest(request);
   const shape = SchemaRepresentation.toRepresentations([payload.ast, success.ast, error.ast]);
   const text = JSON.stringify({ stream, shape }, (_, value: unknown) => {
@@ -33,7 +39,9 @@ export const readDigest = (request: PluginRequest) => {
       throw new Error(`request ${request._tag} has a check its digest cannot represent; use a built-in check`);
     return value;
   });
-  return getSha(text, 16);
+  const digest = getSha(text, 16);
+  digests.set(request, digest);
+  return digest;
 };
 
 export const runCodec = (where: string, part: string, codec: Codec, how: 'encode' | 'decode', value: unknown) => {
@@ -64,7 +72,7 @@ export const runRequest = async (
   const { payload, success, error, stream } = readRequest(request);
   const fail = (thrown: unknown): never => {
     if (how === 'encode' && thrown instanceof RequestFailure)
-      throw runCodec(where, 'error', error, 'decode', thrown.failure);
+      throw runCodec(where, 'error', Schema.Union([error, Refused]), 'decode', thrown.failure);
     if (how === 'decode' && Schema.is(error)(thrown))
       throw new RequestFailure(`${where} failed: ${String(thrown)}`, runCodec(where, 'error', error, 'encode', thrown));
     if (thrown instanceof StrayError) throw thrown;
@@ -92,18 +100,69 @@ async function* mapItems(
   }
 }
 
+const Spend = Schema.Struct({
+  usd: Schema.Finite,
+  input: Schema.Finite,
+  output: Schema.Finite,
+  unpriced: OptionalText,
+});
+
+export const RunView = Run.mapFields(f => ({
+  ...f,
+  instance: Schema.optionalKey(Schema.String),
+  branch: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Array(Schema.String)),
+  spend: Schema.optionalKey(Spend),
+}));
+
 const StatusChanged = Rpc.make('status.changed', {
-  payload: { from: Schema.optionalKey(Status), to: Status },
+  payload: {
+    run: RunView,
+    from: Schema.optionalKey(Schema.Struct({ status: Run.fields.status, step: Schema.String })),
+  },
+  success: Schema.Union([Schema.Struct({ watch: Schema.optionalKey(Watch) }), Schema.Void]),
+  error: Refused,
+});
+
+const Verdict = Schema.Struct({
+  problems: Schema.Array(Schema.String),
+  answer: Flag,
+  end: Schema.optionalKey(Schema.Struct({ problems: Schema.Array(Schema.String), replace: Flag })),
+});
+
+export const FreezeDrafts = Rpc.make('drafts.freeze', {
+  payload: {
+    run: RunView,
+    ensure: Flag,
+    aside: Schema.optionalKey(Schema.String),
+    frozen: Schema.optionalKey(Frozen.fields.drafts),
+    position: Schema.optionalKey(Schema.Int),
+    tools: Schema.optionalKey(Schema.Array(Schema.String)),
+    replying: Flag,
+    held: Flag,
+    pulled: Flag,
+    untouched: Flag,
+    changed: Flag,
+    dirty: Flag,
+    base: Schema.optionalKey(Schema.String),
+    to: Schema.optionalKey(PositiveInt),
+  },
+  success: Schema.Struct({
+    drafts: Schema.Array(Schema.Unknown),
+    verdict: Schema.optionalKey(Verdict),
+    plan: Schema.optionalKey(Schema.Array(Write)),
+  }),
   error: Refused,
 });
 
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
-    meta: Schema.optionalKey(JsonValue),
+    wait: Schema.optionalKey(Schema.NonEmptyString),
     call: Schema.optionalKey(
       Schema.Struct({
-        verb: Schema.Literals(['wait', 'stop', 'cancel']),
+        verb: Schema.Literals(['stop', 'cancel']),
         input: Schema.Struct({ why: Schema.NonEmptyString }),
+        reason: Schema.optionalKey(StopReason),
       })
     ),
     minutes: Schema.optionalKey(Positive),
@@ -112,26 +171,124 @@ export const SessionResult = Schema.UndefinedOr(
   })
 );
 
+const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
+
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
+    run: Schema.Struct(RunId),
     labels: Schema.optionalKey(Schema.Array(Schema.String)),
     events: Schema.optionalKey(Schema.Array(Event)),
-    spend: Schema.Struct({ usd: Schema.Finite, input: Schema.Finite, output: Schema.Finite, unpriced: OptionalText }),
+    spend: Spend,
     minutes: Schema.Finite,
     stop: Schema.optionalKey(Schema.Literal('timeout')),
   },
   success: SessionResult,
 });
 
-export const Events = Rpc.make('events', {
-  success: Schema.Struct({ instance: Schema.String, event: Event }),
-  stream: true,
+const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
+export const TrackerBinding = Schema.Struct({
+  plugin: Schema.String,
+  dir: Schema.optionalKey(Schema.String),
+  trust: Schema.optionalKey(Schema.Array(Schema.String)),
+  as: Schema.optionalKey(Schema.String),
+  studio: Schema.optionalKey(Schema.String),
+});
+const ServedInstances = Schema.Array(
+  Schema.Struct({
+    name: Schema.String,
+    repo: Schema.String,
+    every: Schema.Number,
+    data: Schema.String,
+    on: OnBlocks,
+    commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    router: OptionalText,
+    stacks: Flag,
+    branches: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    tracker: Schema.optionalKey(TrackerBinding),
+  })
+);
+
+const InstancesChanged = Rpc.make('instances.changed', {
+  payload: { instances: ServedInstances },
+  success: Schema.Union([Schema.Struct({ due: Schema.optional(Schema.Finite) }), Schema.Void]),
+  error: Refused,
 });
 
-const OnBlocks = Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown));
-export const ReadInstances = Rpc.make('instances.read', {
-  success: Schema.Array(Schema.Struct({ name: Schema.String, on: OnBlocks })),
-});
+const Why = { why: Schema.NonEmptyString };
+const Step = { step: Schema.optionalKey(Schema.NonEmptyString) };
+const SubjectNumber = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/));
+const Time = Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/));
+const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, input: F) =>
+  Rpc.make(tag, {
+    payload: {
+      ...RunId,
+      reply: Schema.optionalKey(PositiveInt),
+      at: Schema.optionalKey(Time),
+      actor: OptionalText,
+      key: OptionalText,
+      ...input,
+    },
+    success: RunView,
+    error: Refused,
+  });
+
+export const engine = {
+  readInstances: Rpc.make('instances.read', { success: ServedInstances, error: Refused }),
+  startRun: Rpc.make('run.start', {
+    payload: {
+      instance: Schema.String,
+      workflow: Schema.String,
+      subject: SubjectNumber,
+      text: Schema.optionalKey(Schema.NonEmptyString),
+      comment: Schema.optionalKey(CommentId),
+      under: Schema.optionalKey(CommentId),
+      actor: OptionalText,
+      at: Schema.optionalKey(Time),
+      key: OptionalText,
+      ...Step,
+    },
+    success: RunView,
+    error: Refused,
+  }),
+  restoreRuns: Rpc.make('runs.restore', {
+    payload: { instance: Schema.String, runs: Schema.optionalKey(Schema.Array(Checkpoint)) },
+    success: Schema.Struct({ needed: Schema.Boolean }),
+    error: Refused,
+  }),
+  tellRun: changeRun('run.tell', {
+    text: Schema.NonEmptyString,
+    comment: Schema.optionalKey(CommentId),
+    under: Schema.optionalKey(CommentId),
+  }),
+  endSession: changeRun('session.end', Why),
+  stopRun: changeRun('run.stop', Why),
+  moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
+  restartRun: changeRun('run.restart', Step),
+  resumeRun: changeRun('run.resume', {}),
+  archiveRun: changeRun('run.archive', {}),
+  unarchiveRun: changeRun('run.unarchive', {}),
+  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  listCalls: Rpc.make('call.list', { payload: RunId, success: Schema.Array(VerbCall), error: Refused }),
+  writeTrace: Rpc.make('trace.write', {
+    payload: Schema.Union([
+      Schema.Struct({ ...RunId, data: JsonValue }),
+      Schema.Struct({ ...RunId, applied: Applied }),
+      Schema.Struct({ ...RunId, events: Schema.Array(Event) }),
+    ]),
+    success: Schema.Struct({ at: Schema.String }),
+    error: Refused,
+  }),
+  listRuns: Rpc.make('run.list', {
+    payload: {
+      instance: Schema.optionalKey(Schema.String),
+      subject: Schema.optionalKey(Schema.String),
+      workflow: Schema.optionalKey(Schema.String),
+      live: Schema.optionalKey(Schema.Boolean),
+    },
+    success: Schema.Array(RunView),
+    error: Refused,
+  }),
+};
 
 const EnvName = Schema.String.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/));
 const Reference = Schema.NonEmptyString;
@@ -164,6 +321,14 @@ export const RunCommand = Rpc.make('command.run', {
   stream: true,
 });
 
+export const OpenWorkspace = Rpc.make('workspace.open', {
+  payload: { run: OptionalText, from: OptionalText, branch: OptionalText, owner: Schema.String },
+  success: Checkout,
+  error: SandboxError,
+});
+
+export const CloseWorkspace = Rpc.make('workspace.close', { payload: { work: Reference }, error: SandboxError });
+
 export const ReadCredential = Rpc.make('credential.read', {
   payload: { reference: Reference },
   success: Schema.String,
@@ -183,11 +348,63 @@ export const CheckLogin = Rpc.make('login.check', {
   ]),
 });
 
+export const CallTool = Rpc.make('tool.call', {
+  payload: { ...RunId, attempt: OptionalText, session: Schema.String, tool: Schema.String, input: Schema.Unknown },
+  success: JsonValue,
+  error: Refused,
+});
+
+export const Handle = Schema.Struct({
+  digest: Schema.String,
+  stream: Schema.optionalKey(Schema.Literal(true)),
+  tools: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ description: Schema.String, input: Schema.Record(Schema.String, Schema.Unknown) })
+    )
+  ),
+});
+
 export const sent = {
   'status.changed': { request: StatusChanged, hook: 'status' },
   'session.checked': { request: SessionChecked, hook: 'session' },
-  events: { request: Events, hook: 'events' },
+  'instances.changed': { request: InstancesChanged, hook: 'instances' },
+  'drafts.freeze': { request: FreezeDrafts, hook: 'drafts' },
 } as const;
 export type Requests = { [R in keyof typeof sent]: (typeof sent)[R]['request'] };
 
 export type Binding = { caller: string; subject: Subject | undefined; operation: string };
+
+export type Answer<R> = [Rpc.SuccessChunk<R>] extends [never]
+  ? Promise<Rpc.Success<R>>
+  : AsyncIterable<Rpc.SuccessChunk<R>>;
+
+export type RequestContext<K> = Binding & {
+  keys: {
+    [P in keyof K]: K[P] extends { at: readonly ('on' | 'agent' | 'check')[] }
+      ? undefined
+      : Schema.Schema.Type<K[P] extends { schema: infer S } ? S : K[P]>;
+  };
+  call: <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) => Promise<Awaited<Answer<R>>>;
+  files: { dir: string };
+  claim?: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
+  log(line: string): void;
+  signal: AbortSignal;
+  tracker?: typeof TrackerBinding.Type;
+};
+
+export type RequestHost = Omit<RequestContext<unknown>, 'keys' | 'files'> & {
+  settings: unknown;
+  env: Readonly<Record<string, Redacted.Redacted>>;
+  files: RequestContext<unknown>['files'] & {
+    read: (path: string) => Promise<string | undefined>;
+    write: (path: string, text: string) => Promise<void>;
+  };
+} & Partial<{
+    send: (request: string, digest: string, input: unknown, signal?: AbortSignal) => Promise<unknown>;
+    repo: string;
+    key: unknown;
+    write: (issue: number, proposal: typeof Draft.Type) => Promise<typeof Applied.Type>;
+    readFile: (ref: string) => Promise<{ bytes: Uint8Array; type: 'image/png' | 'image/jpeg' }>;
+  }>;
+export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;

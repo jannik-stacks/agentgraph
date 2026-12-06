@@ -1,13 +1,13 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { writeRunLabels } from '../src/labels.ts';
 import { readBenchRun } from '../bench/runs.ts';
-import { getRunOrigin } from '../src/meta.ts';
-import { startRun } from '../src/run/start.ts';
 import { getRounded, sum } from '../src/stats.ts';
-import { fileStore, readChecksSync, Store } from '../src/store.ts';
-import { type CheckResult, type RunRecord } from '../src/types.ts';
+import { fileStore, readChecksSync, startRun, Store, writeFileAtomic } from '../src/store.ts';
+import { type CheckResult } from '../src/result.ts';
+import { parseJson, readRecordSync } from '../src/read.ts';
+import { type RunRecord } from '../src/record.ts';
 
 export type Split = 'mine' | 'fit' | 'validate' | 'test';
 export type Flip = 'up' | 'down' | 'win' | 'loss';
@@ -27,15 +27,16 @@ export type Eval = {
   codex: number;
   claude5h: number;
 };
-export type Variant = {
-  id: string;
-  iteration: number;
-  parent: string;
-  base: string;
-  graph: string;
-  proposer: 'retro' | 'history' | 'manual' | 'skill' | 'structure';
-  rationale: string;
-};
+const Variant = Schema.Struct({
+  id: Schema.String,
+  iteration: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  parent: Schema.String,
+  base: Schema.String,
+  graph: Schema.String,
+  proposer: Schema.Literals(['retro', 'history', 'manual', 'skill', 'structure']),
+  rationale: Schema.String,
+});
+export type Variant = typeof Variant.Type;
 export type TuneStep = Variant & {
   evals: Eval[];
   verdict: 'kept' | 'discarded' | 'screened-out' | 'infra';
@@ -85,25 +86,9 @@ export const writeVariantRun = async (dir: string, version: string, v: Variant, 
     title: `${v.id}, ${v.proposer}`,
     body: v.rationale,
     started: new Date().toISOString(),
-    meta: {
-      engine: {
-        origin: {
-          plugin: 'tune',
-          version,
-          job: tune,
-          input: {
-            variant: v.id,
-            iteration: v.iteration,
-            parent: v.parent,
-            base: v.base,
-            graph: v.graph,
-            proposer: v.proposer,
-          },
-        },
-      },
-    },
   };
   if (!(await inStore(dir, startRun(run)))) return;
+  writeFileAtomic(join(dir, 'data', id, 'variant.json'), v);
   await Effect.runPromise(
     writeRunLabels(join(dir, 'data'), id, {
       tune,
@@ -170,10 +155,9 @@ export const readTuneSteps = (dir: string) => {
   const found = (existsSync(data) ? readdirSync(data) : []).flatMap(id => {
     if (!id.startsWith('tune-')) return [];
     const run = readBenchRun(data, id);
-    const origin = run && getRunOrigin(run.meta);
-    if (!run || run.workflow !== 'tune' || origin?.plugin !== 'tune') return [];
-    const { variant, ...input } = origin.input as Omit<Variant, 'id' | 'rationale'> & { variant: string };
-    const v: Variant = { id: variant, ...input, rationale: run.body ?? '' };
+    if (!run || run.workflow !== 'tune') return [];
+    const path = join(data, id, 'variant.json');
+    const v = parseJson(Variant, readRecordSync(path), path);
     const checks = readChecksSync(data, id);
     const decided = checks.findLast(e => e.check.check === 'tune/decision');
     const tests = checks.flatMap(e => (e.check.check === 'tune/test' ? [e.check.value as Eval] : []));

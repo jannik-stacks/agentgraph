@@ -1,46 +1,57 @@
-import { join } from 'node:path';
-import { writeFile } from 'node:fs/promises';
-import { Effect, Stream, Result } from 'effect';
-import { type Result as ResultValue, defaultReturns, findMismatch, defaultPass, readScriptResult } from '../result.ts';
+import { existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { Effect, Schema, Stream, Result } from 'effect';
+import {
+  type Result as ResultValue,
+  defaultReturns,
+  findMismatch,
+  defaultPass,
+  readScriptResult,
+  type CheckResult,
+} from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
-import { writeCheckoutTree, readGit } from '../git.ts';
 import type { Graph } from '../folder.ts';
-import { Store } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
-import type { Proposal } from '../proposal.ts';
-import { type Step, type Workflow, getStepReturns, formatParagraphs } from '../workflow.ts';
+import { type Step, formatParagraphs } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
 import type { Session } from '../session.ts';
-import { type Applied, labelPrefix, type Subject } from '../event.ts';
-import { isRetro, readRunSpend } from './events.ts';
+import type { Subject } from '../event.ts';
+import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
-import {
-  type Check,
-  type CheckEntry,
-  type CheckResult,
-  type Checkout,
-  type CommandExit,
-  type Outcome,
-  type Run,
-  type RunRecord,
-  SessionStop,
-  type StoreError,
-  type TrackerError,
-  type Trace,
-  type SandboxError,
-  makeInfraError,
-} from '../types.ts';
+import { type Check, SessionStop } from '../schemas.ts';
+import { type CheckEntry, Frozen, type Outcome, type Run, type RunRecord, type Trace } from '../record.ts';
+import { type Checkout } from '../types.ts';
+import { type TrackerError } from '../subjects.ts';
+import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
-export const getTraceFiles = (dir: string) => ({
+const getTraceFiles = (dir: string) => ({
   AGENTGRAPH_TRACES: join(dir, 'traces.md'),
   AGENTGRAPH_RUN_TRACE: join(dir, 'trace.jsonl'),
 });
 
+export const getFrozenPath = (runDir: string, attempt: string) => join(runDir, 'frozen', `${attempt}.json`);
+
+export const readFrozen = (runDir: string, attempt = '') => {
+  const path = getFrozenPath(runDir, attempt);
+  return Effect.tryPromise({
+    try: async () => {
+      const kept = existsSync(dirname(path)) ? await readdir(dirname(path)) : [];
+      if (kept.includes(basename(path)))
+        return Schema.decodeUnknownSync(Frozen)(JSON.parse(await readFile(path, 'utf8')));
+      if (kept.length) return { findings: 'the checked attempt froze no proposals or drafts, an earlier attempt did' };
+      return { drafts: [], world: { controls: [], pushes: [], plan: [] } };
+    },
+    catch: cause => new StoreError({ path, cause }),
+  });
+};
+
 const getCheckFiles = (dir: string) => ({
-  AGENTGRAPH_PROPOSALS: join(dir, 'proposals.json'),
+  AGENTGRAPH_DRAFTS: join(dir, 'drafts.json'),
   AGENTGRAPH_CONTEXT: join(dir, 'context.md'),
   AGENTGRAPH_REPLY: join(dir, 'reply.md'),
   ...getTraceFiles(dir),
@@ -52,12 +63,10 @@ export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, subje
   ...(subject && { AGENTGRAPH_ISSUE: subject.id }),
 });
 
-export const writeTraces = (graph: Graph, subject: Subject, run: string, work: Checkout) =>
+export const writeTraces = (subject: Subject, run: string, work: Checkout) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = (yield* store.list({ subject }))
-      .filter(r => !isRetro(graph, r))
-      .toSorted((a, b) => a.started.localeCompare(b.started));
+    const runs = (yield* store.list({ subject })).toSorted((a, b) => a.started.localeCompare(b.started));
     const read = yield* Effect.forEach(runs, run =>
       Effect.all({
         run: Effect.succeed(run),
@@ -83,7 +92,7 @@ type AttemptOutput = Checkout & {
   subject?: Subject;
   context: string;
   reply: string;
-  proposals: Proposal[];
+  drafts?: readonly unknown[];
   answers?: Run['answers'];
   moved?: { from: string; text: string };
   judges?: Run['judges'];
@@ -125,17 +134,17 @@ const makeCheckEntry = (
   ...(r.log && { log: r.log }),
 });
 
-const writeCheckFiles = (graph: Graph, left: AttemptOutput, traces: boolean) =>
+const writeCheckFiles = (left: AttemptOutput, traces: boolean) =>
   Effect.gen(function* () {
     const files = getCheckFiles(left.input);
     yield* Effect.promise(() =>
       Promise.all([
-        writeFile(files.AGENTGRAPH_PROPOSALS, JSON.stringify(left.proposals)),
+        writeFile(files.AGENTGRAPH_DRAFTS, JSON.stringify(left.drafts ?? [])),
         writeFile(files.AGENTGRAPH_CONTEXT, formatParagraphs([left.context, formatAnswers(left.answers)])),
         writeFile(files.AGENTGRAPH_REPLY, left.reply),
       ])
     );
-    if (traces && left.subject) yield* writeTraces(graph, left.subject, left.run, left);
+    if (traces && left.subject) yield* writeTraces(left.subject, left.run, left);
   });
 
 const again = 'The change may have moved since you last judged it. Judge it as it is now.';
@@ -345,8 +354,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
 export const runStepChecks = (
   step: Step,
   left: AttemptOutput,
-  given: Graph,
-  w?: Pick<Workflow, 'steps'>
+  given: Graph
 ): Effect.Effect<
   { outcome: Outcome; judges?: NonNullable<Run['judges']> },
   SandboxError | SessionStop | StoreError,
@@ -355,7 +363,7 @@ export const runStepChecks = (
   Effect.gen(function* () {
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     const checks = step.checks.map(name => ({ ...graph.checks[name]!, name }));
-    yield* writeCheckFiles(graph, left, checks.length > 0);
+    yield* writeCheckFiles(left, checks.length > 0);
     const settled = yield* Effect.forEach(checks, c => Effect.result(runOneCheck(step.name, c, left, graph)), {
       concurrency: 'unbounded',
     });
@@ -377,23 +385,9 @@ export const runStepChecks = (
       };
     const error = settled.find(Result.isFailure);
     if (error) return yield* error.failure;
-    const returns = getStepReturns(step, graph.agents, w);
-    const marks = new Set(Object.values(graph.workflows).flatMap(w => w.on.issues?.label ?? []));
-    const isHumanLabel = (l: string) => marks.has(l) || l.startsWith(labelPrefix);
-    const refusal = (p: Proposal) => {
-      if (!returns.some(k => k === p.kind)) return `${step.name} may not propose ${p.kind}`;
-      const human = p.kind === 'label' ? [...(p.add ?? []), ...(p.remove ?? [])].filter(isHumanLabel) : [];
-      return human.length > 0 ? `only a human adds or removes ${human.join(', ')}` : undefined;
-    };
-    const proposals: Applied[] = left.proposals.flatMap(p => {
-      const reason = refusal(p);
-      return reason === undefined ? [] : [{ proposal: p, ok: false, reason }];
-    });
     const blocking = failed('block');
     const outcome: Outcome =
-      blocking.length > 0 || proposals.length > 0
-        ? { kind: 'failed', checks: blocking, proposals, problems: [] }
-        : { kind: 'pass' };
+      blocking.length > 0 ? { kind: 'failed', checks: blocking, proposals: [], problems: [] } : { kind: 'pass' };
     return { outcome, ...judges };
   });
 
@@ -402,27 +396,24 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
     err._tag === 'StoreError' ? Effect.fail(err) : Effect.succeed({ findings: formatFailure(err) })
   );
 
-const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string) =>
+const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, drafts: readonly unknown[]) =>
   Effect.gen(function* () {
-    const made = yield* Effect.flatMap(Sandbox, s =>
-      s.checkout(traces ? undefined : `refs/agentgraph/runs/${run.id}`, undefined, undefined, graph)
-    );
+    const sandbox = yield* Sandbox;
+    const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
     const work = { ...made, base: run.startCommit ?? made.base };
     if (!traces) yield* runSetup(graph, work, run);
-    const ready = traces ? '' : yield* writeCheckoutTree(work);
+    const ready = traces ? '' : yield* sandbox.readSnapshot({ work });
     const left: AttemptOutput = {
       ...work,
       run: run.id,
       ...(run.subject && { subject: run.subject }),
       context: formatParagraphs([run.title, run.body]),
       reply,
-      proposals: [],
+      drafts,
       ...(run.answers && { answers: run.answers }),
     };
-    yield* writeCheckFiles(graph, left, true);
-    const restore = traces
-      ? Effect.void
-      : Effect.andThen(readGit(work.git, ['read-tree', '-u', '--reset', ready]), readGit(work.git, ['clean', '-fdq']));
+    yield* writeCheckFiles(left, true);
+    const restore = traces ? Effect.void : sandbox.restoreWorkspace({ work, to: ready });
     return { left, restore };
   });
 
@@ -438,14 +429,17 @@ export const runChecksOnEndedRun = (
     const reply =
       lines.flatMap(t => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [t.sessionEvent.final] : [])).at(-1) ??
       '';
+    const frozen = yield* readFrozen(store.getRunDir(run.id), run.attempt);
+    const snapshot = 'findings' in frozen ? [] : frozen.drafts;
     const opened = {
-      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply))),
-      files: yield* Effect.cached(caught(reopen(graph, run, false, reply))),
+      traces: yield* Effect.cached(caught(reopen(graph, run, true, reply, snapshot))),
+      files: yield* Effect.cached(caught(reopen(graph, run, false, reply, snapshot))),
     };
     const traced = lines.some(t => 'session' in t);
     const runEnded = (check: Graph['checks'][string] | undefined, name: string) =>
       Effect.gen(function* () {
         if (!check) return { findings: `the graph has no check ${name}` };
+        if ('findings' in frozen) return frozen;
         if (check.reads === 'traces' && !traced) return { na: true as const, findings: 'the run has no trace' };
         if (check.reads !== 'traces' && run.startCommit === undefined)
           return { na: true as const, findings: 'the run kept no change' };
@@ -476,7 +470,7 @@ export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     const run = yield* store.getRecord(id);
-    if (!run?.ended) return;
+    if (!run?.ended || run.archived) return;
     const after = (yield* store.readChecks(id)).filter(e => e.at >= run.ended! && !e.item);
     const due = names.filter(
       name => !after.some(e => e.check.check === name && e.version === graph.checks[name]?.version)

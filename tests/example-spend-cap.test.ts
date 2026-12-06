@@ -14,14 +14,17 @@ const check = async (spend: { usd: number; input: number; output: number }, key:
     ...registry.contexts[plugin]!({ data: tmp('spend-cap'), env: {} }),
     key,
   }))('spend-cap', binding) as never;
-  return registry.hooks[0]!.session!({ spend, minutes: 30, run: makeRun({ id: 'run-7' }) }, context);
+  return registry.hooks.find(h => h.plugin === 'spend-cap')!.session!(
+    { spend, minutes: 30, run: makeRun({ id: 'run-7' }) },
+    context
+  );
 };
 
 describe('the spend-cap example', () => {
   it('stops the run once spend passes the cap and watches the total until then', async () => {
     const cap = { usd: 0.5 };
     expect(await check({ usd: 0.6, input: 0, output: 0 }, cap)).toEqual({
-      call: { verb: 'stop', input: { why: 'Spent 0.6 usd, over the cap of 0.5.' } },
+      call: { verb: 'stop', input: { why: 'Spent 0.6 usd, over the cap of 0.5.' }, reason: 'budget' },
     });
     expect(await check({ usd: 0.3, input: 0, output: 0 }, cap)).toEqual({
       watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: 0.5 } } } },
@@ -31,7 +34,7 @@ describe('the spend-cap example', () => {
   it('caps input and output tokens next to usd', async () => {
     const caps = { usd: 5, input: 100_000, output: 2000 };
     expect(await check({ usd: 1, input: 50_000, output: 2500 }, caps)).toEqual({
-      call: { verb: 'stop', input: { why: 'Spent 2500 output, over the cap of 2000.' } },
+      call: { verb: 'stop', input: { why: 'Spent 2500 output, over the cap of 2000.' }, reason: 'budget' },
     });
     expect(await check({ usd: 1, input: 50_000, output: 1500 }, caps)).toEqual({
       watch: {

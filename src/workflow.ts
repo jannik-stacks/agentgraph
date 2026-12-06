@@ -1,24 +1,17 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, type Event, type Issue } from './event.ts';
-import { ProposalKind } from './proposal.ts';
+import { findBranchPull, PositiveInt, readIssueNumber, type Issue } from './event.ts';
 import { isRecord } from './meta.ts';
-import { type Agent, CommandLimits, Strings, formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
+import { type Agent, Strings } from './schemas.ts';
+import { formatReason, type Outcome, type Run, type RunRecord } from './record.ts';
+import { CommandLimits } from './exec.ts';
 
 export type Doc<T> = T & { name: string; path: string; body: string };
 
 export type Problem = { path: string; message: string };
 
 export type Workflow = Doc<{
-  on: Record<string, unknown> &
-    Partial<
-      Record<
-        'issues' | 'issue_comment' | 'pull_request',
-        { label?: string; column?: string; project?: string; branches?: string[] }
-      > &
-        Record<'dispatch' | 'conflict', object> & { feedback: { restarts?: boolean } }
-    >;
-  concurrency: NonNullable<(typeof WorkflowFrontmatter.Type)['concurrency']>;
+  on: Record<string, unknown> & { issues?: Record<string, unknown> & { label?: string } };
   steps: Step[];
   checks: string[];
 }> &
@@ -26,10 +19,7 @@ export type Workflow = Doc<{
 
 export type Step = Pick<typeof StepFile.Type, 'limits' | 'follow' | 'conflict' | 'each'> & {
   name: string;
-  does:
-    | { agent: string; skill?: string }
-    | { run: string; returns: NonNullable<(typeof StepFile.Type)['returns']>; reads?: 'traces' }
-    | { wait: 'human' };
+  does: { agent: string; skill?: string } | { run: string; tools: readonly string[] } | { wait: 'human' };
   checks: string[];
   tries: number;
   reads?: string[];
@@ -42,25 +32,28 @@ export const getStepsTogether = (steps: readonly Step[], name: string): Step[] =
   return steps.filter(s => s === step || step?.beside?.includes(s.name));
 };
 
-export const getStepReturns = (
-  step: Step,
-  agents: Record<string, Pick<Agent, 'returns'>>,
-  w?: Pick<Workflow, 'steps'>
-): Agent['returns'] => [
-  ...new Set(
-    (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
-      'agent' in does ? (agents[does.agent]?.returns ?? []) : 'run' in does ? does.returns : []
-    )
-  ),
-];
+export const getStepTools = (step: Step, agents: Record<string, Pick<Agent, 'tools'>>, w?: Pick<Workflow, 'steps'>) =>
+  (w ? getStepsTogether(w.steps, step.name) : [step]).flatMap(({ does }) =>
+    'agent' in does ? (agents[does.agent]?.tools ?? []) : 'run' in does ? does.tools : []
+  );
+
+export const formatSettled = (run: Run) =>
+  `${run.workflow} on #${run.subject.id} ${
+    run.status === 'done'
+      ? 'is done'
+      : run.status === 'stopped'
+        ? `stopped: ${run.reason}`
+        : run.reason
+          ? `asks: ${run.reason}`
+          : 'waits for review'
+  }`;
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
 
 export const StepFile = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   run: Schema.optionalKey(Schema.String),
-  returns: Schema.optionalKey(Schema.mutable(Schema.Array(ProposalKind))),
-  reads: Schema.optionalKey(Schema.Literal('traces')),
+  tools: Schema.optionalKey(Strings),
   wait: Schema.optionalKey(Schema.Literal('human')),
   follow: Schema.optionalKey(Schema.Literals(['merge', 'rebase', 'none'])),
   conflict: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty())),
@@ -79,8 +72,6 @@ export const WorkflowFrontmatter = Schema.Struct({
   on: Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.Unknown)]),
   branch: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.String),
-  concurrency: Schema.optionalKey(Schema.Literals(['steer', 'queue', 'cancel'])),
-  agent: Schema.optionalKey(Schema.String),
   steps: Schema.optionalKey(Schema.Record(Schema.String, StepFile)),
   checks: Schema.optionalKey(Strings),
 });
@@ -104,10 +95,8 @@ export function compileWorkflow(
     failed = true;
     report(`${key}: ${message}`);
   };
-  if (front.steps && front.agent) say('agent', 'only a workflow without steps names its agent');
-  if (!front.steps && !front.agent && names.agents.length !== 1)
-    say('agent', 'a workflow without steps names its agent');
-  const files = front.steps ?? { [name]: { agent: front.agent ?? names.agents[0] ?? '' } };
+  if (!front.steps && names.agents.length !== 1) say('steps', 'name steps when the graph has more than one agent');
+  const files = front.steps ?? { [name]: { agent: names.agents[0] ?? '' } };
   const order = Object.keys(files);
   if (order.length === 0) say('steps', 'name at least one step');
   for (const check of front.checks ?? []) {
@@ -140,10 +129,8 @@ export function compileWorkflow(
     if (s.conflict !== undefined && s.wait === undefined) say(`${key}.conflict`, 'only a wait step follows its base');
     if (s.conflict === 'back' && s.back === undefined) say(`${key}.conflict`, 'back needs back');
     if (s.each === 'merged') say(`${key}.each`, 'only a check fans out over what the base gained');
-    if (s.returns !== undefined && s.run === undefined)
-      say(`${key}.returns`, "only a run step lists returns; an agent's returns are in its file");
-    if (s.reads !== undefined && s.run === undefined)
-      say(`${key}.reads`, 'only a run step reads traces; an agent says so in its file');
+    if (s.tools !== undefined && s.run === undefined)
+      say(`${key}.tools`, "only a run step lists tools; an agent's tools are in its file");
     const before = order[i - 1];
     for (const need of s.needs ?? []) {
       const at = order.indexOf(need);
@@ -162,7 +149,7 @@ export function compileWorkflow(
     const skill = s.skill ?? (names.skills.includes(stepName) ? stepName : undefined);
     const does: Step['does'] =
       s.run !== undefined
-        ? { run: s.run, returns: s.returns ?? ['run'], ...(s.reads && { reads: s.reads }) }
+        ? { run: s.run, tools: s.tools ?? [] }
         : s.wait !== undefined
           ? { wait: 'human' }
           : { agent: s.agent ?? '', ...(skill !== undefined && { skill }) };
@@ -194,25 +181,19 @@ export function compileWorkflow(
     on,
     ...(front.branch !== undefined && { branch: front.branch }),
     ...(front.base !== undefined && { base: front.base }),
-    concurrency: front.concurrency ?? 'steer',
     steps,
     checks: front.checks ?? [],
   };
 }
 
 export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
-export const isQuiet = (w: Workflow) => w.on.feedback !== undefined || w.on.conflict !== undefined;
+export const isQuiet = (w: Workflow) => w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
 export const removeThreads = (run: Run): Run =>
   run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
-
-export const whyNoChange = (returns: readonly string[], held: boolean) =>
-  !held && returns.includes('push')
-    ? 'no change was made: change the files the issue needs and push them, or ask'
-    : undefined;
 
 const unapplied =
   'Nothing from this reply was applied: fix what failed, then send every proposal again, not only the fixed ones. Only you see these findings, so answer them by changing the code, not with a comment.';
@@ -254,7 +235,6 @@ export function begin(
     tries: 0,
     rounds: {},
     sessions: {},
-    statusUnsynced: true,
     ...(report && { feedback: report }),
   };
 }
@@ -269,24 +249,21 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     reason: why,
     ...pendingChecks,
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
-    ...(run.retried && run.waiting?.on === 'engine' && { retried: true }),
+    ...(run.retried && run.waiting && 'on' in run.waiting && run.waiting.on === 'engine' && { retried: true }),
   });
   const ask = (question: string, waiting?: Run['waiting']): Run =>
     isQuiet(w)
       ? stop(question)
-      : waiting && 'why' in waiting
-        ? { ...removeThreads(run), status: 'waiting', waiting }
-        : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
+      : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
   const forward = (): Run => {
     const next = w.steps[w.steps.indexOf(getStepsTogether(w.steps, step.name).at(-1)!) + 1];
-    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks };
+    const given = o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([, text]) => text) : [];
+    const reported = { ...run.reported, ...Object.fromEntries(given) };
+    const kept = given.length > 0 && { reported };
+    if (!next) return { ...fresh(run), status: 'done', ...pendingChecks, ...kept };
     const { [next.name]: dropped, ...rest } = run.sessions;
     const sessions = dropped?.same ? run.sessions : rest;
-    const needed = new Set(w.steps.flatMap(s => s.reads ?? []));
-    const given =
-      o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([n, text]) => text && needed.has(n)) : [];
-    const reported = { ...run.reported, ...Object.fromEntries(given) };
     const report = formatReports(next, reported);
     return {
       ...fresh(run),
@@ -294,7 +271,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
       status: entered(next),
       tries: 0,
       sessions,
-      ...(given.length > 0 && { reported }),
+      ...kept,
       ...(report && { feedback: report }),
     };
   };
@@ -315,6 +292,14 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   };
 
   if (o.kind === 'stop' && (run.status === 'running' || run.status === 'waiting')) return stop(o.why);
+  const blocked = run.status === 'waiting' && run.waiting && 'why' in run.waiting;
+  if (o.kind === 'answer' && (run.status === 'running' || blocked))
+    return {
+      ...run,
+      feedback: formatParagraphs([run.feedback, o.text]),
+      answers: [...(run.answers ?? []), { question: '', answer: o.text }],
+    };
+  if (blocked) return run;
   if (run.status === 'running') {
     switch (o.kind) {
       case 'pass':
@@ -351,23 +336,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         });
       case 'ask':
         return ask(o.question, o.waiting);
-      case 'answer':
-        return {
-          ...run,
-          feedback: formatParagraphs([run.feedback, o.text]),
-          answers: [...(run.answers ?? []), { question: '', answer: o.text }],
-        };
     }
-  }
-  if (run.status === 'waiting' && run.waiting && 'why' in run.waiting) {
-    if (o.kind !== 'answer') return run;
-    const { waiting: _waiting, ...rest } = run;
-    const text = o.text.trim();
-    return {
-      ...rest,
-      status: entered(step),
-      ...(text && { feedback: formatParagraphs([run.feedback, text]) }),
-    };
   }
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
     if (o.kind === 'pass') return forward();
@@ -380,7 +349,10 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     const tries = run.tries >= step.tries ? step.tries - 1 : run.tries;
     const noRoundsLeft = run.tries < step.tries && step.back?.rounds !== undefined && taken >= step.back.rounds;
     const rounds = noRoundsLeft ? { ...run.rounds, [step.name]: taken - 1 } : run.rounds;
-    const answers = [...(run.answers ?? []), { question: formatReason(run) ?? '', answer: o.text }];
+    const answers = [
+      ...(run.answers ?? []),
+      { question: formatReason(run) ?? '', answer: o.text, ...(o.retried && { retried: o.retried }) },
+    ];
     const feedback = run.retried ? formatParagraphs([run.feedback, o.text]) : o.text;
     return { ...fresh(run), status: entered(step), tries, rounds, feedback, answers };
   }
@@ -395,13 +367,29 @@ export function makeRunWithFreshRound(w: Workflow, run: Run): Run {
   return { ...run, rounds: { ...run.rounds, [run.step]: taken - 1 } };
 }
 
-export const findTrustedLabel = (events: readonly Event[], label: string) => {
-  const last = events.filter(m => (m.kind === 'label' || m.kind === 'unlabel') && m.label === label).at(-1);
-  return last?.kind === 'label' && last.trusted ? last : undefined;
-};
+export const readBranchTemplates = (workflows: Record<string, Pick<Workflow, 'branch'>>) =>
+  Object.fromEntries(Object.entries(workflows).flatMap(([name, w]) => (w.branch ? [[name, w.branch]] : [])));
 
 export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));
+
+export const formatRunBranch = (
+  w: Pick<Workflow, 'branch'> | undefined,
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[] = [],
+  n = run.subject && readIssueNumber(run.subject)
+) =>
+  run.checkout?.branch ??
+  (w?.branch === undefined || n === undefined
+    ? undefined
+    : formatTemplate(w.branch, issues.find(t => t.number === n) ?? { number: n }));
+
+export const findRunPull = (
+  w: Pick<Workflow, 'branch'> | undefined,
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[],
+  n?: number
+) => w && findBranchPull(issues, formatRunBranch(w, run, issues, n));
 
 export const isTemplateBranch = (template: string, branch: string, issue?: number) =>
   new RegExp(
@@ -410,11 +398,6 @@ export const isTemplateBranch = (template: string, branch: string, issue?: numbe
       .map(p => (p === '{issue}' && issue !== undefined ? issue : /^\{.*\}$/.test(p) ? '.+' : RegExp.escape(p)))
       .join('')}(-\\d+)?$`
   ).test(branch);
-
-export const CommandSettings = Schema.Record(
-  Schema.String,
-  Schema.Union([Schema.Boolean, Schema.Array(Schema.String)])
-);
 
 export const formatParagraphs = (parts: unknown[]) => parts.filter(Boolean).join('\n\n');
 

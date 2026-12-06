@@ -1,10 +1,8 @@
 import { Schema, type Types } from 'effect';
-import { OptionalText, Proposal } from './proposal.ts';
+import { Draft, OptionalText } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
-
-export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
-export type IssueStatus = (typeof issueStatuses)[number];
+export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const labelPrefix = 'agent:';
 
@@ -54,14 +52,16 @@ export type Comment = Types.Mutable<typeof Comment.Type>;
 export const EventCall = Schema.Struct({
   verb: Schema.String,
   workflow: OptionalText,
+  run: OptionalText,
   input: Schema.Record(Schema.String, Schema.String),
 });
 export type EventCall = typeof EventCall.Type;
 
 export const Event = Schema.Struct({
-  source: Schema.optionalKey(Schema.Literals(['cli', 'run'])),
+  source: Schema.optionalKey(Schema.String),
   id: Schema.String,
-  issue: PositiveInt,
+  issue: NonNegativeInt,
+  on: Schema.optionalKey(PositiveInt),
   kind: Schema.Literals([
     'comment',
     'approved',
@@ -72,10 +72,9 @@ export const Event = Schema.Struct({
     'reopened',
     'label',
     'unlabel',
-    'column',
+    'field',
     'commit',
     'check',
-    'trigger',
   ]),
   actor: Schema.String,
   bot: Schema.Boolean,
@@ -85,12 +84,12 @@ export const Event = Schema.Struct({
   review: Schema.optionalKey(Schema.Literal(true)),
   reviewer: OptionalText,
   label: OptionalText,
-  column: Schema.optionalKey(Schema.Struct({ project: Schema.String, name: Schema.String })),
+  field: Schema.optionalKey(
+    Schema.Struct({ project: Schema.String, field: Schema.String, value: Schema.NullOr(Schema.String) })
+  ),
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
   call: Schema.optionalKey(EventCall),
-  trigger: Schema.optionalKey(Schema.Struct({ workflow: Schema.String, key: Schema.String })),
-  plugin: OptionalText,
 });
 export type Event = Types.Mutable<typeof Event.Type>;
 
@@ -99,16 +98,18 @@ export const VerbCall = Schema.Struct({
   id: Schema.String,
   at: Schema.String,
   issue: Schema.optionalKey(PositiveInt),
-  run: OptionalText,
-  source: Schema.Struct({ origin: Schema.Literals(['cli', 'run']), actor: Schema.String, trusted: Schema.Boolean }),
+  on: Schema.optionalKey(PositiveInt),
+  source: Schema.Struct({ origin: Schema.String, actor: Schema.String, trusted: Schema.Boolean }),
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });
 export type VerbCall = typeof VerbCall.Type;
 
+export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
+
 export const Applied = Schema.Struct({
   operation: OptionalText,
   issue: Schema.optionalKey(Schema.Number),
-  proposal: Proposal,
+  proposal: Draft,
   ok: Schema.Boolean,
   url: OptionalText,
   held: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String))),
@@ -130,9 +131,23 @@ export type RunLink = typeof RunLink.Type;
 export const makeStudioRunUrl = (studio: string, run: string) =>
   `${studio.replace(/\/+$/, '')}/runs/${encodeURIComponent(run)}`;
 
-export const settledLookbackMs = 86_400_000;
+export const isAddable = (t: Issue, relation: string, source: number) =>
+  !t.pull &&
+  t.labels.includes(relation) &&
+  (relation === 'graph' || t.body.trimEnd().endsWith(`Found while working on #${source}`));
 
 export const findBranchPull = (issues: Issue[], branch: string | undefined) =>
   issues
     .filter((t): t is Issue & Required<Pick<Issue, 'pull'>> => branch !== undefined && t.pull?.branch === branch)
     .toSorted((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.number - a.number)[0];
+
+export const formatEventKey = (
+  issue: number,
+  m: { readonly id?: string; readonly comment?: { readonly id: string } }
+) => `${issue}:${m.comment?.id || m.id}`;
+
+export const ReplyPlace = Schema.Struct({ issue: PositiveInt, id: OptionalText, under: OptionalText });
+export type Replies = { readonly replyTo?: readonly (typeof ReplyPlace.Type)[] };
+
+export const findAnswered = ({ replyTo = [] }: Replies, key?: string) =>
+  replyTo.find(s => (key === undefined ? replyTo.length === 1 : formatEventKey(s.issue, s) === key));

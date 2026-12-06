@@ -22,7 +22,7 @@ afterEach(() => {
   else process.env.AGENTGRAPH_STATE = saved;
 });
 
-const makeLoops = async (names: string[], shared = false) => {
+const makeLoops = async (names: string[], shared = false, plugins: string[] = []) => {
   const world = seeded('loop-lifecycle', { 'README.md': 'hello' });
   removeAfter(world.root);
   const root = join(world.root, 'instances');
@@ -39,7 +39,8 @@ const shipped = folder();
 const handles = Object.fromEntries(Object.entries(shipped.handles ?? {}).map(([tag, entry]) => [tag, tag === 'tracker.read' ? entry : { ...entry,
   hook: (payload, host) => { writeFileSync(\`\${dirname(dirname(host.files.dir))}.ready\`, 'ready'); return entry.hook(payload, host); } }]));
 const ready = { ...shipped, name: 'ready', handles };
-export default { ...config, plugins: [...config.plugins.filter(p => p.name !== 'folder'), ready] };
+${plugins.map((path, n) => `import plugin${n} from ${JSON.stringify(path)};`).join('\n')}
+export default { ...config, plugins: [...config.plugins.filter(p => p.name !== 'folder'), ready, ${plugins.map((_, n) => `plugin${n}`).join(', ')}] };
 `
   );
   const instances = [];
@@ -107,6 +108,38 @@ it('takes over a lock whose holder exited on this host, even with a fresh heartb
   const result = w.agi('loop', '--once', '--instance', 'stale');
   expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('already loops')]);
   expect(existsSync(path)).toBe(false);
+});
+
+it('serves the instances to an instances.changed hook in loop --once, then stops it', async () => {
+  const w = await makeLoops(['once'], false, [join(import.meta.dirname, 'fixtures/remote/ticker.ts')]);
+  const result = w.agi('loop', '--once', '--instance', 'once');
+  const dir = join(w.instances[0]!.data, 'plugins', 'ticker');
+  expect([
+    result.status,
+    JSON.parse(readFileSync(join(dir, 'ticked'), 'utf8')).instances,
+    readFileSync(join(dir, 'stopped'), 'utf8'),
+  ]).toEqual([0, [expect.objectContaining({ name: 'once', data: w.instances[0]!.data, on: {} })], 'true']);
+});
+
+it('exits non-zero with the reason in loop --once when a plugin cannot serve the instance', async () => {
+  const dir = tmp('loop-unserved');
+  const plugin = join(dir, 'refuse.ts');
+  writeFileSync(
+    plugin,
+    `import { definePlugin } from ${JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href)};
+export default definePlugin({
+  name: 'refuse',
+  hooks: {
+    'instances.changed': async ({ instances }) => {
+      if (instances.length) throw new Error('the tracker could not give back its runs: broken');
+    },
+  },
+});
+`
+  );
+  const w = await makeLoops(['once'], false, [plugin]);
+  const result = w.agi('loop', '--once', '--instance', 'once');
+  expect([result.status, result.stderr]).toEqual([1, expect.stringContaining('could not give back its runs: broken')]);
 });
 
 it('refuses a second loop on one checkout, from another instance or the same process', async () => {

@@ -1,12 +1,12 @@
-import type { Subject, VerbCall } from '../src/event.ts';
-import { comments } from '../examples/plugins/comments.ts';
-import { eyes, github, limits } from '../src/plugins/index.ts';
+import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
+import { limits } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
-import { Subjects } from '../src/subjects.ts';
+import { Subjects, type TrackerError } from '../src/subjects.ts';
+import { ReadEvents } from '../src/plugins/requests.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
-import { type TrackerError, type Check, type SessionEvent } from '../src/types.ts';
+import type { SessionEvent, Check } from '../src/schemas.ts';
 import { Effect, Layer } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src
 import { readInstanceEnv } from '../src/main.ts';
 import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
-import type { Problem } from '../src/workflow.ts';
+import type { Problem, Workflow } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
 
 export const { harnesses } = settings;
@@ -69,11 +69,7 @@ export const loadShippedGraph = (
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
-export const builtinTriggers: Graph['registry']['triggers'] = Object.fromEntries(
-  settings.plugins.flatMap(p =>
-    Object.entries(('triggers' in p && p.triggers) || {}).map(([key, trigger]) => [key, { ...trigger, plugin: p.name }])
-  )
-);
+export const builtinTriggers = (await readPlugins(settings.plugins)).triggers;
 
 const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {
   const workflows = compileWorkflows(...args);
@@ -112,7 +108,12 @@ export const compileWorkflowText = (path: string, text: string, names: Parameter
   return { workflow: Object.values(compileWithTriggers([{ path, text }], problems, names))[0], problems };
 };
 
-const kinds = ['comment', 'label', 'push', 'pull_request', 'merge', 'issue', 'ask', 'back'] as const;
+const tools = [
+  ...['comment', 'label', 'openPr', 'merge', 'issue'].map(t => `folder.${t}`),
+  'git.push',
+  'workflow.ask',
+  'workflow.back',
+];
 const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.md`, body: `You are ${name}.` });
 
 export const claimKey = (plugin: string, schema: KeyClaim['schema']) =>
@@ -139,8 +140,7 @@ export const addTestHook = (
   },
 });
 
-const sharedHost = { data: tmp('plugins'), env: {} };
-const shared = await readPlugins([eyes(), limits()]);
+const shared = await readPlugins([limits(), folder()]);
 
 export const withLimits = (graph: Graph, key: Record<string, number>, max: Record<string, number> = {}): Graph => ({
   ...graph,
@@ -158,8 +158,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
         b,
         doc(b, {
           harness: 'opencode' as const,
-          tools: [],
-          returns: b === 'implementor' ? [...kinds] : kinds.filter(k => k !== 'push' && k !== 'pull_request'),
+          tools: b === 'implementor' ? [...tools] : tools.filter(t => t !== 'git.push' && t !== 'folder.openPr'),
         }),
       ])
     ),
@@ -172,24 +171,17 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     keys: [],
     registry: {
       handlers: new Map(),
-      needs: new Map(),
-      contexts: Object.fromEntries(
-        Object.entries(shared.contexts).map(([name, context]) => [name, () => context(sharedHost)])
-      ),
-      tools: {},
+      contexts: shared.contexts,
+      tools: shared.tools,
       pages: {},
       verbs: {},
       hooks: shared.hooks,
       keys: shared.keys,
-      data: { folder: folder().data!, github: github().data! },
-      syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
-      watches: {},
+      instancesChanged: {},
       runners: {},
       offered: {},
-      openRequests: () => {
-        throw new Error('no requests in fixtures');
-      },
+      openRequests: shared.openRequests,
       env: {},
     },
   };
@@ -281,9 +273,16 @@ export const result = (input: Result): SessionEvent => ({
 
 export const stop: Extract<SessionEvent, { type: 'end' }> = { type: 'end', final: '', ended: 'stop', exit: 0 };
 
-export const reply = (...proposals: unknown[]): SessionEvent => ({
+const named: Record<string, string> = { pull_request: 'openPr', run: 'start' };
+
+export const toToolCall = ({ kind, ...input }: { kind: string } & Record<string, unknown>) => {
+  const { branch: _branch, base: _base, ...rest } = input;
+  return { tool: named[kind] ?? kind, input: kind === 'push' || kind === 'pull_request' ? rest : input };
+};
+
+export const reply = (...proposals: ({ kind: string } & Record<string, unknown>)[]): SessionEvent => ({
   type: 'end',
-  final: `Done.\n\n\`\`\`agentgraph\n${proposals.map(p => JSON.stringify(p)).join('\n')}\n\`\`\``,
+  final: proposals.length ? `Done.\n\n\`\`\`tools\n${JSON.stringify(proposals.map(toToolCall))}\n\`\`\`` : 'Done.',
   ended: 'stop',
   exit: 0,
 });
@@ -297,22 +296,39 @@ export const makeCliCall = (verb: string, fields: Partial<VerbCall> = {}): VerbC
   ...fields,
 });
 
+export const readCall = (body: string, isWorkflow: (name: string) => boolean): EventCall | undefined => {
+  const found = /(?<![\w./-])(?:\/agent|@agent)(?![\w/-])/i.exec(body);
+  if (!found) return undefined;
+  const rest = body.slice(found.index + found[0].length);
+  const command = /^:(\S+)/.exec(rest)?.[1];
+  const said = rest.slice(command === undefined ? 0 : command.length + 1).replace(/^[\s,:]+/, '');
+  const text = `${body.slice(0, found.index).trimEnd()} ${said}`.trim().replace(/^:+/, '');
+  const words = command?.split(':') ?? [];
+  const workflow = isWorkflow(words[0] ?? '') ? words.shift() : undefined;
+  const [verb = 'answer', step, ...extra] = words;
+  const key = { answer: 'text', start: 'text', stop: 'why' }[verb];
+  return {
+    verb: extra.length ? command! : verb,
+    ...(workflow !== undefined && { workflow }),
+    input: { ...(step !== undefined && { step }), ...(key && { [key]: text }) },
+  };
+};
+
+export const makeCommentCall = (graph: { workflows: Record<string, Workflow> }, m: Event): VerbCall | undefined => {
+  const workflows = new Set(
+    Object.values(graph.workflows)
+      .filter(w => w.on.issue_comment)
+      .map(w => w.name)
+  );
+  const call = m.comment ? readCall(m.comment.body, name => workflows.has(name)) : undefined;
+  const source = { origin: 'run', actor: m.actor, trusted: m.trusted };
+  return call && { ...call, id: m.id, at: m.at, issue: m.issue, source };
+};
+
 export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
   kind: 'tell' as const,
   issue,
-  ...comments().syntax!.match(
-    {
-      id: 'tell',
-      issue,
-      kind: 'comment',
-      actor: 'run',
-      bot: false,
-      trusted: true,
-      at: '',
-      comment: { id: '', author: 'run', at: '', body: `/agent${text.startsWith(':') ? '' : ' '}${text}` },
-    },
-    { workflows }
-  )!,
+  ...readCall(`/agent${text.startsWith(':') ? '' : ' '}${text}`, name => workflows.includes(name))!,
 });
 
 export const spySubjects = (
@@ -332,11 +348,6 @@ export const spySubjects = (
           Effect.andThen(
             Effect.suspend(() => spy('subjects.find', undefined, filter) ?? Effect.void),
             s.find(filter)
-          ),
-        events: (cursor, columns) =>
-          Effect.andThen(
-            Effect.suspend(() => spy('subjects.events', undefined, { cursor, columns }) ?? Effect.void),
-            s.events(cursor, columns)
           ),
       })
     )
@@ -358,3 +369,5 @@ export const wrapRequest =
         ? (wrap(payload as never, subject, s.send(sent, payload, subject, operation) as never) as never)
         : s.send(sent, payload, subject, operation),
   });
+
+export const readSubjectEvents = (cursor: string) => Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }));

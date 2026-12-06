@@ -1,17 +1,15 @@
-import { existsSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { Effect } from 'effect';
 import {
   type Applied,
-  type IssueStatus,
-  issueStatuses,
+  findAnswered,
   labelPrefix,
   makeStudioRunUrl,
+  readIssueNumber,
+  type Replies,
   type RunLink,
+  type Subject,
 } from '../event.ts';
-import { gitIdentity, readGit } from '../git.ts';
-import type { Proposal } from '../proposal.ts';
-import type { Checkout } from '../types.ts';
+import { type IssueStatus, issueStatuses } from './status.ts';
+import type { Drafted, Proposal } from './proposal.ts';
 
 const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;
 
@@ -31,7 +29,10 @@ export const makePostableProposal = (
   if (!('body' in p)) return { posted: p };
   if (!mark) return { posted: { ...p, body: removeRunLink(p.body) } };
   const at = new Date().toISOString();
-  return { posted: { ...p, body: formatBodyWithRunLink(p.body, mark, at, studio) }, at };
+  return {
+    posted: { ...p, body: formatBodyWithRunLink(p.body, mark, at, studio) },
+    at,
+  };
 };
 
 export const isPostedBy = (body: string, operation: string) => body.includes(` operation=${operation} `);
@@ -45,80 +46,16 @@ export const makeStatusLabel = (
   remove: Object.values(names).filter(name => name !== names[to]),
 });
 
-export const whyUnpushable = (path: string, modes: string[]) =>
-  modes.some(mode => !['100644', '100755', '000000'].includes(mode))
-    ? `${path} has mode ${modes.join(' to ')}; only regular files can be pushed`
-    : /^\.github\//i.test(path) || /(^|\/)\.git(\/|$)/i.test(path)
-      ? `${path} is under .github/ or .git/`
-      : undefined;
-
-const published = 'refs/worktree/published';
-const readWorktreeGit = (work: typeof Checkout.Type) => {
-  const admin = join(work.git.GIT_DIR, 'worktrees', basename(work.dir));
-  return existsSync(admin) ? { ...work.git, GIT_DIR: admin } : work.git;
-};
-
-const readPublishedCommit = (work: typeof Checkout.Type) =>
-  readGit(readWorktreeGit(work), ['rev-parse', '--verify', '-q', published]).pipe(Effect.orElseSucceed(() => ''));
-
-export const commitPublishedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
-  Effect.gen(function* () {
-    const was = yield* readPublishedCommit(work);
-    const commit = yield* readGit(work.git, [...gitIdentity, 'commit-tree', tree, '-m', `Published work\n\n${head}`]);
-    yield* readGit(readWorktreeGit(work), ['update-ref', published, commit, was]);
-    work.published = commit;
-  });
-
-export const readPublished = (work: typeof Checkout.Type) =>
-  Effect.flatMap(readPublishedCommit(work), commit =>
-    commit
-      ? Effect.map(readGit(work.git, ['log', '-1', '--format=%T %b', commit]), out => {
-          const [tree = '', sha = ''] = out.split(' ');
-          return { tree, sha };
-        })
-      : Effect.succeed(undefined)
-  );
-
-export const writeRebasedTree = (work: typeof Checkout.Type, tree: string, head: string) =>
-  Effect.gen(function* () {
-    yield* readGit(work.git, ['read-tree', '-u', '--reset', tree]);
-    const was = yield* readPublishedCommit(work);
-    if (was) yield* readGit(readWorktreeGit(work), ['update-ref', '-d', published, was]);
-    delete work.published;
-    work.head = head;
-  });
-
-export const writePushTree = (work: Pick<Checkout, 'git'>, from: string) =>
-  Effect.gen(function* () {
-    yield* readGit(work.git, ['add', '-A']);
-    const tree = yield* readGit(work.git, ['write-tree']);
-    const held = (yield* readGit(work.git, [
-      'diff-tree',
-      '-r',
-      '--name-only',
-      '--no-renames',
-      from,
-      tree,
-      '--',
-      '.github',
-    ]))
-      .split('\n')
-      .filter(Boolean);
-    if (!held.length) return { tree, held };
-    yield* readGit(work.git, ['reset', '-q', from, '--', '.github']);
-    return { tree: yield* readGit(work.git, ['write-tree']), held };
-  });
-
 export const makePushResult = (
   url: string | undefined,
-  held: string[],
+  held: readonly string[],
   reported: Set<string>
 ): Omit<Applied, 'proposal'> => {
   const fresh = held.filter(f => !reported.has(f));
   for (const path of held) reported.add(path);
   return {
     ok: fresh.length === 0,
-    held,
+    held: [...held],
     ...(url && { url }),
     ...(fresh.length > 0 && {
       reason: `${url ? `Pushed ${url}.` : 'Nothing pushed.'} Not pushed: ${fresh.map(f => `\`${f}\``).join(', ')}. Files under .github/ need a maintainer; do not claim they were added.`,
@@ -150,3 +87,27 @@ export const removeRunLink = (body: string) =>
     .replace(/<details><summary>(?:<a href="[^"]*">⁂<\/a>|⁂)<\/summary>\s*<\/details>/g, '')
     .replace(/\s*⁂\s*$/, '')
     .trimEnd();
+
+export const pickCommentPlaces = (
+  run: Replies & { readonly subject: Subject },
+  proposals: readonly Drafted[],
+  to?: number,
+  aside?: boolean
+) => {
+  const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
+  const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+  const n = readIssueNumber(run.subject);
+  const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
+  const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
+  return proposals.map((p): [number, Drafted] => {
+    if (p.kind !== 'comment') return [n, p];
+    const answered = aside ? findAnswered(run, p.under) : undefined;
+    if (answered) {
+      const { under: _under, ...reply } = p;
+      return [answered.issue, answered.under === undefined ? reply : { ...reply, under: answered.under }];
+    }
+    return p.under !== undefined
+      ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]
+      : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }];
+  });
+};

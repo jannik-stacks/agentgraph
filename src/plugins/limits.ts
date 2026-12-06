@@ -1,9 +1,10 @@
 import { Option, Schema } from 'effect';
 import { type Event, labelPrefix } from '../event.ts';
 import { findMismatch, spendMeasures } from '../result.ts';
-import { definePlugin } from '../plugin.ts';
+import { definePlugin, engine } from '../plugin.ts';
+import { readFileUnder, writeFileUnder } from '../read.ts';
 import { formatSpend } from '../trace.ts';
-import { findTrustedLabel } from '../workflow.ts';
+import { findTrustedLabel } from './start/label.ts';
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -42,7 +43,7 @@ export const readLimits = (
     if (value <= 0) return { why: `${label.name} is not a number above 0.` };
     if (value > max[field])
       return {
-        why: `${label.name} is over the max ${key} of ${max[field]}. Use ${max[field]} or less, or raise limits-max in settings.yaml and answer the run.`,
+        why: `${label.name} is over the max ${key} of ${max[field]}. Use ${max[field]} or less, or raise limits-max in settings.yaml to continue.`,
       };
     return { value, label };
   };
@@ -64,8 +65,6 @@ export const formatRaise = (max: Ceiling, run: Meta, key: keyof typeof fields) =
   return `${from}. ${label ? `Replace ${label.name} with ${next}` : `Add ${next}`}${upTo} to continue.`;
 };
 
-const wait = (why: string) => ({ verb: 'wait' as const, input: { why } });
-
 export default definePlugin({
   name: 'limits',
   keys: {
@@ -73,35 +72,43 @@ export default definePlugin({
     'limits-max': { at: ['settings'], schema: Values },
   },
   hooks: {
-    'session.checked': async ({ labels, events, spend, minutes, stop }, { keys, meta }) => {
+    'session.checked': async ({ run, labels, events, spend, minutes, stop }, { keys, files, call: send, log }) => {
       const { limits: key, 'limits-max': max } = keys;
-      const before = Option.getOrUndefined(Schema.decodeUnknownOption(Meta)(meta.read()));
+      const file = `${run.id}.json`;
+      const before = Option.getOrUndefined(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Meta))(await readFileUnder(files.dir, file))
+      );
       const shown = (m?: Meta) => m && { minutes: m.minutes.value, costNote: `of $${m.usdPerRun.value}` };
       const base = { usdPerRun: key.usdPerRun ?? 10, minutes: Math.min(key.minutes ?? minutes, minutes) };
       const ceiling = { usdPerRun: max.usdPerRun ?? Infinity, minutes: max.minutes ?? minutes };
       if (ceiling.minutes < minutes)
-        return { ...shown(before), call: wait(`limits-max minutes is below limits.minutes ${minutes}.`) };
+        return { ...shown(before), wait: `limits-max minutes is below limits.minutes ${minutes}.` };
       if (base.usdPerRun > ceiling.usdPerRun)
         return {
           ...shown(before),
-          call: wait(`usd-per-run ${base.usdPerRun} is over limits-max ${ceiling.usdPerRun}.`),
+          wait: `usd-per-run ${base.usdPerRun} is over limits-max ${ceiling.usdPerRun}.`,
         };
       const read =
         labels && events
           ? readLimits(base, ceiling, { labels, events })
           : (before ?? readLimits(base, ceiling, { labels: [], events: [] }));
-      if ('why' in read) return { ...shown(before), call: wait(read.why) };
+      if ('why' in read) return { ...shown(before), wait: read.why };
       const timeout = stop === 'timeout' || (before?.timeout && read.minutes.value <= before.minutes.value);
       const next: Meta = timeout ? { ...read, timeout: true } : read;
       const watch = { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } };
-      const call = timeout
-        ? wait(`A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(ceiling, next, 'minutes')}`)
+      const wait = timeout
+        ? `A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(ceiling, next, 'minutes')}`
         : findMismatch(watch.pass, spend)
-          ? wait(
-              `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
-            )
+          ? `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
           : undefined;
-      return { meta: next, ...shown(next), ...(call ? { call } : { watch }) };
+      await writeFileUnder(files.dir, file, JSON.stringify(next));
+      const traced = JSON.stringify(next.usdPerRun);
+      if (traced !== (await readFileUnder(files.dir, `${run.id}.traced`)))
+        await send(engine.writeTrace, { ...run, data: { usdPerRun: next.usdPerRun } }).then(
+          () => writeFileUnder(files.dir, `${run.id}.traced`, traced),
+          e => log(`limit trace of run ${run.id}: ${e}`)
+        );
+      return { ...shown(next), ...(wait ? { wait } : { watch }) };
     },
   },
 });

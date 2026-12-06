@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { Context, Deferred, Effect, Exit, Stream, Option, Result } from 'effect';
-import { Subjects } from '../subjects.ts';
-import { Store } from '../store.ts';
+import { Context, Deferred, Effect, Exit, Stream, Option, Redacted, Result } from 'effect';
+import { Subjects, type TrackerError } from '../subjects.ts';
+import { getRunInstance, Store } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
@@ -13,20 +13,16 @@ import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { startSessionWatch } from './live.ts';
+import { makeRunContext } from './events.ts';
 import { readPluginHost } from '../plugin.ts';
 import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
-import { removeNonFilesUnder, readFileUnder } from '../read.ts';
+import { removeNonFilesUnder, readFileUnder, formatCause } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
-import {
-  type Checkout,
-  formatCause,
-  type SessionSpec,
-  SessionStop,
-  type Trace,
-  type TrackerError,
-  type SandboxError,
-} from '../types.ts';
+import { type Trace } from '../record.ts';
+import { type Checkout } from '../types.ts';
+import { type SessionSpec, SessionStop } from '../schemas.ts';
+import { type SandboxError } from '../exec.ts';
 
 export type Services = Subjects | Store | Session | Sandbox;
 
@@ -54,7 +50,8 @@ export const runShell = (
   graph: Graph,
   dir: string,
   env: Record<string, string>,
-  network: 'none' | 'proxy' = 'none'
+  network: 'none' | 'proxy' = 'none',
+  mcp?: { url: string; secret: string; host: string }
 ) =>
   Effect.flatMap(Sandbox, s =>
     Effect.scoped(
@@ -64,12 +61,85 @@ export const runShell = (
         args: ['-c', script],
         dir,
         graph: graph.dir,
-        env,
+        env: { ...env, ...(mcp && { AGENTGRAPH_TOOL_URL: mcp.url }) },
+        ...(mcp && {
+          secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(mcp.secret) },
+          tools: { url: mcp.url, host: mcp.host },
+        }),
         network,
         minutes: graph.limits.minutes,
       })
     ).pipe(waitForSlot(graph, 'parallel'))
   );
+
+export const startRunTools = (
+  graph: Graph,
+  custom: readonly string[],
+  at: {
+    id: string;
+    step: string;
+    key: string;
+    dir: string;
+    attempt?: string;
+    write: (line: Trace) => Effect.Effect<void, unknown>;
+  }
+) =>
+  Effect.gen(function* () {
+    if (!custom.length) return undefined;
+    const store = yield* Store;
+    const subjects = yield* Effect.serviceOption(Subjects);
+    const box = yield* Effect.serviceOption(Sandbox);
+    const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
+    const bound = yield* store.get(at.id);
+    const attempt = at.attempt ?? bound?.attempt;
+    return yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: async () => {
+          if (Option.isNone(subjects)) throw new Error('custom tools need a tracker');
+          const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
+          const route =
+            Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(at.dir)) : undefined;
+          return startTools(
+            tools,
+            {
+              ...(bound && {
+                run: { id: bound.id, instance: getRunInstance(store.getRunDir(at.id)), ...(attempt && { attempt }) },
+              }),
+              open: (plugin, operation, signal) => ({
+                ...graph.registry.openRequests(
+                  plugin,
+                  { ...host, repo: graph.repo, tracker: subjects.value.tracker },
+                  signal,
+                  bound?.subject,
+                  operation
+                ),
+                ...(bound && makeRunContext(graph, plugin)),
+                key: readKey(graph.keys, plugin, { workflow: bound?.workflow, step: at.step }),
+              }),
+            },
+            event =>
+              Effect.runPromise(
+                at.write({ at: new Date().toISOString(), step: at.step, sessionEvent: event, key: at.key })
+              ),
+            { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: at.key },
+            route,
+            Object.values(host.env).flatMap(value => (value ? [value] : []))
+          );
+        },
+        catch: error =>
+          new SessionStop({ reason: 'sandbox', detail: formatRedactedText(String(error)).slice(0, 2048) }),
+      }),
+      server => Effect.promise(() => server.close())
+    );
+  });
+
+export const findReplay = (dir: string) =>
+  Effect.flatMap(Effect.serviceOption(Sandbox), box =>
+    Option.isSome(box) && box.value.replay ? stopOnSandbox(box.value.replay(dir)) : Effect.succeed(undefined)
+  );
+
+const stopOnSandbox = <A, R>(effect: Effect.Effect<A, SandboxError, R>) =>
+  Effect.mapError(effect, e => new SessionStop({ reason: 'sandbox', detail: e.message }));
 
 type Ended = Pick<Extract<Trace, { session: unknown }>['session'], 'ended' | 'exit' | 'used'>;
 
@@ -234,49 +304,29 @@ const openSession = <A, R>(
       ...(item !== undefined && { item }),
       ...(aside && { aside }),
     });
-    const subjects = yield* Effect.serviceOption(Subjects);
-    const box = yield* Effect.serviceOption(Sandbox);
     const custom = spec.tools.filter(name => Object.hasOwn(graph.registry.tools, name));
-    const host = custom.length ? yield* Effect.orDie(readPluginHost(graph.registry.env)) : undefined;
-    const bound = custom.length && typeof into === 'string' ? yield* store.get(into) : undefined;
-    const workflow = bound?.workflow;
-    const server = custom.length
-      ? yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: async () => {
-              if (Option.isNone(subjects)) throw new Error('custom tools need a tracker');
-              const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
-              const route =
-                Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(spec.dir)) : undefined;
-              return startTools(
-                tools,
-                {
-                  repo: graph.repo,
-                  need: plugin =>
-                    graph.registry.openRequests(
-                      plugin,
-                      { ...host!, repo: graph.repo, tracker: subjects.value.tracker },
-                      undefined,
-                      bound?.subject
-                    ).need,
-                  host: host!,
-                  key: plugin => readKey(graph.keys, plugin, { workflow, step }),
-                },
-                event => Effect.runPromise(write({ at: new Date().toISOString(), step, sessionEvent: event, key })),
-                { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: key },
-                route
-              );
-            },
-            catch: error =>
-              new SessionStop({ reason: 'sandbox', detail: formatRedactedText(String(error)).slice(0, 2048) }),
-          }),
-          server => Effect.promise(() => server.close())
-        )
-      : undefined;
+    const server = yield* startRunTools(graph, custom, {
+      id: typeof into === 'string' ? into : into.run,
+      step,
+      key,
+      dir: spec.dir,
+      ...(aside && { attempt: key }),
+      write,
+    });
+    const replay = server ? yield* findReplay(spec.dir) : undefined;
+    const brief = replay && server ? yield* stopOnSandbox(replay.brief(server)) : '';
     const watching = typeof into === 'string' ? startSessionWatch(graph, into) : Effect.succeed(Effect.void);
     const opened = Effect.flatMap(watching, watch =>
       Stream.suspend(() =>
-        session.open(server ? { ...spec, tools: spec.tools.filter(name => !custom.includes(name)), mcp: server } : spec)
+        session.open(
+          server
+            ? {
+                ...spec,
+                tools: spec.tools.filter(name => !custom.includes(name)),
+                ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
+              }
+            : spec
+        )
       ).pipe(
         Stream.runForEach(event => {
           if (event.type === 'start') {
@@ -327,12 +377,16 @@ const openSession = <A, R>(
     if (!cut && end.ended !== 'stop' && /Failed to authenticate|Invalid API key|\b401\b/.test(final))
       end = { ...end, ended: 'login' };
     yield* ended(end);
+    const { refused, reply } =
+      replay && server && !cut ? yield* stopOnSandbox(replay.take(final, server)) : { refused: [], reply: final };
     const output = yield* Effect.promise(() => readOutput(dirs.output));
     const unstarted = droppable && !started && !cut && end.ended !== 'stop' && end.ended !== 'login';
     return {
+      key,
       id: latest.id,
       home: latest.home ?? spec.dir,
-      final,
+      final: reply,
+      refused: output && Result.isFailure(output) ? [...refused, output.failure] : refused,
       result: latest.result,
       ...(output && { output }),
       ...end,

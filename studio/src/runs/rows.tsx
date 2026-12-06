@@ -1,26 +1,28 @@
-import { Option, Schema } from 'effect';
+import { Schema } from 'effect';
 import { useAtomValue } from 'jotai';
 import { createContext, memo, type ReactNode, useContext, useState } from 'react';
-import type { Proposal } from '../../../src/proposal.ts';
+import type { ServedRun } from '../../../src/actions.ts';
+import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { Pulse } from '../icons.tsx';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunResultBadge, RunResultLines } from '../results/ResultTable.tsx';
 import { dataParam, makeInstanceHref, runAction, runAtom, runResultsAtom, shown } from '../state.ts';
 import { accent, Badge, cx, Disclosure, Link, Live, Tooltip } from '../ui.tsx';
-import { Raw, ToolBody, toolName, toolSummary } from './tools.tsx';
+import { Raw, ToolBody, formatToolName, formatToolSummary } from './tools.tsx';
 import {
-  atLink,
-  type ServedRun,
-  detail,
+  makeRunLink,
+  formatOutcome,
   formatCheckValue,
-  graphLink,
+  makeGraphLink,
   makeRunKey,
+  pickProposal,
   type TraceLineWithKey,
   type SessionTraceLines,
   splitTraceIntoVisitedSteps,
 } from './trace.ts';
 import type { sumSpend } from '../../../src/stats.ts';
-import { formatReason, type CommandExit, type RunRecord, type TimelineLine, Trace } from '../../../src/types.ts';
+import { formatReason, type RunRecord, type TimelineLine, Trace } from '../../../src/record.ts';
+import { type CommandExit } from '../../../src/exec.ts';
 
 export type Row = {
   key?: string;
@@ -36,17 +38,6 @@ export type Row = {
 
 const usd = ({ usd: n = 0, unpriced }: Parameters<typeof sumSpend>[0][number]) =>
   `${n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`}${unpriced === undefined ? '' : '+'}`;
-const LimitsMeta = Schema.Struct({
-  limits: Schema.Struct({
-    usdPerRun: Schema.Struct({
-      label: Schema.optionalKey(Schema.Struct({ name: Schema.String, actor: Schema.String })),
-    }),
-  }),
-});
-const formatLimitTip = (meta: unknown) => {
-  const label = Option.getOrUndefined(Schema.decodeUnknownOption(LimitsMeta)(meta))?.limits.usdPerRun.label;
-  return label ? `usd-per-run from ${label.name}, added by ${label.actor}` : 'usd-per-run from settings.yaml';
-};
 const used = (u: CommandExit['used']) =>
   u
     ? `, ${Math.round(u.peak / 2 ** 20)} MB peak, ${(u.cpu / 1000).toFixed(1)} s cpu${u.oom ? ', out of memory' : ''}`
@@ -217,9 +208,9 @@ const events: { [T in Event['type']]: (e: Extract<Event, { type: T }>) => Row } 
     summary: (
       <>
         <Tooltip tip={tips.line.tool}>
-          <Badge>{toolName(e.name)}</Badge>
+          <Badge>{formatToolName(e.name)}</Badge>
         </Tooltip>{' '}
-        {toolSummary(e.name, e.input)}
+        {formatToolSummary(e.name, e.input)}
         {e.denied && muted(' denied')}
         {e.ok === false && !e.denied && muted(' failed')}
         {e.exit !== undefined && muted(` exit ${e.exit}`)}
@@ -328,33 +319,36 @@ const lines: {
       </>
     ),
   }),
-  applied: ({ applied: { proposal: p, ok, url, reason } }, by) => ({
-    summary: (
-      <>
-        <Pill of="proposal" kind={kindName(p.kind)} /> {muted(by)} {short(gist(p), 120)}
-        {!ok && flag(` failed: ${short(reason ?? '', 120)}`)} {url && <Url url={url} />}
-      </>
-    ),
-    body: ('body' in p || 'question' in p) && (
-      <div className="space-y-1 py-0.5 pl-4">
-        {'title' in p && <p className="font-medium">{p.title}</p>}
-        {'body' in p && <Markdown text={p.body} className="agi-tight" />}
-        {'question' in p && <Markdown text={p.question} className="agi-tight" />}
-        {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff on GitHub" />}
-      </div>
-    ),
-  }),
+  applied: ({ applied: { proposal, ok, url, reason } }, by) => {
+    const p = pickProposal(proposal);
+    return {
+      summary: (
+        <>
+          <Pill of="proposal" kind={kindName(proposal.kind)} /> {muted(by)} {p && short(gist(p), 120)}
+          {!ok && flag(` failed: ${short(reason ?? '', 120)}`)} {url && <Url url={url} />}
+        </>
+      ),
+      body: p && ('body' in p || 'question' in p) && (
+        <div className="space-y-1 py-0.5 pl-4">
+          {'title' in p && <p className="font-medium">{p.title}</p>}
+          {'body' in p && <Markdown text={p.body} className="agi-tight" />}
+          {'question' in p && <Markdown text={p.question} className="agi-tight" />}
+          {url && p.kind === 'pull_request' && <Url url={`${url}/files`} text="the diff" />}
+        </div>
+      ),
+    };
+  },
   outcome: line => ({
     summary: (
       <>
         <Pill of="outcome" kind={line.outcome.kind} />
         {muted(` then ${line.run.step}, ${line.run.status}, try ${line.run.tries}`)}
-        {detail(line.outcome) && muted(`: ${short(detail(line.outcome))}`)}
+        {formatOutcome(line.outcome) && muted(`: ${short(formatOutcome(line.outcome))}`)}
       </>
     ),
-    body: detail(line.outcome) && (
+    body: formatOutcome(line.outcome) && (
       <p className="max-w-4xl py-0.5 pl-4 break-words whitespace-pre-wrap text-zinc-600 dark:text-zinc-400">
-        {detail(line.outcome)}
+        {formatOutcome(line.outcome)}
       </p>
     ),
   }),
@@ -451,7 +445,7 @@ const sessionRow = (
   };
 };
 
-export const statusTip = (
+export const formatStatusTip = (
   run: Pick<RunRecord, 'replyTo' | 'subject' | 'status' | 'step' | 'tries' | 'reason' | 'waiting'>
 ) => {
   const at = `issue #${run.replyTo?.[0]?.issue ?? run.subject?.id}`;
@@ -516,7 +510,7 @@ const RunInfo = ({ r }: { r: ServedRun }) => {
 
 export const RunLine = ({ r }: { r: ServedRun }) => (
   <Link
-    href={atLink(r.run.id, undefined, r.data)}
+    href={makeRunLink(r.run.id, undefined, r.data)}
     instance={r.instance}
     className="flex min-w-0 items-baseline gap-x-2 rounded px-1 py-0.5 font-mono transition-colors text-[11px] hover:bg-zinc-100 dark:hover:bg-zinc-800"
   >
@@ -545,7 +539,8 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
       ...('applied' in part && {
         summary: (
           <>
-            {row.summary} <CopyLink href={atLink(run.id, part.applied.at ?? part.at, r.data)} instance={r.instance} />
+            {row.summary}{' '}
+            <CopyLink href={makeRunLink(run.id, part.applied.at ?? part.at, r.data)} instance={r.instance} />
           </>
         ),
       }),
@@ -614,12 +609,12 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
           <Issue r={r} />
         </Col>
         <Col className="w-[9ch]">
-          <Link href={atLink(run.id, undefined, r.data)} instance={r.instance} className="font-medium underline">
+          <Link href={makeRunLink(run.id, undefined, r.data)} instance={r.instance} className="font-medium underline">
             {run.workflow}
           </Link>
         </Col>
         <Col className="w-[10ch]">
-          <Tooltip tip={statusTip(run)} focusable>
+          <Tooltip tip={formatStatusTip(run)} focusable>
             {flag(run.status, run.status !== 'done')}
           </Tooltip>
           {r.run.status === 'running' && (
@@ -629,12 +624,12 @@ export const runRow = (r: ServedRun, open = false, expand = false, target?: Time
           )}
         </Col>
         <Col className="w-[16ch] text-zinc-500">at {run.step}</Col>
-        <Link href={graphLink(r, target?.step ?? run.step)} instance={r.instance} className="shrink-0 underline">
+        <Link href={makeGraphLink(r, target?.step ?? run.step)} instance={r.instance} className="shrink-0 underline">
           graph
         </Link>
         <Col className="w-[13ch] text-right text-zinc-500">
           {run.costNote ? (
-            <Tooltip tip={formatLimitTip(run.meta)}>
+            <Tooltip tip={r.limit ?? 'usd-per-run from settings.yaml'}>
               {usd(r)} {run.costNote}
             </Tooltip>
           ) : (

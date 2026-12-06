@@ -14,6 +14,7 @@ import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git } from './kit.ts';
+import { takeFolderStarts } from './tracker-cli-fixtures.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
@@ -51,7 +52,7 @@ it('restores an instance from a copy of its folder without the cache', async () 
   const push = { kind: 'push', branch: 'agentgraph/1', message: 'feat: add hello' };
   const pull = { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Add hello', body: '' };
   const setup = await readTestSetup();
-  const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, s =>
+  const services = (s: Parameters<NonNullable<Parameters<typeof main>[1]>>[0]) =>
     Layer.mergeAll(
       makeFolderLayer(s.trackerDir, undefined, s.trust),
       fileStore(s.data),
@@ -60,8 +61,9 @@ it('restores an instance from a copy of its folder without the cache', async () 
         [start('i'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
         [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
       ])
-    )
-  );
+    );
+  await takeFolderStarts(i.tracker, i.data, setup, services);
+  const [run] = await main({ graph: dir, issue: 1, data: i.data, marked: true, base: i.base, setup }, services);
   const ref = `refs/agentgraph/runs/${run!.id}`;
   const head = git(w.root, '--git-dir', join(i.tracker, 'origin.git'), 'rev-parse', ref);
   const pinned = git(

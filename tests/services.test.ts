@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makeEnvProvider } from '../src/harnesses.ts';
+import { makeEnvProvider, readConfigFile } from '../src/harnesses.ts';
+import { loadGraph } from '../src/folder.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import {
   makeProductionLayers,
   makeTrackerSetup,
@@ -16,8 +19,8 @@ import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/fo
 import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
 import { readIssueWithPull } from '../src/run/events.ts';
-import { fresh, graph, w, world } from './world.ts';
-import { makeIssueSubject, tmp } from './kit.ts';
+import { fresh, w, world } from './world.ts';
+import { git, makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -88,21 +91,19 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
       )
     )
   );
-  const issues = await Effect.runPromise(Effect.provide(findSubjects(), makeProductionLayers()(s)));
+  const layers = makeProductionLayers()(s, await readConfiguredPlugins(s.config));
+  const issues = await Effect.runPromise(Effect.provide(findSubjects(), layers));
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
-const pick = async (plugins: string, env: Record<string, string> = {}) =>
-  pickTracker(await readConfiguredPlugins(writeConfig(plugins)), env);
+const pick = async (plugins: string) => pickTracker(await readConfiguredPlugins(writeConfig(plugins)));
 
-it('picks the one listed tracker, else the one whose env is set, and says why it cannot pick', async () => {
+it('picks the one listed tracker and says why it cannot pick', async () => {
   expect(await pick('folder()')).toEqual({ plugin: 'folder' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_APP_ID: '1' })).toEqual({ plugin: 'github' });
   expect(await pick('folder(), github()')).toEqual({
-    problem: 'the plugin list has the trackers folder and github; list one, or set the env of one',
+    problem: 'the plugin list has the trackers folder and github; list one',
   });
   expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_TRACKER_DIR: '/tracker' })).toEqual({ plugin: 'folder' });
 });
 
 it('confines tracker plugins to their folder', async () => {
@@ -215,7 +216,85 @@ it('reads a run subject through its own plugin, not the active tracker', async (
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
   const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
   await Effect.runPromise(
-    readIssueWithPull(w, run, graph).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
+    readIssueWithPull({ workflows: { [run.workflow]: w } }, run).pipe(
+      Effect.provide(Layer.mergeAll(recording, fileStore(where.data)))
+    )
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
+});
+
+it('opens workspaces in the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const engine = tmp('engine-data');
+  const runner = JSON.stringify(join(import.meta.dirname, '../src/plugin.ts'));
+  const config = writeConfig(
+    "folder(), definePlugin({ name: 'host', runner: () => Effect.succeed({ open: () => Effect.succeed({ lines: () => Stream.empty }) }) })",
+    `import { Effect, Stream } from 'effect';
+import { definePlugin } from ${runner};`
+  );
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: config,
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: engine,
+          AGENTGRAPH_RUNNER: 'host',
+        })
+      )
+    )
+  );
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: gitbox } }\n');
+  const { plugins } = await Effect.runPromise(readConfigFile(config));
+  const graph = await Effect.runPromise(loadGraph(dir, [], undefined, plugins));
+  const work = await Effect.runPromise(
+    Effect.scoped(Effect.flatMap(Sandbox, box => box.checkout({ from: 'main' }))).pipe(
+      Effect.provide(makeProductionLayers()(s, graph.registry))
+    )
+  );
+  expect([work.dir.startsWith(engine), work.dir.includes('/cache/work/')]).toEqual([false, true]);
+});
+
+const countServedGit = () =>
+  execFileSync('ps', ['-ww', '-o', 'ppid=,command=', '-A'], { encoding: 'utf8' })
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([ppid, ...command]) => ppid === String(process.pid) && command.join(' ').includes('src/plugins/git.ts'))
+    .length;
+
+it('sends tracker writes and instances.changed to the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: trackerbox } }\n');
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: writeConfig('folder()'),
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: tmp('engine-data'),
+          AGENTGRAPH_DIR: dir,
+        })
+      )
+    )
+  );
+  const before = countServedGit();
+  const setup = await makeTrackerSetup(s);
+  expect(countServedGit()).toBe(before + 1);
+  await setup.instancesChanged.git!({ instances: [] });
 });

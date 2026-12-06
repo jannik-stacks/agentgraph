@@ -1,7 +1,7 @@
 import { atom, type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps } from '../../../src/status.ts';
-import { formatReason, isOnSubject } from '../../../src/types.ts';
+import { formatReason, isOnSubject } from '../../../src/record.ts';
 import {
   getRunsAtom,
   instances,
@@ -9,22 +9,23 @@ import {
   makeInstanceHref,
   pageAtom,
   navigateAtom,
-  queryParam,
+  makeQueryParamAtom,
   shown,
 } from '../state.ts';
 import { Problems } from '../Problems.tsx';
 import { accent, Button, Combobox, KeyPicker, makeHiddenKeysAtom, Loading, Muted, Select } from '../ui.tsx';
 import { Rows, runRow } from './rows.tsx';
 import { RunPage } from './RunPage.tsx';
-import { type ServedRun, isGitHubRef, locatedLink, makeRunKey } from './trace.ts';
+import type { ServedRun } from '../../../src/actions.ts';
+import { isGitHubRef, makeLocatedLink, makeRunKey } from './trace.ts';
 import type { Located } from './locate.ts';
 
-const issueParam = queryParam('issue');
-const labelParam = queryParam('label');
+const issueParam = makeQueryParamAtom('issue');
+const labelParam = makeQueryParamAtom('label');
 const hiddenLabelKeysAtom = makeHiddenKeysAtom('agentgraph.hiddenLabelKeys');
-const ghParam = queryParam('gh');
-const waitingParam = queryParam('waiting');
-const instanceParam = queryParam('instance');
+const ghParam = makeQueryParamAtom('gh');
+const waitingParam = makeQueryParamAtom('waiting');
+const instanceParam = makeQueryParamAtom('instance');
 
 const Locate = ({ gh }: { gh: string }) => {
   const navigate = useSetAtom(navigateAtom);
@@ -39,8 +40,8 @@ const Locate = ({ gh }: { gh: string }) => {
           if (!found) setFailure(`No run wrote ${gh}.`);
           else if ('error' in found) setFailure(found.error);
           else if (found.instance !== (shown?.name ?? ''))
-            location.replace(makeInstanceHref(locatedLink(found), found.instance));
-          else navigate({ href: locatedLink(found), replace: true });
+            location.replace(makeInstanceHref(makeLocatedLink(found), found.instance));
+          else navigate({ href: makeLocatedLink(found), replace: true });
         },
         (e: Error) => current && setFailure(e.message)
       );

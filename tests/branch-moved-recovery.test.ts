@@ -2,18 +2,17 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { readSubject, writeSubject } from '../src/subjects.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
-import { runSteps } from '../src/run/steps.ts';
-import { type SessionEvent } from '../src/types.ts';
+import { type SessionEvent } from '../src/schemas.ts';
 
 describe('a run branch that moved', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
@@ -31,7 +30,7 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
       ]);
       const parked = await first.run(
-        runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+        driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
       );
       const mover = join(where.root, 'mover');
       git(where.root, 'clone', '-q', where.origin, mover);
@@ -67,21 +66,13 @@ describe('a run branch that moved', () => {
   it('walks again from the branch tip when the tracker refuses a push as moved, whatever its reason says', async () => {
     const where = world();
     let refused = false;
-    const tracker = Layer.effect(
-      Subjects,
-      Effect.map(Subjects, s =>
-        wrapRequest(WriteSubject, (payload, _, send) =>
-          payload.proposal.kind === 'push' && !refused
-            ? Effect.sync(
-                () => (
-                  (refused = true),
-                  { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
-                )
-              )
-            : send
-        )(s)
-      )
-    ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    const tracker = makeFolderLayer(where.tracker, undefined, undefined, (payload, _, send) =>
+      payload.proposal.kind === 'push' && !refused
+        ? Effect.sync(
+            () => ((refused = true), { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' })
+          )
+        : send
+    );
     const layer = Layer.mergeAll(
       tracker,
       fileStore(where.data),
@@ -92,9 +83,11 @@ describe('a run branch that moved', () => {
       ])
     );
     const done = await Effect.runPromise(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small).pipe(
-        Effect.provide(layer)
-      )
+      driveStored(
+        flow,
+        begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+        small
+      ).pipe(Effect.provide(layer))
     );
     expect(done.status).toBe('done');
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'failed')).toEqual([]);
@@ -111,7 +104,7 @@ describe('a run branch that moved', () => {
       [start('a'), wrote('pending.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
     ]);
     const parked = await first.run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     git(seed, 'checkout', '-q', '--detach', git(where.origin, 'rev-parse', 'main'));
     writeFileSync(join(seed, 'other.txt'), 'upstream\n');
@@ -143,7 +136,7 @@ describe('a run branch that moved', () => {
       [start('a'), wrote('pending.txt', 'pending\n'), reply({ kind: 'ask', question: 'Continue?' })],
     ]);
     const parked = await first.run(
-      runSteps(
+      driveStored(
         flow,
         { ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), tries },
         small
@@ -160,7 +153,7 @@ describe('a run branch that moved', () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sandbox = yield* Sandbox;
-          const work = yield* sandbox.checkout('main', 'agentgraph/7');
+          const work = yield* sandbox.checkout({ from: 'main', branch: 'agentgraph/7' });
           expect(yield* writeSubject(7, { kind: 'rebase', branch: 'agentgraph/7', from, onto }, work)).toMatchObject({
             ok: true,
           });
@@ -191,24 +184,27 @@ describe('a run branch that moved', () => {
     );
   });
 
-  it.each(['main', 'agentgraph/8'])('refuses proposals for another branch: %s', async branch => {
-    const where = world();
-    git(join(where.root, 'seed'), 'push', '-q', where.origin, `main:${branch}`);
-    const before = git(where.origin, 'rev-parse', branch);
-    const { run } = services(where, [
-      [start('a'), wrote('hello.txt', 'hello\n'), reply({ ...push, branch }, { ...pull, branch })],
-      [start('a'), reply({ kind: 'ask', question: 'Use my own branch?' })],
-    ]);
-    await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
-    );
-    expect(git(where.origin, 'rev-parse', branch)).toBe(before);
-    expect(
-      readTrace(where.data, 'run-7').flatMap(t =>
-        'applied' in t && ['push', 'pull_request'].includes(t.applied.proposal.kind) && t.applied.ok ? [t.applied] : []
-      )
-    ).toEqual([]);
-  });
+  it.each(['main', 'agentgraph/8'])(
+    'pushes and opens from its own branch whatever branch it names: %s',
+    async branch => {
+      const where = world();
+      git(join(where.root, 'seed'), 'push', '-q', where.origin, `main:${branch}`);
+      const before = git(where.origin, 'rev-parse', branch);
+      const { run } = services(where, [
+        [start('a'), wrote('hello.txt', 'hello\n'), reply({ ...push, branch }, { ...pull, branch })],
+        [start('a'), reply({ kind: 'ask', question: 'Use my own branch?' })],
+      ]);
+      await run(
+        driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      );
+      expect(git(where.origin, 'rev-parse', branch)).toBe(before);
+      expect(
+        readTrace(where.data, 'run-7').flatMap(t =>
+          'applied' in t && t.applied.proposal.kind === 'push' ? [t.applied.proposal.branch] : []
+        )
+      ).toEqual(['agentgraph/7']);
+    }
+  );
 
   it('refuses a merge proposal for another run branch', async () => {
     const where = world();
@@ -222,7 +218,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'My own PR?' })],
     ]);
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect((await run(readSubject(8))).state).toBe('open');
     expect(
@@ -238,10 +234,13 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'Which pull request?' })],
     ]);
     const asked = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(asked).toMatchObject({ status: 'waiting', reason: 'Which pull request?' });
-    expect(specs[1]!.prompt).toContain("merge #99 is not from this run's branch agentgraph/7");
+    expect(specs).toHaveLength(2);
+    expect(JSON.stringify(readTrace(where.data, 'run-7'))).toContain(
+      "merge #99 is not from this run's branch agentgraph/7"
+    );
     expect(readTrace(where.data, 'run-7').some(t => 'applied' in t && t.applied.proposal.kind === 'merge')).toBe(false);
   });
 
@@ -254,7 +253,7 @@ describe('a run branch that moved', () => {
     );
     const { run } = services(where, [[start('a'), reply({ kind: 'merge', number: 8, head: 'own' })]]);
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect((await run(readSubject(8))).state).toBe('merged');
   });
@@ -273,7 +272,7 @@ describe('a run branch that moved', () => {
       }
     );
     await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(git(where.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/agentgraph/7')).toBe('');
   });
@@ -292,7 +291,7 @@ describe('a run branch that moved', () => {
       [start('a'), reply({ kind: 'ask', question: 'Try later?' })],
     ]);
     const done = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(git(where.origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/agentgraph/7')).toBe('');
     expect(done).toMatchObject({ status: 'waiting', reason: 'Try later?', tries: 0 });
@@ -324,7 +323,7 @@ describe('a run branch that moved', () => {
       }
     );
     const done = await run(
-      runSteps(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
+      driveStored(flow, begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }), small)
     );
     expect(replayed).toBe(true);
     expect(done).toMatchObject({ status: 'done', tries: 0 });

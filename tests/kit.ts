@@ -5,16 +5,19 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, type Schema, type Scope } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
-import { makeSandbox } from '../src/mirror.ts';
-import { RunCommand, runRequest } from '../src/requests.ts';
-import type { HookContext, PluginContext } from '../src/plugin.ts';
-import { local } from '../src/plugins/runners.ts';
-import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import gitPlugin from '../src/plugins/git.ts';
+import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
+import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
+import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
+import { type PluginContext, readPlugins } from '../src/plugin.ts';
+import { makeSharedRunner, runRunnerCommand } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
-import type { Runner } from '../src/sandbox.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { SandboxRunner } from '../src/runner.ts';
+import { makeSandbox } from '../src/sandbox.ts';
+import { ReadCheckoutToken, ReadTracker } from '../src/subjects.ts';
+import type { RunRecord } from '../src/record.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
   settings: settings as S,
@@ -23,40 +26,114 @@ export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> =
   log: () => {},
 });
 
+type FakeEngine = Partial<Record<keyof typeof engine, (input: never) => unknown>>;
+
+export const defineFakeEngine = (handlers: FakeEngine) =>
+  defineEngine(
+    Object.assign(
+      {},
+      ...Object.entries(handlers).map(([name, run]) =>
+        makeHandler(engine[name as keyof typeof engine], (async (input: never) => run(input)) as never)
+      )
+    )
+  );
+
+export const fakeCall = (handlers: FakeEngine) =>
+  (async (request: PluginRequest, input: unknown) => {
+    const run = Object.entries(handlers).find(([name]) => engine[name as keyof typeof engine] === request)?.[1];
+    if (!run) throw new Error(`${request._tag} is unused here`);
+    return run(input as never);
+  }) as RequestHost['call'];
+
+export const unusedCall = fakeCall({});
+
+export const callAs = (plugin: string) =>
+  makeDispatch(makeHandlers([]), () => makeTestHookContext())(plugin, {
+    caller: plugin,
+    subject: undefined,
+    operation: 'test',
+  }).call;
+
 export const runInProcess: RunCommandCall = (payload, signal) =>
   runRequest(RunCommand._tag, RunCommand, 'encode', payload, encoded =>
-    local().handles!['command.run']!.hook(encoded, {
+    makeHandler(RunCommand, runRunnerCommand)['command.run']!.hook(encoded, {
       ...makeTestHookContext(),
       signal,
-      need: async (_, asked) =>
-        readCredential((asked as { reference: string }).reference, { caller: 'local', signal }, 'local'),
+      call: (async (_: unknown, asked: { reference: string }) =>
+        readCredential(asked.reference, { caller: 'local', signal }, 'local')) as never,
     })
   );
 
-export const serveSandbox = (o: Omit<Parameters<typeof makeSandbox>[0], 'run'>, runner: Layer.Layer<Runner>) =>
-  makeSandbox({ ...o, run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
+export type GitOrigin = {
+  data: string;
+  origin: string;
+  mirror?: string;
+  push?: string;
+  token?: () => Promise<Readonly<Record<string, string>>>;
+};
 
-export const makeTestHookContext = <S = undefined>(
-  settings?: S,
-  write: HookContext<S>['write'] = async (_, proposal) => ({ proposal, ok: true })
-): HookContext<S> => ({
+export const openGitRequests = ({ data, token, ...read }: GitOrigin) => {
+  const origin = definePlugin({
+    name: 'origin',
+    handles: [ReadTracker, ...(token ? [ReadCheckoutToken] : [])],
+    hooks: { 'tracker.read': async () => read, ...(token && { 'checkout.token': token }) },
+  });
+  const registry = readPlugins([gitPlugin, origin]);
+  return (signal?: AbortSignal): Pick<RequestHost, 'call'> => ({
+    call: (async (request, input) =>
+      (await registry)
+        .openRequests('engine', { data, env: {}, tracker: { plugin: 'origin' } }, signal)
+        .call(request, input)) as RequestHost['call'],
+  });
+};
+
+export const serveSandbox = (o: GitOrigin, runner: Effect.Effect<SandboxRunner, never, Scope.Scope>) =>
+  Layer.unwrap(
+    Effect.map(makeSharedRunner(runner), runner =>
+      makeSandbox({ openRequests: openGitRequests(o), run: runInProcess, runner })
+    )
+  );
+
+export const makeTestHookContext = (
+  settings?: unknown,
+  write: NonNullable<RequestHost['write']> = async (_, proposal) => ({ proposal, ok: true })
+): RequestHost => ({
   ...makeTestContext(settings),
   repo: 'acme/app',
-  meta: { read: () => undefined },
   signal: new AbortController().signal,
   key: undefined,
-  data: { read: async () => undefined, write: async () => {} },
   claim: async () => undefined,
   write,
   caller: 'engine',
   subject: { plugin: 'tracker', id: '7' },
   operation: 'test',
-  handled: [],
-  need: async request => {
-    throw new Error(`no handler for ${request}`);
-  },
-  readInstances: async () => [],
+  call: unusedCall,
 });
+
+export const serveTestTool = async <I>(
+  input: Schema.Codec<I, unknown>,
+  run: (input: I, context: Pick<RequestHost, 'readFile' | 'signal'>) => Promise<unknown>,
+  lookup = async () => {}
+) => {
+  const registry = await readPlugins([
+    definePlugin({ name: 'fixture', tools: { tool: { description: 'Test', input, run } } }),
+  ]);
+  const view = makeRun({ id: 'r1', subject: makeIssueSubject(7), started: '2026-12-05T00:00:00.000Z' });
+  return {
+    entry: registry.tools['fixture.tool']!,
+    context: {
+      run: { id: 'r1' },
+      open: (plugin: string, operation: string, signal: AbortSignal) => {
+        const host = registry.openRequests(plugin, { data: tmpdir(), env: {} }, signal, undefined, operation);
+        const call = (async (request: PluginRequest, payload: never) =>
+          request === engine.readRun
+            ? lookup().then(() => ({ run: view }))
+            : host.call(request, payload)) as RequestHost['call'];
+        return { ...host, call };
+      },
+    },
+  };
+};
 
 export const makeTestTracker = (name: string, number: number) => ({
   name,

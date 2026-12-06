@@ -5,15 +5,16 @@ import { Effect, Result } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { syncIssue } from '../src/run/sync.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
-import { result, start } from './fixtures.ts';
-import { fresh, graph, pullRequest, say, services, readChecks, w, world } from './world.ts';
-import { runStepChecks } from '../src/run/check.ts';
+import { addTestHook, result, start } from './fixtures.ts';
+import { runEndChecks } from '../src/run/settle.ts';
+import { fresh, graph, pullRequest, say, services, readChecks, w, world, syncWithStarts, takeStarts } from './world.ts';
+import { runLaterChecks, runStepChecks } from '../src/run/check.ts';
 import { issuePath, makeIssueSubject } from './kit.ts';
-import { type Check, type Run, type SessionEvent } from '../src/types.ts';
+import type { Check, SessionEvent } from '../src/schemas.ts';
+import { type Run } from '../src/record.ts';
 
 const ending = (checks: Record<string, Partial<Check>>): Graph => ({
   ...graph,
@@ -361,8 +362,10 @@ describe('end checks', () => {
     say(where, { issue: 7, kind: 'closed', actor: 'morgan', trusted: true, at });
     say(where, { issue: 8, kind: 'merged', actor: 'morgan', trusted: true, at });
     git(where, 'update-ref', 'refs/heads/main', 'refs/heads/agentgraph/7');
-    const swept = await run(scanIssuesAndRunningRuns(h));
-    expect(swept.map(r => [r.id, r.status, r.pendingChecks])).toEqual([['run-7', 'done', undefined]]);
+    await takeStarts(where, run, h);
+    await run(scanIssuesAndRunningRuns(h));
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ status: 'done' });
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingChecks');
     const ends = results(where.data).filter(r => r.end);
     expect(ends).toEqual([
       expect.objectContaining({ check: 'lines', pass: true, value: { n: 1 } }),
@@ -381,8 +384,8 @@ describe('end checks', () => {
         s.put({ ...fresh(), status: 'done', step: 'merge', pendingChecks: ['lines'], startCommit })
       )
     );
-    await run(syncIssue(h, { issue: 7, marked: true }));
-    await run(syncIssue(h, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, h, { issue: 7, marked: true });
+    await syncWithStarts(where, run, h, { issue: 7, marked: true });
     expect(commands.filter(c => c.args.some(a => a.startsWith('echo'))).map(c => c.args.at(-1))).toEqual([
       measure('echo 3').run,
     ]);
@@ -401,7 +404,7 @@ describe('end checks', () => {
         s.put({ ...fresh(), status: 'stopped', step: 'merge', pendingChecks: ['gone', 'lines'] })
       )
     );
-    await run(syncIssue(h, { issue: 7, marked: true }));
+    await syncWithStarts(where, run, h, { issue: 7, marked: true });
     expect(results(where.data)).toEqual([
       expect.objectContaining({
         check: 'gone',
@@ -412,6 +415,20 @@ describe('end checks', () => {
       }),
       expect.objectContaining({ check: 'lines', empty: true, na: true, findings: 'the run kept no change' }),
     ]);
+  });
+
+  it('publish the run to the status hooks once after they ran, though its status did not change', async () => {
+    const where = world();
+    const seen: unknown[] = [];
+    const h = addTestHook(ending({ lines: measure('echo 3') }), {
+      name: 'recorder',
+      on: { status: ({ run }: { run: Run }) => void seen.push([run.status, run.pendingChecks]) },
+    });
+    const { run } = services(where, []);
+    const stopped = { ...fresh(), status: 'stopped' as const, step: 'merge', pendingChecks: ['lines'] };
+    await run(Effect.flatMap(Store, s => s.put(stopped)));
+    await run(runEndChecks(h, 'run-7'));
+    expect(seen).toEqual([['stopped', undefined]]);
   });
 
   it('run again later on stored runs that ended, each on the files setup left, and refuse a check the graph lacks', async () => {
@@ -480,6 +497,17 @@ describe('end checks', () => {
       expect.objectContaining({ check: 'lines', pass: true, value: { n: expect.any(Number) } }),
       expect.objectContaining({ check: 'files', ...file }),
     ]);
+  });
+
+  it('run no later check on an archived run, from check --runs or directly', async () => {
+    const where = world();
+    const h = ending({ lines: { ...measure('wc -l < $AGENTGRAPH_RUN_TRACE'), reads: 'traces' } });
+    const { run } = services(where, []);
+    const archived = { ...fresh(), status: 'done' as const, step: 'merge', archived: '2026-10-16T00:00:03.000Z' };
+    await run(Effect.flatMap(Store, s => s.put(archived)));
+    const listed = await run(runInstruction(h, { kind: 'check', checks: ['lines'] }));
+    const direct = await run(runLaterChecks(h, 'run-7', ['lines']));
+    expect([listed, direct, results(where.data)]).toEqual([[], undefined, []]);
   });
 
   it('run checks that read only traces in an empty folder, without the files of the run', async () => {

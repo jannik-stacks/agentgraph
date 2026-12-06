@@ -1,12 +1,12 @@
 import { scaleLinear } from 'd3-scale';
 import { Fragment, type ReactNode, useState } from 'react';
-import { Effect } from 'effect';
 import { Button, cx, Link, Muted, Tooltip } from '../ui.tsx';
-import { atLink } from '../runs/trace.ts';
-import { runActions } from '../../../src/actions.ts';
+import { makeRunLink } from '../runs/trace.ts';
+import { runAction } from '../state.ts';
 import { getMean } from '../../../src/stats.ts';
-import type { BenchRow } from './data.ts';
+import type { BenchRow } from '../../../bench/runs.ts';
 import {
+  cost,
   formatBenchLabelCommand,
   formatLabel,
   formatMinutes,
@@ -19,6 +19,12 @@ import {
 
 type Point = ReturnType<typeof summarise>[number];
 
+export const getCostSummary = (perCase: Point['perCase'], cacheOff: boolean) => {
+  const costs = perCase.map(s => cost(s.row, cacheOff));
+  const mean = getMean(costs)!;
+  return { mean, sd: Math.sqrt(getMean(costs.map(c => (c - mean) ** 2))!) };
+};
+
 export const BenchRunLink = ({
   row,
   children,
@@ -29,7 +35,7 @@ export const BenchRunLink = ({
   className?: string;
 }) => (
   <Link
-    href={atLink(row.run, undefined, row.instance === undefined ? row.data : undefined)}
+    href={makeRunLink(row.run, undefined, row.instance === undefined ? row.data : undefined)}
     instance={row.instance}
     className={className}
   >
@@ -46,13 +52,7 @@ export const BenchExcludeButton = ({ row }: { row: BenchRow }) => {
           () => setNote(`copied: ${command}`),
           () => setNote(command)
         )
-      : Effect.runPromise(
-          runActions(
-            new URL(`/api/actions?instance=${encodeURIComponent(row.instance)}`, location.href).href,
-            (input, init) => fetch(input, init),
-            actions => actions.label({ id: row.run, patch: { exclude: why } })
-          )
-        ).then(
+      : runAction(actions => actions.label({ id: row.run, patch: { exclude: why } }), undefined, row.instance).then(
           () => setNote(''),
           (e: Error) => setNote(e.message)
         );
@@ -99,7 +99,7 @@ export const Forest = ({
   keys,
   weighting,
   tone,
-  rowCost,
+  cacheOff,
   picked,
   onPick,
 }: {
@@ -107,7 +107,7 @@ export const Forest = ({
   keys: string[];
   weighting: string;
   tone: (p: Point) => string;
-  rowCost: (row: Point['perCase'][number]['row']) => number;
+  cacheOff: boolean;
   picked: string | null;
   onPick: (key: string | null) => void;
 }) => {
@@ -162,10 +162,7 @@ export const Forest = ({
           {ps
             .toSorted((a, b) => b.y - a.y)
             .map(p => {
-              const tested = p.perCase.filter(s => s.row.hidden !== undefined);
-              const costs = p.perCase.map(s => rowCost(s.row));
-              const mean = getMean(costs)!;
-              const sd = Math.sqrt(getMean(costs.map(c => (c - mean) ** 2))!);
+              const { mean, sd } = getCostSummary(p.perCase, cacheOff);
               const open = p.key === picked;
               const { caseMeans, cases, runs } = spreads.get(p.key)!;
               return (
@@ -250,11 +247,7 @@ export const Forest = ({
                       </Tooltip>
                     </td>
                     <td className={cell}>{p.n}</td>
-                    <td className={cell}>
-                      {tested.length
-                        ? `${Math.round((100 * tested.filter(s => s.row.hidden).length) / tested.length)}%`
-                        : ''}
-                    </td>
+                    <td className={cell}>{p.hidden === undefined ? '' : `${Math.round(100 * p.hidden)}%`}</td>
                     <td className={cell}>
                       {formatUsd(mean)} ± {formatUsd(sd)}
                     </td>

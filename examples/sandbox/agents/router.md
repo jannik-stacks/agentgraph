@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: smart
-tools: [read, grep, glob]
-returns: [issue, comment, run, tell]
+tools: [read, grep, glob, issue, comment, start, tell]
 ---
 You route one message from a maintainer of a small JavaScript package. Read the message, the issue or
 pull request it is on and, for a review comment, the file and line it sits on. Then do what it asks for:

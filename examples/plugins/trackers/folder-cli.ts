@@ -6,7 +6,14 @@ import { parseLabelPatch, parseLabels } from '../../../src/labels.ts';
 import { readLoopHolder } from '../../../src/owner.ts';
 import type { CliHost, CliVerb } from '../../../src/plugin.ts';
 import { formatInstanceFlags, formatShellWord } from '../../../src/status.ts';
-import { findSubjects, ReadTracker, Subjects, writeProposal, writeSubject } from '../../../src/subjects.ts';
+import {
+  findSubjects,
+  ReadTracker,
+  runSubjectRequest,
+  SaySubject,
+  Subjects,
+  writeSubject,
+} from '../../../src/subjects.ts';
 import {
   findBranch,
   findBranchIssue,
@@ -40,7 +47,6 @@ export const writeTriggeringIssue = async (
   const applied = await Effect.runPromise(
     writeSubject(0, {
       kind: 'issue',
-      ...(graph.milestone !== undefined && { milestone: graph.milestone }),
       title,
       body: body.join('\n').trim(),
       labels: [...new Set([label, ...more])],
@@ -107,7 +113,6 @@ const local: Record<string, CliVerb> = {
       if (!text) host.fail('say takes text\nsee agi say --help');
       const issue = await send(host, findPullIssue(host.instance.data, n));
       await host.prepare('Nothing was posted.');
-      const body = host.format?.({ verb: 'answer', input: { text } }) ?? text;
       const line = flags.line?.at(-1);
       if (line) {
         const [, path, at] = /^(.+):(\d+)$/.exec(line) ?? host.fail('--line takes <path>:<line>');
@@ -115,10 +120,10 @@ const local: Record<string, CliVerb> = {
           host,
           runPullRequest(PullReview, host.instance.data, n, {
             kind: 'comment',
-            comment: { body, path: path!, line: Number(at) },
+            comment: { body: text, path: path!, line: Number(at) },
           })
         );
-      } else await send(host, writeProposal(n, { kind: 'comment', body }));
+      } else await send(host, runSubjectRequest(SaySubject, n, { text }));
       if (flags.label) await send(host, writeSubject(issue, { kind: 'label', add: flags.label, remove: [] }));
       return host.drive(issue);
     },

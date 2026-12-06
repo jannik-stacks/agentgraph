@@ -1,0 +1,206 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect } from 'effect';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import { makePluginFiles } from '../src/plugin.ts';
+import { engine, type RunView } from '../src/requests.ts';
+import { TrackerError } from '../src/subjects.ts';
+import { folder } from '../examples/plugins/trackers/folder.ts';
+import { fakeCall, issuePath, makeIssueSubject, makeRun, makeTestHookContext } from './kit.ts';
+import { world } from './world.ts';
+
+type View = typeof RunView.Type;
+
+const view = (id: string, more: Partial<View> = {}) =>
+  ({
+    ...makeRun({ id, subject: makeIssueSubject(7), started: id }),
+    instance: 'app',
+    steps: ['triage'],
+    ...more,
+  }) as View;
+
+const issue = { number: 7, title: 't', body: '', state: 'open', labels: [], author: 'ana', url: 'u', events: [] };
+
+const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unknown[] = []) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentgraph-issue-status-'));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const sent: unknown[] = [];
+  const tracker: StatusTracker = {
+    read: () => Effect.succeed(issue as never),
+    find: () => Effect.succeed([]),
+    setStatus: (_, { to }) => Effect.sync(() => void sent.push(['status', to])),
+    setHeader: (n, { runs }) => Effect.sync(() => void sent.push(['header', n, runs?.map(r => r.id)])),
+    write: (_, p) => Effect.sync(() => void sent.push(['comment', 'body' in p ? p.body : p])),
+    ...more,
+  };
+  const call = (async (request: unknown) => {
+    if (request === engine.readInstances)
+      return [{ name: 'app', repo: 'o/r', every: 1, data: dir, on: {}, tracker: { plugin: 'folder' } }];
+    if (request === engine.listRuns) return runs();
+    if (request === engine.listCalls) return calls;
+    return { at: '' };
+  }) as never;
+  const write = (run: View) =>
+    writeIssueStatus(
+      { run },
+      { plugin: 'folder', call, log: () => {}, open: () => tracker, files: { dir }, settings: {} }
+    );
+  return { sent, write, dir, tracker };
+};
+
+describe('writeIssueStatus', () => {
+  it('fails when the tracker read fails, so the engine asks again', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { sent, write } = fake(() => [waiting], {
+      read: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
+    });
+    await expect(write(waiting)).rejects.toThrow('tracker down');
+    expect(sent).toEqual([]);
+  });
+
+  it('fails when a header write fails, so the engine asks again', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { write } = fake(() => [waiting], {
+      setHeader: () => Effect.fail(new TrackerError({ message: 'tracker down' })),
+    });
+    await expect(write(waiting)).rejects.toThrow('tracker down');
+  });
+
+  it('asks the author of a typed start, not a label set at the same time', async () => {
+    const at = '2026-10-16T00:00:01.000Z';
+    const said = { id: 'c1', issue: 7, kind: 'comment', actor: 'ana', bot: false, trusted: true, at };
+    const read = {
+      ...issue,
+      events: [
+        { ...said, comment: { id: 'c1', author: 'ana', body: '/agent go', at } },
+        { id: 'l1', issue: 7, kind: 'label', label: 'x', actor: 'bob', bot: false, trusted: true, at },
+      ],
+    };
+    const start = {
+      id: 'call-1',
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      at,
+      input: { comment: 'c1' },
+      source: { origin: 'comments', actor: 'ana', trusted: true },
+    };
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const { sent, write } = fake(() => [waiting], { read: () => Effect.succeed(read as never) }, [start]);
+    await write(waiting);
+    expect(
+      (sent as [string, unknown][]).flatMap(([kind, body]) => (kind === 'comment' ? [String(body).split(' ')[0]] : []))
+    ).toEqual(['@ana']);
+  });
+
+  it('writes the status of the stored run, not of an older view it was given', async () => {
+    const done = view('run-7', { status: 'done', ended: 'z' });
+    const { sent, write } = fake(() => [done]);
+    await write({ ...done, status: 'running' });
+    expect(sent).toEqual([
+      ['status', 'done'],
+      ['header', 7, ['run-7']],
+    ]);
+  });
+
+  it('leaves runs of a deleted workflow out of the status and the checkpoints', async () => {
+    const { steps: _, ...gone } = view('old', { workflow: 'gone', status: 'waiting', step: 'ask', reason: 'Which?' });
+    const done = view('new', { started: 'z', ended: 'z' });
+    const { sent, write } = fake(() => [gone, done]);
+    await write(done);
+    expect(sent).toEqual([
+      ['status', 'done'],
+      ['header', 7, ['new']],
+    ]);
+  });
+
+  it('reads the runs under the issue lock, so the last of two finishing runs writes the final status', async () => {
+    const a = view('a', { status: 'done', ended: 'a' });
+    const b = view('b', { started: 'b' });
+    let runs = [a, { ...b, status: 'running' as const }];
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    let reads = 0;
+    const { sent, write } = fake(() => runs, {
+      read: () =>
+        Effect.promise(async () => {
+          if (reads++ === 0) await held;
+          return issue as never;
+        }),
+    });
+    const first = write(a);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    runs = [a, { ...b, status: 'done', ended: 'b' }];
+    const second = write(runs[1]!);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await Promise.all([first, second]);
+    expect(sent.filter(s => (s as unknown[])[0] === 'status').at(-1)).toEqual(['status', 'done']);
+  });
+
+  it('retries a failed label with the newest wanted status, not the one it read before a newer write', async () => {
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    let entered = () => {};
+    const blocked = new Promise<void>(resolve => (entered = resolve));
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    const shown: string[] = [];
+    const { write, dir, tracker } = fake(() => [waiting], {
+      setStatus: (_, { to }) =>
+        Effect.promise(async () => {
+          shown.push(to);
+          if (shown.length > 1) return;
+          entered();
+          await held;
+        }),
+    });
+    const labels = join(dir, 'app');
+    mkdirSync(labels);
+    writeFileSync(join(labels, 'labels.json'), JSON.stringify({ 7: { wanted: { to: 'working' } } }));
+    const hooked = write(waiting);
+    await blocked;
+    const polled = writeWantedLabels(labels, tracker);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    release();
+    await Promise.all([hooked, polled]);
+    const saved = JSON.parse(readFileSync(join(labels, 'labels.json'), 'utf8'));
+    expect([shown, saved[7]]).toEqual([['needs-answer'], { shown: 'needs-answer', wanted: { to: 'needs-answer' } }]);
+  });
+});
+
+describe('the folder status hook', () => {
+  it('links the question and the header to the studio of its tracker binding', async () => {
+    const where = world();
+    const waiting = view('run-7', { status: 'waiting', step: 'ask', reason: 'Which?' });
+    const instance = {
+      name: 'app',
+      repo: 'o/r',
+      every: 1,
+      data: where.data,
+      on: {},
+      tracker: { plugin: 'folder', dir: where.tracker },
+    };
+    const call = fakeCall({
+      readInstances: () => [instance],
+      listRuns: () => [waiting],
+      listCalls: () => [],
+      writeTrace: () => ({ at: '' }),
+    });
+    await folder().on!.status!(
+      { run: waiting },
+      {
+        ...makeTestHookContext(),
+        call,
+        files: makePluginFiles(where.data, 'folder'),
+        tracker: { plugin: 'folder', dir: where.tracker, studio: 'http://studio:5492/' },
+      }
+    );
+    const written =
+      readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8') +
+      readFileSync(issuePath(where.tracker, 7), 'utf8');
+    expect(written).toContain('Run: http://studio:5492/runs/run-7');
+    expect(written).toContain('[※](http://studio:5492/runs/run-7)');
+  });
+});

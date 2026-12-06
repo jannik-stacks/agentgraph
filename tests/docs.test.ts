@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { findCodeBlocks, findHeadings } from '../bin/markdown.ts';
-import { Run } from '../src/types.ts';
+import { Run } from '../src/record.ts';
 
 const root = join(import.meta.dirname, '..');
 const content = join(root, 'docs');

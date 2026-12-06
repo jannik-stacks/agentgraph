@@ -1,12 +1,15 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import board, { SetField } from '../src/plugins/board.ts';
+import board from '../src/plugins/board.ts';
+import { setField as SetField } from '../src/plugins/github/requests.ts';
 import { board as servedBoard, github } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
-import { definePlugin, type HookContext, optional, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, makeHandler, type RequestHost, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import { ReadStatus } from '../src/plugins/status.ts';
+import { sent } from '../src/requests.ts';
+import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
 
 const settings = {
   project: 'acme/3',
@@ -15,26 +18,40 @@ const settings = {
 
 const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
 
-const fake = async (ok = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
+let shown: string | undefined;
+const tracker = definePlugin({
+  name: 'tracker',
+  handles: [ReadStatus],
+  hooks: { 'subject.status': async () => shown as never },
+});
+
+const fake = async (given = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
-  const write: HookContext<unknown>['write'] = async (...args) => {
+  const state = { ok: given };
+  const write: NonNullable<RequestHost['write']> = async (...args) => {
     calls.push(args);
+    const { ok } = state;
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };
   };
-  const registry = await readPlugins(plugins, { board: value });
+  const registry = await readPlugins([...plugins, tracker], { board: value });
   const host = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(value, write),
     ...registry.contexts[plugin]?.({ data: tmp('board'), env: {} }),
   }));
-  return { calls, registry, context: host('board', binding) };
+  return { calls, registry, state, context: host('board', binding) };
 };
 
-const change = (to: string, from?: string) => ({ run: 'run-7', issue: 7, repo: 'acme/app', to, ...(from && { from }) });
+const change = (to: string, status = 'waiting') => {
+  shown = to;
+  return {
+    run: { ...makeRun({ id: 'run-7', status: status as 'waiting' }), subject: makeIssueSubject(7), instance: 'app' },
+  };
+};
 
 describe('the board plugin', () => {
   it('writes the mapped option of each field', async () => {
     const { calls, context } = await fake();
-    await board.on!.status!(change('needs-answer', 'working'), context);
+    await board.on!.status!(change('needs-answer'), context);
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: 'Stuck' }],
@@ -43,7 +60,7 @@ describe('the board plugin', () => {
 
   it('clears a field that has no option for the status', async () => {
     const { calls, context } = await fake();
-    await board.on!.status!(change('done', 'needs-answer'), context);
+    await board.on!.status!(change('done'), context);
     expect(calls).toEqual([
       [7, { kind: 'field', project: 'acme/3', field: 'Status', value: null }],
       [7, { kind: 'field', project: 'acme/3', field: 'Needs', value: null }],
@@ -56,6 +73,14 @@ describe('the board plugin', () => {
       failure: { _tag: 'Refused', reason: 'field Status: the folder tracker has no project boards' },
     });
     expect(calls).toHaveLength(1);
+  });
+
+  it('writes a status again after a failed write of it', async () => {
+    const { calls, context, state } = await fake(false);
+    await expect(board.on!.status!(change('needs-answer'), context)).rejects.toBeDefined();
+    state.ok = true;
+    await board.on!.status!(change('needs-answer'), context);
+    expect(calls).toHaveLength(3);
   });
 
   it('writes nothing without a project', async () => {
@@ -73,10 +98,7 @@ describe('the board plugin', () => {
   ])('writes through the plugin service and the github plugin with settings %j', async (value, written) => {
     const { calls, registry, context } = await fake(true, value, [servedBoard(), github()]);
     await registry.hooks[0]!.status!(change('done'), context);
-    expect([board.needs, calls]).toEqual([
-      { setField: { request: 'board.setField', digest: expect.any(String), optional: true } },
-      written,
-    ]);
+    expect(calls).toEqual(written);
   });
 
   it('keeps a refusal of the github plugin a Refused through the served board', async () => {
@@ -86,12 +108,12 @@ describe('the board plugin', () => {
     });
   });
 
-  it('finds no handler for board.setField next to the folder tracker', async () => {
+  it('finds no handler for github.setField next to the folder tracker', async () => {
     const { calls, registry, context } = await fake(true, settings, [servedBoard(), folder()]);
-    expect(registry.handlers.has('board.setField')).toBe(false);
-    await expect(registry.hooks[0]!.status!(change('done'), context)).rejects.toThrow(
-      'board.project is set, but no listed plugin handles board.setField'
-    );
+    expect(registry.handlers.has('github.setField')).toBe(false);
+    await expect(registry.hooks[0]!.status!(change('done'), context)).rejects.toMatchObject({
+      failure: { _tag: 'Refused', reason: 'plugin board calls github.setField, which no plugin handles' },
+    });
     expect(calls).toEqual([]);
   });
 });
@@ -107,18 +129,18 @@ const throwing = (error: unknown) =>
   }).on!.status!(change('done'), makeTestHookContext());
 
 describe('definePlugin', () => {
-  it('types the payload and the context of a hook from the request, keys and needs', () => {
+  it('types the payload and the context of a hook from the request and keys, and a call from its request', () => {
     definePlugin({
       name: 'typed',
       keys: { typed: Schema.Struct({ limit: Schema.Int }) },
-      needs: { must: SetField, may: optional(SetField) },
       hooks: {
-        'status.changed': async (payload, { keys, needs }) => {
-          type Call = (payload: typeof SetField.payloadSchema.Type) => Promise<void>;
-          expectTypeOf(payload.to).toEqualTypeOf<'working' | 'needs-review' | 'needs-answer' | 'done' | 'stopped'>();
+        'status.changed': async (payload, { keys, call }) => {
+          expectTypeOf(payload.run.status).toEqualTypeOf<'running' | 'waiting' | 'done' | 'stopped'>();
           expectTypeOf(keys.typed.limit).toEqualTypeOf<number>();
-          expectTypeOf(needs.must).toEqualTypeOf<Call>();
-          expectTypeOf(needs.may).toEqualTypeOf<Call | undefined>();
+          expectTypeOf(call<typeof SetField>)
+            .parameter(1)
+            .toEqualTypeOf<typeof SetField.payloadSchema.Type>();
+          expectTypeOf(call<typeof SetField>).returns.toEqualTypeOf<Promise<void>>();
         },
       },
     });
@@ -136,20 +158,22 @@ describe('definePlugin', () => {
   it('refuses an invalid payload before the hook runs', async () => {
     let ran = false;
     const plugin = definePlugin({ name: 'strict', hooks: { 'status.changed': async () => void (ran = true) } });
-    const failed = await plugin.on!.status!(change('bogus'), makeTestHookContext()).catch((e: Error) => e.message);
+    const failed = await plugin.on!.status!(change('done', 'bogus'), makeTestHookContext()).catch(
+      (e: Error) => e.message
+    );
     expect([ran, failed]).toEqual([
       false,
-      expect.stringMatching(/the payload does not match the request: Expected "working" \| /),
+      expect.stringMatching(/the payload does not match the request: Expected "running" \| /),
     ]);
   });
 
   it('makes a hook on a request the engine does not send a handler', () => {
-    const mirror = definePlugin({ name: 'mirror', handles: [SetField], hooks: { 'board.setField': async () => {} } });
+    const mirror = definePlugin({ name: 'mirror', handles: [SetField], hooks: { 'github.setField': async () => {} } });
     expect(mirror.handles).toEqual({
-      'board.setField': { digest: expect.stringMatching(/^[0-9a-f]{16}$/), hook: expect.any(Function) },
+      'github.setField': { digest: expect.stringMatching(/^[0-9a-f]{16}$/), hook: expect.any(Function) },
     });
-    expect(() => definePlugin({ name: 'loose', hooks: { 'board.setField': async () => {} } as never })).toThrow(
-      'plugin loose hooks board.setField; list its request in handles'
+    expect(() => definePlugin({ name: 'loose', hooks: { 'github.setField': async () => {} } as never })).toThrow(
+      'plugin loose hooks github.setField; list its request in handles'
     );
   });
 
@@ -157,22 +181,38 @@ describe('definePlugin', () => {
   const Ticks = Rpc.make('test.ticks', { success: Schema.String, stream: true });
   it.each([
     [
-      { name: 'twice', handles: [SetField, SetField], hooks: { 'board.setField': async () => {} } },
+      { name: 'twice', handles: [SetField, SetField], hooks: { 'github.setField': async () => {} } },
       'plugin twice lists a request twice in handles',
     ],
-    [{ name: 'idle', handles: [SetField] }, 'plugin idle lists board.setField in handles without a hook'],
+    [{ name: 'idle', handles: [SetField] }, 'plugin idle lists github.setField in handles without a hook'],
+    [
+      {
+        name: 'shared',
+        handlers: makeHandler(SetField, async () => {}),
+        handles: [SetField],
+        hooks: { 'github.setField': async () => {} },
+      },
+      'plugin shared handles github.setField twice',
+    ],
+    [
+      {
+        name: 'lifecycle',
+        handlers: makeHandler(sent['instances.changed'].request, async () => undefined),
+        hooks: { 'instances.changed': async () => undefined },
+      },
+      'plugin lifecycle handles instances.changed twice',
+    ],
     [
       { name: 'odd', handles: [Odd], hooks: { 'test.odd': async () => {} } },
       'request test.odd has a check its digest cannot represent',
     ],
-    [{ name: 'odder', needs: { odd: Odd } }, 'request test.odd has a check its digest cannot represent'],
     [
       { name: 'ticks', handles: [Ticks], hooks: { 'test.ticks': async () => [] } },
       'test.ticks streams; hook it with an async function*',
     ],
     [
-      { name: 'once', handles: [SetField], hooks: { async *'board.setField'() {} } },
-      'board.setField answers once; hook it without a generator',
+      { name: 'once', handles: [SetField], hooks: { async *'github.setField'() {} } },
+      'github.setField answers once; hook it without a generator',
     ],
   ])('rejects the declaration %#', (plugin, why) => {
     expect(() => definePlugin(plugin as never)).toThrow(why);

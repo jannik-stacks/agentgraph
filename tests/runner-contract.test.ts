@@ -1,17 +1,17 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Exit, Layer, type Scope } from 'effect';
+import { Effect, Exit, type Layer, type Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeModalRunner } from '../examples/plugins/modal/modal.ts';
-import { boxRunner } from '../src/plugins/runners/remote.ts';
+import { makeRemoteRunner } from '../src/plugins/runners/remote.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { sandboxImage } from '../src/types.ts';
+import { sandboxImage } from '../src/exec.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { git, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -50,14 +50,14 @@ afterAll(async () => {
 
 const runners: [string, boolean, (data: string, origin: string) => Layer.Layer<Sandbox>][] = [
   ['local', !docker(), (data, origin) => dockerSandbox({ data, origin, cache: '' })],
-  ['box', false, (data, origin) => serveSandbox({ data, origin }, boxRunner({ url: server.url, data }))],
+  ['box', false, (data, origin) => serveSandbox({ data, origin }, makeRemoteRunner({ url: server.url, data }))],
   [
     'modal',
     false,
     (data, origin) =>
       serveSandbox(
         { data, origin },
-        Layer.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
+        Effect.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
       ),
   ],
 ];
@@ -66,7 +66,7 @@ describe.each(runners)('the %s runner', (_name, skip, make) => {
   const use = <A, E>(f: (s: Sandbox['Service'], dir: string) => Effect.Effect<A, E, Scope.Scope>) =>
     Effect.runPromiseExit(
       Sandbox.pipe(
-        Effect.flatMap(s => Effect.flatMap(s.checkout('main'), work => f(s, work.dir))),
+        Effect.flatMap(s => Effect.flatMap(s.checkout({ from: 'main' }), work => f(s, work.dir))),
         Effect.scoped,
         Effect.provide(make(tmp('data'), origin()))
       )

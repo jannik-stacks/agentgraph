@@ -4,15 +4,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, issueStatuses } from './event.ts';
-import { ProposalKind } from './proposal.ts';
 import { readPlugins } from './plugin.ts';
 import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
 import { isRecord } from './meta.ts';
 import { formatRetiredAdvice, retiredWords } from './retired.ts';
 import { defaultPass, defaultReturns, whyPassUndecided } from './result.ts';
 import {
-  CommandSettings,
   compileWorkflow,
   splitFrontmatter,
   StepFile,
@@ -21,53 +18,19 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandLimits, Positive, type Run, Strings } from './types.ts';
-import { isVerb } from './verbs.ts';
+import { Agent, Check, GraphSettings, SkillFile } from './schemas.ts';
+import { type Run } from './record.ts';
+import type { SandboxGraph } from './runner.ts';
+import { archiveVerbs, isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
 
-const Limits = Schema.Struct({
-  ...CommandLimits.fields,
-  minutes: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(30))),
-  parallel: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-  sessions: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-});
-
-export type Graph = Omit<typeof GraphSettings.Type, 'plugins'> & {
-  dir: string;
-  repo: string;
-  registry: Awaited<ReturnType<typeof readPlugins>>;
-  keys: GraphKeys;
-  sha: string;
-  trust?: string[];
-  agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
-  skills: Record<string, Doc<SkillFile>>;
-  checks: Record<string, Doc<Check> & { version: string }>;
-  workflows: Record<string, Workflow>;
-};
+export type Graph = SandboxGraph & { registry: Awaited<ReturnType<typeof readPlugins>> };
 
 export class GraphError extends Data.TaggedError('GraphError')<{ problems: Problem[] }> {
   override get message() {
     return this.problems.map(p => `${p.path}: ${p.message}`).join('\n');
   }
 }
-
-export const GraphSettings = Schema.Struct({
-  plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  setup: Schema.optionalKey(Schema.String),
-  toolchain: Schema.optionalKey(Schema.String),
-  image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
-  network: Schema.optionalKey(Schema.Literals(['egress', 'models'])),
-  stacks: Schema.optionalKey(Schema.Boolean),
-  milestone: Schema.optionalKey(Schema.String),
-  commands: Schema.optionalKey(CommandSettings),
-  status: Schema.optionalKey(
-    Schema.Union([
-      Schema.Literal(false),
-      Schema.Record(Schema.Literals(issueStatuses), Schema.optionalKey(Schema.String)),
-    ])
-  ),
-  limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-});
 
 const engineKeys = {
   settings: Object.keys(GraphSettings.fields),
@@ -91,25 +54,10 @@ export const parseGraphSettings = (text: string | undefined, say: (message: stri
   );
 };
 
-const SkillFile = Schema.Struct({
-  description: Schema.optionalKey(Schema.String),
-  uses: Schema.optionalKey(Strings),
-});
-type SkillFile = typeof SkillFile.Type;
-
 const folders = new Set(['agents', 'skills', 'checks', 'workflows', 'scripts', 'fixtures', 'node_modules']);
 
 const reads = (texts: string[], name: string) =>
   texts.some(text => new RegExp(`AGENTGRAPH_DIR[^\\n]*['"\`/]${name.replace(/\W/g, '\\$&')}['"\`/]`).test(text));
-
-const unknownKinds = (body: string, say: (message: string) => void) => {
-  const known = new Set<string>();
-  for (const [, name] of body.matchAll(/"kind":\s*"([\w-]+)"/g)) {
-    if (known.has(name!) || Schema.is(ProposalKind)(name)) continue;
-    known.add(name!);
-    say(`names the proposal kind ${name}, which the engine does not have`);
-  }
-};
 
 export const retiredIn = (text: string, say: (message: string) => void) => {
   for (const retired of retiredWords) {
@@ -251,8 +199,6 @@ const compile = (
     return check;
   });
 
-  for (const doc of [...Object.values(agents), ...Object.values(skills), ...Object.values(checks)])
-    unknownKinds(doc.body, sayer(doc.path));
   for (const file of Object.values(groups).flat()) retiredIn(file.text, sayer(file.path));
 
   const names = {
@@ -272,7 +218,7 @@ const compile = (
   for (const w of Object.values(workflows))
     if (isVerb(w.name)) sayer(w.path)(`${w.name} is the verb ${w.name}; rename the workflow`);
   for (const name of Object.keys(settings?.commands ?? {}))
-    if (!isVerb(name) && !workflows[name]?.on.issue_comment)
+    if (!isVerb(name) && !archiveVerbs.includes(name) && !workflows[name]?.on.issue_comment)
       sayer('settings.yaml')(`commands.${name}: no verb or comment workflow is named ${name}`);
   if (Object.keys(workflows).length === groups.workflows.length) {
     const steps = Object.values(workflows).flatMap(w => w.steps);
@@ -309,7 +255,8 @@ export const loadGraph = (
   dir: string,
   harnesses: readonly HarnessCheck[],
   harness: string | undefined,
-  plugins: readonly unknown[]
+  plugins: readonly unknown[],
+  data?: string
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -362,11 +309,7 @@ export const loadGraph = (
           try: () =>
             readPlugins(plugins, settings.plugins ?? {}, {
               dir,
-              isReserved: name =>
-                harnesses.some(
-                  harness =>
-                    typeof harness.classify === 'function' && ['read', 'write'].includes(harness.classify(name) ?? '')
-                ),
+              ...(data && { data }),
             }),
           catch: error => ({ path: 'plugins', message: (error as Error).message }),
         }).pipe(
@@ -376,9 +319,20 @@ export const loadGraph = (
           })
         )
       : undefined;
-    const agents: Graph['agents'] = { ...parts.agents };
-    for (const agent of Object.values(parts.agents)) {
-      const harness = harnesses.find(harness => harness.name === agent.harness);
+    const qualify = (names: readonly string[], path: string, field: string, builtin?: HarnessCheck['classify']) =>
+      names.map(name => {
+        const found = [
+          ...(typeof builtin === 'function' && builtin(name) ? [name] : []),
+          ...(registry && !name.includes('.') ? Object.keys(registry.tools).filter(k => k.endsWith(`.${name}`)) : []),
+        ];
+        if (found.length > 1) problems.push({ path, message: `${field}: ${name} names ${found.join(' and ')}` });
+        return found.length === 1 ? found[0]! : name;
+      });
+    const agents: Graph['agents'] = {};
+    for (const listed of Object.values(parts.agents)) {
+      const harness = harnesses.find(harness => harness.name === listed.harness);
+      const agent = { ...listed, tools: qualify(listed.tools, listed.path, 'tools', harness?.classify) };
+      agents[agent.name] = agent;
       if (!harness) continue;
       const builtins = agent.tools.filter(name => !registry || !Object.hasOwn(registry.tools, name));
       const checked: Agent['tools'] = [];
@@ -393,8 +347,15 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
-    for (const w of Object.values(parts.workflows))
-      for (const step of w.steps) {
+    const workflows = { ...parts.workflows };
+    for (const [key, w] of Object.entries(parts.workflows))
+      for (const [i, step] of w.steps.entries()) {
+        const tools = 'run' in step.does ? qualify(step.does.tools, w.path, `steps.${step.name}.tools`) : [];
+        if ('run' in step.does)
+          workflows[key] = { ...w, steps: workflows[key]!.steps.with(i, { ...step, does: { ...step.does, tools } }) };
+        for (const name of tools)
+          if (registry && !Object.hasOwn(registry.tools, name))
+            problems.push({ path: w.path, message: `steps.${step.name}.tools: unknown tool ${name}` });
         const agent = 'agent' in step.does ? agents[step.does.agent] : undefined;
         const why = !agent?.readonly
           ? 'give it only tools that read'
@@ -405,7 +366,7 @@ export const loadGraph = (
             message: `steps.${step.name}.agent: ${agent.name} runs beside other steps, so ${why}`,
           });
       }
-    if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
+    if (registry) compileTriggers(workflows, registry.triggers, problems);
     compileKeys(parts.keys, registry?.keys ?? {}, engineKeys, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });
     const { plugins: _plugins, ...rest } = settings;
@@ -444,6 +405,7 @@ export const loadGraph = (
       registry,
       ...parts,
       agents,
+      workflows,
       checks,
     };
   });
