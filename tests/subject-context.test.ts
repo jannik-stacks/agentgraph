@@ -59,7 +59,11 @@ it('reads each referenced subject once through the engine read cache over two re
   expect(rendered[0]).not.toContain('#22 Subject');
 });
 
-it('leaves out #0 in the log and in a closing line instead of asking for it', async () => {
+it.each([
+  ['#0', '0'],
+  ['an unsafe integer', '9007199254740992'],
+  ['a number past infinity', '9'.repeat(310)],
+])('leaves out %s in the log and in a closing line instead of asking for it', async (_, n) => {
   const raw: number[] = [];
   const gain = await Effect.runPromise(
     readBaseGain({ plugin: 'memo', id: '7' }, work, 'main', 'a'.repeat(40), 'b'.repeat(40)).pipe(
@@ -71,12 +75,12 @@ it('leaves out #0 in the log and in a closing line instead of asking for it', as
           send: sendToHandlers,
           read: subject => {
             raw.push(Number(subject.id));
-            return Effect.succeed(issue(21, 'Closes #0', true));
+            return Effect.succeed(issue(21, `Closes #${n}`, true));
           },
           find: () => Effect.die('unused'),
         })
       ),
-      Effect.provide(makeSandbox('fix (#0)\nfeat (#21)'))
+      Effect.provide(makeSandbox(`fix (#${n})\nfeat (#21)`))
     )
   );
   expect(raw).toEqual([21]);
