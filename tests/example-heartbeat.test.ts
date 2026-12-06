@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
 import { makeIssueSubject, makeRun, defineFakeEngine, tmp } from './kit.ts';
 
@@ -33,5 +33,37 @@ describe('the heartbeat example', () => {
       { instance: 'a', workflow: 'fast', subject: '3', key: expect.stringMatching(/^a\/fast\/\d+$/) },
     ]);
     expect(first!.key).not.toBe(second!.key);
+  });
+
+  it('starts a due time again after the engine failed it', async () => {
+    const registry = await readPlugins(
+      [],
+      { './heartbeat.ts': {} },
+      { dir: join(import.meta.dirname, '../examples/plugins') }
+    );
+    const keys: string[] = [];
+    defineFakeEngine({
+      startRun: (input: { key: string }) => {
+        keys.push(input.key);
+        if (keys.length === 1) throw new Error('#3 is busy');
+        return { ...makeRun({ id: 'r', status: 'running' }), subject: makeIssueSubject(3) };
+      },
+    });
+    const tell = registry.instancesChanged.heartbeat!;
+    const data = tmp('heartbeat-retry');
+    const instances = [
+      { name: 'b', repo: 'o/r', every: 5, data: 'data', on: { hourly: { heartbeat: { minutes: 60, issue: 3 } } } },
+    ];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await tell({ data, env: {}, instances });
+      vi.setSystemTime(Date.now() + 61 * 60_000);
+      await tell({ data, env: {}, instances });
+      await tell({ data, env: {}, instances });
+    } finally {
+      await tell({ data, env: {}, instances: [] });
+      vi.useRealTimers();
+    }
+    expect([keys.length, keys[1]]).toEqual([2, keys[0]]);
   });
 });

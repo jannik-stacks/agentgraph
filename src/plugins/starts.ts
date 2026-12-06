@@ -212,7 +212,9 @@ const startWorkflow = async (
   const started = await call(engine.startRun, start).catch((e: unknown) => {
     if (!(e instanceof Refused)) throw e;
     log(`${i.name} #${m.issue}: ${e.reason}`);
+    return e.busy && 'busy';
   });
+  if (started === 'busy') return false;
   const mark = readIssues(i, workflow)?.label;
   const writes: Proposal[] = [
     { kind: 'react' },

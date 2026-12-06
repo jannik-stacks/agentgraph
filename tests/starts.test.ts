@@ -308,6 +308,33 @@ describe('pull request moves', () => {
     expect(started).toEqual([]);
   });
 
+  it('keeps a start the engine refused as busy waiting, and starts it on the next pass', async () => {
+    const dir = tmp('busy-start');
+    let busy = true;
+    const started: string[] = [];
+    const call = fakeCall({
+      listRuns: async () => [],
+      startRun: async ({ workflow }: { workflow: string }) => {
+        if (busy) throw new Refused({ reason: '#7 is busy', busy: true });
+        started.push(workflow);
+        return { id: 'run-1' } as never;
+      },
+      writeTrace: async () => ({ at: ago(0) }),
+    });
+    const starts = {
+      call,
+      log: () => {},
+      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      write: async () => {},
+      read: async (n: number) => ({ number: n, state: 'open' }) as never,
+      self: async () => 'agentgraph[bot]',
+    };
+    await takeStartEvents(starts, [event('label', { label: 'go' })], { dir, since: ago(300_000) });
+    busy = false;
+    await takeStartEvents(starts, [], { dir, since: ago(300_000) });
+    expect(started).toEqual(['issue']);
+  });
+
   it('starts from a move label on an empty engine, and moves the run restored after it once', async () => {
     const dir = tmp('moves');
     const restored = {
