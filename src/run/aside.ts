@@ -29,7 +29,7 @@ const runAsideSession = (
     const ref = pr ? (pr.state === 'open' ? pr.pull.branch : pr.pull.base) : run.checkout?.base;
     const kept = run.sessions[to.name];
     const work = yield* Effect.flatMap(Sandbox, s => s.checkout(ref ? { from: ref } : {}, graph));
-    const t = yield* readIssueWithPull(w, run);
+    const t = yield* readIssueWithPull(graph, run);
     if (!kept) yield* writeReceivedEvents(run, getEvents(t));
     const text = yield* readContext(run.subject, {
       read: t,

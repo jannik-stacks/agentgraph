@@ -216,7 +216,9 @@ it('reads a run subject through its own plugin, not the active tracker', async (
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
   const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
   await Effect.runPromise(
-    readIssueWithPull(w, run).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
+    readIssueWithPull({ workflows: { [run.workflow]: w } }, run).pipe(
+      Effect.provide(Layer.mergeAll(recording, fileStore(where.data)))
+    )
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
 });

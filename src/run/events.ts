@@ -21,7 +21,7 @@ import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
-import { findRunPull } from './pull/branch.ts';
+import { findRunPull, formatRunBranch } from './pull/branch.ts';
 import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
 import { type Run, type Trace } from '../types.ts';
@@ -44,26 +44,23 @@ export const waitForCall = (runDir: string) =>
   });
 
 export const readIssueWithPull = (
-  w: Workflow,
+  graph: Pick<Graph, 'workflows'>,
   run: Run
 ): Effect.Effect<IssueWithPull, TrackerError | StoreError, Store | Subjects> =>
   Effect.gen(function* () {
-    const n = readIssueNumber(run.subject);
+    const w = graph.workflows[run.workflow]!;
     const issue = yield* readSubject(run.subject);
     const store = yield* Store;
     const readWorkedPull = Effect.gen(function* () {
-      const worked = (yield* store.list({ subject: run.subject })).filter(r => r.checkout?.branch);
-      const branch = worked.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1)?.checkout?.branch;
+      const runs = (yield* store.list({ subject: run.subject })).toSorted((a, b) => b.started.localeCompare(a.started));
+      const branch = runs.map(r => formatRunBranch(graph.workflows[r.workflow], r, [issue])).find(Boolean);
       return branch === undefined ? undefined : findBranchPull(yield* findSubjects({ branch }), branch)?.number;
     });
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
-        ? (run.replyTo?.find(s => s.issue !== n)?.issue ?? (yield* readWorkedPull))
-        : yield* Effect.map(
-            findSubjects(isRunDone(run) ? {} : { state: 'open' }),
-            issues => findRunPull(w, run, issues)?.number
-          );
+        ? (run.replyTo?.find(s => s.issue !== readIssueNumber(run.subject))?.issue ?? (yield* readWorkedPull))
+        : findRunPull(w, run, yield* findSubjects(isRunDone(run) ? {} : { state: 'open' }))?.number;
     const typed = findCalls(yield* Stream.runCollect(store.read(run.id)), false).map(makeCallEvent);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => {
@@ -284,7 +281,7 @@ export const readCallOutcome = (graph: Graph, w: Workflow, run: Run) =>
 
 export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: boolean) =>
   Effect.gen(function* () {
-    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(w, run))) : undefined;
+    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(graph, run))) : undefined;
     if (t) yield* writeReceivedEvents(run, getEvents(t));
     return { t, queued: yield* readCallOutcome(graph, w, run) };
   });

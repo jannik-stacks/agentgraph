@@ -135,7 +135,7 @@ export const runAttempt = (
     const replying =
       tools.some(t => t.endsWith('.comment')) && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
     const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
-    const t = yield* readIssueWithPull(w, run);
+    const t = yield* readIssueWithPull(graph, run);
     yield* writeReceivedEvents(run, getEvents(t));
     const pulled = w.branch === undefined || t.issue.pull !== undefined || t.pull !== undefined;
     const base = run.stackBase?.branch ?? t.issue.pull?.base ?? formatTemplate(w.base, t.issue);

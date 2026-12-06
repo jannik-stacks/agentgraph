@@ -213,7 +213,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     if (!checked) return { run: { ...current, ...(since !== undefined && { moved: { from: since, onto } }) } };
     if (!to) return { run: current };
     yield* runSetup(graph, work, run);
-    const t = yield* readIssueWithPull(w, run);
+    const t = yield* readIssueWithPull(graph, run);
     yield* writeReceivedEvents(run, getEvents(t));
     const moved =
       since === undefined
