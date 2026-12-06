@@ -116,22 +116,6 @@ export const ReadBase = Rpc.make('checkout.base', {
   error: TrackerError,
 });
 
-export const FindHolds = Rpc.make('runs.held', {
-  payload: {
-    listing: Schema.Array(Issue),
-    stacks: Schema.Boolean,
-    runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))),
-    live: Schema.Array(Schema.Struct({ id: Schema.String, template: Schema.String })),
-    issues: Schema.Array(Issue),
-    tried: Schema.Array(PositiveInt),
-  },
-  success: Schema.Struct({
-    held: Schema.Record(Schema.String, Schema.String),
-    need: Schema.optionalKey(Schema.Array(PositiveInt)),
-  }),
-  error: TrackerError,
-});
-
 export const CheckoutCredential = Schema.Struct({
   url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s"]+\/$/)),
   header: Schema.String.check(Schema.isPattern(/^[^\r\n]+$/)),
@@ -191,7 +175,7 @@ export const SubjectClose = Rpc.make('subject.close', {
   error: TrackerError,
 });
 
-const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull', 'runs', 'call']);
+const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull', 'call']);
 export const isRouted = (tag: string) => trackerSpaces.has(tag.split('.')[0]!);
 export type SubjectFilter = Rpc.Payload<typeof FindSubjects>;
 

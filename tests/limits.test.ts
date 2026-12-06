@@ -12,8 +12,8 @@ import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
-import { readClearingCall } from '../src/run/events.ts';
-import { fakeDocker, addTestHook, makeCliCall, reply, start, withLimits } from './fixtures.ts';
+import { runSessionHooks } from '../src/run/events.ts';
+import { fakeDocker, addTestHook, reply, start, withLimits } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, syncWithStarts, w, world } from './world.ts';
 
@@ -25,8 +25,6 @@ const readStored = (where: ReturnType<typeof world>) => {
 const max = { usdPerRun: 60, minutes: 30 };
 const labelled = (label: string, actor = 'morgan', trusted = true, kind: Event['kind'] = 'label') =>
   makeTestEvent({ issue: 7, kind, actor, trusted, at: '2026-11-11T10:00:00.000Z', label });
-const tell = ({ id, at, actor, trusted }: Event) =>
-  makeCliCall('answer', { id, at, source: { origin: 'cli', actor, trusted } });
 const issue = (...events: Event[]) => ({
   labels: [...new Set(events.filter(m => m.kind === 'label').map(m => m.label!))],
   events,
@@ -67,11 +65,11 @@ describe('issue limits', () => {
     ],
     [
       [labelled('agent:usd-per-run:90')],
-      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise limits-max in settings.yaml and answer the run.',
+      'agent:usd-per-run:90 is over the max usd-per-run of 60. Use 60 or less, or raise limits-max in settings.yaml to continue.',
     ],
     [
       [labelled('agent:minutes:45')],
-      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise limits-max in settings.yaml and answer the run.',
+      'agent:minutes:45 is over the max minutes of 30. Use 30 or less, or raise limits-max in settings.yaml to continue.',
     ],
     [[labelled('agent:usd-per-run:lots')], 'agent:usd-per-run:lots is not a number above 0.'],
     [[labelled('agent:minutes:0')], 'agent:minutes:0 is not a number above 0.'],
@@ -139,7 +137,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const where = world();
     const { specs, run } = services(where, [spent]);
     const waited = await run(driveStored(w, fresh(), capped));
-    expect(waited).toMatchObject({ step: 'triage', status: 'waiting', waiting: { on: 'limits', why: over } });
+    expect(waited).toMatchObject({ step: 'triage', status: 'waiting', waiting: { why: over } });
     expect(readStored(where)).toEqual({ usdPerRun: { value: 0.4 }, minutes: { value: 1 } });
     expect([waited.minutes, waited.costNote]).toEqual([1, 'of $0.4']);
     expect(specs).toHaveLength(1);
@@ -153,15 +151,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const waited = await run(driveStored(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
-    expect(await run(readClearingCall(capped, waited, [tell(raised)]))).toBe(raised.id);
-    for (const other of [
-      labelled('agent:needs-answer', 'agentgraph[bot]', false),
-      labelled('agent:usd-per-run:3', 'outsider', false),
-    ])
-      expect(await run(readClearingCall(capped, waited, [tell(other)]))).toBeUndefined();
-    const resumed = transition(w, waited, { kind: 'answer', text: '' });
-    expect(resumed).toMatchObject({ status: 'running', step: 'triage', tries: waited.tries });
-    const asked = await run(driveStored(w, resumed, capped));
+    const asked = await run(driveStored(w, waited, capped));
     expect(asked).toMatchObject({ id: 'run-7', status: 'waiting', reason: 'Done?' });
     expect(readStored(where)).toMatchObject({
       usdPerRun: {
@@ -182,7 +172,11 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     await label(where, 'agent:usd-per-run:3', trusted ? 'morgan' : 'agentgraph[bot]');
     await syncWithStarts(where, run, capped);
     const after = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([after?.status, after?.reason, after?.waiting?.on]).toEqual([status, reason, reason ? undefined : 'limits']);
+    expect([after?.status, after?.reason, after?.waiting]).toEqual([
+      status,
+      reason,
+      reason ? undefined : { why: over },
+    ]);
   });
 
   it('waits again without a session when a reply changed nothing', async () => {
@@ -190,7 +184,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent]);
     const waited = await run(driveStored(w, fresh(), capped));
     const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: 'go on' }), capped));
-    expect(again).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why: over }, feedback: 'go on' });
+    expect(again).toMatchObject({ status: 'waiting', waiting: { why: over }, feedback: 'go on' });
     expect(specs).toHaveLength(1);
   });
 
@@ -202,8 +196,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     expect(waited).toMatchObject({
       status: 'waiting',
       waiting: {
-        on: 'limits',
-        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise limits-max in settings.yaml and answer the run.',
+        why: 'agent:usd-per-run:9 is over the max usd-per-run of 5. Use 5 or less, or raise limits-max in settings.yaml to continue.',
       },
     });
     expect([specs.length, commands.length, readStored(where)]).toEqual([0, 0, undefined]);
@@ -214,16 +207,16 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     await label(where, 'agent:usd-per-run:80');
     const { run } = services(where, [spent]);
     const ran = await run(driveStored(w, fresh(), withLimits(graph, { 'usd-per-run': 0.4 })));
-    expect(ran.waiting?.on).not.toBe('limits');
+    expect(ran.waiting).toEqual({ on: 'engine' });
     expect(readStored(where)).toMatchObject({ usdPerRun: { value: 80, label: { name: 'agent:usd-per-run:80' } } });
   });
 
-  it('stops a quiet workflow at its limits', async () => {
+  it('waits on admission even in a quiet workflow', async () => {
     const where = world();
     const quiet = { ...w, on: { ...w.on, conflict: {} } };
     const { run } = services(where, [spent]);
     const stopped = await run(driveStored(quiet, fresh(), capped));
-    expect(stopped).toMatchObject({ status: 'stopped', reason: over });
+    expect(stopped).toMatchObject({ status: 'waiting', waiting: { why: over } });
   });
 
   const timingOut = (where: ReturnType<typeof world>) => {
@@ -264,11 +257,11 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       'A command ran past the 1-minute limit, from the limits key. Add agent:minutes:2, up to the max of 5, to continue.';
     expect(waited).toMatchObject({
       status: 'waiting',
-      waiting: { on: 'limits', why },
+      waiting: { why },
     });
     expect(readStored(where)).toMatchObject({ timeout: true });
     const again = await drive(transition(w, waited, { kind: 'answer', text: '' }), timed);
-    expect([again.waiting, seen.opened]).toEqual([{ on: 'limits', why }, 1]);
+    expect([again.waiting, seen.opened]).toEqual([{ why }, 1]);
     await label(where, 'agent:minutes:2');
     const raised = await drive(transition(w, again, { kind: 'answer', text: '' }), timed);
     expect([raised.minutes, readStored(where), seen.opened]).toEqual([
@@ -283,7 +276,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, []);
     const low = withLimits(graph, { 'usd-per-run': 10 }, { minutes: 0.5 });
     const waited = await run(driveStored(w, fresh(), low));
-    expect(waited.waiting).toEqual({ on: 'limits', why: 'limits-max minutes is below limits.minutes 1.' });
+    expect(waited.waiting).toEqual({ why: 'limits-max minutes is below limits.minutes 1.' });
     expect(specs).toHaveLength(0);
   });
 
@@ -302,7 +295,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const again = await run(driveStored(w, transition(w, waited, { kind: 'answer', text: '' }), written));
     const labels = await run(readSubject(7));
     expect(labels.labels).toContain('agent:usd-per-run:5');
-    expect(again).toMatchObject({ status: 'waiting', waiting: { on: 'limits', why: over } });
+    expect(again).toMatchObject({ status: 'waiting', waiting: { why: over } });
     expect(specs).toHaveLength(1);
   });
 
@@ -320,7 +313,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const waited = await run(driveStored(w, fresh(), withHook(graph, broken)));
     expect(waited).toMatchObject({
       status: 'waiting',
-      waiting: { on: 'broken', why: expect.stringMatching(/^the broken plugin failed: .*boom/) },
+      waiting: { why: expect.stringMatching(/^the broken plugin failed: .*boom/) },
     });
     expect(specs).toHaveLength(0);
   });
@@ -351,7 +344,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const raiser = { name: 'raiser', on: { session: () => ({ minutes: 99 }) } };
     const timed = withHook(withLimits(graph, { 'usd-per-run': 0.4 }, { minutes: 5 }), raiser);
     const waited = await drive(fresh(), timed);
-    expect([waited.waiting?.on, waited.minutes]).toEqual(['limits', 1]);
+    expect([waited.waiting, waited.minutes]).toEqual([expect.objectContaining({ why: expect.any(String) }), 1]);
     const said = makeTestEvent({
       issue: 7,
       kind: 'comment',
@@ -360,7 +353,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       at: '2026-11-11T10:00:00.000Z',
       comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
     });
-    const cleared = await provide(readClearingCall(timed, waited, [tell(said)]));
-    expect(cleared).toBeUndefined();
+    const cleared = await provide(runSessionHooks(timed, waited, { labels: [], events: [said] }));
+    expect(cleared.wait).toMatch(/^A command ran past/);
   });
 });

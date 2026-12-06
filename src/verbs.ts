@@ -7,7 +7,11 @@ import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
 export const isParked = (run: Pick<Run, 'status' | 'waiting' | 'retried'>) =>
-  run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
+  run.status === 'waiting' &&
+  run.retried === true &&
+  run.waiting !== undefined &&
+  'on' in run.waiting &&
+  run.waiting.on === 'engine';
 
 export const verbTable = {
   start: {
@@ -57,16 +61,6 @@ export const verbTable = {
           ? ({ kind: 'pass' } as const)
           : ({ kind: 'back', why: why || 'a human sent it back' } as const)
         : undefined,
-  },
-  wake: {
-    input: Schema.Struct({}),
-    apply: (run: Run): Outcome | undefined =>
-      run.status === 'waiting' && run.waiting && 'why' in run.waiting ? { kind: 'answer', text: '' } : undefined,
-  },
-  wait: {
-    input: Schema.Struct({ why: Schema.NonEmptyString }),
-    apply: (run: Run, { why }: { why: string }, { origin }: { origin: string }): Outcome | undefined =>
-      run.status === 'running' ? { kind: 'ask', question: why, waiting: { on: origin, why } } : undefined,
   },
 };
 
@@ -122,9 +116,7 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  const offered = Object.keys(verbTable).filter(
-    v => v !== 'wait' && ((v !== 'move' && v !== 'wake') || call.source.origin !== 'run')
-  );
+  const offered = Object.keys(verbTable).filter(v => v !== 'move' || call.source.origin !== 'run');
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;

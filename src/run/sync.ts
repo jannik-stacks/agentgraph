@@ -1,9 +1,7 @@
 import { Effect, Schema, Stream } from 'effect';
 import {
-  FindHolds,
   findSubjects,
   makeOpenListing,
-  readNeededSubjects,
   readSubject,
   runSubjectRequest,
   Subjects,
@@ -34,7 +32,6 @@ import {
   isDeliveredTo,
   pickCallOutcome,
   findCalls,
-  readClearingCall,
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
@@ -237,9 +234,8 @@ const answerRuns = (s: SyncState) =>
                 ? (m.verb === 'stop' && m.run === run.id) || m.at > (findLastMove(trace) ?? at)
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
-          const cleared = yield* readClearingCall(graph, run, fresh);
           const taken = (m: VerbCall) => {
-            const o = pickCallOutcome(w, run, cleared, m);
+            const o = pickCallOutcome(w, run, m);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));
@@ -290,7 +286,12 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
           const w = graph.workflows[parent.workflow];
           const waited = parent.waiting && 'id' in parent.waiting && parent.waiting.id;
           const child = all.find(c => c.parent === parent.id && c.id === waited && c.status !== 'running');
-          const due = !child && parent.waiting?.on === 'engine' && (yield* isEngineRetryDue(parent.id));
+          const due =
+            !child &&
+            parent.waiting &&
+            'on' in parent.waiting &&
+            parent.waiting.on === 'engine' &&
+            (yield* isEngineRetryDue(parent.id));
           if (!w || (!child && !due)) return;
           const outcome: Outcome = child
             ? { kind: 'answer', text: formatSettled(child) }
@@ -434,40 +435,14 @@ const runEach = (
       )
     : Effect.map(Effect.forEach(runs, f, { concurrency: graph.limits.parallel }), rs => rs.filter(r => !!r));
 
-const driveRunningRuns = (s: SyncState, all: Run[], listed: readonly Run[]) =>
-  Effect.gen(function* () {
-    const { graph, issues } = s;
-    const live = listed.filter(r => r.status === 'running' && graph.workflows[r.workflow]);
-    const branched = live.flatMap(({ id, workflow }) => {
-      const template = graph.workflows[workflow]!.branch;
-      return template === undefined ? [] : [{ id, template }];
-    });
-    const { held } = branched.length
-      ? yield* readNeededSubjects(read =>
-          Effect.flatMap(Subjects, x =>
-            x.send(FindHolds, { listing: issues, stacks: !!graph.stacks, runs: all, live: branched, ...read })
-          )
-        )
-      : { held: {} };
-    const hold = (r: Run) => held[r.id];
-    yield* Effect.forEach(
-      live.filter(r => r.reason !== hold(r)),
-      before =>
-        withLockedRun(before.id, r =>
-          Effect.gen(function* () {
-            if (r.status !== 'running') return;
-            const { reason: _, ...rest } = r;
-            const why = hold(r);
-            const next = { ...rest, ...(why && { reason: why }) };
-            yield* writeRun(graph, next);
-          })
-        )
-    );
-    const running = live.filter(r => !hold(r)).toSorted((a, b) => a.started.localeCompare(b.started));
-    return yield* runEach(s, running, r =>
-      runSteps(graph.workflows[r.workflow]!, r, graph, s.listing).pipe(Effect.catch(logged(r)))
-    );
-  });
+const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
+  runEach(
+    s,
+    listed
+      .filter(r => (r.status === 'running' || (r.waiting && 'why' in r.waiting)) && s.graph.workflows[r.workflow])
+      .toSorted((a, b) => a.started.localeCompare(b.started)),
+    r => runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing).pipe(Effect.catch(logged(r)))
+  );
 
 export const syncIssue = (
   graph: Graph,
@@ -491,7 +466,7 @@ export const syncIssue = (
     yield* catchUpWaitingRuns(s);
     const all = yield* s.store.list();
     const listed = all.filter(r => s.mine(r) && !r.pendingStart);
-    const driven = yield* driveRunningRuns(s, all, listed);
+    const driven = yield* driveRunningRuns(s, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     yield* runUnaskedStatusHooks(s.graph, [...new Map([...listed, ...driven, ...ended].map(r => [r.id, r])).values()]);

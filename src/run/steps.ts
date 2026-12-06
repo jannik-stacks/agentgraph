@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Struct } from 'effect';
-import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Workflow, transition, isRunDone, isHumanWaitStep, removeThreads, formatParagraphs } from '../workflow.ts';
 import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store, type StoreError } from '../store.ts';
@@ -47,7 +47,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
           yield* settle(queued.outcome, { ...next, ...(isRunDone(next) && { ended: queued.at }) });
           yield* writeHandled(current, queued.events);
         }
-        if (current.status === 'running') yield* admit(t?.issue);
+        if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
       });
     const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
@@ -56,8 +56,19 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
           ...(stop && { stop }),
         });
         if (JSON.stringify(hookResult.run) !== JSON.stringify(current)) yield* store.put((current = hookResult.run));
+        if (hookResult.wait !== undefined) {
+          current = yield* writeRun(graph, { ...current, status: 'waiting', waiting: { why: hookResult.wait } });
+          return true;
+        }
+        if (current.waiting && 'why' in current.waiting) {
+          const { waiting: _, ...rest } = current;
+          current = yield* writeRun(graph, {
+            ...rest,
+            status: isHumanWaitStep(w.steps.find(s => s.name === current.step)!) ? 'waiting' : 'running',
+          });
+        }
         const { call } = hookResult;
-        const outcome = call && verbTable[call.verb].apply(current, call.input, call);
+        const outcome = call && verbTable[call.verb].apply(current, call.input);
         if (outcome) yield* settle(outcome, transition(w, current, outcome));
         return outcome !== undefined;
       });
@@ -187,7 +198,8 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
       routes ? undefined : { stage: w.steps.findIndex(s => s.name === current.step), started: run.started };
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
-    if (current.status !== 'running') return { run: current, drove: false };
+    if (current.status !== 'running' && !(current.waiting && 'why' in current.waiting))
+      return { run: current, drove: false };
     yield* deliverCalls();
     while (current.status === 'running')
       yield* walk.pipe(

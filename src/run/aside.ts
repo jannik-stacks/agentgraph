@@ -121,7 +121,7 @@ export const runAside = (
     if (!found) return { run, why: `no step of ${w.name} answers comments` };
     const { labels, events } = yield* readSubject(run.subject);
     const hooked = yield* runSessionHooks(makeRunGraph(graph, run), run, { labels, events });
-    const why = hooked.call?.input.why;
+    const why = hooked.wait ?? hooked.call?.input.why;
     if (why !== undefined) return { run: hooked.run, why };
     yield* Effect.flatMap(Store, s => s.put(hooked.run));
     const woken = yield* wake(hooked.run);

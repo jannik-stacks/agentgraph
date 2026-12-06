@@ -1,3 +1,4 @@
+import { readCheckoutWait } from './checkout.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
@@ -1660,6 +1661,11 @@ export const github = ({
     },
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
+      'session.checked': (input, host) =>
+        readCheckoutWait('github', input, host, () => ({
+          read: n => readGithub(host).reads.issue(n),
+          find: filter => readGithub(host).reads.find(filter),
+        })),
       'drafts.freeze': (input, { call, files, log, claim }) =>
         takeOutcomeDrafts(input, { plugin: 'github', call, files, log, claim, open: openStatus }),
       'status.changed': async (change, { call, files, log, claim }) => {

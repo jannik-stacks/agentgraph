@@ -1,3 +1,4 @@
+import { readCheckoutWait } from '../../../src/plugins/checkout.ts';
 import { existsSync, watch as watchFolder } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +19,7 @@ import { waitForLock } from '../../../src/owner.ts';
 import { definePlugin, engine, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
 import type { Proposal } from '../../../src/plugins/proposal.ts';
-import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readFileUnder, readOrUndefined, readRecordSync, writeFileUnder } from '../../../src/read.ts';
+import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readOrUndefined, readRecordSync } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
 import { writeFileAtomic } from '../../../src/store.ts';
 import { makeSubjectsLayer, makeTrackerError, type SubjectClose, type SubjectFilter, type WriteSubject, TrackerError } from '../../../src/subjects.ts';
@@ -133,6 +134,7 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
     },
     tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
     hooks: {
+      'session.checked': (input, host) => readCheckoutWait('folder', input, host, () => makeFolder(host.tracker)),
       'drafts.freeze': (input, { call, files, log, claim }) =>
         takeOutcomeDrafts(input, { plugin: 'folder', call, files, log, claim, open: openStatus }),
       'status.changed': async (change, { call, files, log, claim, tracker }) => {
@@ -194,25 +196,6 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
             const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
             first = false;
             await takeStartEvents(starts, events, { dir, since });
-            const seen: { events: string[]; texts?: Record<string, string> } = JSON.parse(
-              (await readFileUnder(dir, 'woken.json')) ?? '{"events":[]}'
-            );
-            const woken = new Set(seen.events);
-            const fresh = events.filter(m => m.trusted && !m.bot && !woken.has(m.id));
-            const texts = Object.fromEntries(
-              (await Effect.runPromise(folder.find({}))).map(t => [
-                t.number,
-                JSON.stringify([t.title, t.body, t.dependsOn, t.stacksOn]),
-              ])
-            );
-            const edited = Object.keys(texts).filter(n => (seen.texts?.[n] ?? texts[n]) !== texts[n]);
-            for (const n of new Set([...fresh.map(m => m.issue), ...edited.map(Number)]))
-              for (const r of await call(engine.listRuns, { instance: i.name, subject: String(n), live: true }))
-                await call(engine.wakeRun, { id: r.id, instance: i.name }).catch((e: unknown) => {
-                  if (!(e instanceof Refused)) throw e;
-                });
-            const kept = [...found.filter(m => woken.has(m.id)), ...fresh].map(m => m.id);
-            await writeFileUnder(dir, 'woken.json', JSON.stringify({ events: [...new Set(kept)], texts }));
           };
           const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
           const from = async () =>

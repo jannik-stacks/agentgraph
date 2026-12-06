@@ -8,7 +8,6 @@ import { IssueProposal, Proposal, Refuse } from './proposal.ts';
 import {
   FindSubjects,
   makeTrackerError,
-  FindHolds,
   ReadBase,
   ReadCheckoutToken,
   ReadContext,
@@ -33,7 +32,7 @@ import { pickStart } from './start/label.ts';
 import type { PushReceipt } from '../record.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
-import { findHolds, pickCheckout } from './checkout.ts';
+import { pickCheckout } from './checkout.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
@@ -72,7 +71,6 @@ const open = {
   token: ReadCheckoutToken,
   tracker: ReadTracker,
   notes: ReadTrackerNotes,
-  held: FindHolds,
 };
 
 type Handlers<T, H> = {
@@ -352,7 +350,7 @@ const catchWrite =
 type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view' | 'place' | 'start'> & {
   write?: WriteHandler;
   base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
-} & Handlers<Omit<typeof open, 'held'>, RequestHost>;
+} & Handlers<typeof open, RequestHost>;
 
 const sayLocally =
   (write: WriteHandler, tracker: NonNullable<TrackerHandlers['tracker']>) =>
@@ -393,10 +391,6 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
             : Effect.fail(new TrackerError({ message: 'this tracker has no default branch' }))
         ),
       }),
-    held:
-      find &&
-      ((payload: Rpc.Payload<typeof FindHolds>, host: RequestHost) =>
-        findHolds(payload, branch => find({ branch }, host))),
     view:
       read &&
       (({ runs }: Rpc.Payload<typeof ReadSubjectView>, host: SubjectHost) =>

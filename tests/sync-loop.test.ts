@@ -824,7 +824,15 @@ describe('scanIssuesAndRunningRuns', () => {
     );
     await takeStarts(where, services(where, []).run, small);
     const touched = await Effect.runPromise(scanIssuesAndRunningRuns(small).pipe(Effect.provide(layer)));
-    expect(touched.map(r => [readIssueNumber(r.subject), r.status, r.waiting?.on ?? r.reason]).toSorted()).toEqual([
+    expect(
+      touched
+        .map(r => [
+          readIssueNumber(r.subject),
+          r.status,
+          (r.waiting && 'on' in r.waiting ? r.waiting.on : undefined) ?? r.reason,
+        ])
+        .toSorted()
+    ).toEqual([
       [7, 'waiting', 'Which file?'],
       [8, 'waiting', 'engine'],
     ]);

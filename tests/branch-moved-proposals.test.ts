@@ -448,7 +448,9 @@ describe('a run branch that moved', () => {
     );
     const ended = await drive();
     expect(ended.status).toBe(status);
-    expect(ended.waiting?.on === 'engine').toBe(status === 'waiting');
+    expect((ended.waiting && 'on' in ended.waiting ? ended.waiting.on : undefined) === 'engine').toBe(
+      status === 'waiting'
+    );
     expect(await replies()).toEqual([
       [`Socket Firewall.\n\n${unpushed}`, 'r1'],
       ...(status === 'done' ? [] : [[expect.stringMatching(/^@morgan Paused on an agentgraph problem/), undefined]]),

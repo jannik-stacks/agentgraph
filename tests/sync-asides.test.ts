@@ -479,7 +479,7 @@ describe('syncIssue', () => {
     await run(Effect.andThen(waiting(where), ask('why?', at)));
     await run(syncIssue(merging, { issue: 7 }));
     await run(syncIssue(merging, { issue: 7 }));
-    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting?.on).toBe('engine');
+    expect((await run(Effect.flatMap(Store, s => s.get('run-7'))))?.waiting).toEqual({ on: 'engine' });
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).not.toContain('Could not answer');
   });
 

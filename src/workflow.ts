@@ -249,14 +249,12 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     reason: why,
     ...pendingChecks,
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
-    ...(run.retried && run.waiting?.on === 'engine' && { retried: true }),
+    ...(run.retried && run.waiting && 'on' in run.waiting && run.waiting.on === 'engine' && { retried: true }),
   });
   const ask = (question: string, waiting?: Run['waiting']): Run =>
     isQuiet(w)
       ? stop(question)
-      : waiting && 'why' in waiting
-        ? { ...removeThreads(run), status: 'waiting', waiting }
-        : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
+      : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
   const forward = (): Run => {
     const next = w.steps[w.steps.indexOf(getStepsTogether(w.steps, step.name).at(-1)!) + 1];
@@ -294,6 +292,14 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
   };
 
   if (o.kind === 'stop' && (run.status === 'running' || run.status === 'waiting')) return stop(o.why);
+  const blocked = run.status === 'waiting' && run.waiting && 'why' in run.waiting;
+  if (o.kind === 'answer' && (run.status === 'running' || blocked))
+    return {
+      ...run,
+      feedback: formatParagraphs([run.feedback, o.text]),
+      answers: [...(run.answers ?? []), { question: '', answer: o.text }],
+    };
+  if (blocked) return run;
   if (run.status === 'running') {
     switch (o.kind) {
       case 'pass':
@@ -330,23 +336,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
         });
       case 'ask':
         return ask(o.question, o.waiting);
-      case 'answer':
-        return {
-          ...run,
-          feedback: formatParagraphs([run.feedback, o.text]),
-          answers: [...(run.answers ?? []), { question: '', answer: o.text }],
-        };
     }
-  }
-  if (run.status === 'waiting' && run.waiting && 'why' in run.waiting) {
-    if (o.kind !== 'answer') return run;
-    const { waiting: _waiting, ...rest } = run;
-    const text = o.text.trim();
-    return {
-      ...rest,
-      status: entered(step),
-      ...(text && { feedback: formatParagraphs([run.feedback, text]) }),
-    };
   }
   if (run.status === 'waiting' && isHumanWaitStep(step)) {
     if (o.kind === 'pass') return forward();

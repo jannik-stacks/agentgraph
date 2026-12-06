@@ -32,7 +32,7 @@ import { type SessionEvent } from '../src/schemas.ts';
 import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
 import { readOwner, startParts } from '../src/run/start.ts';
 import { getSha } from '../src/hash.ts';
-import { findHolds } from '../src/plugins/checkout.ts';
+import { findCheckoutWait } from '../src/plugins/checkout.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { RequestHost } from '../src/define.ts';
 
@@ -405,18 +405,26 @@ describe('ordering', () => {
     const waiting = begin(implement, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value).toEqual([]);
-    expect((await runs(where)).map(r => [r.id, r.step, r.status, r.reason, r.tries])).toEqual([
-      ['issue-2', 'implement', 'running', 'until #1 has a pull request', 0],
-    ]);
-    expect((await issue(where, 2)).events.filter(m => m.actor.endsWith('[bot]'))).toEqual([]);
+    expect(value).toHaveLength(1);
+    expect(
+      (await runs(where)).map(r => [
+        r.id,
+        r.step,
+        r.status,
+        r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason,
+        r.tries,
+      ])
+    ).toEqual([['issue-2', 'implement', 'waiting', 'until #1 has a pull request', 0]]);
+    expect((await issue(where, 2)).events.some(m => m.comment?.body.includes('until #1 has a pull request'))).toBe(
+      true
+    );
 
     writeIssueAt(issuePath(where.tracker, 1), '---\ntitle: Issue 1\nstate: closed\nauthor: morgan\n---\n\nDone.\n');
     const after = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(after.value).toEqual([]);
-    expect((await runs(where)).map(r => [r.status, r.reason, r.checkout])).toEqual([
-      ['running', '#1, which it stacks on, closed without a merged pull request', undefined],
-    ]);
+    expect(after.value).toHaveLength(1);
+    expect(
+      (await runs(where)).map(r => [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout])
+    ).toEqual([['waiting', '#1, which it stacks on, closed without a merged pull request', undefined]]);
   });
 
   it('drives a stacked run on the base once the work it stacks on is merged', async () => {
@@ -438,7 +446,9 @@ describe('ordering', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const question = 'Which implementation should I use?';
     const { value } = await run(where, [turn({ kind: 'ask', question })], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value.map(r => [r.status, r.reason, r.checkout?.base])).toEqual([['waiting', question, 'main']]);
+    expect(
+      value.map(r => [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout?.base])
+    ).toEqual([['waiting', question, 'main']]);
   });
 
   it('drives a run that says "Stacks on" an open issue when the graph does not stack', async () => {
@@ -455,9 +465,9 @@ describe('ordering', () => {
       [turn({ kind: 'ask', question })],
       syncIssue({ ...graph, stacks: false }, { issue: 2, marked: true })
     );
-    expect(value.map(r => [r.id, r.status, r.reason, r.checkout?.base])).toEqual([
-      ['issue-2', 'waiting', question, 'main'],
-    ]);
+    expect(
+      value.map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason, r.checkout?.base])
+    ).toEqual([['issue-2', 'waiting', question, 'main']]);
   });
 
   it('drives a run that stacks on nothing on the base, whatever pull requests are open', async () => {
@@ -492,8 +502,10 @@ describe('ordering', () => {
     const waiting = begin(implement, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     const { value } = await run(where, [], syncIssue(graph, { issue: 2, marked: true }));
-    expect(value).toEqual([]);
-    expect((await runs(where)).map(r => r.reason)).toEqual(['until #1 closes']);
+    expect(value).toHaveLength(1);
+    expect((await runs(where)).map(r => (r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason))).toEqual([
+      'until #1 closes',
+    ]);
   });
 
   it('keeps driving the other runs while many runs wait on open issues, and drives each once it is free', async () => {
@@ -521,11 +533,18 @@ describe('ordering', () => {
       [turn({ kind: 'ask', question })],
       scanIssuesAndRunningRuns({ ...graph, limits: { ...graph.limits, parallel: 1 } })
     );
-    expect(first.value.map(r => [r.id, r.status])).toEqual([['issue-5', 'waiting']]);
-    expect((await runs(where)).map(r => [r.id, r.status, r.reason])).toEqual([
-      ['issue-2', 'running', 'until #1, #5 close'],
-      ['issue-3', 'running', 'until #1, #5 close'],
-      ['issue-4', 'running', 'until #1, #5 close'],
+    expect(first.value.map(r => [r.id, r.status])).toEqual([
+      ['issue-2', 'waiting'],
+      ['issue-3', 'waiting'],
+      ['issue-4', 'waiting'],
+      ['issue-5', 'waiting'],
+    ]);
+    expect(
+      (await runs(where)).map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason])
+    ).toEqual([
+      ['issue-2', 'waiting', 'until #1, #5 close'],
+      ['issue-3', 'waiting', 'until #1, #5 close'],
+      ['issue-4', 'waiting', 'until #1, #5 close'],
       ['issue-5', 'waiting', question],
     ]);
 
@@ -539,7 +558,7 @@ describe('ordering', () => {
       Array(3).fill(turn({ kind: 'ask', question })),
       scanIssuesAndRunningRuns({ ...graph, limits: { ...graph.limits, parallel: 1 } })
     );
-    expect(after.value.map(r => [r.id, r.status, r.reason])).toEqual([
+    expect(after.value.map(r => [r.id, r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason])).toEqual([
       ['issue-2', 'waiting', question],
       ['issue-3', 'waiting', question],
       ['issue-4', 'waiting', question],
@@ -1287,7 +1306,7 @@ describe('holds', () => {
     await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
     await run(where, [turn({ kind: 'ask', question: 'Which way?' })], syncIssue(g, { issue: n, marked: true }));
     const r = (await runs(where)).find(r => r.id === `issue-${n}`)!;
-    return [r.status, r.reason];
+    return [r.status, r.waiting && 'why' in r.waiting ? r.waiting.why : r.reason];
   };
   const issueAt = (where: ReturnType<typeof world>, n: number, state: string, body = '') =>
     writeIssueAt(
@@ -1372,19 +1391,20 @@ describe('holds', () => {
     });
     const r = begin(graph.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     const holds = await Effect.runPromise(
-      findHolds(
+      findCheckoutWait(
         {
           listing: [makeIssue(2, 'open', { stacksOn: 1 })],
           stacks: true,
           runs: [r],
-          live: [{ id: 'issue-2', template: 'agentgraph/{issue}' }],
-          issues: [makeIssue(1, 'closed')],
-          tried: [1],
+          run: r,
+          issue: makeIssue(2, 'open', { stacksOn: 1 }),
+          template: 'agentgraph/{issue}',
         },
-        find as () => Effect.Effect<never, TrackerError>
+        find as () => Effect.Effect<never, TrackerError>,
+        () => Effect.succeed(makeIssue(1, 'closed'))
       )
     );
-    expect(holds).toEqual({ held: {} });
+    expect(holds).toBeUndefined();
   });
 
   it('keeps a dependency hold after checkout but drops the stack hold', async () => {
@@ -1395,7 +1415,7 @@ describe('holds', () => {
     ]);
     appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
     expect(await hold(where, graph, { checkout: { base: 'main', branch: 'agentgraph/2' } })).toEqual([
-      'running',
+      'waiting',
       'until #1 closes',
     ]);
   });
@@ -1408,11 +1428,11 @@ describe('holds', () => {
       [4, 'morgan'],
     ]);
     appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
-    expect(await hold(where)).toEqual(['running', 'until #1 closes and #3 has a pull request']);
+    expect(await hold(where)).toEqual(['waiting', 'until #1 closes and #3 has a pull request']);
     issueAt(where, 5, 'closed', 'Done.');
     appendIssueAt(issuePath(where.tracker, 4), '\nDepends on #1\nStacks on #5\n');
     expect(await hold(where, graph, {}, 4)).toEqual([
-      'running',
+      'waiting',
       'until #1 closes; #5, which it stacks on, closed without a merged pull request',
     ]);
   });

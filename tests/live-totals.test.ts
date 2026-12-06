@@ -22,6 +22,23 @@ import { engine } from '../src/requests.ts';
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1000, output: 10, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
 
+const counting = (verb: 'stop' | undefined) => {
+  const calls: number[] = [];
+  const hook = {
+    name: 'cap',
+    on: {
+      session: ({ spend }: { spend: { usd: number } }) => {
+        calls.push(spend.usd);
+        return spend.usd > 0.5 && verb
+          ? { call: { verb, input: { why: `spent ${spend.usd}` }, reason: 'budget' as const } }
+          : { watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: 0.5 } } } } };
+      },
+    },
+  };
+  const hooked = addTestHook(graph, hook, h => h.plugin !== 'limits');
+  return { calls, hooked };
+};
+
 describe('measures', () => {
   it('sums, counts, keeps max, min and last, and filters by where', () => {
     const measures = {
@@ -137,7 +154,7 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     const where = world();
     const { specs, run } = services(where, [long]);
     const waited = await run(driveStored(w, fresh(), capped));
-    expect(waited).toMatchObject({ status: 'waiting', step: 'triage', waiting: { on: 'limits' } });
+    expect(waited).toMatchObject({ status: 'waiting', step: 'triage', waiting: { why: expect.any(String) } });
     const trace = readTrace(where.data, 'run-7');
     const events = trace.flatMap(t => ('sessionEvent' in t ? [t.sessionEvent.type] : []));
     expect(events).toEqual(['start', 'usage', 'tool', 'usage']);
@@ -145,23 +162,6 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     expect(await run(readRunSpend('run-7'))).toEqual({ usd: 0.6, input: 2000, output: 20 });
     expect(specs).toHaveLength(1);
   });
-
-  const counting = (verb: 'stop' | 'wait' | undefined) => {
-    const calls: number[] = [];
-    const hook = {
-      name: 'cap',
-      on: {
-        session: ({ spend }: { spend: { usd: number } }) => {
-          calls.push(spend.usd);
-          return spend.usd > 0.5 && verb
-            ? { call: { verb, input: { why: `spent ${spend.usd}` }, reason: 'budget' as const } }
-            : { watch: { measures: spendMeasures, pass: { properties: { usd: { maximum: 0.5 } } } } };
-        },
-      },
-    };
-    const hooked = addTestHook(graph, hook, h => h.plugin !== 'limits');
-    return { calls, hooked };
-  };
 
   it('calls the plugin only when the condition flips, and applies the verb it returns', async () => {
     const where = world();

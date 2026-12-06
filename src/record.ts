@@ -1,6 +1,6 @@
 import { Schema, Struct, type Types } from 'effect';
 import { Applied, NonNegativeInt, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
-import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
+import { JsonValue, PluginMetadata } from './meta.ts';
 import { Control, Draft, OptionalText, Push } from './proposal.ts';
 import { Positive, SavedSession, SessionEnd, SessionEvent, SessionSpec, StopReason, Strings } from './schemas.ts';
 import { Flag, ResourceUsage } from './exec.ts';
@@ -10,7 +10,7 @@ const Waiting = Schema.optionalKey(
   Schema.Union([
     Schema.Struct({ on: Schema.Literal('run'), id: Schema.String }),
     Schema.Struct({ on: Schema.Literal('engine') }),
-    Schema.Struct({ on: Schema.String.check(Schema.isPattern(ownerPattern)), why: Schema.String }),
+    Schema.Struct({ why: Schema.String }),
   ])
 );
 
@@ -224,4 +224,4 @@ export const formatReason = ({ reason, waiting }: Pick<Run, 'reason' | 'waiting'
         : reason;
 
 export const isWaitingOnPeople = (run: Partial<Pick<Run, 'status' | 'waiting'>>) =>
-  run.status === 'waiting' && (run.waiting === undefined || 'why' in run.waiting);
+  run.status === 'waiting' && run.waiting === undefined;

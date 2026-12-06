@@ -427,7 +427,7 @@ describe('getCallOutcome', () => {
     const told = comment('/agent looks good', { origin: 'folder' });
     expect(getCallOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
     expect(getCallOutcome(w, asked, comment('/agent v2', { trusted: false }))).toBeUndefined();
-    expect(pickCallOutcome(w, asked, undefined, { ...told, run: 'other' })).toBeUndefined();
+    expect(pickCallOutcome(w, asked, { ...told, run: 'other' })).toBeUndefined();
     expect(getCallOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
@@ -448,7 +448,7 @@ describe('getCallOutcome', () => {
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(pickCallOutcome(w, running, undefined, comment('/agent:restart'))).toBeUndefined();
+    expect(pickCallOutcome(w, running, comment('/agent:restart'))).toBeUndefined();
   });
 
   it.each([

@@ -103,7 +103,7 @@ describe('a plugin listed in the process', () => {
     await expect(
       hook!.session!({ run: { id: 'run-1' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } }, context)
     ).resolves.toMatchObject({
-      call: { verb: 'wait', input: { why: 'usd-per-run 20 is over limits-max 10.' } },
+      wait: 'usd-per-run 20 is over limits-max 10.',
     });
   });
 

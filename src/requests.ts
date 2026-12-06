@@ -157,9 +157,10 @@ export const FreezeDrafts = Rpc.make('drafts.freeze', {
 
 export const SessionResult = Schema.UndefinedOr(
   Schema.Struct({
+    wait: Schema.optionalKey(Schema.NonEmptyString),
     call: Schema.optionalKey(
       Schema.Struct({
-        verb: Schema.Literals(['wait', 'stop', 'cancel']),
+        verb: Schema.Literals(['stop', 'cancel']),
         input: Schema.Struct({ why: Schema.NonEmptyString }),
         reason: Schema.optionalKey(StopReason),
       })
@@ -201,6 +202,7 @@ const ServedInstances = Schema.Array(
     on: OnBlocks,
     commands: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     router: OptionalText,
+    stacks: Flag,
     branches: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     tracker: Schema.optionalKey(TrackerBinding),
   })
@@ -263,7 +265,6 @@ export const engine = {
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
   restartRun: changeRun('run.restart', Step),
   resumeRun: changeRun('run.resume', {}),
-  wakeRun: changeRun('run.wake', {}),
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),

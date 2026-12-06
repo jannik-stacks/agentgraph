@@ -146,7 +146,8 @@ it('counts each human action once across runs, inside each run, and only waits f
       saved(10, { status: 'running' }, ['reason']),
       saved(11, { status: 'waiting', waiting: { on: 'engine' } }),
       saved(12, { status: 'waiting', waiting: { on: 'run', id: 'child' } }),
-      saved(13, { status: 'waiting' }, ['waiting']),
+      saved(13, { status: 'waiting', waiting: { why: 'plugin refusal' } }),
+      saved(15, { status: 'waiting' }, ['waiting']),
     ],
   };
   const second = {
@@ -159,7 +160,7 @@ it('counts each human action once across runs, inside each run, and only waits f
     reviews: 2,
     labels: 1,
     requests: 1,
-    waitSeconds: (4 + 17 + 20) * 60,
+    waitSeconds: (4 + 15 + 20) * 60,
     openWaitSeconds: 20 * 60,
   });
 });
@@ -172,7 +173,7 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
     Effect.gen(function* () {
       yield* startRun(run);
       yield* queueVerbCall(run, makeCliCall('stop', { run: run.id, issue: 7, at: later, input: { why: 'enough' } }));
-      return yield* readCallOutcome(graph, quiet, run);
+      return yield* readCallOutcome(quiet, run);
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });

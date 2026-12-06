@@ -120,7 +120,7 @@ it('lists a run at its limits with what to do', () => {
     id: 'a',
     subject: makeIssueSubject(3),
     status: 'waiting',
-    waiting: { on: 'limits', why },
+    waiting: { why },
   } as Run;
   expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r))[0]).toBe(`a issue #3 is waiting: ${why}`);
 });

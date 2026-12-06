@@ -47,6 +47,7 @@ export type StatusTracker = {
 
 const findRunStatus = (run: View, runs: View[], pulled: boolean): IssueStatus =>
   run.status === 'running' ||
+  (run.waiting && 'why' in run.waiting) ||
   runs.some(r => r.parent === run.id && run.waiting && 'id' in run.waiting && run.waiting.id === r.id)
     ? 'working'
     : run.status === 'waiting'
@@ -74,7 +75,7 @@ export function proposeQuestion(before: View | undefined, run: View, t: IssueWit
   if (
     run.status !== 'waiting' ||
     reason === undefined ||
-    findRunStatus(run, runs, true) !== 'needs-answer' ||
+    (findRunStatus(run, runs, true) !== 'needs-answer' && !(run.waiting && 'why' in run.waiting)) ||
     (before?.status === 'waiting' && formatReason(before) === reason)
   )
     return [];
@@ -117,12 +118,12 @@ export const formatStatusHeader = (
       ? names.length > 1
         ? `${names.length} of ${names.length} steps done`
         : 'Done'
-      : `${statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
+      : `${shown.waiting && 'why' in shown.waiting ? 'Waiting at' : statusWords[status]} ${shown.step}${names.length > 1 && at > 0 ? `, step ${at} of ${names.length}` : ''}`;
   const rows = sortWorkLast(runs).map(r =>
     [
       r.workflow,
       r.step,
-      r.status,
+      r.waiting && 'why' in r.waiting ? `waiting: ${r.waiting.why}` : r.status,
       `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
       (r.checkout && links.pull) ?? '',
       links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,

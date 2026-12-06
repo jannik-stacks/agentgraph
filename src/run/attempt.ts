@@ -435,7 +435,7 @@ export const runAttempt = (
       if (!Array.isArray(settled)) return settled;
       replies.push(...settled);
       const session = alone ? tried.sessions[step.name] : undefined;
-      const late = session && (yield* readCallOutcome(graph, w, tried));
+      const late = session && (yield* readCallOutcome(w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
       const steering = late ? late.events.filter(m => !m.input.comment) : [];
       if (steering.length) {

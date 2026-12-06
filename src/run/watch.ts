@@ -20,6 +20,7 @@ const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...(graph.commands && { commands: graph.commands }),
   ...(findRouter(graph) && { router: findRouter(graph)!.name }),
   branches: readBranchTemplates(graph.workflows),
+  ...(graph.stacks && { stacks: true as const }),
   tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
 });
 
@@ -124,7 +125,6 @@ const makeEngine = (listServed: () => ServedInstance[]) => {
     ...change(engine.moveRun, 'move'),
     ...change(engine.restartRun, 'restart'),
     ...change(engine.resumeRun, 'resume'),
-    ...change(engine.wakeRun, 'wake'),
     ...change(engine.archiveRun, 'archive'),
     ...change(engine.unarchiveRun, 'unarchive'),
     ...makeHandler(engine.readRun, async given => {

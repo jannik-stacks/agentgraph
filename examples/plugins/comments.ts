@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, engine, Refused } from '@jannik-stacks/agi/plugins';
+import { definePlugin, engine, Refused, type RunView } from '@jannik-stacks/agi/plugins';
 
 export const ReadComment = Rpc.make('comments.readComment', {
   payload: {
@@ -40,8 +40,8 @@ const parseCommand = (body: string) => {
   return undefined;
 };
 
-const isParked = (run: { status: string; retried?: boolean; waiting?: { on?: string } }) =>
-  run.status === 'waiting' && run.retried === true && run.waiting?.on === 'engine';
+const isParked = (run: Pick<typeof RunView.Type, 'status' | 'retried' | 'waiting'>) =>
+  run.status === 'waiting' && run.retried === true && run.waiting !== undefined && 'on' in run.waiting && run.waiting.on === 'engine';
 
 const isLive = (run: { status: string }) => run.status === 'running' || run.status === 'waiting';
 

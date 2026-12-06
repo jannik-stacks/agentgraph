@@ -9,7 +9,7 @@ import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import { writeRun } from '../src/run/settle.ts';
 import { Checkpoint, type Run } from '../src/record.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { addTestHook, makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { callAs, issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
 import { comment, fresh, makeTestEvent, pull, push, say, services, takeStarts, world } from './world.ts';
 
@@ -108,12 +108,16 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
     id: 'issue-8-1',
     subject: makeIssueSubject(8),
     status: 'waiting' as const,
-    waiting: { on: 'review', why: 'token abc' },
+    waiting: { why: 'token abc' },
   };
   writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Review\nstate: open\nauthor: morgan\nlabels: []\n---\n');
+  const checked = addTestHook(graph, {
+    name: 'review',
+    on: { session: ({ run }: { run: { id: string } }) => (run.id === held.id ? { wait: 'token abc' } : undefined) },
+  });
   const first = services(where, []);
   await first.run(Effect.flatMap(Store, s => Effect.andThen(s.put(oldest), s.put(checking))));
-  await first.run(Effect.andThen(writeRun(graph, newer), writeRun(graph, held)));
+  await first.run(Effect.andThen(writeRun(checked, newer), writeRun(checked, held)));
   const published = [7, 8].flatMap(
     n => JSON.parse(readFileSync(issuePath(where.tracker, n, 'runs.json'), 'utf8')) as Run[]
   );
@@ -121,8 +125,8 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
   rmSync(where.data, { recursive: true });
   mkdirSync(where.data);
   const { specs, run } = services(where, []);
-  await takeStarts(where, run, graph);
-  await run(scanIssuesAndRunningRuns(graph));
+  await takeStarts(where, run, checked);
+  await run(scanIssuesAndRunningRuns(checked));
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([
     published.map(r => [r.id, r.waiting]).toSorted(),
@@ -132,7 +136,7 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
     [
       [checking.id, undefined],
       [newer.id, undefined],
-      [held.id, { on: 'review', why: '' }],
+      [held.id, { why: '' }],
     ],
     published.map(r => [r.id, r.status, r.ended]).toSorted(),
     0,

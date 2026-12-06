@@ -99,7 +99,7 @@ const tellRun = (graph: Graph, call: VerbCall) =>
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
     const human = step !== undefined && isHumanWaitStep(step);
-    if (run.status === 'waiting' && run.waiting && run.waiting.on !== 'engine' && !human)
+    if (run.status === 'waiting' && run.waiting && 'on' in run.waiting && run.waiting.on !== 'engine' && !human)
       return yield* refuse(`run ${run.id} is busy`, true);
     if (!isRunDone(run)) return undefined;
     if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
@@ -170,7 +170,6 @@ const dispatchInstruction = (
     }
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
-    if (call.verb === 'wake' && target && !verbTable.wake.apply(target)) return [target];
     const w = target && graph.workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
@@ -229,9 +228,7 @@ export const runInstruction = (
         Effect.catch(e => Effect.logError(`drive #${n}`, e)),
         Effect.as(undefined)
       );
-    const idle =
-      'verb' in call && call.verb === 'wake' && call.run && runs.some(r => isOnSubject(r) && !verbTable.wake.apply(r));
-    if (queue && fork && tag && !idle)
+    if (queue && fork && tag)
       yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
         fork(`${tag}:${n}`, drive(n, stopped))
       );

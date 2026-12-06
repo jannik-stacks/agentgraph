@@ -147,7 +147,7 @@ describe('the question', () => {
 
   it('posts what to do for a run waiting on its limits, once per reason', () => {
     const why = 'Spent $10.00 of the $10 usd-per-run limit, from settings.yaml. Add agent:usd-per-run:15.';
-    const over = { ...run, status: 'waiting' as const, waiting: { on: 'limits' as const, why } };
+    const over = { ...run, status: 'waiting' as const, waiting: { why } };
     expect(bodies(run, over)).toEqual([
       `@maintainer ${why}\n\nTo end the run, run \`agi stop 7\`.\n\nRun: http://studio:5492/runs/issue-7`,
     ]);

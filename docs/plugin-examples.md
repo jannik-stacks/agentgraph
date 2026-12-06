@@ -28,7 +28,7 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Spend cap
 
-[spend-cap](../examples/plugins/spend-cap.ts) stops a run once its cost or token count passes a cap. Its `spend-cap` key sets `usd`, `input` and `output` caps in settings, a workflow or a step. The engine calls `session.checked` before and between attempts, at session start, when a watched total crosses its bound, after a timeout and on a trusted event while the run waits on a plugin. The hook reads `spend.usd`, `spend.input` and `spend.output`. It returns a `stop` call with a reason when one of them is over its cap, and otherwise a `watch` on the capped totals, so the engine asks again when a live total crosses its cap. Register it with a settings key. The shipped `limits` plugin is the full version, with labels and a time limit. <!-- code: examples/plugins/spend-cap.ts tests/example-spend-cap.test.ts src/plugins/limits.ts -->
+[spend-cap](../examples/plugins/spend-cap.ts) stops a run once its cost or token count passes a cap. Its `spend-cap` key sets `usd`, `input` and `output` caps in settings, a workflow or a step. The engine calls `session.checked` before and between attempts, at session start, when a watched total crosses its bound, after a timeout and on each sync while a plugin refuses work. The hook reads `spend.usd`, `spend.input` and `spend.output`. It returns a `stop` call with a reason when one of them is over its cap, and otherwise a `watch` on the capped totals, so the engine asks again when a live total crosses its cap. Register it with a settings key. The shipped `limits` plugin is the full version, with labels and a time limit. <!-- code: examples/plugins/spend-cap.ts tests/example-spend-cap.test.ts src/plugins/limits.ts -->
 
 ## Dry run
 

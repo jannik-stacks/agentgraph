@@ -164,13 +164,6 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[]) =
       ((await starts.command?.(m)) ?? tellOwner(starts, m))
     );
   const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
-  if (m.kind === 'label' || m.kind === 'unlabel')
-    for (const r of runs.filter(r => r.status === 'waiting' && r.waiting && 'why' in r.waiting))
-      await call(engine.wakeRun, { id: r.id, instance: i.name, actor: m.actor, at: m.at, key: formatKey(m) }).catch(
-        (e: unknown) => {
-          if (!(e instanceof Refused)) throw e;
-        }
-      );
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
     for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > r.started))

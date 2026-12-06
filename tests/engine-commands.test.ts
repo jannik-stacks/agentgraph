@@ -835,12 +835,12 @@ describe('named delivery', () => {
     await run(putRun());
     const told = makeCliCall('answer', { issue: 7, input: { text: 'use v2' } });
     await run(runInstruction(merging, told, undefined, true));
-    const heard = await run(readCallOutcome(merging, flow, (await run(readRun))!));
+    const heard = await run(readCallOutcome(flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     const running = (await run(readRun))?.status;
     const stop = makeCliCall('stop', { issue: 7, input: { why: 'enough' } });
     await run(runInstruction(merging, stop, undefined, true));
-    const both = await run(readCallOutcome(merging, flow, (await run(readRun))!));
+    const both = await run(readCallOutcome(flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     expect([heard?.outcome, running, both?.outcome, (await run(readRun))?.status]).toEqual([
       { kind: 'answer', text: 'use v2' },
@@ -858,15 +858,15 @@ describe('named delivery', () => {
     expect((await run(readRun))?.status).toBe('done');
   });
 
-  it('clears a plugin wait with a queued call that changes nothing else', async () => {
+  it('does not turn a queued cancel into an answer to a plugin wait', async () => {
     const where = world();
     const { run } = services(where, []);
-    await run(putRun({ status: 'waiting', waiting: { on: 'github', why: 'checks are red' } }));
+    await run(putRun({ status: 'waiting', waiting: { why: 'checks are red' } }));
     const cancel = makeCliCall('cancel', { run: 'run-7', issue: 7 });
     const stored = (await run(readRun))!;
     await run(queueVerbCall(stored, cancel));
-    const heard = await run(readCallOutcome(merging, flow, stored));
-    expect([heard?.outcome, heard?.events.map(m => m.id)]).toEqual([{ kind: 'answer', text: '' }, [cancel.id]]);
+    const heard = await run(readCallOutcome(flow, stored));
+    expect(heard).toBeUndefined();
   });
 
   it('delivers a queued call to the run it was queued for after the comment workflows change', async () => {
@@ -876,7 +876,7 @@ describe('named delivery', () => {
     const cancel = makeCliCall('cancel', { issue: 7, workflow: 'issue' });
     await run(runInstruction(merging, cancel, undefined, true));
     const quiet = { ...flow, on: {} };
-    const heard = await run(readCallOutcome({ ...merging, workflows: { issue: quiet } }, quiet, (await run(readRun))!));
+    const heard = await run(readCallOutcome(quiet, (await run(readRun))!));
     expect([heard?.outcome, (await run(readCalls('run-7'))).map(c => c.run)]).toEqual([
       { kind: 'ask', question: 'Cancelled. Answer with how to go on from here, or stop the run.' },
       ['run-7'],
@@ -936,23 +936,13 @@ describe('named delivery', () => {
   it('leaves a plugin wait of a workflow that comments do not reach to its hooks when a router exists', async () => {
     const where = world();
     const { run } = services(where, []);
-    const tells = { ...merging.agents.implementor!, tools: ['workflow.tell'] };
-    const router = { ...flow, name: 'router', on: { issue_comment: {} } };
-    const { issue_comment: _, ...on } = flow.on;
-    const quiet = { ...flow, on };
-    const routed = {
-      ...merging,
-      workflows: { issue: quiet, router },
-      agents: { ...merging.agents, implementor: tells },
-    };
-    await run(putRun({ status: 'waiting', waiting: { on: 'github', why: 'checks are red' } }));
+    const quiet = { ...flow, on: {} };
+    await run(putRun({ status: 'waiting', waiting: { why: 'checks are red' } }));
     const stored = (await run(readRun))!;
     const heard = async (verb: string) => {
       await run(queueVerbCall(stored, makeCliCall(verb, { run: 'run-7', issue: 7 })));
       const asked: string[] = [];
-      const read = readCallOutcome(routed, quiet, stored).pipe(
-        Effect.provide(spySubjects(tag => void asked.push(tag)))
-      );
+      const read = readCallOutcome(quiet, stored).pipe(Effect.provide(spySubjects(tag => void asked.push(tag))));
       return [(await run(read))?.outcome, asked.length];
     };
     expect([await heard('cancel'), await heard('stop')]).toEqual([
@@ -988,7 +978,7 @@ describe('named delivery', () => {
     const one = services(answered, []);
     const told = makeCliCall('answer', { issue: 7, input: { text: 'go' } });
     const [begun] = (await one.run(runInstruction(merging, told, undefined, true))).filter(isOnSubject);
-    const heard = await one.run(readCallOutcome(merging, flow, begun!));
+    const heard = await one.run(readCallOutcome(flow, begun!));
     const restarted = world();
     const two = services(restarted, []);
     await two.run(putRun({ status: 'done', ended: '2026-10-16T00:00:02.000Z' }));
@@ -999,7 +989,7 @@ describe('named delivery', () => {
       heard?.outcome,
       again!.id === 'run-7',
       calls.map(c => c.verb),
-      await two.run(readCallOutcome(merging, flow, again!)),
+      await two.run(readCallOutcome(flow, again!)),
     ]).toEqual([{ kind: 'answer', text: 'go' }, false, ['restart'], undefined]);
   });
 });

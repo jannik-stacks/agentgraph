@@ -152,9 +152,8 @@ export const findAnswerer = (w: Workflow, step: string) => {
   return to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
 };
 
-export const pickCallOutcome = (w: Workflow, run: Run, cleared: string | undefined, m: VerbCall) =>
-  ((m.run ?? (m.verb === 'stop' && run.id)) === run.id ? getCallOutcome(w, run, m) : undefined) ??
-  (m.id === cleared ? ({ kind: 'answer', text: '' } as const) : undefined);
+export const pickCallOutcome = (w: Workflow, run: Run, m: VerbCall) =>
+  (m.run ?? (m.verb === 'stop' && run.id)) === run.id ? getCallOutcome(w, run, m) : undefined;
 
 export const makeRunContext = (graph: Graph, plugin: string) => ({
   claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
@@ -232,14 +231,15 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     const spend = yield* readRunSpend(run.id);
     const hookInput = { ...input, spend, minutes: graph.limits.minutes, run: { id: run.id, instance } };
     const current: Run = rest;
-    let call: (NonNullable<NonNullable<typeof SessionResult.Type>['call']> & { origin: string }) | undefined;
+    let call: NonNullable<NonNullable<typeof SessionResult.Type>['call']> | undefined;
+    const waits: string[] = [];
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (!hook.session) continue;
       const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
         Effect.catch(e =>
           Effect.succeed<typeof SessionResult.Type>({
-            call: { verb: 'wait', input: { why: `the ${hook.plugin} plugin failed: ${formatCause(e)}` } },
+            wait: `the ${hook.plugin} plugin failed: ${formatCause(e)}`,
           })
         )
       );
@@ -247,32 +247,18 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
         ...(patch?.minutes !== undefined && { minutes: Math.min(patch.minutes, current.minutes ?? Infinity) }),
         ...(patch?.costNote !== undefined && { costNote: patch.costNote }),
       });
-      if (patch?.call) call = { ...patch.call, origin: hook.plugin };
+      if (patch?.wait !== undefined) waits.push(patch.wait);
+      if (patch?.call) call = patch.call;
       if (patch?.watch) watches[hook.plugin] = patch.watch;
     }
-    return { run: current, call, watches };
+    return { run: current, call, watches, wait: waits.length ? waits.join('; ') : undefined };
   });
 
-export const readClearingCall = (graph: Graph, run: Run, events: readonly VerbCall[]) =>
-  Effect.gen(function* () {
-    if (!run.waiting || !('why' in run.waiting) || !isDeliveredTo(graph, run.workflow)) return undefined;
-    const newest = events
-      .filter(m => m.source.trusted && m.source.origin !== 'run')
-      .toSorted((a, b) => a.at.localeCompare(b.at))
-      .at(-1);
-    const issue = newest && (yield* Effect.option(readSubject(run.subject)));
-    if (!issue || Option.isNone(issue)) return undefined;
-    const { labels, events: found } = issue.value;
-    const result = yield* runSessionHooks(graph, run, { labels, events: found });
-    return result.call ? undefined : newest.id;
-  });
-
-export const readCallOutcome = (graph: Graph, w: Workflow, run: Run) =>
+export const readCallOutcome = (w: Workflow, run: Run) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const fresh = findUntakenCalls(yield* Stream.runCollect(store.read(run.id)));
-    const cleared = yield* readClearingCall(graph, run, fresh);
-    const take = (m: VerbCall) => pickCallOutcome(w, run, cleared, m);
+    const take = (m: VerbCall) => pickCallOutcome(w, run, m);
     const kept = fresh.filter(m => take(m));
     const outcome = mergeOutcomes(kept.map(m => take(m)!));
     const at = pickNewest(run.started, ...kept.flatMap(m => (m.source.origin === 'run' ? [] : [m.at])))!;
@@ -283,5 +269,5 @@ export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: bo
   Effect.gen(function* () {
     const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(graph, run))) : undefined;
     if (t) yield* writeReceivedEvents(run, getEvents(t));
-    return { t, queued: yield* readCallOutcome(graph, w, run) };
+    return { t, queued: yield* readCallOutcome(w, run) };
   });
