@@ -685,6 +685,39 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
+  it('fails a step whose subject plugin gives no verdict, and names the plugin', async () => {
+    const unjudged = (graph: Graph): Graph => ({
+      ...graph,
+      registry: {
+        ...graph.registry,
+        hooks: graph.registry.hooks.map(({ drafts, ...h }) =>
+          h.plugin === 'folder' && drafts
+            ? {
+                ...h,
+                drafts: async (...a: Parameters<typeof drafts>) => ({
+                  drafts: ((await drafts(...a)) as { drafts: unknown[] }).drafts,
+                }),
+              }
+            : { ...h, ...(drafts && { drafts }) }
+        ),
+      },
+    });
+    const opening = runOpening(
+      'tool-unjudged',
+      '  implement: { agent: implementor }',
+      [],
+      ['folder.comment'],
+      undefined,
+      {},
+      unjudged
+    );
+    const outcome = await opening.then(
+      o => JSON.stringify(o.done),
+      (e: unknown) => String(e)
+    );
+    expect(outcome).toContain('drafts of plugin folder: no verdict');
+  });
+
   it('keeps the drafts a step froze for checks run after the run ended', async () => {
     const { done, later } = await runOpening(
       'tool-later',
