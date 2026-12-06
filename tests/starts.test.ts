@@ -1,5 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { Effect } from 'effect';
+import { fileStore, Store } from '../src/store.ts';
+import { writeFileUnder } from '../src/read.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { type Event, Refused } from '../src/plugin.ts';
 import { readReplyTarget } from '../src/plugins/replies.ts';
@@ -9,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { unmarkedNote } from '../src/plugins/context.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
-import { reply, start } from './fixtures.ts';
+import { makeCliCall, reply, start } from './fixtures.ts';
 import type { Run } from '../src/record.ts';
 import { small } from './tick-fixtures.ts';
 import { makeTestEvent, services, syncWithStarts, world } from './world.ts';
@@ -98,7 +101,7 @@ describe('a tracker poll that takes what it reads', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -163,6 +166,8 @@ describe('pull request moves', () => {
       others = [],
       bare = false,
       dir = tmp('moves'),
+      data = tmp('runs'),
+      since = ago(300_000),
     }: {
       on?: object;
       live?: boolean;
@@ -172,6 +177,8 @@ describe('pull request moves', () => {
       others?: Run[];
       bare?: boolean;
       dir?: string;
+      data?: string;
+      since?: string;
     } = {}
   ) => {
     const run = {
@@ -203,12 +210,16 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: on, router: {} } as Record<string, Record<string, unknown>> },
+      instance: {
+        name: 'a',
+        data,
+        on: { issue: on, router: {} } as Record<string, Record<string, unknown>>,
+      },
       write: async (n: number, p: unknown) => void written.push([n, p]),
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'agentgraph/7' }, ...issue }) as never,
       self: async () => 'agentgraph[bot]',
     };
-    await takeStartEvents(starts, events, { dir, since: ago(300_000) });
+    await takeStartEvents(starts, events, { dir, since });
     return {
       calls,
       ats,
@@ -300,7 +311,7 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'b' } }) as never,
       self: async () => 'agentgraph[bot]',
@@ -325,7 +336,7 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: { issues: { label: 'go' } } } },
+      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -360,7 +371,7 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', on: { issue: {}, review: { issues: { label: 'approved' } } } },
+      instance: { name: 'a', data: tmp('runs'), on: { issue: {}, review: { issues: { label: 'approved' } } } },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -497,6 +508,56 @@ describe('pull request moves', () => {
     expect(retried.calls).toEqual([['tellRun', { ...id, text: `a.ts:3: rename\n\n${unmarkedNote}`, comment: 'l' }]]);
     expect(duplicate.calls).toEqual([]);
   });
+
+  it.each(['pending', 'reply', 'write'] as const)(
+    'retains a target referenced by %s and prunes it after that reference ends',
+    async reference => {
+      const dir = tmp('retained-target');
+      const data = tmp('retained-runs');
+      const m = line('a.ts', 3, 'rename');
+      await takeMoves([m], { dir, data, bare: true });
+      const begun = begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) });
+      const call = makeCliCall('answer', { issue: 7, input: { text: 'rename', comment: 'l' } });
+      const use = <A, E>(effect: Effect.Effect<A, E, Store>) =>
+        Effect.runPromise(effect.pipe(Effect.provide(fileStore(data))));
+      await use(
+        Effect.flatMap(Store, s =>
+          s.put({
+            ...begun,
+            status: 'done',
+            ...(reference === 'reply' && { replyTo: [{ issue: 7, id: 'l' }] }),
+            ...(reference === 'write' && { attempt: 'a1', passed: { tree: 't', head: 'h', base: 'b' } }),
+          })
+        )
+      );
+      await use(Effect.flatMap(Store, s => s.trace(begun.id, { at: m.at, step: begun.step, call })));
+      if (reference !== 'pending')
+        await use(
+          Effect.flatMap(Store, s => s.trace(begun.id, { at: m.at, step: begun.step, handled: { events: [call.id] } }))
+        );
+      await writeFileUnder(
+        data,
+        'run-7/frozen/a1.json',
+        JSON.stringify({
+          drafts: [],
+          world: {
+            controls: [],
+            pushes: [],
+            plan: [{ proposal: { kind: 'comment', body: 'Done' }, on: { issue: 7, under: 'l' } }],
+          },
+        })
+      );
+      await takeMoves([], { dir, data, bare: true, since: ago(0) });
+      const retained = await readReplyTarget(dirname(dir), 7, 'l');
+      await use(
+        Effect.flatMap(Store, s => s.trace(begun.id, { at: m.at, step: begun.step, handled: { events: [call.id] } }))
+      );
+      await use(Effect.flatMap(Store, s => s.put({ ...begun, status: 'done' })));
+      await takeMoves([], { dir, data, bare: true, since: ago(0) });
+      expect([retained, await readReplyTarget(dirname(dir), 7, 'l')]).toEqual([{ under: 'l' }, { under: null }]);
+      expect(JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).taken).toEqual({});
+    }
+  );
 
   it('tells an ended run the body of a change request as a remark', async () => {
     const requested = event('changes_requested', review('also rename the helper'));

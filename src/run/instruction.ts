@@ -6,7 +6,7 @@ import { readLockedRun, Store, type StoreError } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
-import { archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
+import { findCalls, archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
 import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeArchive } from './archive.ts';
@@ -19,7 +19,7 @@ import {
   readOwner,
   startWorkflowRun,
 } from './start.ts';
-import { findCalls, findRouter, runCallWaiters, writeHandled } from './events.ts';
+import { findRouter, runCallWaiters, writeHandled } from './events.ts';
 import { isPlainPath, maxPluginFileBytes } from '../read.ts';
 import { isOnSubject, type Run, type RunRecord } from '../record.ts';
 

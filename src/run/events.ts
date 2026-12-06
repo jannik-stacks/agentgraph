@@ -7,7 +7,7 @@ import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, findRunPull, formatRunBranch, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
-import { getCallOutcome, makeCallEvent, mergeOutcomes } from '../verbs.ts';
+import { findCalls, findUntakenCalls, getCallOutcome, makeCallEvent, mergeOutcomes } from '../verbs.ts';
 import {
   findSubjects,
   getEvents,
@@ -26,11 +26,6 @@ import { readTotal } from './totals.ts';
 import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
 import { type Run, type Trace } from '../record.ts';
-
-export const findCalls = (trace: readonly Trace[], run?: boolean) =>
-  trace
-    .flatMap(t => ('call' in t && (run === undefined || run === (t.call.source.origin === 'run')) ? [t.call] : []))
-    .toSorted((a, b) => Number(a.source.origin === 'run') - Number(b.source.origin === 'run'));
 
 const callWaiters = new Map<string, Set<() => void>>();
 
@@ -118,11 +113,6 @@ export const isDeliveredTo = (graph: Graph, name: string) =>
   !findRouter(graph) || !!graph.workflows[name]?.on.issue_comment;
 
 export const getReplyKey = (id: string, key?: string, kind = 'answer') => getSha(JSON.stringify([id, key, kind]));
-
-const readHandled = (trace: readonly Trace[]) => new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
-
-export const findUntakenCalls = (trace: readonly Trace[], handled = readHandled(trace)) =>
-  findCalls(trace).filter(m => !handled.has(m.id));
 
 export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
   const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));

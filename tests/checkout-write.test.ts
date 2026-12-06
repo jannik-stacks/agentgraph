@@ -98,6 +98,16 @@ it('renders a refuse draft as the comment it looks up and writes', async () => {
   expect([looked, written, applied]).toEqual([[comment], [comment], { proposal: comment, ok: true }]);
 });
 
+it('refuses to post a refusal when its saved destination is missing', async () => {
+  const written: unknown[] = [];
+  const layer = makeTracker(payload => (written.push(payload.proposal), Effect.succeed({ proposal, ok: true })));
+  const refusal = { kind: 'refuse', why: 'busy', comment: 'missing' };
+  const applied = await Effect.runPromise(
+    runSubjectRequest(WriteSubject, 7, { proposal: refusal }).pipe(Effect.provide(layer))
+  );
+  expect([written, applied]).toEqual([[], { proposal: refusal, ok: false, reason: 'reply target is missing' }]);
+});
+
 it('applies the returned checkout of a write that settles after an interrupt', async () => {
   const work = makeWork();
   const entered = Promise.withResolvers<void>();

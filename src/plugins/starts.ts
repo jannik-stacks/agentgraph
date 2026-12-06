@@ -1,16 +1,20 @@
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
+import type { Rpc } from 'effect/rpc';
+import { fileStore, Store, readRunSync, readTraceSync } from '../store.ts';
+import { findUntakenCalls } from '../verbs.ts';
+import { parseJson, readFileUnder } from '../read.ts';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from './proposal.ts';
 import { TrackerError } from '../subjects.ts';
-import type { Checkpoint, Run } from '../record.ts';
+import { Frozen, type Checkpoint, type Run } from '../record.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { unmarkedNote } from './context.ts';
 import { IssueTrigger } from './defaults.ts';
 import { takeEachOnce } from './poll.ts';
-import { writeReplyTarget } from './replies.ts';
+import { readReplyTarget, removeReplyTarget, writeReplyTarget } from './replies.ts';
 
 export const settledLookbackMs = 86_400_000;
 
@@ -26,7 +30,7 @@ const formatVersionKey = (m: Event) =>
         .slice(0, 16)}`
     : formatKey(m);
 
-type Instance = { name: string; on: Record<string, Record<string, unknown>> };
+type Instance = Pick<Rpc.Success<typeof engine.readInstances>[number], 'name' | 'data' | 'on'>;
 
 const readIssues = (i: Pick<Instance, 'on'>, workflow: string) => {
   const t = i.on[workflow]?.issues;
@@ -238,6 +242,34 @@ export const takeStartEvents = (
       since,
       key: formatVersionKey,
       slot: formatKey,
+      forget: async ({ issue, comment: c }) => {
+        if (!c) return true;
+        const { data } = starts.instance;
+        const target = await readReplyTarget(dirname(dir), issue, c.id);
+        const runs = await Effect.runPromise(
+          Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)))
+        );
+        for (const listed of runs) {
+          const pending = findUntakenCalls(readTraceSync(data, listed.id));
+          const run = readRunSync(data, listed.id);
+          if (
+            pending.some(call => call.input.comment === c.id && (call.on ?? call.issue) === issue) ||
+            run?.replyTo?.some(s => s.issue === issue && s.id === c.id)
+          )
+            return false;
+          const text =
+            run?.passed && run.attempt && (await readFileUnder(data, `${run.id}/frozen/${run.attempt}.json`));
+          if (
+            text &&
+            parseJson(Frozen, text, 'frozen writes').world.plan.some(
+              w => w.on?.issue === issue && w.on.under === target.under
+            )
+          )
+            return false;
+        }
+        await removeReplyTarget(dirname(dir), issue, c.id);
+        return true;
+      },
       take: async m => {
         await writeReplyTarget(dirname(dir), m);
         return takeEvent(starts, m, events);

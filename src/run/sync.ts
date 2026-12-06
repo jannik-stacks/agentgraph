@@ -23,14 +23,13 @@ import {
   isRunDone,
   formatSettled,
 } from '../workflow.ts';
-import { isParked, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
+import { findCalls, isParked, mergeOutcomes, pickVerbTarget } from '../verbs.ts';
 import { type Services, formatFailure } from './execute.ts';
 import {
   findRouter,
   pickNewest,
   isDeliveredTo,
   pickCallOutcome,
-  findCalls,
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
@@ -116,7 +115,7 @@ const readSync = (
       findReplyThreads: (ms: readonly VerbCall[]): NonNullable<Run['replyTo']> => {
         const places = ms.map(m => ({
           issue: m.on ?? m.issue ?? 0,
-          id: m.input.comment || m.id,
+          ...(m.input.comment && { id: m.input.comment }),
         }));
         return places.filter((s, i) => places.findIndex(t => t.id === s.id && t.issue === s.issue) === i);
       },
@@ -141,7 +140,7 @@ const writeRefusals = (run: Run, comments: readonly VerbCall[], why: string) =>
     Effect.gen(function* () {
       const place = m.on ?? m.issue ?? 0;
       const op = getReplyKey(run.id, formatEventKey(place, { id: m.input.comment || m.id }), 'refuse');
-      const refusal = { kind: 'refuse', why, comment: m.input.comment || m.id };
+      const refusal = { kind: 'refuse', why, ...(m.input.comment && { comment: m.input.comment }) };
       const posted = yield* writeOnce(run, place, op, writeSubject(place, refusal)).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))

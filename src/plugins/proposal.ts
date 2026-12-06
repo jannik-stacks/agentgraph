@@ -12,7 +12,7 @@ const Comment = Schema.Struct({
 export const Refuse = Schema.Struct({
   kind: Schema.Literal('refuse'),
   why: Schema.String,
-  comment: Schema.String,
+  comment: OptionalText,
 });
 const React = Schema.Struct({
   kind: Schema.Literal('react'),

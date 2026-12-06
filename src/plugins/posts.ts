@@ -87,19 +87,21 @@ export const pickCommentPlaces = (
   aside?: boolean
 ) => {
   const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
-  const open = (run.replyTo ?? []).filter(s => s.under === undefined || !threads.has(s.under));
+  const open = (run.replyTo ?? []).filter(s => s.under === undefined || s.under === null || !threads.has(s.under));
   const n = readIssueNumber(run.subject);
   const places = open.length > 0 ? open : [{ issue: run.replyTo?.[0]?.issue ?? to ?? n }];
   const place = places.find(s => s.under === undefined) ?? places.at(-1)!;
-  return proposals.map((p): [number, Drafted] => {
-    if (p.kind !== 'comment') return [n, p];
-    const answered = aside ? findAnswered(run, p.under) : undefined;
-    if (answered) {
-      const { under: _under, ...reply } = p;
-      return [answered.issue, answered.under === undefined ? reply : { ...reply, under: answered.under }];
+  return proposals.map(
+    (p): [number, Pick<Drafted, 'kind'> & Pick<NonNullable<Replies['replyTo']>[number], 'under'>] => {
+      if (p.kind !== 'comment') return [n, p];
+      const answered = aside ? findAnswered(run, p.under) : undefined;
+      if (answered) {
+        const { under: _under, ...reply } = p;
+        return [answered.issue, answered.under === undefined ? reply : { ...reply, under: answered.under }];
+      }
+      return p.under !== undefined
+        ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]
+        : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }];
     }
-    return p.under !== undefined
-      ? [run.replyTo?.find(s => s.under === p.under)?.issue ?? to ?? n, p]
-      : [place.issue, { ...p, ...(place.under !== undefined && { under: place.under }) }];
-  });
+  );
 };

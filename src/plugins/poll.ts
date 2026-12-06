@@ -179,15 +179,17 @@ export const takeEachOnce = <T extends { at: string }>(
     key,
     slot = key,
     take,
+    forget,
   }: {
     since: string;
     key: (item: T) => string;
     slot?: (item: T) => string;
     take: (item: T, tried?: string) => Promise<string | boolean>;
+    forget?: (item: T) => Promise<boolean>;
   }
 ) =>
   withLock('taken', dir, async () => {
-    const state: { taken: Record<string, { at: string; run?: string; tried?: string }>; waiting: T[] } = JSON.parse(
+    const state: { taken: Record<string, { item: T; run?: string; tried?: string }>; waiting: T[] } = JSON.parse(
       (await readFileUnder(dir, 'taken.json')) ?? '{"taken":{},"waiting":[]}'
     );
     const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
@@ -196,20 +198,21 @@ export const takeEachOnce = <T extends { at: string }>(
     const offered = [...held.values()].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const keys = new Set(offered.map(key));
     for (const [k, t] of Object.entries(state.taken))
-      if (Date.parse(t.at) < Date.parse(since) && !keys.has(k)) delete state.taken[k];
+      if (Date.parse(t.item.at) < Date.parse(since) && !keys.has(k) && (!forget || (await forget(t.item))))
+        delete state.taken[k];
     const kept: T[] = [];
     for (const [n, m] of offered.entries()) {
       const k = key(m);
       const tried = state.taken[k]?.tried;
       if (state.taken[k] && tried === undefined) continue;
-      state.taken[k] = { at: m.at, tried: tried ?? new Date().toISOString() };
+      state.taken[k] = { item: m, tried: tried ?? new Date().toISOString() };
       state.waiting = [...kept, ...offered.slice(n)];
       await save();
       const took = await take(m, tried);
       if (took === false) {
         delete state.taken[k];
         kept.push(m);
-      } else state.taken[k] = { at: m.at, ...(typeof took === 'string' && { run: took }) };
+      } else state.taken[k] = { item: m, ...(typeof took === 'string' && { run: took }) };
     }
     state.waiting = kept;
     await save();

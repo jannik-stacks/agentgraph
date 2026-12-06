@@ -257,7 +257,7 @@ const settleWrites =
           const placed = items.map(({ proposal: p, on }): [number, Proposal] => {
             if (p.kind !== 'comment' || !on) return [on?.issue ?? n, p];
             const { under: _under, ...reply } = p;
-            return [on.issue, on.under === undefined ? reply : { ...reply, under: on.under }];
+            return [on.issue, on.under === undefined || on.under === null ? reply : { ...reply, under: on.under }];
           });
           for (const [i, [issue, p]] of placed.entries()) {
             const { operation } = items[i]!;
@@ -266,7 +266,7 @@ const settleWrites =
               applied.push(landed);
               continue;
             }
-            const reason = whyUnsettled(p, pushed);
+            const reason = items[i]!.on?.under === null ? 'reply target is missing' : whyUnsettled(p, pushed);
             if (reason) {
               applied.push({ proposal: p, ok: false, reason, issue, operation });
               continue;
@@ -405,15 +405,20 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.gen(function* () {
           const proposal = yield* decodeDraft(Schema.Union([Refuse, Proposal]))(payload.proposal);
+          const target =
+            proposal.kind === 'refuse'
+              ? yield* Effect.tryPromise({
+                  try: () => readReplyTarget(host.files.dir, Number(host.subject.id), proposal.comment),
+                  catch: makeTrackerError,
+                })
+              : {};
+          if (target.under === null) return { proposal, ok: false, reason: 'reply target is missing' };
           const posted =
             proposal.kind === 'refuse'
               ? {
                   kind: 'comment' as const,
                   body: `agentgraph did not answer this: ${proposal.why}`,
-                  ...(yield* Effect.tryPromise({
-                    try: () => readReplyTarget(host.files.dir, Number(host.subject.id), proposal.comment),
-                    catch: makeTrackerError,
-                  })),
+                  ...(target.under !== undefined && { under: target.under }),
                 }
               : proposal;
           return yield* caught({ ...payload, proposal: posted }, host);

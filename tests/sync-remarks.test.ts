@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { TrackerError, findSubjects, readSubject, Subjects } from '../src/subjects.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
 import { getReplyKey } from '../src/run/events.ts';
 import { Store } from '../src/store.ts';
@@ -139,6 +139,23 @@ describe('a plain comment on the pull request of a run', () => {
     expect(restarted.specs).toHaveLength(1);
     expect(readComments(where, 8).map(r => r.comment!.under)).toEqual([m.comment!.id]);
     expect(readPendingKeys(where)).toEqual([]);
+  });
+
+  it('refuses a restored reply whose target file is missing', async () => {
+    const { where, run } = setup();
+    await run(waiting(where));
+    const m = inline(asked, '2026-10-16T00:00:05.000Z');
+    say(where, m);
+    await takeStarts(where, run, merging);
+    rmSync(join(where.data, 'plugins', 'folder', 'replies'), { recursive: true });
+    const restarted = services(where, [[start('g'), reply(answer)]]);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const refused = readTrace(where.data, 'run-7').flatMap(t =>
+      'applied' in t && !t.applied.ok ? [t.applied.reason] : []
+    );
+    expect(refused).toContain('reply target is missing');
+    expect(readComments(where, 8)).toEqual([]);
+    expect(readPendingKeys(where)).toEqual([`8:${m.comment!.id}`]);
   });
 
   it('accepts a deleted line target at intake and refuses its post in the plugin after restart', async () => {

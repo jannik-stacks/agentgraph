@@ -127,7 +127,7 @@ export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run i
 const LineFields = { at: Schema.String, step: Schema.String };
 export const Write = Schema.Struct({
   proposal: Draft,
-  on: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, under: OptionalText })),
+  on: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, under: Schema.optional(Schema.NullOr(Schema.String)) })),
   answers: OptionalText,
   operation: OptionalText,
 });

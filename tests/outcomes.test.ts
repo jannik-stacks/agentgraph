@@ -73,8 +73,8 @@ const makeWorld = (
     JSON.parse(readFileSync(join(files.dir, 'drafts', instance, 'r1.json'), 'utf8'));
   const judge = async (r: View, facts: object = {}) =>
     (await takeOutcomeDrafts({ run: r, frozen: [], ...facts }, context)).verdict;
-  const target = (issue: number, id: string, under = id) =>
-    writeReplyTarget(files.dir, { issue, comment: { id, under } });
+  const target = (issue: number, id: string, under: string | null = id) =>
+    writeReplyTarget(files.dir, { issue, comment: { id, ...(under !== null && { under }) } });
   const keep = (...drafts: object[]) => {
     mkdirSync(join(files.dir, 'drafts', 'main'), { recursive: true });
     writeFileSync(
@@ -275,6 +275,7 @@ describe('outcome tools', () => {
     const follow = { kind: 'issue', title: 'T', body: done, relation: 'follow-up', under: '8:e2' };
     w.keep(follow, { kind: 'comment', body: 'Yes.', under: '8:e2' });
     await w.target(8, 'e2', 'r2');
+    await w.target(7, 'c1', null);
     const answering = run('merge', {
       replyTo: [
         { issue: 7, id: 'c1' },
@@ -302,6 +303,7 @@ describe('outcome tools', () => {
       { ...issue, under: '7:c1' }
     );
     await w.target(8, 'e2', 'r2');
+    await w.target(7, 'c1', null);
     const answering = run('merge', {
       replyTo: [
         { issue: 7, id: 'c1' },
@@ -319,6 +321,7 @@ describe('outcome tools', () => {
 
   it('accepts in an aside a reply another plugin drafted on the remark, and refuses its other kinds', async () => {
     const w = makeWorld();
+    await w.target(7, 'c1', null);
     const answering = run('merge', { replyTo: [{ issue: 7, id: 'c1' }] });
     const yes = { kind: 'comment', body: 'Yes.', under: '7:c1' };
     const frozen = [yes, { kind: 'label', add: ['x'] }].map(draft => ({ plugin: 'aux', draft }));

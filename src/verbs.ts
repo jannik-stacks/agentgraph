@@ -2,7 +2,7 @@ import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings } from './schemas.ts';
-import type { Outcome, Run } from './record.ts';
+import type { Outcome, Run, Trace } from './record.ts';
 import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
@@ -164,4 +164,14 @@ export const mergeOutcomes = (outcomes: Outcome[]): Outcome | undefined => {
     outcomes.find(o => o.kind !== 'answer') ??
     (answers.length > 0 ? { kind: 'answer', text: answers.join('\n\n') } : undefined)
   );
+};
+
+export const findCalls = (trace: readonly Trace[], run?: boolean) =>
+  trace
+    .flatMap(t => ('call' in t && (run === undefined || run === (t.call.source.origin === 'run')) ? [t.call] : []))
+    .toSorted((a, b) => Number(a.source.origin === 'run') - Number(b.source.origin === 'run'));
+
+export const findUntakenCalls = (trace: readonly Trace[]) => {
+  const handled = new Set(trace.flatMap(t => ('handled' in t ? t.handled.events : [])));
+  return findCalls(trace).filter(m => !handled.has(m.id));
 };
