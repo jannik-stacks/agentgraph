@@ -469,11 +469,7 @@ export const runAttempt = (
     tree = yield* sandbox.readSnapshot({ work });
     const diff = yield* readCheckoutDiff(work);
     const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
-    const {
-      drafts,
-      verdict: decided,
-      plan,
-    } = yield* runDraftHooks(graph, tried, {
+    const { drafts, verdict, plan } = yield* runDraftHooks(graph, tried, {
       ensure: true,
       tools,
       ...(replying && { replying }),
@@ -486,20 +482,20 @@ export const runAttempt = (
       ...(t.pull && { to: t.pull.number }),
     });
     const drafted = drafts.map(d => d.draft).filter(Schema.is(EngineProposal));
-    const verdict = pickTryOutcome({
+    const picked = pickTryOutcome({
       step,
       run,
       proposals: drafted,
       problems: replies.flatMap(r => r.refused ?? []),
       diff,
-      verdict: decided,
+      verdict,
       plan,
     });
     const blocked = isQuiet(w) && drafted.find(p => p.kind === 'ask' && 'runner' in p);
     if (blocked && 'runner' in blocked)
       return { failure: makeInfraError(`the agent is blocked: ${blocked.runner}`), run: tried, tree };
-    if ('outcome' in verdict) return done(verdict.outcome, tried);
-    const { world, back, problems, answered } = verdict;
+    if ('outcome' in picked) return done(picked.outcome, tried);
+    const { world, back, problems, answered } = picked;
     if (tried.attempt) {
       const path = getFrozenPath(store.getRunDir(run.id), tried.attempt);
       yield* Effect.try({
