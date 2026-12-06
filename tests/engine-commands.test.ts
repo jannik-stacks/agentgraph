@@ -897,6 +897,25 @@ describe('named delivery', () => {
     ]);
   });
 
+  it('queues a call on the run it names even when the same id was accepted on another run', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const other = { ...flow, name: 'other' };
+    const both = { ...merging, workflows: { ...merging.workflows, other } };
+    await run(waiting(where));
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.flatMap(s.get('run-7'), r =>
+          s.put({ ...r!, id: 'run-8', workflow: 'other', started: '2026-10-16T00:00:02.000Z' })
+        )
+      )
+    );
+    const stop = (id: string) => makeCliCall('stop', { id: '7:closed:a', run: id, issue: 7, input: { why: 'closed' } });
+    await run(runInstruction(both, stop('run-7'), undefined, true));
+    const [second] = await run(runInstruction(both, stop('run-8'), undefined, true));
+    expect([second?.id, (await run(readCalls('run-8'))).map(c => c.id)]).toEqual(['run-8', ['7:closed:a']]);
+  });
+
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
     const answered = world();
     const one = services(answered, []);
