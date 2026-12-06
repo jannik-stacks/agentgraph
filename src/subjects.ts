@@ -92,7 +92,6 @@ export const FindSubjects = Rpc.make('subjects.find', {
 
 export const ReadBase = Rpc.make('checkout.base', {
   payload: {
-    instance: Schema.String,
     workflow: Schema.String,
     run: Schema.String,
     stacks: Schema.Boolean,

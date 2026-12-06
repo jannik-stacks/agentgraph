@@ -3,7 +3,7 @@ import { Effect, Struct } from 'effect';
 import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { type Event, type Issue, readIssueNumber } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { getRunInstance, Store, type StoreError } from '../store.ts';
+import { Store, type StoreError } from '../store.ts';
 import {
   findSubjects,
   ReadBase,
@@ -72,7 +72,6 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const taken: string[] = [];
       const prepare = Effect.suspend(() =>
         runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
-          instance: getRunInstance(store.getRunDir(run.id)),
           workflow: w.name,
           run: run.id,
           stacks: !!graph.stacks,
