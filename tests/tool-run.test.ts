@@ -685,7 +685,10 @@ export default definePlugin({
     expect(events).toContain('Added hello.');
   });
 
-  it('fails a step whose subject plugin gives no verdict, and names the plugin', async () => {
+  it.each([
+    ['verdict', ['plan']],
+    ['plan', ['verdict']],
+  ])('fails a step whose subject plugin gives no %s, and names the plugin', async (missing, kept) => {
     const unjudged = (graph: Graph): Graph => ({
       ...graph,
       registry: {
@@ -694,28 +697,30 @@ export default definePlugin({
           h.plugin === 'folder' && drafts
             ? {
                 ...h,
-                drafts: async (...a: Parameters<typeof drafts>) => ({
-                  drafts: ((await drafts(...a)) as { drafts: unknown[] }).drafts,
-                }),
+                drafts: async (...a: Parameters<typeof drafts>) => {
+                  const frozen = (await drafts(...a)) as Record<string, unknown>;
+                  return Object.fromEntries(['drafts', ...kept].map(k => [k, frozen[k]]));
+                },
               }
             : { ...h, ...(drafts && { drafts }) }
         ),
       },
     });
     const opening = runOpening(
-      'tool-unjudged',
+      `tool-no-${missing}`,
       '  implement: { agent: implementor }',
-      [],
+      [{ name: 'folder_comment', arguments: { body: 'Added hello.' } }],
       ['folder.comment'],
       undefined,
       {},
       unjudged
     );
     const outcome = await opening.then(
-      o => JSON.stringify(o.done),
+      o => JSON.stringify(o),
       (e: unknown) => String(e)
     );
-    expect(outcome).toContain('drafts of plugin folder: no verdict');
+    expect(outcome).toContain('drafts of plugin folder: no verdict or plan');
+    expect(outcome).not.toContain('Added hello.');
   });
 
   it('keeps the drafts a step froze for checks run after the run ended', async () => {

@@ -50,14 +50,15 @@ export const runDraftHooks = (
     for (const hook of hooks.filter(h => h.plugin !== run.subject.plugin)) {
       const { drafts, verdict, plan } = yield* freeze(hook, { run: view, ...Struct.pick(facts, ['ensure', 'aside']) });
       if (verdict || plan)
-        return yield* makeInfraError(`drafts of plugin ${hook.plugin}: not the subject's plugin, so no verdict`);
+        return yield* makeInfraError(`drafts of plugin ${hook.plugin}: only the subject's plugin gives a verdict`);
       taken.set(hook, drafts);
     }
     const owner = hooks.find(h => h.plugin === run.subject.plugin);
     const own = owner && (yield* freeze(owner, { ...facts, run: view, frozen: listFrozen() }));
-    if (!owner || !own?.verdict) return yield* makeInfraError(`drafts of plugin ${run.subject.plugin}: no verdict`);
+    if (!owner || !own?.verdict || !own.plan)
+      return yield* makeInfraError(`drafts of plugin ${run.subject.plugin}: no verdict or plan`);
     taken.set(owner, own.drafts);
-    return { drafts: listFrozen(), verdict: own.verdict, plan: own.plan ?? [] };
+    return { drafts: listFrozen(), verdict: own.verdict, plan: own.plan };
   });
 
 export const runStatusHooks = (
