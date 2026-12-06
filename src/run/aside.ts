@@ -63,7 +63,7 @@ const runAsideSession = (
         }
       : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
-    const refused = ['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])];
+    const refused = new Set(['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])]);
     const tools = open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
@@ -91,7 +91,7 @@ const runAsideSession = (
         runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name, ...(pr && { to: pr.number }) }),
         ({ drafts, verdict, plan }) => {
           const drafted = drafts.map(d => d.draft).filter(Schema.is(Drafted));
-          const foreign = drafted.filter(p => refused.includes(p.kind));
+          const foreign = drafted.filter(p => refused.has(p.kind));
           return {
             plan,
             back: drafted.find(p => p.kind === 'back'),
