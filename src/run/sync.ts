@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Stream } from 'effect';
 import {
   findSubjects,
   makeOpenListing,
@@ -6,10 +6,9 @@ import {
   runSubjectRequest,
   Subjects,
   writeSubject,
-  TrackerError,
+  type TrackerError,
 } from '../subjects.ts';
 import { type VerbCall, findBranchPull, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
-import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
@@ -45,12 +44,6 @@ import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, type Trace } from '../record.ts';
 
-export const parseRunMeta = (meta: Run['meta']) =>
-  Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(
-    Effect.map(decoded => (decoded ? { meta: decoded } : {})),
-    Effect.mapError(() => new TrackerError({ message: 'invalid run metadata' }))
-  );
-
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
@@ -79,15 +72,13 @@ const readSync = (
   options: {
     issue?: number;
     marked?: boolean | undefined;
-    meta?: Run['meta'];
     fork?: DriveFork | undefined;
     calls?: readonly VerbCall[];
     listing?: ReturnType<typeof findSubjects>;
   } = {}
 ) =>
   Effect.gen(function* () {
-    const { issue: only, marked = false, meta, fork, calls = [], listing } = options;
-    const supplied = yield* parseRunMeta(meta);
+    const { issue: only, marked = false, fork, calls = [], listing } = options;
     const store = yield* Store;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
     const all = yield* store.list();
@@ -109,7 +100,6 @@ const readSync = (
       only,
       marked,
       fork,
-      supplied,
       store,
       mine,
       all,
@@ -310,7 +300,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
 const startSyncRun = (s: SyncState, w: Workflow, issue: number, at: string, m?: VerbCall, restart?: string) =>
   Effect.gen(function* () {
     const { step, ...kept } = findResumedStart(s.all.map(s.current), w, issue, restart);
-    const seed = { ...kept, ...s.supplied, ...(m && { replyTo: s.findReplyThreads([m]) }), started: at };
+    const seed = { ...kept, ...(m && { replyTo: s.findReplyThreads([m]) }), started: at };
     const call = m && s.calls.includes(m) && { call: m };
     const p = { workflow: w.name, issue, ...(step && { step }) };
     const run = yield* startWorkflowRun(s.graph, p, seed, { inputs: true, ...call });

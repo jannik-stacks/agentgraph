@@ -23,7 +23,7 @@ import { findCalls, findRouter, runCallWaiters, writeHandled } from './events.ts
 import { isPlainPath, maxPluginFileBytes } from '../read.ts';
 import { isOnSubject, type Run, type RunRecord } from '../record.ts';
 
-import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
+import { type DriveFork, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
 const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
@@ -60,7 +60,7 @@ const readUnlockedRun = (id: string) =>
 
 const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });
 
-const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<Run['meta']> }) =>
+const startVerbRun = (graph: Graph, call: VerbCall) =>
   Effect.gen(function* () {
     if (call.workflow === undefined || call.issue === undefined)
       return yield* refuse('start takes a workflow and an issue');
@@ -80,7 +80,6 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     const seed = {
       ...kept,
       ...(text && { replyTo: [{ issue: p.issue, ...(comment && { id: comment }), ...(under && { under }) }] }),
-      ...meta,
       parent: call.source.origin,
       started: call.at,
       startKey: call.id,
@@ -125,7 +124,6 @@ const findAcceptedRun = (call: VerbCall) =>
 const dispatchInstruction = (
   graph: Graph,
   call: Instruction,
-  meta?: Run['meta'],
   queue?: boolean,
   placed?: Run
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
@@ -142,7 +140,6 @@ const dispatchInstruction = (
       });
       return runs.filter(r => r !== undefined);
     }
-    const supplied = yield* parseRunMeta(meta);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
@@ -152,7 +149,7 @@ const dispatchInstruction = (
       const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
       return yield* Effect.forEach(parked, r => resumeRun(graph, r.id));
     }
-    if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
+    if (call.verb === 'start') return yield* startVerbRun(graph, call);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     const accepted = yield* findAcceptedRun(call);
     if (accepted) return [accepted];
@@ -180,14 +177,13 @@ const dispatchInstruction = (
     } else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     if (queue && target) return [target];
-    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [named] };
+    const sync = { issue: queued.issue, marked: true, calls: [named] };
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync);
   });
 
 export const runInstruction = (
   graph: Graph,
   given: Instruction,
-  meta?: Run['meta'],
   queue?: boolean,
   gates = new Map<number, Semaphore.Semaphore>(),
   fork?: DriveFork
@@ -200,7 +196,7 @@ export const runInstruction = (
     const { call } = yield* placing;
     const driven = Effect.flatMap(placing, fresh =>
       Object.is(fresh.call.issue, call.issue)
-        ? dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
+        ? dispatchInstruction(graph, fresh.call, queue, fresh.placed)
         : Effect.fail(refuse(`the owner of #${call.issue} changed`, true))
     );
     const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;

@@ -1,6 +1,6 @@
 import { Schema, Struct, type Types } from 'effect';
 import { Applied, NonNegativeInt, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
-import { JsonValue, PluginMetadata } from './meta.ts';
+import { JsonValue } from './meta.ts';
 import { Control, Draft, OptionalText, Push } from './proposal.ts';
 import { Positive, SavedSession, SessionEnd, SessionEvent, SessionSpec, StopReason, Strings } from './schemas.ts';
 import { Flag, ResourceUsage } from './exec.ts';
@@ -75,7 +75,6 @@ export const Checkpoint = Schema.Struct({
 
 const RunFields = {
   ...Checkpoint.fields,
-  meta: Schema.optionalKey(PluginMetadata),
   title: OptionalText,
   body: OptionalText,
   sessions: Schema.Record(Schema.String, SavedSession),

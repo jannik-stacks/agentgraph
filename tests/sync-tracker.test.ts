@@ -111,7 +111,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const slots = { sessions: makeSlots(), parallel: makeSlots() };
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
-      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, undefined, fork, drives.gates)).pipe(
+      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, fork, drives.gates)).pipe(
         Effect.provide(layer),
         Effect.provideService(slotsRef, slots)
       )
@@ -119,7 +119,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const poll = () =>
     takeStarts(where, services(where, []).run, graph, instruction =>
       Effect.runPromise(
-        syncTracker(drives, fork => runInstruction(graph, instruction, undefined, true, drives.gates, fork)).pipe(
+        syncTracker(drives, fork => runInstruction(graph, instruction, true, drives.gates, fork)).pipe(
           Effect.provide(layer),
           Effect.provideService(slotsRef, slots)
         )

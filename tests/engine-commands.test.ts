@@ -75,7 +75,7 @@ describe('engine commands', () => {
         graph: small,
         tracker: 'folder',
         instancesChanged: { commander: more => registry.instancesChanged.commander!({ ...host, ...more }) },
-        drive: instruction => run(runInstruction(small, instruction, undefined, true)),
+        drive: instruction => run(runInstruction(small, instruction, true)),
       });
       await watching.stop();
       const path = join(host.data, 'plugins', 'commander', 'result.json');
@@ -122,7 +122,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: merging,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(merging, instruction, true)),
     });
     const moved = await callAs('mover')(engine.moveRun, { id: 'run-7', ...move }).then(r => r.status);
     await watching.stop();
@@ -152,7 +152,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: merging,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(merging, instruction, true)),
     });
     const call = callAs('asker');
     const told = await call(engine.tellRun, { id: 'run-7', text: 'please undo the greeting' });
@@ -190,7 +190,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: both,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(both, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(both, instruction, true)),
     });
     await callAs('github')(engine.stopRun, { id: 'run-7', reply: 7, why: 'closed' });
     await watching.stop();
@@ -227,7 +227,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: twice,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(twice, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(twice, instruction, true)),
     });
     const move = { id: 'run-7', reply: 7, at: '2026-10-16T00:00:05.000Z', move: 'pass' } as const;
     const moveTwice = async (keys: [string, string]) => {
@@ -330,7 +330,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: merging,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(merging, instruction, true)),
     });
     const tell = (at: string) =>
       callAs('teller')(engine.tellRun, { id: 'run-7', text: 'hi', at }).then(
@@ -360,7 +360,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: merging,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(merging, instruction, true)),
     });
     const tell = callAs('teller');
     await tell(engine.tellRun, { id: 'run-7', text: 'one', comment: 'c1', reply: 8 } as never);
@@ -388,7 +388,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: guarded,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(guarded, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(guarded, instruction, true)),
     });
     const stop = (actor: string) =>
       callAs('github')(engine.stopRun, { id: 'run-7', why: 'closed', actor }).then(
@@ -415,7 +415,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const started = run(runInstruction(small, call, undefined, true, new Map([[7, gate]])));
+    const started = run(runInstruction(small, call, true, new Map([[7, gate]])));
     await new Promise(done => setTimeout(done, 300));
     const before = await run(Effect.flatMap(Store, s => s.list()));
     await Effect.runPromise(Semaphore.release(gate, 1));
@@ -450,7 +450,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    await run(runInstruction(small, call, undefined, true, new Map(), (_, effect) => Effect.asVoid(effect)));
+    await run(runInstruction(small, call, true, new Map(), (_, effect) => Effect.asVoid(effect)));
     const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
     expect([(await run(Effect.flatMap(Store, s => s.get(child.id))))?.status, woken.length]).toEqual(['stopped', 1]);
   });
@@ -484,7 +484,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const stopping = run(runInstruction(small, call, undefined, true, new Map(), (_, effect) => Effect.asVoid(effect)));
+    const stopping = run(runInstruction(small, call, true, new Map(), (_, effect) => Effect.asVoid(effect)));
     await new Promise(done => setTimeout(done, 300));
     await run(Effect.flatMap(Store, s => s.put({ ...child, status: 'stopped', ended: new Date().toISOString() })));
     await release();
@@ -570,7 +570,7 @@ describe('engine commands', () => {
       data: where.data,
       graph: merging,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(merging, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(merging, instruction, true)),
     });
     const refused = await callAs('ender')(engine.endSession, { id: 'run-7', why: 'enough' }).catch(
       (e: { reason: string }) => e.reason
@@ -593,7 +593,7 @@ describe('engine commands', () => {
       data: where.data,
       graph,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(graph, instruction, true)),
     });
     const call = callAs('keeper');
     const reason = (e: { reason: string }) => e.reason;
@@ -784,7 +784,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const [started] = await run(runInstruction(graph, call, undefined, true));
+    const [started] = await run(runInstruction(graph, call, true));
     expect(held.map(names => names.includes(`${started!.id}.lock`))).toEqual([true]);
   });
 
@@ -794,7 +794,7 @@ describe('engine commands', () => {
     const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
     const input = { step: 'nonexistent' };
     const call = { verb: 'start', workflow: 'issue', issue: 7, input, id: 'c', at: new Date().toISOString(), source };
-    const refused = await run(Effect.flip(runInstruction(small, call, undefined, true)));
+    const refused = await run(Effect.flip(runInstruction(small, call, true)));
     expect([refused.message, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([
       'issue has no step nonexistent',
       0,
@@ -834,12 +834,12 @@ describe('named delivery', () => {
     const { run } = services(where, []);
     await run(putRun());
     const told = makeCliCall('answer', { issue: 7, input: { text: 'use v2' } });
-    await run(runInstruction(merging, told, undefined, true));
+    await run(runInstruction(merging, told, true));
     const heard = await run(readCallOutcome(flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     const running = (await run(readRun))?.status;
     const stop = makeCliCall('stop', { issue: 7, input: { why: 'enough' } });
-    await run(runInstruction(merging, stop, undefined, true));
+    await run(runInstruction(merging, stop, true));
     const both = await run(readCallOutcome(flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     expect([heard?.outcome, running, both?.outcome, (await run(readRun))?.status]).toEqual([
@@ -874,7 +874,7 @@ describe('named delivery', () => {
     const { run } = services(where, []);
     await run(putRun());
     const cancel = makeCliCall('cancel', { issue: 7, workflow: 'issue' });
-    await run(runInstruction(merging, cancel, undefined, true));
+    await run(runInstruction(merging, cancel, true));
     const quiet = { ...flow, on: {} };
     const heard = await run(readCallOutcome(quiet, (await run(readRun))!));
     expect([heard?.outcome, (await run(readCalls('run-7'))).map(c => c.run)]).toEqual([
@@ -910,8 +910,8 @@ describe('named delivery', () => {
       )
     );
     const stop = (id: string) => makeCliCall('stop', { id: '7:closed:a', run: id, issue: 7, input: { why: 'closed' } });
-    await run(runInstruction(both, stop('run-7'), undefined, true));
-    const [second] = await run(runInstruction(both, stop('run-8'), undefined, true));
+    await run(runInstruction(both, stop('run-7'), true));
+    const [second] = await run(runInstruction(both, stop('run-8'), true));
     expect([second?.id, (await run(readCalls('run-8'))).map(c => c.id)]).toEqual(['run-8', ['7:closed:a']]);
   });
 
@@ -925,10 +925,10 @@ describe('named delivery', () => {
     const moved = { ...makeOutcomeLine('implement', { kind: 'ask', question: 'Which file?' }, stored), at: ago(20) };
     await run(Effect.flatMap(Store, s => s.trace('run-7', moved)));
     const stop = (more: Partial<VerbCall>) => makeCliCall('stop', { issue: 7, at: ago(40), ...more });
-    await run(runInstruction(merging, stop({}), undefined, true));
+    await run(runInstruction(merging, stop({}), true));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     const kept = (await run(readRun))?.status;
-    await run(runInstruction(merging, stop({ run: 'run-7' }), undefined, true));
+    await run(runInstruction(merging, stop({ run: 'run-7' }), true));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     expect([kept, (await run(readRun))?.status]).toEqual(['waiting', 'stopped']);
   });
@@ -956,9 +956,9 @@ describe('named delivery', () => {
     const { run } = services(where, []);
     await run(putRun({ status: 'waiting', waiting: { on: 'engine' }, retried: true }));
     const resume = makeCliCall('resume', { run: 'run-7', issue: 7 });
-    await run(runInstruction(merging, resume, undefined, true));
+    await run(runInstruction(merging, resume, true));
     const off = { ...merging, commands: { resume: false } };
-    const refused = await run(Effect.flip(runInstruction(off, resume, undefined, true)));
+    const refused = await run(Effect.flip(runInstruction(off, resume, true)));
     expect(refused.message).toBe('resume is turned off here.');
   });
 
@@ -967,9 +967,9 @@ describe('named delivery', () => {
     const { run } = services(where, []);
     await run(putRun());
     const stop = makeCliCall('stop', { id: 'k', run: 'run-7', issue: 7 });
-    await run(runInstruction(merging, stop, undefined, true));
+    await run(runInstruction(merging, stop, true));
     const { run: _run, issue: _issue, ...loose } = stop;
-    const refused = await run(Effect.flip(runInstruction(merging, loose, undefined, true)));
+    const refused = await run(Effect.flip(runInstruction(merging, loose, true)));
     expect(refused.message).toBe('no run undefined');
   });
 
@@ -977,13 +977,13 @@ describe('named delivery', () => {
     const answered = world();
     const one = services(answered, []);
     const told = makeCliCall('answer', { issue: 7, input: { text: 'go' } });
-    const [begun] = (await one.run(runInstruction(merging, told, undefined, true))).filter(isOnSubject);
+    const [begun] = (await one.run(runInstruction(merging, told, true))).filter(isOnSubject);
     const heard = await one.run(readCallOutcome(flow, begun!));
     const restarted = world();
     const two = services(restarted, []);
     await two.run(putRun({ status: 'done', ended: '2026-10-16T00:00:02.000Z' }));
     const restart = makeCliCall('restart', { issue: 7, input: { step: 'implement' } });
-    const [again] = (await two.run(runInstruction(merging, restart, undefined, true))).filter(isOnSubject);
+    const [again] = (await two.run(runInstruction(merging, restart, true))).filter(isOnSubject);
     const calls = await two.run(readCalls(again!.id));
     expect([
       heard?.outcome,

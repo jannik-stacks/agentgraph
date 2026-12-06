@@ -110,27 +110,6 @@ describe('syncIssue', () => {
     expect(cli).toHaveLength(source === 'cli' ? 1 : 0);
   });
 
-  it('persists caller metadata on dispatch and ordinary tick starts before the first trace', async () => {
-    const where = world();
-    const meta = { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: null } } };
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [begun] = await run(runInstruction(small, makeCliCall('start', { workflow: 'issue', issue: 7 }), meta));
-    expect(readTrace(where.data, begun!.id)[0]).toMatchObject({ saved: { meta } });
-    const other = world();
-    const direct = services(other, [[start('b'), reply({ kind: 'ask', question: 'Continue?' })]]);
-    const [ticked] = await direct.run(syncIssue(small, { issue: 7, meta }));
-    expect(readTrace(other.data, ticked!.id)[0]).toMatchObject({ saved: { meta } });
-  });
-
-  it('rejects invalid metadata before dispatch records anything', async () => {
-    const where = world();
-    const { run } = services(where, []);
-    await expect(
-      run(runInstruction(small, makeCliCall('start', { workflow: 'issue', issue: 7 }), { bench: undefined } as never))
-    ).rejects.toThrow();
-    expect(await run(Effect.flatMap(Store, store => store.list()))).toEqual([]);
-  });
-
   it('refreshes the status header and keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);

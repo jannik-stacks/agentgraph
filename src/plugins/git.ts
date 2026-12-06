@@ -518,8 +518,9 @@ export const getBranchLock = (mirror: string, branch: string) => {
   return branchLocks.get(key) ?? branchLocks.set(key, Semaphore.makeUnsafe(1)).get(key)!;
 };
 
-type ListedRun = Omit<Run, 'meta'>;
 type Pulled = Pick<Issue, 'state' | 'pull'>;
+
+const isLive = (r: Run) => !isRunDone(r) || !!r.pendingChecks;
 
 export const removeIdleMirrorBranches = <E, F, R>(o: {
   mirror: string;
@@ -527,18 +528,17 @@ export const removeIdleMirrorBranches = <E, F, R>(o: {
   fetched: readonly Pulled[];
   readBranches: Effect.Effect<readonly string[], SandboxError>;
   removeBranch: (input: Rpc.Payload<typeof requests.removeBranch>) => Effect.Effect<void, SandboxError>;
-  listRuns: Effect.Effect<readonly ListedRun[], E, R>;
+  listRuns: Effect.Effect<readonly Run[], E, R>;
   findPulls: (branch: string) => Effect.Effect<readonly Pulled[], F, R>;
 }) =>
   Effect.gen(function* () {
     const kept = yield* o.listRuns;
     const names = yield* o.readBranches.pipe(Effect.catch(e => Effect.as(Effect.logWarning('local branches', e), [])));
-    const uses = (branch: string) => (r: ListedRun) => {
+    const uses = (branch: string) => (r: Run) => {
       if (r.checkout) return r.checkout.branch === branch;
       const template = o.branches[r.workflow];
       return !!template && isTemplateBranch(template, branch, readIssueNumber(r.subject));
     };
-    const isLive = (r: ListedRun) => !isRunDone(r) || !!r.pendingChecks;
     for (const branch of names.filter(isAgentBranch)) {
       const using = kept.filter(uses(branch));
       if (!using.length || using.some(isLive)) continue;

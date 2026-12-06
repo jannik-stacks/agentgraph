@@ -12,7 +12,7 @@ import { world, services, say, comment, makeTestEvent, readTrace, syncWithStarts
 import { merging, waiting } from './tick-fixtures.ts';
 
 const ask = (text: string, at: string) =>
-  runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
+  runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), true);
 
 const issue = merging.workflows.issue;
 const hears = (on: Partial<(typeof issue)['on']>) => ({

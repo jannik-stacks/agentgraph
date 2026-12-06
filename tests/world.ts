@@ -151,7 +151,7 @@ export const takeStarts = async (
   where: Pick<ReturnType<typeof world>, 'data' | 'tracker'>,
   run: ReturnType<typeof services>['run'],
   graph: Graph,
-  drive: ServedInstance['drive'] = instruction => run(runInstruction(graph, instruction, undefined, true))
+  drive: ServedInstance['drive'] = instruction => run(runInstruction(graph, instruction, true))
 ) => {
   const { instancesChanged } = await readPlugins([folder(), comments()]);
   const name = basename(dirname(where.data));

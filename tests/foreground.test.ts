@@ -47,7 +47,7 @@ const driveSaying = async (event: Parameters<typeof say>[1]) => {
   let driving = false;
   const served = serveWorld(where, {
     instancesChanged: { folder: more => instancesChanged.folder!({ data: where.data, env: {}, ...more }) },
-    drive: instruction => (told.push(driving), run(runInstruction(merging, instruction, undefined, true))),
+    drive: instruction => (told.push(driving), run(runInstruction(merging, instruction, true))),
   });
   let first = true;
   await runServed(makeWatchHost(), served, async () => {
@@ -76,7 +76,7 @@ const driveWaiting = async (tell: (pass: number, started: Promise<void>) => Prom
     drive: async instruction => {
       markStarted();
       await sleep(slow);
-      return run(runInstruction(merging, instruction, undefined, true));
+      return run(runInstruction(merging, instruction, true));
     },
   });
   const runs = await runServed(makeWatchHost(), served, () => run(syncIssue(merging, { issue: 7, marked: true })));

@@ -1,6 +1,6 @@
 import { Schema, Struct } from 'effect';
 import { CheckMode, ResultType } from './result.ts';
-import { JsonValue, PluginMetadata } from './meta.ts';
+import { JsonValue } from './meta.ts';
 import type { Event } from './event.ts';
 
 import { isWaitingOnPeople, type Run, type RunRecord, type Trace } from './record.ts';
@@ -33,7 +33,6 @@ const Row = Schema.Struct({
   dead: Schema.optionalKey(Schema.String),
   axes: Schema.Record(Schema.String, Schema.String),
   results: Schema.Record(Schema.String, Measurement),
-  meta: Schema.optionalKey(PluginMetadata),
 });
 
 export const ResultSheet = Schema.Struct({

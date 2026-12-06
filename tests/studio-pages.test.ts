@@ -117,8 +117,8 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
         workflow: 'issue',
         status: 'done',
         started: 'now',
-        meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { arm: 'candidate' } } } },
       }),
+      meta: { engine: { origin: 'invalid' }, tool: 'old-caller-data' },
       config: { token: 'FAKE-private-results-value' },
     })
   );
@@ -131,11 +131,10 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
     expect(response.status).toBe(200);
     expect(JSON.parse(text).sheet.runs[0]).toMatchObject({
       key: 'r1',
-      axes: { plugin: 'bench', job: 'smoke' },
-      meta: { engine: { origin: { input: { arm: 'candidate' } } } },
     });
     expect(text).not.toContain(dir);
     expect(text).not.toContain('FAKE-private-results-value');
+    expect(text).not.toContain('old-caller-data');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
     expect(manifest).toContain('"href":"/results"');
     expect(manifest).not.toContain(dir);

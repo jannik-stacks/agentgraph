@@ -533,7 +533,6 @@ describe('start with one issue', () => {
       graph: sandbox,
       issue: 7,
       data: where.data,
-      meta: { bench: { case: 'greeting' } },
       labels: { case: 'greeting', arm: 'v2' },
     };
     writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
@@ -547,7 +546,7 @@ describe('start with one issue', () => {
     });
     const parked = await main({ ...one, setup: await readTestSetup(env) }, doubles);
     expect(parked.map(r => [r.step, r.status, r.tries])).toEqual([['merge', 'waiting', 0]]);
-    expect(parked[0]!.meta).toEqual(one.meta);
+    expect(parked[0]).not.toHaveProperty('meta');
     expect(JSON.parse(readFileSync(join(where.data, 'plugins', 'limits', `${parked[0]!.id}.json`), 'utf8'))).toEqual({
       minutes: { value: 20 },
       usdPerRun: { value: 2 },

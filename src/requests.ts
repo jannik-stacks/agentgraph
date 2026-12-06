@@ -1,5 +1,5 @@
 import type { KeyLocation } from './keys.ts';
-import { type Redacted, Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
 import { Applied, Event, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { getSha } from './hash.ts';
@@ -108,7 +108,7 @@ const Spend = Schema.Struct({
 });
 
 export const RunView = Run.mapFields(f => ({
-  ...Struct.omit(f, ['meta']),
+  ...f,
   instance: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   steps: Schema.optionalKey(Schema.Array(Schema.String)),

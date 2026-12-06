@@ -317,7 +317,7 @@ describe('resumeRun', () => {
       data: where.data,
       graph,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(graph, instruction, true)),
     });
     return watching;
   };

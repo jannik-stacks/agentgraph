@@ -27,11 +27,10 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
     fetched.unshift(...listed);
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const all = yield* Effect.flatMap(Store, s => s.list());
-    const look = (n: number, meta?: Run['meta']) =>
+    const look = (n: number) =>
       syncIssue(graph, {
         issue: n,
         marked: true,
-        meta,
         listing,
         fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, cached))),
       }).pipe(
@@ -49,7 +48,6 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
 
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
-  meta?: Run['meta'],
   fork?: DriveFork,
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
@@ -60,7 +58,7 @@ export const scanIssuesAndRunningRuns = (
     const open = listed.filter(t => !t.pull);
     const held = runs.map(r => readIssueNumber(r.subject));
     const issues = [...new Set([...held, ...open.map(t => t.number)])];
-    const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n, meta)), {
+    const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n)), {
       concurrency: graph.limits.parallel,
     })).flat();
     yield* Effect.flatMap(Effect.zip(Sandbox, readDataDir), ([s, data]) =>

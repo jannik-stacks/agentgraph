@@ -21,7 +21,6 @@ export const listedRunFields = [
   'reason',
   'waiting',
   'costNote',
-  'meta',
   'replyTo',
   'parent',
   'started',

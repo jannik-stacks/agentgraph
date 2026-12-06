@@ -92,7 +92,7 @@ describe('call ingress', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const started = await run(
-      runInstruction(merging, makeCliCall('start', { issue: 8, workflow: 'issue', input: {} }), undefined, true)
+      runInstruction(merging, makeCliCall('start', { issue: 8, workflow: 'issue', input: {} }), true)
     );
     expect(started.map(r => r.subject?.id)).toEqual(['8']);
   });

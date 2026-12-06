@@ -97,7 +97,7 @@ export const ReadBase = Rpc.make('checkout.base', {
     base: OptionalText,
     issue: Issue,
     listing: Schema.optionalKey(Schema.Array(Issue)),
-    runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))),
+    runs: Schema.Array(Run),
     taken: Schema.Array(Schema.String),
     issues: Schema.Array(SubjectRead),
     tried: Schema.Array(PositiveInt),

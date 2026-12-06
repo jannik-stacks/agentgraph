@@ -309,7 +309,7 @@ describe('session input and output', () => {
     await run(
       Effect.flatMap(Effect.all([Subjects, Store]), ([s, store]) =>
         Effect.provideService(
-          runInstruction(graph, answer, undefined, true),
+          runInstruction(graph, answer, true),
           Subjects,
           Subjects.of({
             ...s,
@@ -334,7 +334,7 @@ describe('session input and output', () => {
       Effect.flatMap(Subjects, s =>
         Effect.flip(
           Effect.provideService(
-            runInstruction(graph, answer, undefined, true),
+            runInstruction(graph, answer, true),
             Subjects,
             Subjects.of({
               ...s,

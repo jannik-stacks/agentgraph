@@ -8,7 +8,7 @@ import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { RequestHost } from '../src/plugin.ts';
 import { readSubject, writeSubject } from '../src/subjects.ts';
-import { fileStore, Store } from '../src/store.ts';
+import { fileStore, Store, writeFileAtomic } from '../src/store.ts';
 import { SessionStop } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
@@ -167,6 +167,8 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     [false, 'waiting', undefined],
   ])('resumes on the next sync when a label changes, trusted %s', async (trusted, status, reason) => {
     const where = world();
+    const file = join(where.data, 'plugins', 'limits', 'run-7.json');
+    writeFileAtomic(file, 'invalid plugin data');
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     await run(driveStored(w, fresh(), capped));
     await label(where, 'agent:usd-per-run:3', trusted ? 'morgan' : 'agentgraph[bot]');
@@ -324,14 +326,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       registry: { ...graph.registry, hooks: graph.registry.hooks.filter(h => h.plugin !== 'limits') },
     };
     const where = world();
+    const file = join(where.data, 'plugins', 'limits', 'run-7.json');
+    writeFileAtomic(file, 'invalid plugin data');
     const { run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const asked = await run(driveStored(w, fresh(), off));
-    expect([asked.status, asked.reason, asked.minutes, readStored(where)]).toEqual([
-      'waiting',
-      'Done?',
-      undefined,
-      undefined,
-    ]);
+    expect(readFileSync(file, 'utf8')).toBe('invalid plugin data');
+    expect([asked.status, asked.reason, asked.minutes]).toEqual(['waiting', 'Done?', undefined]);
     const late = world();
     const { seen, drive } = timingOut(late);
     const parked = await drive(fresh(), off);

@@ -245,7 +245,7 @@ describe('coworker', () => {
       data: where.data,
       graph,
       tracker: 'folder',
-      drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+      drive: instruction => run(runInstruction(graph, instruction, true)),
     });
     await test(callAs('teller')).finally(() => watching.stop());
   };

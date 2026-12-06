@@ -34,7 +34,7 @@ import {
 import { small, merging, waiting } from './tick-fixtures.ts';
 
 const ask = (text: string, at: string) =>
-  runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), undefined, true);
+  runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), true);
 import type { SessionEvent, SessionSpec } from '../src/schemas.ts';
 import { SandboxError } from '../src/exec.ts';
 
@@ -275,7 +275,7 @@ describe('syncIssue', () => {
     ]);
     await run(waiting(where));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'check the docs' } });
-    await run(runInstruction(merging, said, undefined, true));
+    await run(runInstruction(merging, said, true));
     await syncWithStarts(where, run, merging, { issue: 7 });
     await syncWithStarts(where, run, merging, { issue: 7 });
     expect(specs).toHaveLength(1);
@@ -287,7 +287,7 @@ describe('syncIssue', () => {
     await run(waiting(where));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const held = new Map([[7, Semaphore.makeUnsafe(0)]]);
-    const queued = await run(runInstruction(merging, said, undefined, true, held).pipe(Effect.timeout('5 seconds')));
+    const queued = await run(runInstruction(merging, said, true, held).pipe(Effect.timeout('5 seconds')));
     expect(queued.map(r => r.id)).toEqual(['run-7']);
   });
 
@@ -305,7 +305,7 @@ describe('syncIssue', () => {
       )
     );
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
-    const refused = await run(Effect.flip(runInstruction(merging, said, undefined, true)));
+    const refused = await run(Effect.flip(runInstruction(merging, said, true)));
     expect(refused).toMatchObject({ busy: true });
   });
 
@@ -318,9 +318,7 @@ describe('syncIssue', () => {
     await run(Effect.andThen(waiting(where), ended));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const locked = Effect.flatMap(Store, s => s.lock('run-7'));
-    const refused = await run(
-      Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, undefined, true))))
-    );
+    const refused = await run(Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, true)))));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
     expect([refused, stored?.pendingComments]).toMatchObject([{ busy: true }, undefined]);
   });

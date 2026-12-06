@@ -44,7 +44,7 @@ it('starts a run through startRun when a slot of its own clock comes due and hol
     graph,
     tracker: 'folder',
     instancesChanged: { schedule: more => registry.instancesChanged.schedule!({ ...host, ...more }) },
-    drive: instruction => run(runInstruction(graph, instruction, undefined, true)),
+    drive: instruction => run(runInstruction(graph, instruction, true)),
   });
   await advance(29);
   expect(await listRuns()).toEqual([]);

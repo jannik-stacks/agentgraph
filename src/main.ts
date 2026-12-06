@@ -17,7 +17,7 @@ import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
 import { useFallback } from './run/served.ts';
-import { type Run, type RunRecord } from './record.ts';
+import { type RunRecord } from './record.ts';
 
 const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');
@@ -121,7 +121,6 @@ export const start = (
     data: string;
     instruction?: Instruction;
     queue?: boolean;
-    meta?: Run['meta'];
     labels?: ReturnType<typeof parseLabels>;
     marked?: true;
     base?: string;
@@ -156,10 +155,10 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runInstruction(graph, one.instruction, one.meta, one.queue, pool?.gates, fork)
+        ? runInstruction(graph, one.instruction, one.queue, pool?.gates, fork)
         : one.issue === 'all'
-          ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
-          : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
+          ? scanIssuesAndRunningRuns(graph, fork, pool?.gates)
+          : syncIssue(graph, { issue: one.issue, marked: one.marked, fork });
       return Effect.provide(
         !Object.keys(labels).length
           ? driven

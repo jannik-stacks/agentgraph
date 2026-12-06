@@ -28,7 +28,6 @@ import { gunzip, gzip, zstdCompress, zstdDecompress } from 'node:zlib';
 import { Context, Data, Effect, Layer, Predicate, Schema, Stream, type Scope, Semaphore } from 'effect';
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
-import { PluginMetadata, getRunOrigin } from './meta.ts';
 import { type Check } from './schemas.ts';
 import type { Event } from './event.ts';
 import type { TrackerError } from './subjects.ts';
@@ -260,15 +259,13 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     get: id => readRun(id).pipe(Effect.map(run => (run && isOnSubject(run) ? run : undefined))),
     listRecords,
     list: filter => listRecords(filter).pipe(Effect.map(runs => runs.filter(isOnSubject))),
-    put: next =>
+    put: given =>
       Effect.gen(function* () {
+        const next = yield* io(getRecordPath(dir, given.id, 'run'), async () =>
+          Schema.decodeUnknownSync(RunRecord)(given)
+        );
         const before = yield* readKept(next.id);
         const path = getRecordPath(dir, next.id, 'run');
-        yield* io(path, async () => {
-          if (next.meta !== undefined && !Schema.is(PluginMetadata)(next.meta)) throw new Error('invalid run metadata');
-          if (before && !isDeepStrictEqual(getRunOrigin(before.meta), getRunOrigin(next.meta)))
-            throw new Error('engine origin cannot change after run creation');
-        });
         const { ended: _ended, ...open } = next;
         const ended = next.ended ?? before?.ended ?? new Date().toISOString();
         const run: RunRecord = isRunDone(next) ? { ...next, ended } : open;

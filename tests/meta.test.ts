@@ -1,19 +1,19 @@
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { PluginMetadata } from '../src/meta.ts';
+import { JsonValue } from '../src/meta.ts';
 
 const cyclic: Record<string, unknown> = {};
 cyclic.self = cyclic;
 const accessor = Object.defineProperty({}, 'value', { get: () => 'hidden', enumerable: true });
 
-describe('run metadata', () => {
+describe('JSON values', () => {
   it.each([
     { bench: null },
     { bench: [true, 1, 'a', { nested: false }] },
     { bench: Object.create(null) },
     { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: {} } } },
   ])('accepts public JSON %j', value => {
-    expect(Schema.decodeUnknownSync(PluginMetadata)(value)).toEqual(value);
+    expect(Schema.decodeUnknownSync(JsonValue)(value)).toEqual(value);
   });
 
   it.each([
@@ -29,16 +29,9 @@ describe('run metadata', () => {
     { bench: Object.assign(Array(1), { extra: true }) },
     { bench: { [Symbol('key')]: 1 } },
     { bench: Array(1) },
-    { '9owner': {} },
-    { Bench: {} },
-    { engine: { origin: { plugin: 'bench' } } },
-    { engine: { anything: true } },
-    { engine: { continued: { plugin: 'tune', version: 'v1', job: 'round1', input: null, at: 'now' } } },
-    { bench: 'é'.repeat(4096) },
-    Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`owner${i}`, 'x'.repeat(7000)])),
     { bench: Array.from({ length: 34 }).reduce<unknown>(value => [value], null) },
     new Date(),
-  ])('rejects invalid or oversized metadata %#', value => {
-    expect(Schema.decodeUnknownResult(PluginMetadata)(value)._tag).toBe('Failure');
+  ])('rejects invalid JSON %#', value => {
+    expect(Schema.decodeUnknownResult(JsonValue)(value)._tag).toBe('Failure');
   });
 });
