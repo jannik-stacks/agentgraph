@@ -79,6 +79,14 @@ describe('call ingress', () => {
     ]);
   });
 
+  it('refuses a call whose owner disagrees with the run it names', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const refused = await run(Effect.flip(runInstruction(merging, stop({ run: 'run-7', issue: 9, on: 8 }))));
+    expect([refused.message, await readStatus(run, 'run-7')]).toEqual(['stop on #8 belongs to #7', 'waiting']);
+  });
+
   it('starts on the subject a start names, even when another run owns it', async () => {
     const where = world();
     const { run } = services(where, []);

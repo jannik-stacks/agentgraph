@@ -1,6 +1,6 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { Control } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects } from '../subjects.ts';
+import { findSubjects, readSubject, Subjects, TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import {
   type Applied,
@@ -143,18 +143,19 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
 
 export const readOwner = <C extends Instruction>(graph: Graph, call: C) =>
   Effect.gen(function* () {
-    if (!('verb' in call) || call.verb === 'start' || call.on !== undefined) return call;
+    if (!('verb' in call) || call.verb === 'start') return call;
+    const place = call.on ?? call.issue;
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const named = runs.find(r => r.id === call.run);
-    if (!named && call.issue === undefined) return call;
+    if (!named && place === undefined) return call;
     const open = named ? [] : yield* findSubjects({ state: 'open' });
     const owner =
       named ??
-      runs.find(
-        r => !isRunOn(r, call.issue) && findRunPull(graph.workflows[r.workflow], r, open)?.number === call.issue
-      );
-    const issue = owner ? readIssueNumber(owner.subject) : call.issue!;
-    return call.issue === undefined || call.issue === issue ? { ...call, issue } : { ...call, issue, on: call.issue };
+      runs.find(r => !isRunOn(r, place) && findRunPull(graph.workflows[r.workflow], r, open)?.number === place);
+    const owned = owner ? readIssueNumber(owner.subject) : place!;
+    if (call.on !== undefined && (call.issue ?? owned) !== owned)
+      return yield* new TrackerError({ message: `${call.verb} on #${place} belongs to #${owned}` });
+    return place === undefined || place === owned ? { ...call, issue: owned } : { ...call, issue: owned, on: place };
   });
 
 export const queueVerbCall = (run: Run, call: VerbCall) =>
