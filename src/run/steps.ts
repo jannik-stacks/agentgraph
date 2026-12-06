@@ -73,29 +73,23 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       const taken: string[] = [];
       const prepared = yield* readNeededSubjects(read =>
         Effect.gen(function* () {
-          const prepare = runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
-            workflow: w.name,
-            run: run.id,
-            stacks: !!graph.stacks,
-            ...(w.branch !== undefined && { template: w.branch }),
-            ...(w.base !== undefined && { base: w.base }),
-            issue,
-            ...(listing && { listing }),
-            runs,
-            taken,
-            ...read,
-          });
-          let answer = yield* prepare;
-          while (
-            !('need' in answer) &&
-            answer.fresh &&
-            answer.branch &&
-            (yield* Effect.isSuccess(sandbox.readHead({ ref: answer.branch })))
-          ) {
+          for (;;) {
+            const answer = yield* runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
+              workflow: w.name,
+              run: run.id,
+              stacks: !!graph.stacks,
+              ...(w.branch !== undefined && { template: w.branch }),
+              ...(w.base !== undefined && { base: w.base }),
+              issue,
+              ...(listing && { listing }),
+              runs,
+              taken,
+              ...read,
+            });
+            if ('need' in answer || !answer.fresh || !answer.branch) return answer;
+            if (!(yield* Effect.isSuccess(sandbox.readHead({ ref: answer.branch })))) return answer;
             taken.push(answer.branch);
-            answer = yield* prepare;
           }
-          return answer;
         })
       );
       const { base, ref, branch: own, stackBase, feedback } = prepared;
