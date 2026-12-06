@@ -4,9 +4,10 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
+import { begin } from '../src/workflow.ts';
 import { makeCliCall, reply, start } from './fixtures.ts';
-import { git, issuePath } from './kit.ts';
-import { comment, readPendingKeys, say, services, syncWithStarts, world } from './world.ts';
+import { git, issuePath, makeIssueSubject } from './kit.ts';
+import { comment, readPendingKeys, readTrace, say, services, syncWithStarts, world } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
 const stop = (fields: Parameters<typeof makeCliCall>[1]) =>
@@ -20,6 +21,13 @@ const readStatus = (run: ReturnType<typeof services>['run'], id: string) =>
     )
   );
 
+const putReviewRun = Effect.flatMap(Store, s =>
+  s.put({
+    ...begin(merging.workflows.issue, { id: 'a-8', subject: makeIssueSubject(8), started: '2026-10-16T00:00:02.000Z' }),
+    checkout: { branch: 'agentgraph/7', base: 'main' },
+  })
+);
+
 describe('call ingress', () => {
   it('sends a call on a pull request to the run whose template branch it is, before any checkout', async () => {
     const where = world();
@@ -29,12 +37,22 @@ describe('call ingress', () => {
     expect(await readStatus(run, 'run-7')).toBe('stopped');
   });
 
-  it('sends a call with a run id to that run', async () => {
+  it('sends a call with a run id to that run and keeps where it was made', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
     await run(runGatedInstruction(merging, stop({ run: 'run-7', issue: 8 })));
     expect(await readStatus(run, 'run-7')).toBe('stopped');
+    const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [t.call] : []));
+    expect(calls).toMatchObject([{ issue: 7, on: 8 }]);
+  });
+
+  it('skips a run on the pull request itself when it picks the owner of a call there', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(Effect.andThen(waiting(where), putReviewRun));
+    await run(runGatedInstruction(merging, stop({ issue: 8 })));
+    expect([await readStatus(run, 'run-7'), await readStatus(run, 'a-8')]).toEqual(['stopped', 'running']);
   });
 
   it('starts on the subject a start names, even when another run owns it', async () => {
@@ -44,7 +62,7 @@ describe('call ingress', () => {
     const started = await run(
       runInstruction(merging, makeCliCall('start', { issue: 8, workflow: 'issue', input: {} }), undefined, true)
     );
-    expect(started.map(r => r.subject.id)).toEqual(['8']);
+    expect(started.map(r => r.subject?.id)).toEqual(['8']);
   });
 
   it('checks a review thread on the pull request the call was made on', async () => {

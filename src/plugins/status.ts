@@ -155,7 +155,7 @@ const readIssueWithPull = (tracker: StatusTracker, run: View, template: string |
     const review = pull === undefined ? undefined : yield* tracker.read(pull);
     const add = (t: IssueWithPull['issue']) => ({
       ...t,
-      events: [...t.events, ...typed.filter(m => (m.issue === review?.number) === (t === review))],
+      events: [...t.events, ...typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review))],
     });
     return { issue: add(issue), ...(review && { pull: add(review) }) };
   });

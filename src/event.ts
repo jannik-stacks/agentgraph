@@ -61,6 +61,7 @@ export const Event = Schema.Struct({
   source: Schema.optionalKey(Schema.String),
   id: Schema.String,
   issue: NonNegativeInt,
+  on: Schema.optionalKey(PositiveInt),
   kind: Schema.Literals([
     'comment',
     'approved',
@@ -97,6 +98,7 @@ export const VerbCall = Schema.Struct({
   id: Schema.String,
   at: Schema.String,
   issue: Schema.optionalKey(PositiveInt),
+  on: Schema.optionalKey(PositiveInt),
   source: Schema.Struct({ origin: Schema.String, actor: Schema.String, trusted: Schema.Boolean }),
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 });

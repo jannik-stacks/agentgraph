@@ -66,7 +66,7 @@ export const readIssueWithPull = (
     const typed = findCallEvents(yield* Stream.runCollect((yield* Store).read(run.id)), false);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => {
-      const own = typed.filter(m => (m.issue === review?.number) === (t === review));
+      const own = typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review));
       const findStart = (m: Event) =>
         own.find(c => c.call?.verb === 'start' && c.comment?.id && c.comment.id === m.comment?.id);
       const events = t.events.map(m => {
@@ -128,7 +128,7 @@ export const findUntakenCalls = (trace: readonly Trace[], handled = readHandled(
 export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[]) => {
   const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
   const isAnswered = (m: Event) =>
-    ['answer', 'refuse'].some(kind => landed.has(getReplyKey(run.id, formatEventKey(m.issue, m), kind)));
+    ['answer', 'refuse'].some(kind => landed.has(getReplyKey(run.id, formatEventKey(m.on ?? m.issue, m), kind)));
   return findUntakenCalls(trace).filter(m => !isAnswered(m));
 };
 

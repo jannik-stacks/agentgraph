@@ -80,6 +80,7 @@ export const isCommand = (m: Pick<Event, 'call'>) =>
 export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
   id: call.id,
   issue,
+  ...(call.on !== undefined && { on: call.on }),
   kind: 'comment',
   actor: call.source.actor,
   bot: false,

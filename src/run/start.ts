@@ -1,14 +1,23 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
 import type { Control } from '../proposal.ts';
-import { readSubject, Subjects } from '../subjects.ts';
+import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
-import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
+import {
+  type Applied,
+  type Instruction,
+  type VerbCall,
+  isRunOn,
+  makeSubject,
+  readIssueNumber,
+  type Subject,
+} from '../event.ts';
 import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
+import { findRunPull } from './pull/branch.ts';
 import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
 import { type Run } from '../types.ts';
 
@@ -130,6 +139,22 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     if (target && 'why' in target) return { why: target.why };
     const run = isCommand(event) ? target?.run : (named ?? stored ?? findRecipient(graph, runs, issue, call));
     return run && !isRunDone(run) ? { issue, run } : { issue };
+  });
+
+export const readOwner = <C extends Instruction>(graph: Graph, call: C) =>
+  Effect.gen(function* () {
+    if (!('verb' in call) || call.verb === 'start' || call.on !== undefined) return call;
+    const runs = yield* Effect.flatMap(Store, s => s.list());
+    const named = runs.find(r => r.id === call.run);
+    if (!named && call.issue === undefined) return call;
+    const open = named ? [] : yield* findSubjects({ state: 'open' });
+    const owner =
+      named ??
+      runs.find(
+        r => !isRunOn(r, call.issue) && findRunPull(graph.workflows[r.workflow], r, open)?.number === call.issue
+      );
+    const issue = owner ? readIssueNumber(owner.subject) : call.issue!;
+    return call.issue === undefined || call.issue === issue ? { ...call, issue } : { ...call, issue, on: call.issue };
   });
 
 export const queueVerbCall = (run: Run, call: VerbCall) =>

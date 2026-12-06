@@ -100,6 +100,8 @@ A `VerbCall` carries an instruction from the CLI or another run. `makeCallEvent`
 
 <!-- code: src/run/watch.ts#makeWatchHost src/plugins/webhook.ts#startGithubWebhook src/plugins/poll.ts#pollEvery examples/plugins/trackers/folder.ts#folder bin/run.ts#instructed src/run/instruction.ts#runGatedInstruction src/run/attempt.ts#runAttempt src/run/watch.ts#makeEngine -->
 
+Before a call is gated or queued, the engine fixes its owner once. A call that names a run belongs to that run's subject. A call on a pull request belongs to a run on another subject whose branch heads that pull request, else it stays where it was made. The same rule holds for the CLI, Studio, plugin commands and `tell` proposals; a `start` call is never moved. When the owner differs, the call keeps where it was made as `on`: replies and refusals land there, and the queued call keeps owner and `on` after a restart. <!-- code: src/run/start.ts#readOwner src/run/instruction.ts#runGatedInstruction src/run/sync.ts#writeRefusals -->
+
 A tracker that was down catches up from its own cursor when it is served again. `takeEachOnce` keeps the keys it took, so a restart takes each event once. <!-- code: src/plugins/poll.ts#takeEachOnce src/plugins/starts.ts#takeStartEvents -->
 
 ## Scan and sync

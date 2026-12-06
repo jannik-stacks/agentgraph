@@ -391,7 +391,7 @@ describe('syncIssue', () => {
     expect(
       trace.filter(t => 'call' in t && t.call.source.origin === 'cli').map(t => 'call' in t && t.call.verb)
     ).toEqual(['stop']);
-    const spoken = trace.flatMap(t => ('call' in t && t.call.issue === 8 ? [t.call] : []));
+    const spoken = trace.flatMap(t => ('call' in t && (t.call.on ?? t.call.issue) === 8 ? [t.call] : []));
     expect(spoken.map(c => [c.source.actor, c.input.text])).toContainEqual(['morgan', 'why?']);
   });
 });

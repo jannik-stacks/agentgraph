@@ -44,7 +44,7 @@ const timeline = (t: IssueWithPull, keep: (m: Event) => boolean) =>
   getEvents(t)
     .filter(keep)
     .sort((a, b) => a.at.localeCompare(b.at))
-    .map(m => (t.pull ? `#${m.issue} ${formatEventLine(m)}` : formatEventLine(m)));
+    .map(m => (t.pull ? `#${m.on ?? m.issue} ${formatEventLine(m)}` : formatEventLine(m)));
 
 export function formatContext(t: IssueWithPull, shown: Event[] = []): string {
   const pull = t.pull;
@@ -130,8 +130,8 @@ const formatFiledIssues = (listing: readonly Issue[], source: number) => {
 
 const formatRemark = (m: Event) =>
   m.comment?.path
-    ? formatEventLine({ ...m, comment: { ...m.comment, under: formatEventKey(m.issue, m) } })
-    : `id ${formatEventKey(m.issue, m)}, ${formatEventLine(m)}`;
+    ? formatEventLine({ ...m, comment: { ...m.comment, under: formatEventKey(m.on ?? m.issue, m) } })
+    : `id ${formatEventKey(m.on ?? m.issue, m)}, ${formatEventLine(m)}`;
 
 type Gain = NonNullable<Rpc.Payload<typeof ReadContext>['gain']>;
 

@@ -364,7 +364,7 @@ describe('engine commands', () => {
     await tell(engine.tellRun, { id: 'run-7', text: 'two', comment: 'c2', subject: '1e2' } as never);
     await watching.stop();
     const placed = readTrace(where.data, 'run-7').flatMap(t =>
-      'call' in t ? [[t.call.input.text, t.call.issue]] : []
+      'call' in t ? [[t.call.input.text, t.call.on ?? t.call.issue]] : []
     );
     expect(placed).toEqual([
       ['one', 8],
@@ -696,7 +696,7 @@ describe('engine commands', () => {
     await run(runInstruction(graph, makeRunCall('archive', { run: 'run-n' })));
     const [retro] = (await run(Effect.flatMap(Store, s => s.list()))).filter(r => r.workflow === 'retro');
     const said = readTrace(where.data, retro!.id).flatMap(t =>
-      'call' in t ? [[t.call.input.text, t.call.issue]] : []
+      'call' in t ? [[t.call.input.text, t.call.on ?? t.call.issue]] : []
     );
     expect([retro?.subject, said]).toEqual([
       subject,

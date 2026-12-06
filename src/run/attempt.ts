@@ -34,7 +34,7 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import type { FreezeDrafts } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
-import { findUndispatchable, pickCallRun, queueVerbCall, startParts, startProposedRun } from './start.ts';
+import { findUndispatchable, pickCallRun, queueVerbCall, readOwner, startParts, startProposedRun } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
@@ -189,12 +189,12 @@ export const runAttempt = (
               const stored = prior?.id ? yield* store.get(prior.id) : undefined;
               const at = new Date().toISOString();
               const { kind: _kind, ...called } = p;
-              const call = {
+              const call = yield* readOwner(graph, {
                 ...called,
                 id: `tell-${key}`,
                 at,
                 source: { origin: 'run', actor: run.id, trusted: true },
-              } as const;
+              });
               return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
             })
         );

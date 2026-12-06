@@ -18,4 +18,4 @@ export const findRunPull = (
   run: Pick<RunRecord, 'subject' | 'checkout'>,
   issues: Issue[],
   n?: number
-) => findBranchPull(issues, formatRunBranch(w, run, issues, n));
+) => w && findBranchPull(issues, formatRunBranch(w, run, issues, n));

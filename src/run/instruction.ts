@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
-import { findSubjects, readSubject, TrackerError } from '../subjects.ts';
+import { readSubject, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
@@ -12,12 +12,18 @@ import { type Services } from './execute.ts';
 import { runLaterChecks } from './check.ts';
 import { writeArchive } from './archive.ts';
 import { pickMovedRun, writeRun } from './settle.ts';
-import { findResumedStart, findUndispatchable, pickCallRun, queueVerbCall, startProposedRun } from './start.ts';
+import {
+  findResumedStart,
+  findUndispatchable,
+  pickCallRun,
+  queueVerbCall,
+  readOwner,
+  startProposedRun,
+} from './start.ts';
 import { findCallEvents, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
 import { formatCause, isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 import { isOnSubject, type Run, type RunRecord } from '../types.ts';
 
-import { findRunPull } from './pull/branch.ts';
 import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
 
@@ -36,22 +42,11 @@ const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
     if (!workflow?.steps.some(s => s.name === run.step))
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
     const next = pickMovedRun(run, transition(workflow, run, outcome));
-    if (call) yield* queueVerbCall(run, { ...call, issue: call.issue ?? readIssueNumber(run.subject) });
+    if (call) yield* queueVerbCall(run, call);
     if (call) yield* writeHandled(run, [call.id]);
     yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
     return yield* writeRun(graph, next);
   }).pipe(Effect.scoped);
-
-const findPullOwner = (graph: Graph, issue: number) =>
-  Effect.gen(function* () {
-    const runs = yield* Effect.flatMap(Store, s => s.list());
-    const open = yield* findSubjects({ state: 'open' });
-    const owner = runs.find(r => {
-      const w = graph.workflows[r.workflow];
-      return w && findRunPull(w, r, open)?.number === issue;
-    });
-    return owner ? readIssueNumber(owner.subject) : issue;
-  });
 
 const readUnlockedRun = (id: string) =>
   Effect.flatMap(Store, s =>
@@ -122,7 +117,7 @@ const tellRun = (graph: Graph, call: VerbCall) =>
     const locked = yield* readLockedRun(run.id);
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
     if (locked.archived) return yield* refuse(`run ${run.id} is archived`);
-    yield* queueVerbCall(locked, { ...call, issue: call.issue ?? readIssueNumber(run.subject) });
+    yield* queueVerbCall(locked, call);
     const marked = { ...locked, pendingComments: true as const };
     yield* store.put(marked);
     return [marked];
@@ -130,11 +125,12 @@ const tellRun = (graph: Graph, call: VerbCall) =>
 
 export const runInstruction = (
   graph: Graph,
-  call: Instruction,
+  given: Instruction,
   meta?: Run['meta'],
   queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    const call = yield* readOwner(graph, given);
     if (!('verb' in call)) {
       const { checks, kind: _kind, issue, ...where } = call;
       const unknown = checks.filter(name => !(name in graph.checks));
@@ -163,11 +159,10 @@ export const runInstruction = (
       const changed = yield* tellRun(graph, call);
       if (changed) return changed;
     }
-    const owned = call.issue === undefined ? call : { ...call, issue: yield* findPullOwner(graph, call.issue) };
-    const queued = yield* pickCallRun(graph, owned);
+    const queued = yield* pickCallRun(graph, call);
     if ('why' in queued) return yield* refuse(queued.why);
     if (call.input.under !== undefined) {
-      const issue = yield* readSubject(call.issue ?? queued.issue);
+      const issue = yield* readSubject(call.on ?? queued.issue);
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
@@ -190,21 +185,17 @@ export const runInstruction = (
 
 export const runGatedInstruction = (
   graph: Graph,
-  call: Instruction,
+  given: Instruction,
   gates = new Map<number, Semaphore.Semaphore>(),
   meta?: Run['meta'],
   queue?: boolean,
   fork?: DriveFork
 ) =>
   Effect.gen(function* () {
+    const call = yield* readOwner(graph, given);
     const id = 'run' in call ? call.run : undefined;
     const run = id === undefined ? undefined : yield* Effect.flatMap(Store, s => s.get(id));
-    const given = 'issue' in call ? call.issue : undefined;
-    const issue = run
-      ? readIssueNumber(run.subject)
-      : given !== undefined && 'verb' in call && call.verb !== 'start'
-        ? yield* findPullOwner(graph, given)
-        : given;
+    const issue = run ? readIssueNumber(run.subject) : 'issue' in call ? call.issue : undefined;
     const driven = runInstruction(graph, call, meta, queue);
     const runs = yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
     const findParentIssues = (touched: readonly RunRecord[]) =>

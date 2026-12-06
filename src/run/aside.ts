@@ -54,7 +54,7 @@ const runAsideSession = (
     const first = remarks[0];
     const aside = first?.comment?.id
       ? {
-          issue: first.issue,
+          issue: first.on ?? first.issue,
           comment: first.comment.id,
           ...(first.comment.path !== undefined && { review: true as const }),
         }
