@@ -163,7 +163,7 @@ describe('an answer to an issue with a parked work run', () => {
       implementor: { ...small.agents.implementor!, tools: [...small.agents.implementor!.tools, 'workflow.tell'] },
     },
   };
-  const issueRun: Run = { ...parked('issue-7-1'), workflow: 'issue', started: '2026-10-16T00:00:00.000Z' };
+  const issueRun: Run = { ...parked('issue-7'), workflow: 'issue', started: '2026-10-16T00:00:00.000Z' };
 
   it('answers the parked work run', async () => {
     const where = world();

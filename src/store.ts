@@ -91,7 +91,7 @@ export class Store extends Context.Service<
     put: (run: RunRecord) => Effect.Effect<void, StoreError>;
     trace: (id: string, ...lines: Trace[]) => Effect.Effect<void, StoreError>;
     addChecks: (id: string, ...entries: CheckEntry[]) => Effect.Effect<void, StoreError>;
-    lock: (name: string) => Effect.Effect<void, StoreError, Scope.Scope>;
+    lock: (name: string, space?: string) => Effect.Effect<void, StoreError, Scope.Scope>;
     log: (output: string, pass: boolean) => Effect.Effect<StoredLog | undefined, StoreError>;
     putFile: (bytes: Uint8Array, signal: AbortSignal) => Effect.Effect<string, StoreError>;
     getRunDir: (id: string) => string;
@@ -283,11 +283,11 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       ),
     addChecks: (id, ...entries) => appendJsonlRows(getRecordPath(dir, id, 'checks'), entries),
     readChecks: id => readLines(getRecordPath(dir, id, 'checks'), CheckEntry),
-    lock: name => {
-      const path = join(dir, '.locks', `${name.replaceAll('/', '_')}.lock`);
+    lock: (name, space = '') => {
+      const path = join(dir, '.locks', space, `${name.replaceAll('/', '_')}.lock`);
       return Effect.asVoid(
         Effect.acquireRelease(
-          io(path, () => mkdir(join(dir, '.locks'), { recursive: true }).then(() => createLock(path))),
+          io(path, () => mkdir(dirname(path), { recursive: true }).then(() => createLock(path))),
           release => Effect.promise(release)
         )
       ).pipe(

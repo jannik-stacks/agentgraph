@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream, Struct } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
 import {
   FindHolds,
   findSubjects,
@@ -13,7 +13,7 @@ import { type VerbCall, findBranchPull, isRunOn, isSameSubject, formatEventKey }
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
-import { Store, readLockedRun, startRun, type StoreError } from '../store.ts';
+import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   findRunPull,
@@ -40,8 +40,8 @@ import {
   findUnansweredCalls,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
-import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, queueVerbCall, startWorkflowRun } from './start.ts';
+import { runUnaskedStatusHooks } from './live.ts';
+import { findResumedStart, finishRunStart, queueVerbCall, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
@@ -93,7 +93,7 @@ const readSync = (
     const store = yield* Store;
     const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
-    const all = yield* store.list();
+    const all = (yield* store.list()).filter(r => !r.pendingStart);
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
@@ -480,15 +480,17 @@ export const syncIssue = (
       const { listing, cached } = yield* makeOpenListing();
       return yield* Effect.provideService(syncIssue(graph, { ...options, listing }), Subjects, cached);
     }
+    for (const r of (yield* Effect.flatMap(Store, st => st.list())).filter(
+      r => r.pendingStart && isRunOn(r, options.issue)
+    ))
+      yield* finishRunStart(graph, r).pipe(Effect.catch(e => Effect.logError(`run ${r.id}`, e)));
     const s = yield* readSync(graph, options);
-    for (const r of s.runs.filter(r => r.pendingStart))
-      yield* startRun(Struct.omit(r, ['pendingStart']), run => Effect.as(runStatusHooks(graph, run), run), true);
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
-    const all = yield* s.store.list();
+    const all = (yield* s.store.list()).filter(r => !r.pendingStart);
     const listed = all.filter(s.mine);
     const driven = yield* driveRunningRuns(s, all, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);

@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Effect, Option, Schedule, Stream, Struct } from 'effect';
 import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
@@ -42,9 +43,11 @@ export const findUndispatchable = (
     if (!p) return [];
     const w = graph.workflows[p.workflow];
     const issue = Option.getOrUndefined(yield* Effect.option(readSubject(p.issue)));
-    const held = (yield* Effect.flatMap(Store, s => s.list())).some(
-      r => isRunOn(r, p.issue) && r.workflow === p.workflow && !isRunDone(r) && r.id !== run.id
-    );
+    const held =
+      !isHuman &&
+      (yield* Effect.flatMap(Store, s => s.list())).some(
+        r => isRunOn(r, p.issue) && r.workflow === p.workflow && !isRunDone(r) && r.id !== run.id
+      );
     const reason =
       proposed.length > 1
         ? 'propose one run at a time'
@@ -62,40 +65,46 @@ export const findUndispatchable = (
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
+const initializeRun = (graph: Graph, r: Run) =>
+  Effect.gen(function* () {
+    const { files = {}, inputs, call } = r.pendingStart ?? {};
+    const dir = join((yield* Store).getRunDir(r.id), 'files');
+    yield* Effect.forEach(Object.entries(files), ([path, body]) =>
+      Effect.tryPromise({
+        try: () => writeFileUnder(dir, path, body),
+        catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
+      })
+    );
+    if (inputs) yield* writeReceivedEvents(r, [], r.started);
+    const ready = Struct.omit(r, ['pendingStart']);
+    yield* runStatusHooks(graph, ready);
+    if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
+    return ready;
+  });
+
+export const finishRunStart = (graph: Graph, run: Run) => startRun(run, r => initializeRun(graph, r), true);
+
 export const startWorkflowRun = (
   graph: Graph,
   p: Omit<Extract<typeof Control.Type, { kind: 'run' }>, 'kind'>,
   seed: Partial<Run> = {},
-  made: { call?: VerbCall; files?: Record<string, string>; inputs?: true } = {}
+  setup: NonNullable<Run['pendingStart']> = {}
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
     const subject = makeSubject((yield* Subjects).tracker, p.issue);
     const store = yield* Store;
-    yield* store
-      .lock(`issue-${p.issue}`)
-      .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis') }));
+    yield* store.lock(String(p.issue), 'issues').pipe(
+      Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis'), times: 50 }),
+      Effect.mapError(e => new TrackerError({ message: `#${p.issue} is busy: ${formatCause(e.cause)}`, busy: true }))
+    );
     const runs = (yield* store.list()).filter(r => isRunOn(r, p.issue) && r.workflow === p.workflow);
     const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
-    if (known && !known.pendingStart) return known;
-    if (!known && runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
-    const initialize = (r: Run) =>
-      Effect.gen(function* () {
-        const dir = join(store.getRunDir(r.id), 'files');
-        yield* Effect.forEach(Object.entries(made.files ?? {}), ([path, body]) =>
-          Effect.tryPromise({
-            try: () => writeFileUnder(dir, path, body),
-            catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
-          })
-        );
-        if (made.inputs) yield* writeReceivedEvents(r, [], r.started);
-        const ready = Struct.omit(r, ['pendingStart']);
-        yield* runStatusHooks(graph, ready);
-        const named = made.call?.verb === 'answer' && { run: r.id };
-        if (made.call) yield* queueVerbCall(r, { ...made.call, at: r.started, ...named });
-        return ready;
-      });
-    if (known) return yield* startRun(known, initialize, true);
+    const asked = ({ files, call }: typeof setup) => ({ files, input: call?.input });
+    if (known?.pendingStart && !isDeepStrictEqual(asked(known.pendingStart), asked(setup)))
+      return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
+    if (known) return known.pendingStart ? yield* finishRunStart(graph, known) : known;
+    if (runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
       const at = seed.started ?? new Date().toISOString();
       const begun = begin(
@@ -103,7 +112,8 @@ export const startWorkflowRun = (
         { ...makeRunStart(w, subject, at), ...seed },
         w.steps.find(s => s.name === p.step)
       );
-      const run = yield* startRun({ ...begun, ...seed, pendingStart: true as const }, initialize);
+      const pending: Run = { ...begun, ...seed, pendingStart: setup };
+      const run = yield* startRun(pending, r => initializeRun(graph, r));
       if (run) return run;
       yield* Effect.sleep('1 millis');
     }

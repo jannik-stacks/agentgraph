@@ -1,5 +1,5 @@
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
-import { readSubject, TrackerError } from '../subjects.ts';
+import { makeOpenListing, readSubject, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
@@ -72,10 +72,9 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     const { text } = call.input;
     const w = graph.workflows[call.workflow];
     const runs = yield* Effect.flatMap(Store, s => s.list());
-    const known = runs.some(r => r.startKey === call.id && r.workflow === call.workflow && isRunOn(r, call.issue));
     const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
-    const refused = known ? [] : yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
+    const refused = yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
     const { comment, under } = call.input;
     const seed = {
@@ -88,7 +87,9 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
     };
     const child = yield* startWorkflowRun(graph, p, seed, { files, inputs: true, ...(text && { call: traced }) });
     if (!child)
-      return yield* refuse(`could not start ${p.workflow} on #${p.issue}: a live run holds it or its run id was taken`);
+      return yield* refuse(
+        `could not start ${p.workflow} on #${p.issue}: a live run holds #${p.issue} or its run id was taken`
+      );
     return [child];
   });
 
@@ -196,8 +197,17 @@ export const runInstruction = (
   fork?: DriveFork
 ) =>
   Effect.gen(function* () {
-    const { call, placed } = 'verb' in given ? yield* readOwner(graph, given) : { call: given, placed: undefined };
-    const driven = dispatchInstruction(graph, call, meta, queue, placed);
+    const { listing } = yield* makeOpenListing();
+    const place = (c: Instruction) =>
+      Effect.gen(function* () {
+        return 'verb' in c ? yield* readOwner(graph, c, listing) : { call: c, placed: undefined };
+      });
+    const { call } = yield* place(given);
+    const driven = Effect.flatMap(place(given), fresh =>
+      'issue' in call && fresh.call.issue !== call.issue
+        ? Effect.fail(refuse(`the owner of #${call.issue} changed`, true))
+        : dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
+    );
     const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;
     const runs = yield* gate ? getGate(gates, gate).withPermits(1)(driven) : driven;
     const findParentIssues = (touched: readonly RunRecord[]) =>
