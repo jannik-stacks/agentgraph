@@ -161,9 +161,8 @@ const dispatchInstruction = (
       if (changed) return changed;
     }
     const queued = yield* pickCallRun(graph, call, placed);
-    if ('why' in queued) return yield* refuse(queued.why);
-    if ((placed && !queued.run) || queued.run?.pendingStart)
-      return yield* refuse(`run ${placed?.id ?? queued.run?.id} is busy`, true);
+    if ('why' in queued) return yield* refuse(queued.why, 'busy' in queued || undefined);
+    if (placed && !queued.run) return yield* refuse(`run ${placed.id} is busy`, true);
     if (call.input.under !== undefined) {
       const issue = yield* readSubject(call.on ?? queued.issue);
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))

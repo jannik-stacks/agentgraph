@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { makeRunStart, startWorkflowRun } from '../src/run/start.ts';
+import { makeRunStart, pickCallRun, startWorkflowRun } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store, writeFileAtomic } from '../src/store.ts';
 import { Subjects } from '../src/subjects.ts';
@@ -241,10 +241,46 @@ describe('session input and output', () => {
     const [started] = await run(runInstruction(graph, { ...call, files: { 'a.md': 'attached body' } }));
     const id = started!.id;
     const saved = JSON.stringify([readTrace(where.data, id), await run(Effect.flatMap(Store, s => s.list()))]);
-    expect([saved.includes('attached body'), readFileSync(join(where.data, id, 'files', 'a.md'), 'utf8')]).toEqual([
-      false,
-      'attached body',
-    ]);
+    const kept = [saved.includes('attached body'), readFileSync(join(where.data, id, 'files', 'a.md'), 'utf8')];
+    expect([...kept, existsSync(join(where.data, id, 'start.json'))]).toEqual([false, 'attached body', false]);
+  });
+
+  it.each(['missing', 'empty'])('keeps a run pending when its start setup is %s', async kind => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const pending = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id: 'issue-7-a' }),
+      pendingStart: true as const,
+    };
+    const stored = await run(
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.put(pending);
+        if (kind === 'empty') writeFileSync(join(where.data, 'issue-7-a', 'start.json'), '');
+        yield* syncIssue(graph, { issue: 7 });
+        return yield* store.get('issue-7-a');
+      })
+    );
+    expect(stored?.pendingStart).toBe(true);
+  });
+
+  it('refuses a call or a workflow tell to a run whose setup is not done as busy', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const pending = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id: 'issue-7-a' }),
+      pendingStart: true as const,
+    };
+    const answer = makeCliCall('answer', { id: 'a1', at, issue: 7, run: 'issue-7-a', input: { text: 'Go on.' } });
+    const picked = await run(
+      Effect.andThen(
+        Effect.flatMap(Store, s => s.put(pending)),
+        pickCallRun(graph, answer, pending)
+      )
+    );
+    expect(picked).toEqual({ why: 'run issue-7-a is busy', busy: true });
   });
 
   it('returns the run of a start key that a slower check of the same key did not see yet', async () => {

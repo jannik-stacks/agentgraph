@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Option, Schedule, Schema, Stream, Struct } from 'effect';
@@ -71,8 +72,7 @@ const StartSetup = Schema.Struct({ call: Schema.optionalKey(VerbCall), inputs: F
 const useStartSetup = <A>(dir: string, use: (path: string) => A) =>
   Effect.try({ try: () => use(join(dir, 'start.json')), catch: e => new TrackerError({ message: formatCause(e) }) });
 
-const readStartSetup = (dir: string) =>
-  useStartSetup(dir, path => parseJson(StartSetup, readRecordSync(path) || '{}', path));
+const readStartSetup = (dir: string) => useStartSetup(dir, path => parseJson(StartSetup, readRecordSync(path), path));
 
 const initializeRun = (graph: Graph, r: Run) =>
   Effect.gen(function* () {
@@ -91,7 +91,11 @@ const initializeRun = (graph: Graph, r: Run) =>
     return ready;
   });
 
-export const startPendingRun = (graph: Graph, run: Run) => startRun(run, r => initializeRun(graph, r), true);
+export const startPendingRun = (graph: Graph, run: Run, resume = true) =>
+  Effect.tap(
+    startRun(run, r => initializeRun(graph, r), resume),
+    ready => (ready ? Effect.flatMap(Store, s => useStartSetup(s.getRunDir(run.id), rmSync)) : Effect.void)
+  );
 
 export const startWorkflowRun = (
   graph: Graph,
@@ -121,7 +125,7 @@ export const startWorkflowRun = (
       const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
       const pending: Run = { ...begun, ...seed, pendingStart: true };
-      const run = yield* startRun(pending, r => initializeRun(graph, r));
+      const run = yield* startPendingRun(graph, pending, false);
       if (run) return run;
       yield* Effect.sleep('1 millis');
     }
@@ -147,6 +151,7 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     const target = pickVerbTarget(graph, runs, { ...call, issue }, findRouter(graph)?.name, named ?? stored);
     if ('why' in target) return { why: target.why };
     const run = isCommand(call) ? target.run : (named ?? runs.find(r => r.id === stored?.id));
+    if (run?.pendingStart) return { why: `run ${run.id} is busy`, busy: true as const };
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 

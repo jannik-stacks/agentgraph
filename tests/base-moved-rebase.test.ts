@@ -82,6 +82,17 @@ describe('a base that moved', () => {
     expect(rebases(where)).toEqual([true]);
   });
 
+  it('leaves a run whose setup failed out of catch-up', async () => {
+    const where = await moved('other.txt');
+    const { run } = services(where, []);
+    const [stored] = await run(Effect.flatMap(Store, s => s.list()));
+    writeFileSync(join(where.data, stored!.id, 'start.json'), '{');
+    await run(Effect.flatMap(Store, s => s.put({ ...stored!, pendingStart: true })));
+    await run(syncIssue(graph));
+    const [after] = await run(Effect.flatMap(Store, s => s.list()));
+    expect([behind(where), after?.pendingStart]).toEqual(['1', true]);
+  });
+
   it.each(['base', 'branch', 'graph'])(
     'retries a failed catch-up once, then only after its %s changes',
     async changed => {

@@ -375,7 +375,7 @@ const catchUpWaitingRuns = (s: SyncState) =>
       ![...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started);
     const findCatchUp = (r: Run) => {
       if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return undefined;
-      if (r.waiting && 'why' in r.waiting) return undefined;
+      if (r.pendingStart || (r.waiting && 'why' in r.waiting)) return undefined;
       const w = graph.workflows[r.workflow];
       const pull = w && findRunPull(w, r, issues)?.pull;
       if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c)))
