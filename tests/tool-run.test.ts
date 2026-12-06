@@ -13,7 +13,8 @@ import { begin } from '../src/workflow.ts';
 import { readLocalHttp } from './doubles/http.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
-import type { Replay } from '../src/sandbox.ts';
+import type { Replay } from '../src/runner.ts';
+
 import { addTestHook, reply, result, start, loadShippedGraph } from './fixtures.ts';
 import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { write, writePlugin, makeIssueSubject } from './kit.ts';

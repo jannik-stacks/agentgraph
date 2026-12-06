@@ -1,4 +1,6 @@
-import { type Layer, Predicate, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import type { Effect, Layer, Scope } from 'effect';
+import { Predicate, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import type { SandboxRunner } from './runner.ts';
 import type { Rpc } from 'effect/rpc';
 import type { KeyClaim, KeyLocation } from './keys.ts';
 import type { PageHost } from './page.ts';
@@ -43,6 +45,10 @@ type CliRun = (input: { args: string[]; flags: Record<string, string[] | undefin
 
 export type RunnerHost = { data: string; image?: string; cache?: string; direct?: string[] };
 
+type RunnerFactory<S = unknown> = (
+  host: PluginContext<S> & RunnerHost
+) => Effect.Effect<SandboxRunner, unknown, Scope.Scope>;
+
 const Fn = <F>() => Schema.declare((value): value is F => typeof value === 'function');
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> => Schema.isSchema(value));
 
@@ -67,7 +73,7 @@ export const PluginFile = Schema.Struct({
     })
   ),
   env: Schema.optional(Schema.Array(Schema.String)),
-  runner: Schema.optional(Fn<(host: PluginContext<unknown> & RunnerHost) => Layer.Layer<never, unknown>>()),
+  runner: Schema.optional(Fn<RunnerFactory>()),
   cli: Schema.optional(
     Schema.Record(
       Schema.String.check(Schema.isPattern(/^[a-z][a-z-]*$/)),
@@ -165,7 +171,6 @@ export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey> = Record<never, never>,
   D = unknown,
   I = D,
-  L extends Layer.Layer<never, unknown> = Layer.Layer<never, unknown>,
   H extends readonly PluginRequest[] = [],
   T extends Record.ReadonlyRecord<string, unknown> = Record<never, never>,
 >(
@@ -178,7 +183,7 @@ export const definePlugin = <
       watch?: string[];
     };
     cli?: Record<string, CliVerb>;
-    runner?: (context: PluginContext<PluginSettings<K, N>> & RunnerHost) => L;
+    runner?: RunnerFactory<PluginSettings<K, N>>;
     handlers?: Record<string, typeof Handle.Type & { hook: RequestHook }>;
     env?: readonly string[];
     handles?: H;

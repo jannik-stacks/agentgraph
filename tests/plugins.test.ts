@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { ConfigProvider, Effect, Layer, Redacted, Schema } from 'effect';
+import { ConfigProvider, Effect, Redacted, Schema } from 'effect';
 import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
 import { definePlugin, PageData, readPlugins, type RunnerHost } from '../src/plugin.ts';
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
-import { Runner } from '../src/sandbox.ts';
 import { git, github } from '../src/plugins/index.ts';
 import { OpenWorkspace } from '../src/requests.ts';
 import { makeProcessArgs } from '../src/serve.ts';
@@ -398,10 +397,9 @@ describe('runner plugins', () => {
   const writeConfig = async (runner: string) => {
     const dir = await makeDir({
       'agentgraph.config.ts': `import config from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, '../examples/plugins/trackers/agentgraph.config.ts')).href)};
-import { Effect, Layer } from '${import.meta.resolve('effect')}';
-import { Runner } from '${pathToFileURL(join(import.meta.dirname, '../src/sandbox.ts')).href}';
-import { makeRunnerPlugin } from '${pathToFileURL(join(import.meta.dirname, '../src/plugins/runners/serve.ts')).href}';
-export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name: 'mine', runner: () => ${runner} })] };
+import { Effect } from '${import.meta.resolve('effect')}';
+import { definePlugin } from '${pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href}';
+export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'mine', runner: () => ${runner} })] };
 `,
     });
     return join(dir, 'agentgraph.config.ts');
@@ -415,7 +413,7 @@ export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name
 
   it('refuses a graph by the selected runner at check time', async () => {
     const config = await writeConfig(
-      "Layer.succeed(Runner, { open: () => Effect.die('unused'), whyRefused: graph => graph.image && 'mine runs no custom image' })"
+      "Effect.succeed( { open: () => Effect.die('unused'), whyRefused: graph => graph.image && 'mine runs no custom image' })"
     );
     expect(await why('local')).toBeUndefined();
     expect(await why('mine', config)).toBe('mine runs no custom image');
@@ -423,13 +421,12 @@ export default { ...config, plugins: [...config.plugins, makeRunnerPlugin({ name
     expect(await why('box')).toContain('the box runner needs');
   });
 
-  it('refuses a runner whose layer provides no Runner', async () => {
-    await expect(why('mine', await writeConfig('Layer.empty'))).rejects.toThrow(/Runner/);
-  });
-
-  it('types the runner host and the layer a runner returns', () => {
+  it('reports runner factory failures', async () => {
+    expect(await why('mine', await writeConfig("Effect.fail(new Error('cannot open runner'))"))).toContain(
+      'cannot open runner'
+    );
     type RunnerFactory = NonNullable<Parameters<typeof definePlugin>[0]['runner']>;
-    const runner = Layer.succeed(Runner, { open: () => Effect.die('unused') });
+    const runner = Effect.succeed({ open: () => Effect.die('unused') });
     expectTypeOf<(host: Pick<RunnerHost, 'data'>) => typeof runner>().toExtend<RunnerFactory>();
     expectTypeOf<(host: { url: string }) => typeof runner>().not.toExtend<RunnerFactory>();
     expectTypeOf<(host: RunnerHost) => string>().not.toExtend<RunnerFactory>();

@@ -131,3 +131,26 @@ export class SessionStop extends Data.TaggedError('SessionStop')<{
   reason: typeof StopReason.Type;
   detail?: string;
 }> {}
+
+const Limits = Schema.Struct({
+  ...CommandLimits.fields,
+  minutes: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(30))),
+  parallel: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
+  sessions: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
+});
+
+export const GraphSettings = Schema.Struct({
+  plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  setup: Schema.optionalKey(Schema.String),
+  toolchain: Schema.optionalKey(Schema.String),
+  image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
+  network: Schema.optionalKey(Schema.Literals(['egress', 'models'])),
+  stacks: Schema.optionalKey(Schema.Boolean),
+  commands: Schema.optionalKey(CommandSettings),
+  limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+});
+
+export const SkillFile = Schema.Struct({
+  description: Schema.optionalKey(Schema.String),
+  uses: Schema.optionalKey(Strings),
+});

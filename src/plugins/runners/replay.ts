@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { Effect } from 'effect';
 import { makeInfraError } from '../../exec.ts';
-import type { Replay } from '../../sandbox.ts';
+import type { Replay } from '../../runner.ts';
 
 type Endpoint = Parameters<Replay['brief']>[0];
 type Listed = { tools: { name: string; description?: string; inputSchema: unknown }[] };

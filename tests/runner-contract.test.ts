@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Exit, Layer, type Scope } from 'effect';
+import { Effect, Exit, type Layer, type Scope } from 'effect';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeModalRunner } from '../examples/plugins/modal/modal.ts';
-import { boxRunner } from '../src/plugins/runners/remote.ts';
+import { makeRemoteRunner } from '../src/plugins/runners/remote.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { sandboxImage } from '../src/exec.ts';
 import { dockerSandbox } from './docker-fixtures.ts';
@@ -50,14 +50,14 @@ afterAll(async () => {
 
 const runners: [string, boolean, (data: string, origin: string) => Layer.Layer<Sandbox>][] = [
   ['local', !docker(), (data, origin) => dockerSandbox({ data, origin, cache: '' })],
-  ['box', false, (data, origin) => serveSandbox({ data, origin }, boxRunner({ url: server.url, data }))],
+  ['box', false, (data, origin) => serveSandbox({ data, origin }, makeRemoteRunner({ url: server.url, data }))],
   [
     'modal',
     false,
     (data, origin) =>
       serveSandbox(
         { data, origin },
-        Layer.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
+        Effect.orDie(makeModalRunner(modal.client, { image: 'unused' }, { data }, { urls: [], direct: [] }))
       ),
   ],
 ];

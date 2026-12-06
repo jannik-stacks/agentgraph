@@ -231,12 +231,11 @@ it('opens workspaces in the git group settings.yaml names', async () => {
   git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
   git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
   const engine = tmp('engine-data');
-  const runner = JSON.stringify(join(import.meta.dirname, '../src/plugins/runners/serve.ts'));
+  const runner = JSON.stringify(join(import.meta.dirname, '../src/plugin.ts'));
   const config = writeConfig(
-    "folder(), makeRunnerPlugin({ name: 'host', runner: () => Layer.succeed(Runner, { open: () => Effect.succeed({}) }) })",
-    `import { Effect, Layer } from 'effect';
-import { makeRunnerPlugin } from ${runner};
-import { Runner } from ${JSON.stringify(join(import.meta.dirname, '../src/sandbox.ts'))};`
+    "folder(), definePlugin({ name: 'host', runner: () => Effect.succeed({ open: () => Effect.succeed({ lines: () => Stream.empty }) }) })",
+    `import { Effect, Stream } from 'effect';
+import { definePlugin } from ${runner};`
   );
   const s = await Effect.runPromise(
     settings.pipe(

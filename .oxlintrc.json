@@ -137,6 +137,7 @@
     {
       "files": [
         "src/workflow.ts",
+        "src/runner.ts",
         "src/verbs.ts",
         "src/folder.ts",
         "src/context.ts",

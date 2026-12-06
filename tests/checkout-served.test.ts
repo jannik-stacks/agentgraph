@@ -8,7 +8,7 @@ import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { loadGraph } from '../src/folder.ts';
 import { OpenWorkspace } from '../src/requests.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
-import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { startHeartbeat } from '../src/owner.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { makeSubjectsLayer, ReadTracker, type Subjects, writeSubject } from '../src/subjects.ts';
@@ -53,11 +53,12 @@ const makeTrackerFolder = async (registry: (typeof registries)['served']) => {
     (subject, operation) => registry.openRequests('engine', host, undefined, subject, operation),
     request => registry.handlers.has(`folder/${request._tag}`)
   );
-  const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
+  const runner = { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) };
   const sandbox = makeSandbox({
+    runner,
     openRequests: signal => registry.openRequests('engine', host, signal),
     run: runInProcess,
-  }).pipe(Layer.provide(runner));
+  });
   const at = (ref: string) => git(dir, '--git-dir', origin, 'rev-parse', ref);
   const run = <A, E>(effect: Effect.Effect<A, E, Sandbox | Subjects | Scope.Scope>) =>
     Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(subjects, sandbox))));

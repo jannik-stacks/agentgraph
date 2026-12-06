@@ -1,7 +1,7 @@
 import { join } from 'node:path';
-import { Effect, Layer } from 'effect';
+import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
 const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
@@ -23,7 +23,8 @@ const makeRemotes = () => {
   const layer = makeSandbox({
     openRequests: openGitRequests({ data, origin: upstream, push: fork }),
     run: runInProcess,
-  }).pipe(Layer.provide(Layer.succeed(Runner, { open: () => Effect.die('unused') } as never)));
+    runner: { open: () => Effect.die('unused') },
+  });
   const read = (refs: string[]) =>
     Effect.runPromise(
       Effect.flatMap(Sandbox, s =>

@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import fsp from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, join } from 'node:path';
-import { Deferred, Effect, Exit, Fiber, Layer, Stream } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Stream } from 'effect';
 import { expect, it, vi } from 'vitest';
 
 import gitPlugin, { makeGitCalls } from '../src/plugins/git.ts';
@@ -12,7 +12,7 @@ import { createLock } from '../src/owner.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
 import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
-import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import type { Checkout } from '../src/types.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
@@ -34,9 +34,11 @@ const runSandbox = <A, E>(origin: GitOrigin, effect: Effect.Effect<A, E, Sandbox
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        makeSandbox({ openRequests: wrap(openGitRequests(origin)), run: runInProcess }).pipe(
-          Layer.provide(Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) }))
-        )
+        makeSandbox({
+          openRequests: wrap(openGitRequests(origin)),
+          run: runInProcess,
+          runner: { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) },
+        })
       )
     )
   );

@@ -14,8 +14,6 @@ export const verbs = new Set(
 const exempt = new Set([
   'fileStore',
   'harnessSession',
-  'dockerRunner',
-  'boxRunner',
   'opencode',
   'claude',
   'pi',

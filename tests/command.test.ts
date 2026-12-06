@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Fiber, Layer, Redacted, Stream } from 'effect';
+import { Effect, Fiber, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
-import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
 import { git, makeTestHookContext, openGitRequests, tmp } from './kit.ts';
 
@@ -147,11 +147,12 @@ describe('a cancelled session', () => {
     git(origin, 'add', '.');
     git(origin, 'commit', '-q', '-m', 'main');
     const pidFile = join(tmp('pid'), 'pid');
-    const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
+    const runner = { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) };
     const sandbox = makeSandbox({
+      runner,
       openRequests: openGitRequests({ data: tmp('data'), origin }),
       run: await makeRun(processPlugin),
-    }).pipe(Layer.provide(runner));
+    });
     let dir = '';
     await Effect.runPromise(
       Effect.gen(function* () {

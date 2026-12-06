@@ -1,53 +1,55 @@
 import { beforeAll, afterAll } from 'vitest';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { Effect, Layer, Stream } from 'effect';
-import { dockerRunner } from '../src/plugins/runners/docker.ts';
+import { makeDockerRunner } from '../src/plugins/runners/docker.ts';
 import { getCheckoutPaths } from '../src/plugins/git.ts';
 import { delimiter, join } from 'node:path';
-import { makeSandbox, Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { type SandboxCommand, type CommandExit } from '../src/exec.ts';
 
-export const dockerSandbox = (o: GitOrigin & Parameters<typeof dockerRunner>[0]) =>
-  Layer.effect(
-    Sandbox,
-    Effect.gen(function* () {
-      const sandbox = yield* Sandbox;
-      const runner = yield* Runner;
-      const dirs = new Set<string>();
-      const stray = {
-        dir: '',
-        base: '',
-        git: { GIT_DIR: '', GIT_WORK_TREE: '' },
-        input: getCheckoutPaths(o.data, '').input,
-      };
-      const lines = (c: SandboxCommand) =>
-        dirs.has(c.dir) ? sandbox.lines(c) : Stream.unwrap(Effect.map(runner.open(stray), box => box.lines(c)));
-      return {
-        ...sandbox,
-        checkout: (...args) => Effect.tap(sandbox.checkout(...args), work => Effect.sync(() => dirs.add(work.dir))),
-        tools: dir =>
-          dirs.has(dir)
-            ? sandbox.tools!(dir)
-            : Effect.scoped(Effect.flatMap(runner.open(stray), box => box.tools!(dir))),
-        lines,
-        exec: c =>
-          dirs.has(c.dir)
-            ? sandbox.exec(c)
-            : Effect.scoped(
-                Stream.runFold(
-                  lines(c),
-                  (): CommandExit => ({ code: 0, output: '' }),
-                  (exit, piece) =>
-                    typeof piece === 'string' ? { ...exit, output: exit.output + piece + '\n' } : { ...exit, ...piece }
-                )
-              ),
-      } satisfies Sandbox['Service'];
-    })
-  ).pipe(
-    Layer.provide(makeSandbox({ openRequests: openGitRequests(o), run: runInProcess })),
-    Layer.provideMerge(makeSharedRunner(dockerRunner(o)))
+export const dockerSandbox = (o: GitOrigin & Parameters<typeof makeDockerRunner>[0]) =>
+  Layer.unwrap(
+    Effect.map(makeSharedRunner(makeDockerRunner(o)), runner =>
+      Layer.effect(
+        Sandbox,
+        Effect.gen(function* () {
+          const sandbox = yield* Sandbox;
+          const dirs = new Set<string>();
+          const stray = {
+            dir: '',
+            base: '',
+            git: { GIT_DIR: '', GIT_WORK_TREE: '' },
+            input: getCheckoutPaths(o.data, '').input,
+          };
+          const lines = (c: SandboxCommand) =>
+            dirs.has(c.dir) ? sandbox.lines(c) : Stream.unwrap(Effect.map(runner.open(stray), box => box.lines(c)));
+          return {
+            ...sandbox,
+            checkout: (...args) => Effect.tap(sandbox.checkout(...args), work => Effect.sync(() => dirs.add(work.dir))),
+            tools: dir =>
+              dirs.has(dir)
+                ? sandbox.tools!(dir)
+                : Effect.scoped(Effect.flatMap(runner.open(stray), box => box.tools!(dir))),
+            lines,
+            exec: c =>
+              dirs.has(c.dir)
+                ? sandbox.exec(c)
+                : Effect.scoped(
+                    Stream.runFold(
+                      lines(c),
+                      (): CommandExit => ({ code: 0, output: '' }),
+                      (exit, piece) =>
+                        typeof piece === 'string'
+                          ? { ...exit, output: exit.output + piece + '\n' }
+                          : { ...exit, ...piece }
+                    )
+                  ),
+          } satisfies Sandbox['Service'];
+        })
+      ).pipe(Layer.provide(makeSandbox({ openRequests: openGitRequests(o), run: runInProcess, runner })))
+    )
   );
 
 export const makeDockerOrigin = () => {

@@ -4,12 +4,12 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } from 'effect';
+import { Effect, Exit, Fiber, type Layer, Redacted, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { boxRunner } from '../src/plugins/runners/remote.ts';
+import { makeRemoteRunner } from '../src/plugins/runners/remote.ts';
 import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
@@ -32,7 +32,7 @@ const origin = () => {
 
 const remote = (url: string) => {
   const data = tmp('data');
-  return serveSandbox({ data, origin: origin() }, boxRunner({ url, data }));
+  return serveSandbox({ data, origin: origin() }, makeRemoteRunner({ url, data }));
 };
 
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
@@ -127,10 +127,8 @@ describe('remote sandbox', () => {
   ] satisfies [Partial<Graph>, string | undefined][])(
     'refuses what a box cannot run at check time: %j',
     async (patch, refused) => {
-      const runner = await Effect.runPromise(
-        Effect.scoped(Layer.build(boxRunner({ url: server.url, data: tmp('data') })))
-      );
-      expect(Context.get(runner, Runner).whyRefused?.({ ...graph, ...patch })).toBe(refused);
+      const runner = await Effect.runPromise(Effect.scoped(makeRemoteRunner({ url: server.url, data: tmp('data') })));
+      expect(runner.whyRefused?.({ ...graph, ...patch })).toBe(refused);
     }
   );
 

@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Config, Effect, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
 import type { Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
@@ -28,6 +28,7 @@ import {
   runRequest,
 } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
+import { makeSharedRunner, runRunnerCommand } from './plugins/runners/serve.ts';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
 
@@ -182,7 +183,10 @@ export const readPlugins = async (
     string,
     (host: PluginHost & Rpc.Payload<Requests['instances.changed']>) => Promise<unknown>
   > = {};
-  const runners: Record<string, (host: PluginHost & RunnerHost) => Layer.Layer<never, unknown>> = {};
+  const runners: Record<
+    string,
+    (host: PluginHost & RunnerHost) => ReturnType<NonNullable<typeof PluginFile.Type.runner>>
+  > = {};
   const offered: Record<string, string[]> = {};
   const verbs: Record<string, CliVerb> = {};
   const env: Record<string, readonly string[]> = {};
@@ -251,14 +255,18 @@ export const readPlugins = async (
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
       triggers[key] ??= { settingsSchema: schema, plugin: name };
     }
-    if (runner) runners[name] = h => runner({ ...h, ...context(h) });
+    if (runner) runners[name] = h => makeSharedRunner(runner({ ...h, ...context(h) }));
     contexts[name] = context;
     const on = plugin.on ?? {};
     const changed = on.instances;
     if (changed) instancesChanged[name] = ({ instances, ...h }) => changed({ instances }, openRequests(name, h));
     const hooked = hookKinds.flatMap(kind => (on[kind] ? [[kind, on[kind]]] : []));
     if (hooked.length > 0) hooks.push({ plugin: name, ...Object.fromEntries(hooked) });
-    const handles = plugin.handles ?? {};
+    if (runner && plugin.handles?.[RunCommand._tag]) throw new Error(`plugin ${name} handles command.run twice`);
+    const handles: NonNullable<typeof PluginFile.Type.handles> = {
+      ...(runner && makeHandler(RunCommand, runRunnerCommand)),
+      ...plugin.handles,
+    };
     for (const request of Object.keys(handles)) if (Object.hasOwn(picks, request)) (offered[request] ??= []).push(name);
     handling.push({
       name,

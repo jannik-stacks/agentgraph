@@ -32,7 +32,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `limits.minutes` | Positive command timeout in minutes. Defaults to 30. |
 | `limits.parallel`, `limits.sessions` | Positive command and session slot counts. Each defaults to 2. [Scheduling](workflows.md#order-and-limits) |
 
-<!-- code: src/folder.ts#GraphSettings src/folder.ts#Limits src/exec.ts#CommandLimits src/plugins/runners/docker.ts#limits src/exec.ts#sandboxImage -->
+<!-- code: src/schemas.ts#GraphSettings src/schemas.ts#Limits src/exec.ts#CommandLimits src/plugins/runners/docker.ts#limits src/exec.ts#sandboxImage -->
 
 ## Workflows
 
@@ -90,4 +90,4 @@ Both schema roots accept `type: object`, `properties` and `required`. Fields can
 
 ## Skills
 
-Use `skills/<name>.md` or `skills/<name>/SKILL.md`. The body gives instructions. Optional `description` names their purpose. Optional `uses` lists other skills to append in order. The loader reads only those two frontmatter fields. <!-- code: src/folder.ts#SkillFile src/folder.ts#compile -->
+Use `skills/<name>.md` or `skills/<name>/SKILL.md`. The body gives instructions. Optional `description` names their purpose. Optional `uses` lists other skills to append in order. The loader reads only those two frontmatter fields. <!-- code: src/schemas.ts#SkillFile src/folder.ts#compile -->

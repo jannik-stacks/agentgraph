@@ -167,7 +167,7 @@ reread this list and ask whether a restructure or rename would remove an excepti
 one without that check.
 
 - **Layer constructors are named `<how><Service>`, without a verb:**
-  `fileStore`, `harnessSession`, `dockerRunner`, `boxRunner`, `hostSandbox` and the test double `replaySession`.
+  `fileStore`, `harnessSession`, `hostSandbox` and the test double `replaySession`.
   They read as values handed to `Effect.provide`. `bin/style.mjs` exempts exactly the ones it
   would flag.
 - **Plugins are named after what they are:** `opencode()`, `claude()`, `pi()`, `github()`, `token()`

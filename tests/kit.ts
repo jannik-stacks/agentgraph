@@ -5,17 +5,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
-import { Effect, Layer, type Schema } from 'effect';
+import { Effect, Layer, type Schema, type Scope } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
 import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
 import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
 import { type PluginContext, readPlugins } from '../src/plugin.ts';
-import { local } from '../src/plugins/runners.ts';
-import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import { makeSharedRunner, runRunnerCommand } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
-import { makeSandbox, type Runner } from '../src/sandbox.ts';
+import type { SandboxRunner } from '../src/runner.ts';
+import { makeSandbox } from '../src/sandbox.ts';
 import { ReadCheckoutToken, ReadTracker } from '../src/subjects.ts';
 import type { RunRecord } from '../src/record.ts';
 
@@ -56,7 +56,7 @@ export const callAs = (plugin: string) =>
 
 export const runInProcess: RunCommandCall = (payload, signal) =>
   runRequest(RunCommand._tag, RunCommand, 'encode', payload, encoded =>
-    local().handles!['command.run']!.hook(encoded, {
+    makeHandler(RunCommand, runRunnerCommand)['command.run']!.hook(encoded, {
       ...makeTestHookContext(),
       signal,
       call: (async (_: unknown, asked: { reference: string }) =>
@@ -87,8 +87,12 @@ export const openGitRequests = ({ data, token, ...read }: GitOrigin) => {
   });
 };
 
-export const serveSandbox = (o: GitOrigin, runner: Layer.Layer<Runner>) =>
-  makeSandbox({ openRequests: openGitRequests(o), run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
+export const serveSandbox = (o: GitOrigin, runner: Effect.Effect<SandboxRunner, never, Scope.Scope>) =>
+  Layer.unwrap(
+    Effect.map(makeSharedRunner(runner), runner =>
+      makeSandbox({ openRequests: openGitRequests(o), run: runInProcess, runner })
+    )
+  );
 
 export const makeTestHookContext = (
   settings?: unknown,

@@ -122,10 +122,10 @@ const spyRunner = (
 ${settingsImports}
 import { box } from ${runners};
 const shipped = box();
-export default { ...shipped, name: '${name}', env: [...shipped.env, ...${JSON.stringify(env)}], runner: host => Layer.unwrap(Effect.map(${effect}, value => {
+export default { ...shipped, name: '${name}', env: [...shipped.env, ...${JSON.stringify(env)}], runner: host => Effect.flatMap(${effect}, value => {
   ${record};
   return shipped.runner(host);
-})) };
+}) };
 `;
 const settingsImports = `import { Effect, Layer, Option, Redacted } from ${JSON.stringify(import.meta.resolve('effect'))};
 import { settings } from ${JSON.stringify(new URL('../src/services.ts', import.meta.url).href)};
@@ -388,7 +388,7 @@ it('checks model readiness of the local model hosts', async () => {
   process.env.PATH = `${bin}:${path ?? ''}`;
   try {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(local().runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] })))
+      Effect.scoped(local().runner!({ ...makeTestContext(), data: w.root, direct: ['missing-model'] }))
     );
     expect(JSON.stringify(exit)).toContain('Nothing answers to missing-model');
   } finally {

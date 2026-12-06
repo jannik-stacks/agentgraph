@@ -32,7 +32,7 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Dry run
 
-[dry-run](../examples/plugins/dry-run.ts) is a runner that runs nothing. `makeRunnerPlugin` turns its `Runner` layer into a plugin that opens a workspace and handles `command.run`. Each command answers with one line that echoes the argv and an exit with code 0 and no usage. List it in the host config and select it with `AGENTGRAPH_RUNNER=dry-run`, since the engine picks the runner before it loads a graph. <!-- code: examples/plugins/dry-run.ts tests/example-dry-run.test.ts src/services.ts#makeRunner -->
+[dry-run](../examples/plugins/dry-run.ts) is a runner that runs nothing. `definePlugin` declares its runner as an Effect returning a plain object with `open`. The engine connects it to `command.run`. Each command answers with one line that echoes the argv and an exit with code 0 and no usage. List it in the host config and select it with `AGENTGRAPH_RUNNER=dry-run`, since the engine picks the runner before it loads a graph. <!-- code: examples/plugins/dry-run.ts tests/example-dry-run.test.ts src/services.ts#makeRunner -->
 
 ## JSON files
 

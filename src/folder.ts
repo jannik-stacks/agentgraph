@@ -4,7 +4,6 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt } from './event.ts';
 import { readPlugins } from './plugin.ts';
 import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
 import { isRecord } from './meta.ts';
@@ -19,48 +18,19 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, CommandSettings, Positive, Strings } from './schemas.ts';
+import { Agent, Check, GraphSettings, SkillFile } from './schemas.ts';
 import { type Run } from './record.ts';
-import { CommandLimits } from './exec.ts';
+import type { SandboxGraph } from './runner.ts';
 import { archiveVerbs, isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
 
-const Limits = Schema.Struct({
-  ...CommandLimits.fields,
-  minutes: Positive.pipe(Schema.withDecodingDefaultType(Effect.succeed(30))),
-  parallel: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-  sessions: PositiveInt.pipe(Schema.withDecodingDefaultType(Effect.succeed(2))),
-});
-
-export type Graph = Omit<typeof GraphSettings.Type, 'plugins'> & {
-  dir: string;
-  repo: string;
-  registry: Awaited<ReturnType<typeof readPlugins>>;
-  keys: GraphKeys;
-  sha: string;
-  trust?: string[];
-  agents: Record<string, Doc<Agent> & { readonly?: true; package?: string }>;
-  skills: Record<string, Doc<SkillFile>>;
-  checks: Record<string, Doc<Check> & { version: string }>;
-  workflows: Record<string, Workflow>;
-};
+export type Graph = SandboxGraph & { registry: Awaited<ReturnType<typeof readPlugins>> };
 
 export class GraphError extends Data.TaggedError('GraphError')<{ problems: Problem[] }> {
   override get message() {
     return this.problems.map(p => `${p.path}: ${p.message}`).join('\n');
   }
 }
-
-export const GraphSettings = Schema.Struct({
-  plugins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-  setup: Schema.optionalKey(Schema.String),
-  toolchain: Schema.optionalKey(Schema.String),
-  image: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w./:@-]*$/))),
-  network: Schema.optionalKey(Schema.Literals(['egress', 'models'])),
-  stacks: Schema.optionalKey(Schema.Boolean),
-  commands: Schema.optionalKey(CommandSettings),
-  limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-});
 
 const engineKeys = {
   settings: Object.keys(GraphSettings.fields),
@@ -83,12 +53,6 @@ export const parseGraphSettings = (text: string | undefined, say: (message: stri
     say
   );
 };
-
-const SkillFile = Schema.Struct({
-  description: Schema.optionalKey(Schema.String),
-  uses: Schema.optionalKey(Strings),
-});
-type SkillFile = typeof SkillFile.Type;
 
 const folders = new Set(['agents', 'skills', 'checks', 'workflows', 'scripts', 'fixtures', 'node_modules']);
 

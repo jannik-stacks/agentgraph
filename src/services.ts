@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
-import { Config, ConfigProvider, Context, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
+import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
-import type { RunCommandCall } from './command.ts';
+import { makeRequestError, type RunCommandCall } from './command.ts';
 import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
 import {
   type HarnessSettings,
@@ -25,8 +25,8 @@ import {
   type RunnerHost,
 } from './plugin.ts';
 import { readPluginEnv } from './read.ts';
-import { makeSandbox, Runner } from './sandbox.ts';
-import { makeInfraError, SandboxError, sandboxImage } from './exec.ts';
+import { makeSandbox } from './sandbox.ts';
+import { sandboxImage } from './exec.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
 import type { Services } from './run/execute.ts';
@@ -142,18 +142,7 @@ const pickRunner = async (name: string, config: string) => {
       (h: PluginHost): RunCommandCall =>
       (payload, signal) =>
         registry.openRequests('engine', h, signal).call(RunCommand, payload),
-    runner: (host: PluginHost & RunnerHost) =>
-      Layer.effect(
-        Runner,
-        Layer.build(plugin(host)).pipe(
-          Effect.mapError(e => (e instanceof SandboxError ? e : makeInfraError(`runner ${name}: ${String(e)}`))),
-          Effect.flatMap(context =>
-            Effect.fromOption(Context.getOption(context, Runner), () =>
-              makeInfraError(`runner ${name} provides no Runner`)
-            )
-          )
-        )
-      ),
+    runner: (host: PluginHost & RunnerHost) => plugin(host).pipe(Effect.mapError(makeRequestError(`runner ${name}`))),
   };
 };
 
@@ -185,7 +174,7 @@ const buildRunner = (name: string, config: string, host: PluginHost & RunnerHost
   Effect.gen(function* () {
     const picked = yield* Effect.promise(() => pickRunner(name, config));
     if ('problem' in picked) return yield* Effect.fail(new Error(picked.problem));
-    return Context.get(yield* Layer.build(picked.runner(host)), Runner);
+    return yield* picked.runner(host);
   });
 
 export const makeRunner = (s: Settings) => Effect.scoped(buildRunner(s.runner, s.config, makeRunnerHost(s)));
@@ -196,11 +185,10 @@ export const whyRunnerRefuses = (
 ) =>
   s.runner === 'local'
     ? Effect.succeed(undefined)
-    : Effect.scoped(
-        buildRunner(s.runner, s.config, { data: s.data, env: s.pluginEnv, image: loaded.image ?? sandboxImage })
-      ).pipe(
+    : buildRunner(s.runner, s.config, { data: s.data, env: s.pluginEnv, image: loaded.image ?? sandboxImage }).pipe(
         Effect.map(runner => runner.whyRefused?.(loaded)),
-        Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message))
+        Effect.catch(e => Effect.succeed('detail' in e ? e.detail : e.message)),
+        Effect.scoped
       );
 
 const readTrackerNames = (registry: Registry) =>
@@ -299,7 +287,8 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const sandbox = makeSandbox({
           openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
-        }).pipe(Layer.provide(Layer.orDie(found.runner(makeRunnerHost(s)))));
+          runner: yield* Effect.orDie(found.runner(makeRunnerHost(s))),
+        });
         const config = yield* readHarnessFile(s).pipe(
           Effect.catch(e =>
             Effect.as(Effect.logError('harness settings failed; sessions cannot start', e), {
