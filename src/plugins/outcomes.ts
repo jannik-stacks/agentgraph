@@ -1,7 +1,7 @@
 import { Effect, Result, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
-import { findAnswered, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
+import { Event, findAnswered, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId } from '../proposal.ts';
 import { Drafted, IssueProposal } from './proposal.ts';
@@ -20,7 +20,7 @@ const inputs = {
   comment: Schema.Struct({ body: Schema.NonEmptyString, under: Schema.optionalKey(CommentId) }),
   label: Schema.Struct({ add: Names, remove: Names }),
   react: Schema.Struct({ comment: Schema.optionalKey(Schema.String), review: Schema.optionalKey(Schema.Boolean) }),
-  field: Schema.Struct({ project: Schema.String, field: Schema.String, value: Schema.NullOr(Schema.String) }),
+  field: Event.fields.field.schema,
   issue: Schema.Struct({
     title: Schema.NonEmptyString,
     body: Schema.String,
