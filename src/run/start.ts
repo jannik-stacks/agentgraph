@@ -10,7 +10,7 @@ import { startRun, Store, writeFileAtomic } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { findRouter, pickTriggerSettings, writeReceivedEvents } from './events.ts';
+import { findRouter, writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, pickVerbTarget } from '../verbs.ts';
 import { PlaceCall } from '../plugins/place/requests.ts';
@@ -170,7 +170,11 @@ export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ st
       };
     if (place === undefined) return { call, placed: undefined };
     const router = findRouter(graph);
-    const read = { runs, on: pickTriggerSettings(graph), branches: readBranchTemplates(graph.workflows) };
+    const read = {
+      runs,
+      on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
+      branches: readBranchTemplates(graph.workflows),
+    };
     const sent = { call, ...read, listing: yield* list, ...(router && { router: router.name }) };
     const { run, ...owned } = yield* runSubjectRequest(PlaceCall, place, sent);
     return { call: { ...call, ...owned }, placed: runs.find(r => r.id === run) };

@@ -38,7 +38,6 @@ import {
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
-  pickTriggerSettings,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runUnaskedStatusHooks } from './live.ts';
@@ -348,7 +347,10 @@ const startUnmarkedRun = (s: SyncState) =>
     if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r))) return;
     if (s.touched.some(r => isRunOn(r, only))) return;
     const { events } = yield* readSubject(only);
-    const { workflow } = yield* runSubjectRequest(PickStart, only, { events, on: pickTriggerSettings(graph) });
+    const { workflow } = yield* runSubjectRequest(PickStart, only, {
+      events,
+      on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
+    });
     if (workflow) yield* startSyncRun(s, graph.workflows[workflow]!, only, new Date().toISOString());
   });
 
