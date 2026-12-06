@@ -357,7 +357,9 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const { read, find, tracker, base } = given;
   const readOn = (host: SubjectHost) => (n: number) =>
     read
-      ? read(undefined, { ...host, subject: makeSubject(host.subject, n) })
+      ? Effect.suspend(() => read(undefined, { ...host, subject: makeSubject(host.subject, n) })).pipe(
+          Effect.catchDefect(e => Effect.fail(makeTrackerError(e)))
+        )
       : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }));
   const handlers = {
     ...given,
