@@ -26,9 +26,6 @@ import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
 import { type Run, type Trace } from '../types.ts';
 
-export const pickTriggerSettings = (graph: Pick<Graph, 'workflows'>) =>
-  Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on]));
-
 export const findCalls = (trace: readonly Trace[], run?: boolean) =>
   trace
     .flatMap(t => ('call' in t && (run === undefined || run === (t.call.source.origin === 'run')) ? [t.call] : []))

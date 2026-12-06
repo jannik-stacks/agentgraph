@@ -262,7 +262,7 @@ The engine runs every command through the `command.run` request. The payload hol
 
 ## Triggers
 
-A trigger's optional `move` function runs in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and starts runs with `startRun`. <!-- code: src/plugin.ts#Trigger src/run/events.ts#pickTriggerSettings -->
+A trigger's optional `move` function runs in the engine. The engine passes every workflow's `on` settings with the tracker's events request, and the tracker sets `trusted` on each event before the engine reads it. A served plugin registers an `on` key by schema and starts runs with `startRun`. <!-- code: src/plugin.ts#Trigger src/run/watch.ts#readOn -->
 
 ## Auth
 

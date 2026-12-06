@@ -9,7 +9,6 @@ import type { StatusTracker } from '../src/plugins/status.ts';
 import type { RunView } from '../src/requests.ts';
 import type { SubjectFilter } from '../src/subjects.ts';
 import workflow from '../src/plugins/workflow.ts';
-import { pickTriggerSettings } from '../src/run/events.ts';
 
 type View = typeof RunView.Type;
 
@@ -184,7 +183,7 @@ describe('outcome tools', () => {
     ],
   ])('protects every label a trigger names, at the tool and in stored drafts: %s', async (_, ons, protectedLabels) => {
     const workflows = Object.fromEntries(Object.entries(ons).map(([name, on]) => [name, { name, on }]));
-    const w = makeWorld({ on: pickTriggerSettings({ workflows } as never) });
+    const w = makeWorld({ on: Object.fromEntries(Object.values(workflows).map(f => [f.name, f.on])) });
     const refused: string[][] = [];
     for (const label of [...protectedLabels, 'free']) {
       const tool = await w.tools.label.run({ add: [label] }, w.at(run('implement'))).catch((e: Error) => e.message);

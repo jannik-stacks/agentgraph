@@ -11,13 +11,13 @@ import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, startRun, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
-import { findRouter, pickTriggerSettings, readRunSpend, writeReceivedEvents } from './events.ts';
+import { findRouter, readRunSpend, writeReceivedEvents } from './events.ts';
 import { formatRunBranch } from './pull/branch.ts';
 import { getServed, serving, type ServedInstance } from './served.ts';
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
-  on: pickTriggerSettings(graph),
+  on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
   ...(graph.commands && { commands: graph.commands }),
   ...(findRouter(graph) && { router: findRouter(graph)!.name }),
   branches: readBranchTemplates(graph.workflows),
