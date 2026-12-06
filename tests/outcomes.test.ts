@@ -234,6 +234,18 @@ describe('outcome tools', () => {
     ]);
   });
 
+  it('accepts in an aside a reply another plugin drafted on the remark, and refuses its other kinds', async () => {
+    const w = makeWorld();
+    const answering = run('merge', { replyTo: [{ issue: 7, id: 'c1' }] });
+    const yes = { kind: 'comment', body: 'Yes.', under: '7:c1' };
+    const frozen = [yes, { kind: 'label', add: ['x'] }].map(draft => ({ plugin: 'aux', draft }));
+    const { verdict, plan } = await takeOutcomeDrafts({ run: answering, frozen, aside: 'merge' }, w.context);
+    expect([verdict?.problems, plan?.[0]]).toEqual([
+      ['merge may not propose label here'],
+      { proposal: yes, on: { issue: 7 }, answers: '7:c1' },
+    ]);
+  });
+
   it('refuses in an aside what is not a follow-up or a reply to one of its comments', async () => {
     const w = makeWorld();
     w.keep(

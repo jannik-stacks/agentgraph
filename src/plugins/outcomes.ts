@@ -201,25 +201,26 @@ const pickVerdict = (
       ? []
       : [`the ${isRecord(d) ? d.kind : 'draft'} draft is not a proposal this tracker writes`]
   );
-  const mine = own.filter(Schema.is(Drafted));
+  const drafted = [...frozen.map(d => d.draft), ...own].filter(Schema.is(Drafted));
   if (aside !== undefined)
     return {
       problems: [
         ...malformed,
-        ...mine.flatMap(p =>
-          p.kind !== 'comment' && p.kind !== 'issue'
-            ? [`${aside} may not propose ${p.kind} here`]
-            : p.kind === 'issue' && (!('relation' in p) || p.relation !== 'follow-up')
-              ? [
-                  `an aside files follow-up issues, not ${'relation' in p ? `${p.relation} issues` : 'issues without relation'}`,
-                ]
-              : !findAnswered(run, p.under)
-                ? [`${p.kind}: ${p.under || 'no under'} is not the id of one of these comments`]
-                : []
+        ...drafted.flatMap(p =>
+          engineKinds.has(p.kind)
+            ? []
+            : p.kind !== 'comment' && p.kind !== 'issue'
+              ? [`${aside} may not propose ${p.kind} here`]
+              : p.kind === 'issue' && (!('relation' in p) || p.relation !== 'follow-up')
+                ? [
+                    `an aside files follow-up issues, not ${'relation' in p ? `${p.relation} issues` : 'issues without relation'}`,
+                  ]
+                : !findAnswered(run, p.under)
+                  ? [`${p.kind}: ${p.under || 'no under'} is not the id of one of these comments`]
+                  : []
         ),
       ],
     };
-  const drafted = [...frozen.map(d => d.draft), ...own].filter(Schema.is(Drafted));
   const problems = [
     ...malformed,
     ...drafted.flatMap(p => [

@@ -63,6 +63,7 @@ const runAsideSession = (
         }
       : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
+    const refused = ['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])];
     const tools = open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
       Effect.flatMap(
@@ -89,13 +90,12 @@ const runAsideSession = (
       Effect.map(
         runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name, ...(pr && { to: pr.number }) }),
         ({ drafts, verdict, plan }) => {
-          const foreign = drafts.flatMap(({ plugin, draft: d }) =>
-            plugin === run.subject.plugin || !Schema.is(Drafted)(d) || (d.kind === 'back' && open) ? [] : [d.kind]
-          );
+          const drafted = drafts.map(d => d.draft).filter(Schema.is(Drafted));
+          const foreign = drafted.filter(p => refused.includes(p.kind));
           return {
             plan,
-            proposals: drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : [])),
-            problems: [...foreign.map(kind => `${to.name} may not propose ${kind} here`), ...verdict.problems],
+            back: drafted.find(p => p.kind === 'back'),
+            problems: [...foreign.map(p => `${to.name} may not propose ${p.kind} here`), ...verdict.problems],
           };
         }
       );
@@ -108,7 +108,6 @@ const runAsideSession = (
     }
     if (checked.problems.length > 0)
       return yield* new SessionStop({ reason: 'provider', detail: checked.problems.join('\n') });
-    const back = checked.proposals.find(p => p.kind === 'back');
     const { applied: landed } = yield* writeProposals(run, [], checked.plan).pipe(useRunLink(run, r.id));
     yield* writeAppliedTrace(run.id, step.name, landed);
     const missed = landed.filter(a => !a.ok);
@@ -118,12 +117,12 @@ const runAsideSession = (
         detail: missed.map(a => `${a.proposal.kind}: ${a.reason ?? 'not applied'}`).join('\n'),
       });
     const answered = landed.length > 0 ? removeThreads(run) : run;
-    if (!back || r.id === undefined) return { run: answered };
+    if (!checked.back || r.id === undefined) return { run: answered };
     const sessions = {
       ...run.sessions,
       [to.name]: { id: r.id, home: r.home, harness, ...(kept?.newsCursor && { newsCursor: kept.newsCursor }) },
     };
-    return { run: { ...answered, sessions }, outcome: { kind: 'back', why: back.why } as const };
+    return { run: { ...answered, sessions }, outcome: { kind: 'back', why: checked.back.why } as const };
   }).pipe(Effect.scoped);
 
 export const runAside = (
