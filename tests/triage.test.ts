@@ -629,7 +629,7 @@ describe('dispatch', () => {
     const asked: string[] = [];
     const counted = syncIssue(graph).pipe(Effect.provide(spySubjects(tag => void asked.push(tag))));
     await run(where, [turn(makeTell(1, ':stop not needed'))], counted);
-    expect(asked.filter(tag => tag === 'subjects.find').length).toBe(3);
+    expect(asked.filter(tag => tag === 'subjects.find').length).toBe(2);
   });
 
   it('refuses a tell where no run is live', async () => {
