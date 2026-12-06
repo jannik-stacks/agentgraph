@@ -6,7 +6,7 @@ import { isRecord } from '../meta.ts';
 import { CommentId } from '../proposal.ts';
 import { Drafted, IssueProposal } from './proposal.ts';
 import { engine, type FreezeDrafts, Refused, type RunView } from '../requests.ts';
-import { formatParagraphs } from '../workflow.ts';
+import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { pickCommentPlaces } from './posts.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
 import { deepest } from './subjects.ts';
@@ -296,8 +296,11 @@ const findReplaced = async (run: View, { instance, tracker }: Opened, call: Cont
     .filter(r => r.workflow === run.workflow && r.id !== run.id && r.started < run.started && r.checkout?.branch)
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1)?.checkout?.branch;
-  if (!before || before === run.branch) return undefined;
-  const pull = findBranchPull(await Effect.runPromise(tracker.find({ branch: before })), before);
+  const template = instance.branches?.[run.workflow];
+  const issue = !before && template ? await Effect.runPromise(tracker.read(Number(run.subject.id))) : undefined;
+  const named = before ?? (template && issue && formatTemplate(template, issue));
+  if (!named || named === run.branch) return undefined;
+  const pull = findBranchPull(await Effect.runPromise(tracker.find({ branch: named })), named);
   return pull?.state === 'closed' ? pull.number : undefined;
 };
 

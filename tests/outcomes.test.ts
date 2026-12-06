@@ -42,6 +42,7 @@ const makeWorld = (
     read?: (n: number) => Partial<Issue>;
     on?: Record<string, unknown>;
     runs?: object[];
+    branches?: Record<string, string>;
   } = {}
 ) => {
   const lines: string[] = [];
@@ -55,7 +56,7 @@ const makeWorld = (
   const on = o.on ?? { issue: { issues: { label: 'agent' } } };
   const call: Call = async request =>
     request._tag === 'instances.read'
-      ? ['main', 'other'].map(name => ({ name, repo: 'r', every: 1, data: '', on }))
+      ? ['main', 'other'].map(name => ({ name, repo: 'r', every: 1, data: '', on, branches: o.branches }))
       : request._tag === 'run.list'
         ? (o.runs ?? [])
         : [];
@@ -227,6 +228,18 @@ describe('outcome tools', () => {
         },
       },
     ]);
+  });
+
+  it('replaces the closed pull request on the workflow branch when no earlier run names a branch', async () => {
+    const w = makeWorld({
+      branches: { issue: 'agentgraph/{issue}' },
+      find: f =>
+        f.branch === 'agentgraph/7' ? [{ number: 4, state: 'closed', pull: { branch: f.branch } } as Issue] : [],
+    });
+    w.keep({ kind: 'pull_request', branch: 'agentgraph/7-2', base: 'main', title: 't', body: 'Body' });
+    const r = placed('implement', { branch: 'agentgraph/7-2' });
+    const { plan } = await takeOutcomeDrafts({ run: r, frozen: [], base: 'main' }, w.context);
+    expect(plan!.map(p => 'body' in p.proposal && p.proposal.body)).toEqual(['Body\n\nReplaces #4']);
   });
 
   it('resolves where each comment lands and which remark an aside answers', async () => {
