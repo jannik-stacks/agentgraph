@@ -4,6 +4,7 @@ import {
   parseJson,
   parseJsonlRows,
   readDirOrEmpty,
+  readDirEntriesOrEmpty,
   readJsonlRows,
   readOrUndefined,
   whyNotJson,
@@ -216,7 +217,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
   };
   const readKept = (id: string) => Effect.catchIf(readRun(id), e => !Predicate.hasProperty(e.cause, 'code'), skip);
   const listRecords = (filter: Parameters<InstanceHost['store']['list']>[0] = {}) =>
-    io(dir, async () => readDirOrEmpty(dir)).pipe(
+    io(dir, async () => readDirEntriesOrEmpty(dir).flatMap(e => (e.isDirectory() ? [e.name] : []))).pipe(
       Effect.flatMap(ids => Effect.forEach(ids, id => Effect.catch(readRun(id), skip), { concurrency: 8 })),
       Effect.map(runs =>
         runs.filter(
@@ -227,9 +228,8 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       )
     );
   const trace = (id: string, ...lines: Trace[]) =>
-    Effect.andThen(
-      appendJsonlRows(getRecordPath(dir, id, 'trace'), lines),
-      Effect.suspend(() => traceListeners.get(join(dir, id))?.() ?? Effect.void)
+    appendJsonlRows(getRecordPath(dir, id, 'trace'), lines).pipe(
+      Effect.andThen(Effect.suspend(() => traceListeners.get(join(dir, id))?.() ?? Effect.void))
     );
 
   const isHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);

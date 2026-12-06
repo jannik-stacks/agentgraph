@@ -51,6 +51,15 @@ it('lists the runs that decode and warns about the file and reason of one that d
   expect(warnings).toEqual([expect.stringMatching(/^1 skipped run .*r2\/run\.json: .*status/s)]);
 });
 
+it('ignores a restoration marker when listing run directories', async () => {
+  const dir = tmp('store-restoring');
+  write(dir, { 'r1/run.json': JSON.stringify(run), restoring: '' });
+  const warnings: string[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
+  const listed = await withStore(dir, s => s.listRecords().pipe(Effect.provide(logger)));
+  expect([listed, warnings]).toEqual([[run], []]);
+});
+
 it('names the file and row of a trace or check line that does not decode, and skips an incomplete last row', async () => {
   const dir = tmp('store-decode');
   const outcome = { ...at, outcome: { kind: 'pass' }, run: { step: 's', status: 'running', tries: 0, rounds: {} } };
@@ -66,7 +75,7 @@ it('names the file and row of a trace or check line that does not decode, and sk
   await expect(withStore(dir, s => Stream.runCollect(s.read('r1')))).rejects.toThrow(/r1\/trace\.jsonl:2/);
 });
 
-it('still treats a stray file in the data folder as a run with no trace or checks', async () => {
+it('ignores stray files in run lists and reads their missing trace and checks as empty', async () => {
   const dir = tmp('store-decode');
   write(dir, { 'r1/run.json': JSON.stringify(run), stray: 'x' });
   const warnings: string[] = [];
@@ -81,6 +90,6 @@ it('still treats a stray file in the data folder as a run with no trace or check
     ])
   );
   expect(read).toEqual([[run], [], [], undefined, { files: 0, bytes: 0 }]);
-  expect(warnings).toEqual([expect.stringMatching(/^1 skipped run .*stray\/run\.json.*ENOTDIR/s)]);
+  expect(warnings).toEqual([]);
   await expect(withStore(dir, s => s.getRecord('stray'))).rejects.toThrow(/ENOTDIR/);
 });
