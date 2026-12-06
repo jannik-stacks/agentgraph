@@ -5,13 +5,22 @@ import { getListPriceUsd, isModelPriced, readPrices, type TokenCounts } from '..
 import { getRounded, sumSpend } from '../src/stats.ts';
 import { findLatestChecks } from '../src/trace.ts';
 import { findCheckFields, type ResultSheet } from '../src/results.ts';
-import { readChecksSync, readRunSync, readTraceSync, writeFileAtomic, type InstanceHost } from '../src/store.ts';
+import {
+  readChecksSync,
+  readRunSync,
+  readTraceSync,
+  Store,
+  StoreError,
+  writeFileAtomic,
+  type InstanceHost,
+} from '../src/store.ts';
 import { getSha } from '../src/hash.ts';
 import { parseJson, readDirOrEmpty, readRecordSync } from '../src/read.ts';
-import { Effect, Schema } from 'effect';
+import { Effect, Layer, Schema } from 'effect';
 import { readRealPath } from '../src/instance.ts';
 import { writeImportedRun } from '../bin/instance.ts';
 import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
+import { makeProductionLayers } from '../src/services.ts';
 import type * as MainModule from '../src/main.ts';
 import { type CheckEntry, type RunRecord } from '../src/record.ts';
 
@@ -84,13 +93,34 @@ export const makeEngineHost = (configs: readonly BenchStoreSettings[], submittin
         const { checkout, tracker, change, ...more } = submission.import;
         const id = await writeImportedRun({ checkout, tracker, data }, change, more);
         await Effect.runPromise(writeRunLabels(data, id, labels));
+        writeFileAtomic(join(data, id, 'bench.json'), pinned);
         runs = [readRunSync(data, id)!];
       } else {
         if (!existsSync(submission.graph)) throw new Error(`no graph at ${submission.graph}`);
         const { start } = await import('../src/main.ts');
-        runs = await start({ graph: submission.graph, issue: submission.issue, setup: submission.setup, data, labels });
+        const services = makeProductionLayers(submission.setup.tracker);
+        runs = await start(
+          { graph: submission.graph, issue: submission.issue, setup: submission.setup, data, labels },
+          (...args) =>
+            Layer.effect(
+              Store,
+              Effect.map(Store, store => ({
+                ...store,
+                put: run =>
+                  Effect.gen(function* () {
+                    if (!(yield* store.get(run.id))) {
+                      const path = join(data, run.id, 'bench.json');
+                      yield* Effect.try({
+                        try: () => writeFileAtomic(path, pinned),
+                        catch: cause => new StoreError({ path, cause }),
+                      });
+                    }
+                    yield* store.put(run);
+                  }),
+              }))
+            ).pipe(Layer.provideMerge(services(...args)))
+        );
       }
-      for (const run of runs) writeFileAtomic(join(data, run.id, 'bench.json'), pinned);
       return runs;
     },
   };
