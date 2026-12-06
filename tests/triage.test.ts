@@ -16,7 +16,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
+import { findSubjects, readSubject, writeSubject, type Subjects, type TrackerError } from '../src/subjects.ts';
 import { harnesses, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -25,6 +25,7 @@ import { type SessionEvent } from '../src/schemas.ts';
 import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
 import { startParts } from '../src/run/start.ts';
 import { getSha } from '../src/hash.ts';
+import { findHolds } from '../src/plugins/checkout.ts';
 
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -1169,6 +1170,42 @@ describe('holds', () => {
     const where = world([[2, 'morgan']]);
     appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #99\n');
     expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it.each([
+    [
+      'throws',
+      () => {
+        throw new Error('boom');
+      },
+    ],
+    ['dies', () => Effect.die('boom')],
+  ])('counts a stack parent as landed when its branch lookup %s', async (_, find) => {
+    const makeIssue = (n: number, state: 'open' | 'closed', more = {}) => ({
+      number: n,
+      title: `Issue ${n}`,
+      body: '',
+      state,
+      labels: [],
+      author: 'morgan',
+      url: `https://example.com/${n}`,
+      ...more,
+    });
+    const r = begin(graph.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
+    const holds = await Effect.runPromise(
+      findHolds(
+        {
+          listing: [makeIssue(2, 'open', { stacksOn: 1 })],
+          stacks: true,
+          runs: [r],
+          live: [{ id: 'issue-2', template: 'agentgraph/{number}' }],
+          issues: [makeIssue(1, 'closed')],
+          tried: [1],
+        },
+        find as () => Effect.Effect<never, TrackerError>
+      )
+    );
+    expect(holds).toEqual({ held: {} });
   });
 
   it('keeps a dependency hold after checkout but drops the stack hold', async () => {

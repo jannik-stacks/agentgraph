@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn } from '../event.ts';
-import type { FindHolds, ReadBase, ReadSubject, TrackerError } from '../subjects.ts';
+import { type FindHolds, makeTrackerError, type ReadBase, type ReadSubject, type TrackerError } from '../subjects.ts';
 import type { Run } from '../types.ts';
 import { formatParagraphs, formatSettled, formatTemplate } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -35,7 +35,8 @@ export const findHolds = (
           .filter(r => isRunOn(r, n) && !!r.checkout?.branch)
           .toSorted((a, b) => a.started.localeCompare(b.started))
           .at(-1)?.checkout?.branch ?? formatTemplate(template, parent);
-      return find(branch).pipe(
+      return Effect.suspend(() => find(branch)).pipe(
+        Effect.catchDefect(e => Effect.fail(makeTrackerError(e))),
         Effect.map(found => found.some(p => p.pull?.branch === branch && p.state === 'merged')),
         Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true))
       );
