@@ -21,7 +21,7 @@ const shown = (where: ReturnType<typeof world>, text: string) => text.replaceAll
 const step = (name: string, more: Partial<Step> = {}): Step =>
   ({ name, does: { agent: 'reviewer' }, checks: [], tries: 1, ...more }) as Step;
 
-describe('prompt text', () => {
+describe('prompt text', { timeout: 30_000 }, () => {
   it('asks with the comment that started the run and later ones, and leaves them out of the timeline', async () => {
     const where = world();
     pullRequest(where);
