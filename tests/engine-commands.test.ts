@@ -20,7 +20,7 @@ import { isOnSubject, type Run } from '../src/types.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, say, services, world, driveStored } from './world.ts';
-import { addTestHook, makeCliCall, reply, start } from './fixtures.ts';
+import { addTestHook, makeCliCall, reply, spySubjects, start } from './fixtures.ts';
 import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
@@ -933,6 +933,34 @@ describe('named delivery', () => {
     await run(runInstruction(merging, stop({ run: 'run-7' }), undefined, true));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     expect([kept, (await run(readRun))?.status]).toEqual(['waiting', 'stopped']);
+  });
+
+  it('leaves a plugin wait of a workflow that comments do not reach to its hooks when a router exists', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const tells = { ...merging.agents.implementor!, tools: ['workflow.tell'] };
+    const router = { ...flow, name: 'router', on: { issue_comment: {} } };
+    const { issue_comment: _, ...on } = flow.on;
+    const quiet = { ...flow, on };
+    const routed = {
+      ...merging,
+      workflows: { issue: quiet, router },
+      agents: { ...merging.agents, implementor: tells },
+    };
+    await run(putRun({ status: 'waiting', waiting: { on: 'github', why: 'checks are red' } }));
+    const stored = (await run(readRun))!;
+    const heard = async (verb: string) => {
+      await run(queueVerbCall(stored, makeCliCall(verb, { run: 'run-7', issue: 7 })));
+      const asked: string[] = [];
+      const read = readEventOutcome(routed, quiet, stored).pipe(
+        Effect.provide(spySubjects(tag => void asked.push(tag)))
+      );
+      return [(await run(read))?.outcome, asked.length];
+    };
+    expect([await heard('cancel'), await heard('stop')]).toEqual([
+      [undefined, 0],
+      [{ kind: 'stop', why: 'a human said stop' }, 0],
+    ]);
   });
 
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {

@@ -263,7 +263,7 @@ export const readClearingEvent = (graph: Graph, run: Run, events: readonly Event
   Effect.gen(function* () {
     if (!run.waiting || !('why' in run.waiting)) return undefined;
     const newest = events
-      .filter(m => m.trusted && !m.bot && m.source !== 'run')
+      .filter(m => m.trusted && !m.bot && m.source !== 'run' && isDeliveredTo(graph, run.workflow, m))
       .toSorted((a, b) => a.at.localeCompare(b.at))
       .at(-1);
     const issue = newest && (yield* Effect.option(readSubject(run.subject)));
