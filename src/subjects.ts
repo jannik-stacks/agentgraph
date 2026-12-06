@@ -262,9 +262,14 @@ export const readNeededSubjects = <A extends { need?: readonly number[] }, E, R>
   Effect.gen(function* () {
     const read = { issues: [] as Issue[], tried: [] as number[] };
     let answer = yield* ask(read);
-    while (answer.need) {
-      read.tried.push(...answer.need);
-      read.issues.push(...(yield* Effect.filterMapEffect(answer.need, n => Effect.result(readSubject(n)))));
+    while (answer.need?.length) {
+      const need = [...new Set(answer.need)].filter(n => !read.tried.includes(n));
+      if (!need.length)
+        return yield* new TrackerError({
+          message: `the plugin asked again for ${answer.need.map(n => `#${n}`).join(', ')}, which it was given`,
+        });
+      read.tried.push(...need);
+      read.issues.push(...(yield* Effect.filterMapEffect(need, n => Effect.result(readSubject(n)))));
       answer = yield* ask(read);
     }
     return answer;

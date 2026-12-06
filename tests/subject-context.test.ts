@@ -4,7 +4,7 @@ import type { RequestHost } from '../src/define.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { readBaseGain } from '../src/run/pull/follow.ts';
 import { Sandbox } from '../src/sandbox.ts';
-import { Subjects, TrackerError } from '../src/subjects.ts';
+import { readNeededSubjects, Subjects, TrackerError } from '../src/subjects.ts';
 import type { Checkout } from '../src/types.ts';
 
 const issue = (number: number, body: string, pull = false) => ({
@@ -81,4 +81,36 @@ it('leaves out #0 in the log and in a closing line instead of asking for it', as
   );
   expect(raw).toEqual([21]);
   expect(gain).toContain('### #21 Subject 21 (pull request)');
+});
+
+it.each([
+  ['finishes on an empty need list', [[], []], { held: 'done' }],
+  ['asks once for a repeated number', [[3, 3], [3], []], 'the plugin asked again for #3, which it was given'],
+])('%s', async (_, needs, expected) => {
+  const raw: number[] = [];
+  let asked = 0;
+  const answer = await Effect.runPromise(
+    readNeededSubjects(() => {
+      const need = needs[asked++];
+      if (asked > 5) return Effect.die('looped');
+      return Effect.succeed(need?.length ? { held: 'more', need } : { held: 'done', need: need ?? [] });
+    }).pipe(
+      Effect.map(a => ({ held: a.held })),
+      Effect.catchTag('TrackerError', e => Effect.succeed(e.message)),
+      Effect.provideService(
+        Subjects,
+        Subjects.of({
+          tracker: { plugin: 'memo' },
+          handles: () => true,
+          send: sendToHandlers,
+          read: subject => {
+            raw.push(Number(subject.id));
+            return Effect.succeed(issue(Number(subject.id), ''));
+          },
+          find: () => Effect.die('unused'),
+        })
+      )
+    )
+  );
+  expect([answer, raw]).toEqual([expected, needs.length > 2 ? [3] : []]);
 });
