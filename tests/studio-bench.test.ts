@@ -26,7 +26,7 @@ import {
   readBenchRowResults,
   summarise,
 } from '../bench/score.ts';
-import { type Trace } from '../src/types.ts';
+import { type Trace } from '../src/record.ts';
 
 type Row = BenchRow;
 const serveBench = (out: string, sets: string[]) => {

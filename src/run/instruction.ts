@@ -21,7 +21,7 @@ import {
 } from './start.ts';
 import { findCalls, findRouter, runCallWaiters, writeHandled } from './events.ts';
 import { isPlainPath, maxPluginFileBytes } from '../read.ts';
-import { isOnSubject, type Run, type RunRecord } from '../types.ts';
+import { isOnSubject, type Run, type RunRecord } from '../record.ts';
 
 import { type DriveFork, parseRunMeta, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';

@@ -8,7 +8,7 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import { writeRun } from '../src/run/settle.ts';
-import { Checkpoint, type Run } from '../src/types.ts';
+import { Checkpoint, type Run } from '../src/record.ts';
 import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
 import { callAs, issuePath, makeIssueSubject, write, writeIssueAt } from './kit.ts';
 import { comment, fresh, makeTestEvent, pull, push, say, services, takeStarts, world } from './world.ts';

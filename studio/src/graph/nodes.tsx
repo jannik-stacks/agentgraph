@@ -11,7 +11,7 @@ import {
 import { useSetAtom } from 'jotai';
 import type { ReactNode } from 'react';
 import { type WorkflowGraph, formatStepDoer, getStepKind } from './graph.ts';
-import { formatReason } from '../../../src/types.ts';
+import { formatReason } from '../../../src/record.ts';
 import type { RunDrawnOnWorkflow } from './scenarios.ts';
 import { formatStatusTip } from '../runs/rows.tsx';
 import { selectedStepAtom } from '../state.ts';

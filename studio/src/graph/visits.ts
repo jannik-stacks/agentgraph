@@ -1,7 +1,7 @@
 import type { WorkflowGraph } from './graph.ts';
 import { makeTrailOutcome, type RunDrawnOnWorkflow } from './scenarios.ts';
 import type { Trail } from '../../../src/actions.ts';
-import { formatReason, type TimelineLine } from '../../../src/types.ts';
+import { formatReason, type TimelineLine } from '../../../src/record.ts';
 
 export const makeRunTrail = (trace: TimelineLine[]): Trail => {
   let before: Omit<Trail[number]['at'], 'step'> = { status: 'running', tries: 0, rounds: {} };

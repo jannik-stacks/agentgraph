@@ -9,7 +9,7 @@ import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, RunView } from '../requests.ts';
 import { getEvents, type IssueWithPull, type SubjectFilter, TrackerError } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
-import { Checkpoint, formatReason } from '../types.ts';
+import { Checkpoint, formatReason } from '../record.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { runLocked } from './drafts.ts';

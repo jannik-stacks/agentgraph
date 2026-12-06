@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Event, Issue } from '../src/event.ts';
-import { RunRecord } from '../src/types.ts';
+import { RunRecord } from '../src/record.ts';
 
 const record = {
   id: 'r1',

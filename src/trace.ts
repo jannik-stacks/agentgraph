@@ -1,6 +1,6 @@
 import type { Types } from 'effect';
 import { sumSpend } from './stats.ts';
-import type { CheckEntry, Outcome, Run, RunRecord, TimelineLine, Trace, Verdict } from './types.ts';
+import type { CheckEntry, Outcome, Run, RunRecord, TimelineLine, Trace, Verdict } from './record.ts';
 import type { SessionStop } from './schemas.ts';
 import type { CommandExit } from './exec.ts';
 

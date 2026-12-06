@@ -30,7 +30,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { start as main } from '../src/main.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
-import { type RunRecord } from '../src/types.ts';
+import { type RunRecord } from '../src/record.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';

@@ -19,7 +19,8 @@ import type { Services } from './execute.ts';
 import { runChecksOnEndedRun } from './check.ts';
 import { getReplyKey, findUnansweredCalls } from './events.ts';
 import { runStatusHooks } from './live.ts';
-import type { Checkout, Run, Write } from '../types.ts';
+import type { Run, Write } from '../record.ts';
+import type { Checkout } from '../types.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>

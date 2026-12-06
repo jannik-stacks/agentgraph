@@ -16,7 +16,7 @@ import { makeDispatch, makeHandlers } from './dispatch.ts';
 import type { Draft } from './proposal.ts';
 import type { Subjects } from './subjects.ts';
 import { ContainerSettings, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
-import type { Run } from './types.ts';
+import type { Run } from './record.ts';
 import {
   CallTool,
   type CheckLogin,

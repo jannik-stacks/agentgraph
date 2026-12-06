@@ -23,7 +23,7 @@ import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts'
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
-import { type Outcome, type Run } from '../types.ts';
+import { type Outcome, type Run } from '../record.ts';
 import { type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';

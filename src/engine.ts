@@ -10,7 +10,7 @@ import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, Tra
 import { ReadEvents } from './plugins/requests.ts';
 import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
-import { type Run, type RunRecord } from './types.ts';
+import { type Run, type RunRecord } from './record.ts';
 
 export const readEngineErrors = (data: string, runs: readonly Run[]) =>
   runs.flatMap(run =>

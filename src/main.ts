@@ -17,7 +17,7 @@ import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
 import { useFallback } from './run/served.ts';
-import { type Run, type RunRecord } from './types.ts';
+import { type Run, type RunRecord } from './record.ts';
 
 const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');

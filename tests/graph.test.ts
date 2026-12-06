@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { formatStepDoer, getTrackerWrites, makeWorkflowGraph } from '../studio/src/graph/graph.ts';
 import { begin } from '../src/workflow.ts';
 import { fixture, graphs } from './fixtures.ts';
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 
 describe('makeWorkflowGraph', () => {
   it.each(graphs)(

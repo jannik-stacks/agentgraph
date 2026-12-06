@@ -7,7 +7,7 @@ import { getRunOrigin } from '../src/meta.ts';
 import { getRounded, sum } from '../src/stats.ts';
 import { fileStore, readChecksSync, startRun, Store } from '../src/store.ts';
 import { type CheckResult } from '../src/result.ts';
-import { type RunRecord } from '../src/types.ts';
+import { type RunRecord } from '../src/record.ts';
 
 export type Split = 'mine' | 'fit' | 'validate' | 'test';
 export type Flip = 'up' | 'down' | 'win' | 'loss';

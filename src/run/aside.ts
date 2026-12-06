@@ -10,7 +10,7 @@ import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
 import { EngineProposal } from '../proposal.ts';
 import { runDraftHooks } from './live.ts';
 import { SessionStop } from '../schemas.ts';
-import { type Run } from '../types.ts';
+import { type Run } from '../record.ts';
 import { type StoreError, Store } from '../store.ts';
 
 type Answerer = NonNullable<ReturnType<typeof findAnswerer>>;

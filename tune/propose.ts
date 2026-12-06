@@ -29,7 +29,7 @@ import { readInstanceEnv } from '../src/main.ts';
 import type { Graph } from '../src/folder.ts';
 import { readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { readTuneSteps } from './runs.ts';
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 
 export type Proposer = 'retro' | 'history' | 'structure';
 type Change = { path: string; content?: string; old?: string; new?: string; delete?: boolean };

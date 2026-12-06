@@ -11,7 +11,7 @@ import { readEngineVersions } from '../src/git.ts';
 import { readImage } from '../src/plugins/runners/docker.ts';
 import { sandboxImage } from '../src/exec.ts';
 import { readHarnessSettings } from '../src/harnesses.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { RunRecord } from '../src/record.ts';
 import { isBenchCaseValid, isBenchRunDone, readBenchSlots, readSlotRun } from './runs.ts';
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);

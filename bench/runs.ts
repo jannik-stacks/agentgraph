@@ -14,7 +14,7 @@ import { writeImportedRun } from '../bin/instance.ts';
 import { makeVersionLabels, parseLabels, readRunLabels, writeRunLabels } from '../src/labels.ts';
 import type * as MainModule from '../src/main.ts';
 import { PluginMetadata } from '../src/meta.ts';
-import { type CheckEntry, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type RunRecord } from '../src/record.ts';
 
 export const BenchRun = Schema.Struct({
   case: Schema.String,

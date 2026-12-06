@@ -7,7 +7,7 @@ import { FreezeDrafts, sent } from '../requests.ts';
 import { startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Run } from '../types.ts';
+import { type Run } from '../record.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';

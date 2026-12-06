@@ -8,7 +8,7 @@ import { Store, type StoreError } from '../store.ts';
 import { startArchivedRuns } from './archive.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import type { Run } from '../types.ts';
+import type { Run } from '../record.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
 

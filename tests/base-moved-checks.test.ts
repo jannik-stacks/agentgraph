@@ -17,7 +17,7 @@ import { runStepChecks } from '../src/run/check.ts';
 
 import { parked, moved, behind, rebases, merging } from './base-moved-fixtures.ts';
 import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
-import { type Trace } from '../src/types.ts';
+import { type Trace } from '../src/record.ts';
 const readJudgeSessions = (data: string) =>
   readChecks(data, 'run-7').flatMap(e =>
     e.log

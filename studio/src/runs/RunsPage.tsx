@@ -1,7 +1,7 @@
 import { atom, type ExtractAtomValue, useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useMemo, useState } from 'react';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps } from '../../../src/status.ts';
-import { formatReason, isOnSubject } from '../../../src/types.ts';
+import { formatReason, isOnSubject } from '../../../src/record.ts';
 import {
   getRunsAtom,
   instances,

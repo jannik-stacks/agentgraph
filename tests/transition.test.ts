@@ -6,7 +6,7 @@ import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
 import { getCallOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
 import { pickCallOutcome } from '../src/run/events.ts';
 import { fixture, makeCommentCall } from './fixtures.ts';
-import { type Outcome, type Run } from '../src/types.ts';
+import { type Outcome, type Run } from '../src/record.ts';
 
 const w = fixture('kit').workflows.issue!;
 const merge = fixture('kit').workflows.merge!;

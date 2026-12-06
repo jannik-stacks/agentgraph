@@ -17,7 +17,7 @@ import type * as EngineModule from '../src/engine.ts';
 import type * as ToolsModule from '../src/tools.ts';
 import type * as LabelsModule from '../src/labels.ts';
 import type * as WorkflowModule from '../src/workflow.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { RunRecord } from '../src/record.ts';
 import type * as FixturesModule from '../tests/fixtures.ts';
 
 const isInside = async (path: string, roots: readonly string[]) => {

@@ -16,7 +16,7 @@ import { Store } from '../src/store.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
-import { isOnSubject, type Run } from '../src/types.ts';
+import { isOnSubject, type Run } from '../src/record.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, say, services, world, driveStored } from './world.ts';

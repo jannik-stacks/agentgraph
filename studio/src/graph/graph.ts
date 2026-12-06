@@ -1,7 +1,7 @@
 import { type Step, type Workflow, getStepTools, getStepsTogether } from '../../../src/workflow.ts';
 import { readToolKind } from '../../../src/plugins/proposal.ts';
 import type { Agent, Check } from '../../../src/schemas.ts';
-import type { Run } from '../../../src/types.ts';
+import type { Run } from '../../../src/record.ts';
 
 export type WorkflowGraph = ReturnType<typeof makeWorkflowGraph>;
 

@@ -4,7 +4,7 @@ import { Schema } from 'effect';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from './proposal.ts';
 import { TrackerError } from '../subjects.ts';
-import type { Checkpoint, Run } from '../types.ts';
+import type { Checkpoint, Run } from '../record.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { unmarkedNote } from './context.ts';

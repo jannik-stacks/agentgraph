@@ -4,7 +4,7 @@ import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerial
 import { NonNegativeInt, PositiveInt, VerbCall } from './event.ts';
 import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { ResultSheet } from './results.ts';
-import { Run, RunRecord, TimelineLine, Verdict } from './types.ts';
+import { Run, RunRecord, TimelineLine, Verdict } from './record.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });
 

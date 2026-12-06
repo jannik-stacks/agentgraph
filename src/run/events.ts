@@ -23,7 +23,7 @@ import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
 import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
-import { type Run, type Trace } from '../types.ts';
+import { type Run, type Trace } from '../record.ts';
 
 export const findCalls = (trace: readonly Trace[], run?: boolean) =>
   trace

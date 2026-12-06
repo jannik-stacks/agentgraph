@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findCheckVerdicts } from '../src/trace.ts';
-import type { CheckEntry } from '../src/types.ts';
+import type { CheckEntry } from '../src/record.ts';
 import { studioModule } from './studio.ts';
 
 type Opened = { kind: 'check' | 'agent'; name: string };

@@ -22,7 +22,8 @@ import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readFileUnder, readOr
 import { formatInstanceFlags } from '../../../src/status.ts';
 import { writeFileAtomic } from '../../../src/store.ts';
 import { makeSubjectsLayer, makeTrackerError, type SubjectClose, type SubjectFilter, type WriteSubject, TrackerError } from '../../../src/subjects.ts';
-import { type Checkout, Checkpoint } from '../../../src/types.ts';
+import { Checkpoint } from '../../../src/record.ts';
+import { type Checkout } from '../../../src/types.ts';
 import { splitFrontmatter } from '../../../src/workflow.ts';
 import { reviewTriggers } from '../../../src/plugins/defaults.ts';
 import { makeRestorer, takeStartEvents } from '../../../src/plugins/starts.ts';

@@ -1,6 +1,6 @@
 import { Effect, Schema, Stream } from 'effect';
 import type { Store } from '../../../src/store.ts';
-import type { Run } from '../../../src/types.ts';
+import type { Run } from '../../../src/record.ts';
 
 const Query = Schema.Struct({ gh: Schema.Trim.check(Schema.isNonEmpty()) });
 

@@ -32,7 +32,7 @@ import {
 } from './world.ts';
 
 import { small, merging, waiting } from './tick-fixtures.ts';
-import { type Run, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/record.ts';
 import { type SessionSpec } from '../src/schemas.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 

@@ -5,7 +5,7 @@ import { makeVersionLabels } from '../src/labels.ts';
 import type { RunResults } from '../studio/src/results/result.ts';
 import { readTraceSync } from '../src/store.ts';
 import { isRunDone } from '../src/workflow.ts';
-import { type RunRecord, type Trace, isOnSubject } from '../src/types.ts';
+import { type RunRecord, type Trace, isOnSubject } from '../src/record.ts';
 import { readStoredRuns } from '../bench/runs.ts';
 
 const findDeadReason = (run: RunRecord, trace: Trace[]) =>

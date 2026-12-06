@@ -15,7 +15,7 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, services, readTrace, bodies, driveStored, fresh, comment, say } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
-import { type Run, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/record.ts';
 import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 import { SandboxError } from '../src/exec.ts';
 

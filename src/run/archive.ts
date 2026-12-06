@@ -7,7 +7,7 @@ import { findCommandRefusal } from '../verbs.ts';
 import { queueVerbCall } from './start.ts';
 import { writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
-import { isOnSubject, type Run } from '../types.ts';
+import { isOnSubject, type Run } from '../record.ts';
 import { TrackerError } from '../subjects.ts';
 
 const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });

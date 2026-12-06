@@ -19,7 +19,7 @@ import { findIssueDir, makeFolderLayer } from '../examples/plugins/trackers/fold
 import { write, writePlugin, makeIssueSubject } from './kit.ts';
 import { comment, readChecks, readTrace, say, takeStarts, world, driveStored } from './world.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import type { Run } from '../src/types.ts';
+import type { Run } from '../src/record.ts';
 import { runLaterChecks } from '../src/run/check.ts';
 import { readSubject, TrackerError } from '../src/subjects.ts';
 import { type SessionSpec, SessionStop } from '../src/schemas.ts';

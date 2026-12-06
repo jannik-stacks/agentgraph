@@ -24,15 +24,8 @@ import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
 import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
 import { type Check, SessionStop } from '../schemas.ts';
-import {
-  type CheckEntry,
-  type Checkout,
-  Frozen,
-  type Outcome,
-  type Run,
-  type RunRecord,
-  type Trace,
-} from '../types.ts';
+import { type CheckEntry, Frozen, type Outcome, type Run, type RunRecord, type Trace } from '../record.ts';
+import { type Checkout } from '../types.ts';
 import { type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 

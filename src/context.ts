@@ -1,7 +1,7 @@
 import { formatSpend } from './trace.ts';
 import { type Subject } from './event.ts';
 import { formatFailedTryFeedback, formatOutcomeDetail } from './workflow.ts';
-import { type CheckEntry, type Run, type Trace } from './types.ts';
+import { type CheckEntry, type Run, type Trace } from './record.ts';
 
 const secrets = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,

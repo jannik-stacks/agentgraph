@@ -46,7 +46,7 @@ import { runAside } from './aside.ts';
 import { PickStart } from '../plugins/start/requests.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
-import { type Outcome, type Run, type Trace } from '../types.ts';
+import { type Outcome, type Run, type Trace } from '../record.ts';
 
 export const parseRunMeta = (meta: Run['meta']) =>
   Schema.decodeUnknownEffect(Schema.UndefinedOr(PluginMetadata))(meta).pipe(

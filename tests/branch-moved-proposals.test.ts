@@ -28,7 +28,7 @@ import {
   syncWithStarts,
 } from './world.ts';
 import { type SandboxCommand } from '../src/exec.ts';
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 
 const refuse = (p: Proposal) => Effect.succeed({ proposal: p, ok: false, reason: 'branch moved' });

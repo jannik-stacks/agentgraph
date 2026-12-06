@@ -8,7 +8,7 @@ import { writeFileAtomic } from '../src/store.ts';
 import { readTuneMigration, writeTuneMigration } from '../tune/migrate.ts';
 import { readTuneSteps } from '../tune/runs.ts';
 import { git, tmp } from './kit.ts';
-import { type RunRecord } from '../src/types.ts';
+import { type RunRecord } from '../src/record.ts';
 
 const dirs: string[] = [];
 afterEach(() => {

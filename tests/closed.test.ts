@@ -11,7 +11,7 @@ import schedule from '../src/plugins/schedule.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { readSubject } from '../src/subjects.ts';
 import { Store } from '../src/store.ts';
-import { isOnSubject, type Run } from '../src/types.ts';
+import { isOnSubject, type Run } from '../src/record.ts';
 import { begin, type Problem } from '../src/workflow.ts';
 import { makeCliCall, makeTestGraph, reply, start } from './fixtures.ts';
 import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } from './kit.ts';

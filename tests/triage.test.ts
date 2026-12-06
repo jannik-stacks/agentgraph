@@ -27,7 +27,7 @@ import {
 import { harnesses, makeCliCall, reply, seeded, start, makeTell, loadShippedGraph, spySubjects } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from './world.ts';
 import { readOwner, startParts } from '../src/run/start.ts';

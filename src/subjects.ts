@@ -6,7 +6,8 @@ import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject,
 import { Draft, OptionalText } from './proposal.ts';
 import type { PluginRequest } from './requests.ts';
 import { NewsCursor } from './schemas.ts';
-import { Checkout, PushReceipt, Run, Write } from './types.ts';
+import { PushReceipt, Run, Write } from './record.ts';
+import { Checkout } from './types.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError', {

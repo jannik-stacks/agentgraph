@@ -5,7 +5,7 @@ import { atomWithStorage } from 'jotai/utils';
 import { useMemo } from 'react';
 import { fixtures } from 'virtual:fixtures';
 import { served } from 'virtual:served';
-import { isOnSubject } from '../../../src/types.ts';
+import { isOnSubject } from '../../../src/record.ts';
 import { getStepKind, makeWorkflowGraph } from './graph.ts';
 import { makeQueryParamAtom, getRunsAtom, selectedStepAtom, shown } from '../state.ts';
 import { Problems } from '../Problems.tsx';

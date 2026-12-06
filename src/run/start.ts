@@ -16,7 +16,7 @@ import { isCommand, pickVerbTarget } from '../verbs.ts';
 import { PlaceCall } from '../plugins/place/requests.ts';
 import { formatCause, parseJson, readRecordSync, writeFileUnder } from '../read.ts';
 import { Flag } from '../exec.ts';
-import { type Run } from '../types.ts';
+import { type Run } from '../record.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,

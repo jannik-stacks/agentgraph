@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn } from '../event.ts';
 import { type FindHolds, makeTrackerError, type ReadBase, TrackerError } from '../subjects.ts';
-import type { Run } from '../types.ts';
+import type { Run } from '../record.ts';
 import { formatParagraphs, formatSettled, formatTemplate } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 

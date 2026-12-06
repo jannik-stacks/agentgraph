@@ -8,7 +8,7 @@ import { readInstallationReach } from '../src/plugins/github.ts';
 import { readEngineErrors } from '../src/engine.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { formatReason, type Run } from '../src/types.ts';
+import { formatReason, type Run } from '../src/record.ts';
 import { makeRun, makeIssueSubject } from './kit.ts';
 
 const { privateKey } = generateKeyPairSync('rsa', {

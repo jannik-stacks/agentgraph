@@ -42,7 +42,8 @@ import { parseJson, readFileUnder, writeFileUnder } from '../read.ts';
 import { JsonValue } from '../meta.ts';
 import { startGithubWebhook } from './webhook.ts';
 import type { Proposal } from './proposal.ts';
-import { type Checkout, Checkpoint } from '../types.ts';
+import { Checkpoint } from '../record.ts';
+import { type Checkout } from '../types.ts';
 import { TrackerError, type SubjectFilter } from '../subjects.ts';
 import {
   type SetHeader,

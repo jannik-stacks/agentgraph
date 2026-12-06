@@ -17,7 +17,7 @@ import {
 } from '../src/instance.ts';
 import type { JsonValue, PluginMetadata } from '../src/meta.ts';
 import { fileStore, startRun } from '../src/store.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { RunRecord } from '../src/record.ts';
 import { readEngineEnv, readEnvFile } from '../src/main.ts';
 import { readConfiguredPlugins, readHostSettings } from '../src/services.ts';
 import type { Instance } from '../src/settings.ts';

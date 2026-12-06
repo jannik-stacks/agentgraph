@@ -8,7 +8,7 @@ import { readCallOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEve
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
-import { type Run, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/record.ts';
 import { tmp } from './kit.ts';
 import { fresh, graph, makeTestEvent, w, world } from './world.ts';
 

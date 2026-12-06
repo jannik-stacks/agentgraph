@@ -9,7 +9,7 @@ import { defineEngine } from '../dispatch.ts';
 import type { Instruction, VerbCall } from '../event.ts';
 import { engine, type PluginRequest, Refused, RequestFailure } from '../requests.ts';
 import { fileStore, startRun, Store } from '../store.ts';
-import { isOnSubject, type RunRecord } from '../types.ts';
+import { isOnSubject, type RunRecord } from '../record.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, readRunSpend, writeReceivedEvents } from './events.ts';
 import { getServed, serving, type ServedInstance } from './served.ts';

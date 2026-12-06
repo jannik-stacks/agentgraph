@@ -50,7 +50,7 @@ import {
 } from './world.ts';
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
-import type { Run } from '../src/types.ts';
+import type { Run } from '../src/record.ts';
 const card = (project: string, name: string, trusted: boolean): Event =>
   makeTestEvent({
     issue: 7,

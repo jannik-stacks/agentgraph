@@ -20,7 +20,8 @@ import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
 import { startWorkflowRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
-import type { Checkout, Run } from '../../types.ts';
+import type { Run } from '../../record.ts';
+import type { Checkout } from '../../types.ts';
 
 export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {

@@ -2,7 +2,7 @@ import { Result, Schema } from 'effect';
 import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings } from './schemas.ts';
-import type { Outcome, Run } from './types.ts';
+import type { Outcome, Run } from './record.ts';
 import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);

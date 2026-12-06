@@ -6,7 +6,7 @@ import { Schema } from 'effect';
 import { findCheckFields, ResultSheet } from '../src/results.ts';
 import { formatResultValue, type RunResults, splitRunsByAxis, getFieldSummary } from '../studio/src/results/result.ts';
 import { makeRun, tmp, makeIssueSubject } from './kit.ts';
-import { type CheckEntry, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type RunRecord } from '../src/record.ts';
 
 const run = (key: string, at: string, usd: number, pass = true, dead?: string): RunResults => ({
   key,

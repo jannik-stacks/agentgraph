@@ -14,7 +14,7 @@ import { fresh, graph, pullRequest, say, services, readChecks, w, world, syncWit
 import { runLaterChecks, runStepChecks } from '../src/run/check.ts';
 import { issuePath, makeIssueSubject } from './kit.ts';
 import type { Check, SessionEvent } from '../src/schemas.ts';
-import { type Run } from '../src/types.ts';
+import { type Run } from '../src/record.ts';
 
 const ending = (checks: Record<string, Partial<Check>>): Graph => ({
   ...graph,

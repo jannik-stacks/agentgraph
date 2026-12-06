@@ -9,7 +9,7 @@ import { unmarkedNote } from '../src/plugins/context.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
 import { reply, start } from './fixtures.ts';
-import type { Run } from '../src/types.ts';
+import type { Run } from '../src/record.ts';
 import { small } from './tick-fixtures.ts';
 import { makeTestEvent, services, syncWithStarts, world } from './world.ts';
 

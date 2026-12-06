@@ -6,7 +6,7 @@ import { accent, cx, Disclosure, Field, Fields, Link, Live } from '../ui.tsx';
 import { CheckDescription, Crumbs, checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture } from './scenarios.ts';
 import { findAgentUses } from './trail.ts';
-import type { Verdict } from '../../../src/types.ts';
+import type { Verdict } from '../../../src/record.ts';
 
 const latest = 12;
 

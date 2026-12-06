@@ -12,7 +12,7 @@ import { begin } from '../src/workflow.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { bodies, readTrace, services, settleLongAgo, world, driveStored } from './world.ts';
 import { findStatus, issuePath, makeIssueSubject } from './kit.ts';
-import { type Run, isOnSubject } from '../src/types.ts';
+import { type Run, isOnSubject } from '../src/record.ts';
 
 const small = makeTestGraph('graph');
 const { branch: _branch, ...unbranched } = small.workflows.issue!;

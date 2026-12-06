@@ -6,7 +6,7 @@ import type { Graph } from '../folder.ts';
 import type { Requests } from '../requests.ts';
 import { getRunInstance, Store } from '../store.ts';
 import { Subjects } from '../subjects.ts';
-import type { RunRecord } from '../types.ts';
+import type { RunRecord } from '../record.ts';
 
 export type ServedInstance = {
   name: string;

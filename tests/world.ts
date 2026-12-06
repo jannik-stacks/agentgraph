@@ -26,7 +26,7 @@ import type { ServedInstance } from '../src/run/served.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { type CheckEntry, type Run, type Trace } from '../src/types.ts';
+import { type CheckEntry, type Run, type Trace } from '../src/record.ts';
 import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 import { type SandboxCommand } from '../src/exec.ts';
 

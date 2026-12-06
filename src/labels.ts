@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { appendJsonlRows, getRecordPath } from './store.ts';
 import { readJsonlRows } from './read.ts';
-import type { Run } from './types.ts';
+import type { Run } from './record.ts';
 
 const LabelRecord = Schema.Record(
   Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,31}$/, { message: 'a label key is a-z, 0-9 and -' })),

@@ -1,5 +1,5 @@
 import type { Event, Issue } from '../src/event.ts';
-import type { Run, Trace } from '../src/types.ts';
+import type { Run, Trace } from '../src/record.ts';
 
 export const findLoginProvider = (trace: Trace[], step: Run['step']) => {
   const outcome = trace.findLast(line => 'outcome' in line);

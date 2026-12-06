@@ -32,7 +32,7 @@ import { PluginMetadata, getRunOrigin } from './meta.ts';
 import { type Check } from './schemas.ts';
 import type { Event } from './event.ts';
 import type { TrackerError } from './subjects.ts';
-import { CheckEntry, type StoredLog, type Run, RunRecord, Trace, isOnSubject } from './types.ts';
+import { CheckEntry, type StoredLog, type Run, RunRecord, Trace, isOnSubject } from './record.ts';
 
 export class StoreError extends Data.TaggedError('StoreError')<{ path: string; cause: unknown }> {
   override get message() {

@@ -5,7 +5,8 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import { Watch } from './result.ts';
-import { Checkout, Checkpoint, Frozen, Run, Write } from './types.ts';
+import { Checkpoint, Frozen, Run, Write } from './record.ts';
+import { Checkout } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 

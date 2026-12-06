@@ -16,7 +16,7 @@ import { harnesses, reply, seeded, start, wrote, loadShippedGraph } from './fixt
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import { services, takeStarts } from './world.ts';
-import { formatReason } from '../src/types.ts';
+import { formatReason } from '../src/record.ts';
 import type { SessionEvent } from '../src/schemas.ts';
 
 const graph = await Effect.runPromise(loadShippedGraph(join(import.meta.dirname, 'fixtures', 'retro-gate'), harnesses));

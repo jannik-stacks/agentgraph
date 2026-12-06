@@ -3,7 +3,7 @@ import { CheckMode, ResultType } from './result.ts';
 import { JsonValue, PluginMetadata } from './meta.ts';
 import type { Event } from './event.ts';
 
-import { isWaitingOnPeople, type Run, type RunRecord, type Trace } from './types.ts';
+import { isWaitingOnPeople, type Run, type RunRecord, type Trace } from './record.ts';
 import { type Check } from './schemas.ts';
 
 const Field = Schema.Struct({

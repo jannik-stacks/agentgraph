@@ -30,7 +30,7 @@ import { PlaceCall } from './place/requests.ts';
 import { pickCallOwner } from './place/owner.ts';
 import { PickStart } from './start/requests.ts';
 import { pickStart } from './start/label.ts';
-import type { PushReceipt } from '../types.ts';
+import type { PushReceipt } from '../record.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 import { findHolds, pickCheckout } from './checkout.ts';

@@ -8,7 +8,7 @@ import { makeIssueSubject } from './kit.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type * as TraceModule from '../studio/src/runs/trace.ts';
 import { studioDir, studioModule } from './studio.ts';
-import { type Run, type Trace } from '../src/types.ts';
+import { type Run, type Trace } from '../src/record.ts';
 
 type Row = {
   at?: string;

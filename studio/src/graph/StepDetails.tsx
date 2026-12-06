@@ -10,7 +10,7 @@ import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
 import { CheckDescription, checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
 import { type CheckResult } from '../../../src/result.ts';
-import { type TimelineLine, type Trace } from '../../../src/types.ts';
+import { type TimelineLine, type Trace } from '../../../src/record.ts';
 
 const Prompt = ({ title, text }: { title: string; text: string }) => (
   <Section title={title}>

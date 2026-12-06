@@ -7,7 +7,7 @@ import { formatOutcomeDetail } from '../../../src/workflow.ts';
 import type { Draft } from '../../../src/proposal.ts';
 import { Proposal } from '../../../src/plugins/proposal.ts';
 import { type CheckResult } from '../../../src/result.ts';
-import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/types.ts';
+import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/record.ts';
 
 export const formatNumber = (n: number) =>
   Math.abs(n) >= 1e6

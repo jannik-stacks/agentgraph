@@ -4,7 +4,7 @@ import { Comment, type Event, findBranchPull, type Issue, isRunOn, PositiveInt, 
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose, TrackerError } from '../subjects.ts';
-import type { Run } from '../types.ts';
+import type { Run } from '../record.ts';
 
 export const PullRead = Rpc.make('pull.read', {
   payload: onBranch,

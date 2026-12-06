@@ -1,4 +1,4 @@
-import { formatReason, type Run } from './types.ts';
+import { formatReason, type Run } from './record.ts';
 
 export const findRunsWaitingOnPeople = <R extends Pick<Run, 'id' | 'status' | 'waiting' | 'parent' | 'started'>>(
   runs: readonly R[]

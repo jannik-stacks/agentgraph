@@ -17,7 +17,7 @@ import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { makeSandbox, type Runner } from '../src/sandbox.ts';
 import { ReadCheckoutToken, ReadTracker } from '../src/subjects.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { RunRecord } from '../src/record.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
   settings: settings as S,

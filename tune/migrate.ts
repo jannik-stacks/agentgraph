@@ -18,7 +18,7 @@ import {
   writeVariantRun,
   writeVariantTest,
 } from './runs.ts';
-import { type RunRecord } from '../src/types.ts';
+import { type RunRecord } from '../src/record.ts';
 
 type OldStep = Omit<TuneStep, 'parent' | 'base' | 'evals'> & {
   parent: string;
