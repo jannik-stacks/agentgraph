@@ -85,7 +85,7 @@ export const VerbCall = Schema.Struct({
 export type VerbCall = typeof VerbCall.Type;
 ```
 
-A `VerbCall` carries an instruction from the CLI or another run. `makeCallEvent` presents it to event handling as a `comment` event with `call` and `source`. It uses `input.text`, then `input.why`, as the comment body. `source` is absent on tracker events. A run's subject uses a different shape, `{ plugin, id }`, for the tracker item it works on. <!-- code: src/event.ts#VerbCall src/event.ts#Subject src/verbs.ts#makeCallEvent src/run/watch.ts#makeWatchHost -->
+A `VerbCall` carries an instruction from the CLI or another run. The engine queues and delivers it as a call. `makeCallEvent` presents it as a `comment` event with `call` and `source` only where a timeline is read: the subject timeline that prompts, session hooks and recorded events see, and the aside remarks the context plugin formats. It uses `input.text`, then `input.why`, as the comment body. `source` is absent on tracker events. A run's subject uses a different shape, `{ plugin, id }`, for the tracker item it works on. <!-- code: src/event.ts#VerbCall src/event.ts#Subject src/verbs.ts#makeCallEvent src/run/watch.ts#makeWatchHost -->
 
 ## Sources
 
