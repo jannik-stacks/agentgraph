@@ -73,6 +73,87 @@ const fake = (routes: Record<string, Route>) => {
   return { fetch, calls };
 };
 
+describe('startup label discovery', () => {
+  it('searches all trigger labels together and reads the latest labelers across pages', async () => {
+    const at = '2020-01-01T00:00:00Z';
+    const labeled = (id: number, label: string, actor = 'alice') => ({
+      id,
+      event: 'labeled',
+      actor: { login: actor },
+      created_at: at,
+      label: { name: label },
+    });
+    const f = fake({
+      'GET /search/issues': () => ({
+        body: { items: [{ number: 7, state: 'open', labels: ['go', 'other'] }] },
+        headers: { link: '<https://api.github.com/search/issues?page=2>; rel="next"' },
+      }),
+      'GET /search/issues?page=2': {
+        items: [
+          { number: 8, state: 'open', labels: ['other'] },
+          { number: 9, state: 'closed', labels: ['go'] },
+          { number: 10, state: 'open', labels: ['go'], pull_request: {} },
+          { number: 11, state: 'open', labels: [] },
+        ],
+      },
+      'GET /repos/o/r/issues/7/events': () => ({
+        body: [labeled(1, 'go'), labeled(2, 'other')],
+        headers: { link: '<https://api.github.com/repos/o/r/issues/7/events?page=2>; rel="next"' },
+      }),
+      'GET /repos/o/r/issues/7/events?page=2': [labeled(3, 'go', 'outsider')],
+      'GET /repos/o/r/issues/8/events': [{ ...labeled(4, 'other'), event: 'unlabeled' }],
+      'GET /repos/o/r/collaborators/outsider/permission': { permission: 'read' },
+    });
+    const events = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+        first: { issues: { label: 'go' } },
+        second: { issues: { label: 'other' } },
+        duplicate: { issues: { label: 'go' } },
+        ignored: { issue_comment: { label: 'comment' } },
+      })
+    );
+    expect(events.map(({ id, actor, trusted, label, at }) => ({ id, actor, trusted, label, at }))).toEqual([
+      { id: 'event-3', actor: 'outsider', trusted: false, label: 'go', at },
+      { id: 'event-2', actor: 'alice', trusted: true, label: 'other', at },
+    ]);
+    expect(
+      new URL(f.calls.find(c => c.path.startsWith('/search/issues?'))!.path, 'https://api.github.com').searchParams.get(
+        'q'
+      )
+    ).toBe('repo:o/r is:issue is:open label:"go","other"');
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/issues/7/events?per_page=100',
+      '/repos/o/r/issues/8/events?per_page=100',
+      '/repos/o/r/issues/7/events?page=2',
+    ]);
+  });
+
+  it('does not search without issue trigger labels', async () => {
+    const f = fake({});
+    const events = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+        comments: { issue_comment: { label: 'go' } },
+        board: { issues: { column: 'Ready' } },
+      })
+    );
+    expect([events, f.calls]).toEqual([[], []]);
+  });
+
+  it.each([{ total_count: 1001 }, { incomplete_results: true }])(
+    'refuses incomplete startup discovery: %j',
+    async result => {
+      const f = fake({ 'GET /search/issues': { items: [], ...result } });
+      await expect(
+        Effect.runPromise(
+          makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+            issue: { issues: { label: 'go' } },
+          })
+        )
+      ).rejects.toThrow('startup label search is incomplete');
+    }
+  );
+});
+
 const board = (
   projectV2: unknown = {
     id: 'project-3',

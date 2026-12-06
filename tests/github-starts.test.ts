@@ -48,6 +48,7 @@ const startFakeGithub = async () => {
   };
   const replies: Record<string, unknown> = {
     'GET /app': { slug: 'helper' },
+    'GET /search/issues': { items: [] },
     'GET /repos/o/r': { node_id: 'R_test' },
     'GET /repos/o/r/installation': { id: 9 },
     'POST /app/installations/9/access_tokens': { token: 'tok', expires_at: '2999-01-01T00:00:00Z' },
@@ -98,7 +99,7 @@ const startFakeGithub = async () => {
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, calls, stop: () => new Promise(resolve => server.close(resolve)) };
+  return { url, calls, replies, stop: () => new Promise(resolve => server.close(resolve)) };
 };
 
 const sendWebhook = (port: number, repo: string, key = secret) => {
@@ -219,6 +220,109 @@ describe('github starts', () => {
       ]);
     }
   );
+
+  it.each([false, true])('discovers old labels once per poll lifetime with a saved cursor: %s', async saved => {
+    const fake = await startFakeGithub();
+    stops.push(fake.stop);
+    const at = '2020-01-01T00:00:00.000Z';
+    const label = (id: number, actor = 'carol') => ({
+      id,
+      event: 'labeled',
+      actor: { login: actor },
+      created_at: at,
+      label: { name: 'go' },
+    });
+    fake.replies['GET /search/issues'] = {
+      items: [7, 11, 12, 13, 14].map(number => ({ number, state: 'open', labels: ['go'] })),
+    };
+    fake.replies['GET /repos/o/r/issues/events'] = [];
+    for (const number of [7, 11, 12, 13, 14])
+      fake.replies[`GET /repos/o/r/issues/${number}`] = {
+        number,
+        title: 'Ready issue',
+        state: 'open',
+        labels: ['go'],
+        user: { login: 'carol' },
+        html_url: `https://github.com/o/r/issues/${number}`,
+      };
+    fake.replies['GET /repos/o/r/issues/7/events'] = [label(70)];
+    fake.replies['GET /repos/o/r/issues/11/events'] = [label(110), label(111, 'outsider')];
+    fake.replies['GET /repos/o/r/issues/12/events'] = [label(120)];
+    fake.replies['GET /repos/o/r/issues/13/events'] = [label(130)];
+    fake.replies['GET /repos/o/r/issues/14/events'] = [label(140)];
+    fake.replies['GET /repos/o/r/collaborators/outsider/permission'] = { permission: 'read' };
+    for (const [name, value] of Object.entries({
+      AGENTGRAPH_APP_ID: '42',
+      AGENTGRAPH_APP_KEY: privateKey,
+    }))
+      vi.stubEnv(name, value);
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+      real(url.replace('https://api.github.com', fake.url), init)
+    );
+    const started: unknown[] = [];
+    const old = makeRun({
+      id: 'old',
+      workflow: 'issue',
+      subject: makeIssueSubject(12),
+      started: '2021-01-01T00:00:00.000Z',
+    });
+    const live = {
+      ...old,
+      id: 'live',
+      status: 'running',
+      subject: makeIssueSubject(13),
+      started: '2019-01-01T00:00:00.000Z',
+    };
+    defineFakeEngine({
+      listRuns: ({ subject }: { subject?: string }) =>
+        subject === undefined ? [old, live] : subject === '12' ? [old] : subject === '13' ? [live] : [],
+      restoreRuns: () => ({ needed: false }),
+      startRun: (input: unknown) => (started.push(input), { ...old, id: 'new' }),
+      writeTrace: () => ({ at: '' }),
+    });
+    const registry = await readPlugins([github({ debounce: 0 })]);
+    const host = { data: tmp('github-discovery'), env: {} };
+    const dir = join(host.data, 'plugins', 'github', 'a');
+    mkdirSync(join(dir, 'starts'), { recursive: true });
+    if (saved) writeFileSync(join(dir, 'cursor'), new Date().toISOString());
+    writeFileSync(
+      join(dir, 'starts', 'taken.json'),
+      JSON.stringify({
+        taken: { '14:label:event-140': { at, run: 'taken' } },
+        waiting: [],
+      })
+    );
+    const instances = [
+      {
+        name: 'a',
+        repo: 'o/r',
+        every: 1 / 60_000,
+        data: 'data',
+        on: {
+          issue: { issues: { label: 'go' } },
+          other: { issues: { label: 'other' } },
+        },
+      },
+    ];
+    try {
+      await registry.instancesChanged.github!({ ...host, instances });
+      await registry.instancesChanged.github!({ ...host, instances });
+      expect(fake.calls.filter(c => c === 'GET /search/issues')).toHaveLength(1);
+      await registry.instancesChanged.github!({ ...host, instances: [] });
+      await registry.instancesChanged.github!({ ...host, instances });
+      const reads = fake.calls.filter(c => c === 'GET /repos/o/r/issues/events').length;
+      await vi.waitFor(
+        () => expect(fake.calls.filter(c => c === 'GET /repos/o/r/issues/events').length).toBeGreaterThan(reads),
+        { timeout: 3000 }
+      );
+      expect(started).toEqual([{ instance: 'a', workflow: 'issue', subject: '7', at, key: '7:label:event-70' }]);
+      expect(fake.calls.filter(c => c === 'GET /search/issues')).toHaveLength(2);
+    } finally {
+      await registry.instancesChanged.github!({ ...host, instances: [] });
+      vi.unstubAllGlobals();
+    }
+  });
 
   it('retries a network failure during restoration without losing the served instance', async () => {
     vi.stubEnv('AGENTGRAPH_APP_ID', '42');

@@ -33,7 +33,7 @@ import {
 import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
-import { findTriggerProjects, reviewTriggers } from './defaults.ts';
+import { findTriggerProjects, IssueTrigger, reviewTriggers } from './defaults.ts';
 import { closedTrigger } from './closed.ts';
 import { splitApprovalNote } from './pulls.ts';
 import { makeRestorer, settledLookbackMs, takeStartEvents } from './starts.ts';
@@ -852,6 +852,60 @@ export const makeGithub = (
       )
     );
 
+    const readStarts = (on: Parameters<typeof findTriggerProjects>[0]) =>
+      Effect.gen(function* () {
+        const labels = [
+          ...new Set(
+            Object.values(on ?? {}).flatMap(keys =>
+              Schema.is(IssueTrigger)(keys.issues) && keys.issues?.label !== undefined ? [keys.issues.label] : []
+            )
+          ),
+        ];
+        if (!labels.length) return [];
+        const query = new URLSearchParams({
+          q: `repo:${app.repo} is:issue is:open label:${labels.map(label => JSON.stringify(label)).join(',')}`,
+          per_page: '100',
+        });
+        const listed = yield* Stream.runCollect(
+          Stream.paginate(`/search/issues?${query}`, path =>
+            authed(token, 'read', t =>
+              request<{
+                items: RestIssue[];
+                total_count: number;
+                incomplete_results: boolean;
+              }>('GET', path, t)
+            ).pipe(
+              Effect.flatMap(page =>
+                page.data.incomplete_results || page.data.total_count > 1000
+                  ? Effect.fail(new TrackerError({ message: 'startup label search is incomplete' }))
+                  : Effect.succeed([page.data.items, Option.fromNullishOr(page.next)] as const)
+              )
+            )
+          )
+        );
+        return (yield* Effect.forEach(
+          listed.filter(
+            issue =>
+              !issue.pull_request &&
+              issue.state === 'open' &&
+              readLabelNames(issue.labels).some(label => labels.includes(label))
+          ),
+          issue =>
+            Effect.gen(function* () {
+              const marked = labels.filter(label => readLabelNames(issue.labels).includes(label));
+              const events = yield* all<RestEvent>(`${repo}/issues/${issue.number}/events?per_page=100`);
+              const latest = marked.flatMap(label => {
+                const event = events.findLast(
+                  e => (e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name === label
+                );
+                return event?.event === 'labeled' ? [event] : [];
+              });
+              return (yield* Effect.forEach(latest, e => evented(issue, e, false))).flat();
+            }),
+          { concurrency: 4 }
+        )).flat();
+      });
+
     const readEvents = (cursor: string, projects?: readonly string[]) =>
       Effect.gen(function* () {
         const self = yield* me;
@@ -1344,6 +1398,7 @@ export const makeGithub = (
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
       issue,
       readEvents,
+      readStarts,
       restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
         listed.flatMap(i => readSealedRuns(i, seal))
       ),
@@ -1602,14 +1657,17 @@ export const github = ({
           const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
           restores.push(makeRestorer(starts, readKept));
           const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
+          let first = true;
           const read = async (since: string) => {
             try {
               await restore();
               const found = await Effect.runPromise(
                 readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
               );
-              const events = await pickHeld(dir, found, files.dir);
+              const pending = first ? await Effect.runPromise(readGithub(host).reads.readStarts(i.on)) : [];
+              const events = await pickHeld(dir, [...pending, ...found], files.dir);
               await takeStartEvents(starts, events, { dir, since });
+              first = false;
             } finally {
               await writeWantedLabels(dir, openStatus(i));
             }
