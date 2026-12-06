@@ -1,5 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
-import { type Issue, type Event, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
+import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
 import { type HookContext, type SessionHook, readPluginHost } from '../plugin.ts';
 import { SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
@@ -53,15 +53,21 @@ export const readIssueWithPull = (
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
     const issue = yield* readSubject(run.subject);
+    const store = yield* Store;
+    const readWorkedPull = Effect.gen(function* () {
+      const worked = (yield* store.list({ subject: run.subject })).filter(r => r.checkout?.branch);
+      const branch = worked.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1)?.checkout?.branch;
+      return branch === undefined ? undefined : findBranchPull(yield* findSubjects({ branch }), branch)?.number;
+    });
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
-        ? run.replyTo?.find(s => s.issue !== n)?.issue
+        ? (run.replyTo?.find(s => s.issue !== n)?.issue ?? (yield* readWorkedPull))
         : yield* Effect.map(
             findSubjects(isRunDone(run) ? {} : { state: 'open' }),
             issues => findRunPull(w, run, issues)?.number
           );
-    const typed = findCalls(yield* Stream.runCollect((yield* Store).read(run.id)), false).map(makeCallEvent);
+    const typed = findCalls(yield* Stream.runCollect(store.read(run.id)), false).map(makeCallEvent);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => {
       const own = typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review));
