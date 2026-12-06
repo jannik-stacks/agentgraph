@@ -12,7 +12,7 @@ import { getSha } from '../hash.ts';
 import { findRouter, pickTriggerSettings, writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, pickVerbTarget } from '../verbs.ts';
-import { PlaceCall, pickCallOwner } from '../plugins/place/requests.ts';
+import { PlaceCall } from '../plugins/place/requests.ts';
 import { formatCause, writeFileUnder } from '../read.ts';
 import { type Run } from '../types.ts';
 
@@ -150,13 +150,19 @@ export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ st
     if (call.verb === 'start') return { call, placed: undefined };
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const named = runs.find(r => r.id === call.run);
-    if (!named && place === undefined) return { call, placed: undefined };
+    const issue = named && readIssueNumber(named.subject);
+    if (issue !== undefined && call.on !== undefined && (call.issue ?? issue) !== issue)
+      return yield* new TrackerError({ message: `${call.verb} on #${place} belongs to #${issue}` });
+    if (issue !== undefined)
+      return {
+        call: { ...call, issue, ...(place !== issue && place !== undefined && { on: place }) },
+        placed: undefined,
+      };
+    if (place === undefined) return { call, placed: undefined };
     const router = findRouter(graph);
     const read = { runs, on: pickTriggerSettings(graph), branches: readBranchTemplates(graph.workflows) };
-    const sent = { call, ...read, listing: named ? [] : yield* list, ...(router && { router: router.name }) };
-    const placing =
-      named || !(yield* Subjects).handles(PlaceCall) ? pickCallOwner(sent) : runSubjectRequest(PlaceCall, place!, sent);
-    const { run, ...owned } = yield* placing;
+    const sent = { call, ...read, listing: yield* list, ...(router && { router: router.name }) };
+    const { run, ...owned } = yield* runSubjectRequest(PlaceCall, place, sent);
     return { call: { ...call, ...owned }, placed: runs.find(r => r.id === run) };
   });
 
