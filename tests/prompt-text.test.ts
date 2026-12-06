@@ -188,4 +188,32 @@ describe('prompt text', { timeout: 30_000 }, () => {
     await run(driveStored(retro, child!, g));
     expect(shown(where, specs[0]!.prompt)).toMatchSnapshot();
   });
+
+  it('shows a typed start once on the comment it came from, and a typed answer on the pull request', async () => {
+    const where = world();
+    pullRequest(where);
+    say(where, comment(7, 'ana', true, '/agent add hello', at(1)));
+    say(where, comment(8, 'ana', true, 'looks close', at(2)));
+    const { specs, run } = services(where, [asks('a')]);
+    const source = { origin: 'comments', actor: 'ana', trusted: true };
+    const r = begun();
+    const calls = [
+      { id: 'c1', verb: 'start', workflow: 'issue', issue: 7, at: at(1), input: { comment: at(1) }, source },
+      { id: 'c2', verb: 'answer', issue: 7, on: 8, at: at(3), input: { text: 'and the docs' }, source },
+    ];
+    await run(
+      Effect.flatMap(Store, s =>
+        Effect.andThen(
+          s.put(r),
+          s.trace(r.id, ...calls.map(call => ({ at: call.at, step: r.step, call })), {
+            at: at(3),
+            step: r.step,
+            handled: { events: ['c2'] },
+          })
+        )
+      )
+    );
+    await run(driveStored(flow, r, small));
+    expect(shown(where, specs[0]!.prompt)).toMatchSnapshot();
+  });
 });

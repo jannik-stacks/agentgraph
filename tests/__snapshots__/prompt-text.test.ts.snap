@@ -363,6 +363,43 @@ Act through your tools. The engine commits, pushes, opens pull requests and post
 ]
 `;
 
+exports[`prompt text > shows a typed start once on the comment it came from, and a typed answer on the pull request 1`] = `
+"## What you were asked
+
+@morgan: /agent
+
+@ana: /agent add hello
+
+@ana: looks close
+
+@ana: and the docs
+
+You are implement.
+
+A \`/agent\` comment on an issue starts the implementor on its own branch. Its work reaches a pull
+request only once the typecheck and the per-file review pass.
+
+## #7 Add a greeting
+
+Add hello.txt.
+
+## Pull request #8 Add hello
+
+agentgraph/7 into main
+
+Closes #7
+
+Work on the branch agentgraph/7; pull requests go into main.
+
+When you stop, the engine checks the change: types runs \`! grep -q TODO hello.txt\`, review.
+
+Use /scratch for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.
+
+People may comment while you work: /input/news.md holds what is new. Read it before you finish.
+
+Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself."
+`;
+
 exports[`prompt text > writes the full issue file for a shell step and asks a wait step without a pull request 1`] = `
 [
   "## #7 Add a greeting
