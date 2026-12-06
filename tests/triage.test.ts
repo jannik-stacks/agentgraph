@@ -9,7 +9,8 @@ import { isDeliveredTo } from '../src/run/events.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { type Graph } from '../src/folder.ts';
-import type { Sandbox } from '../src/sandbox.ts';
+import { Sandbox } from '../src/sandbox.ts';
+import { makeInfraError } from '../src/exec.ts';
 import type { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -85,14 +86,10 @@ const splitIntoPartsAndDocsFollowUp = () => [
 const run = async <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>
+  effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>,
+  sandbox: Layer.Layer<Sandbox> = hostSandbox(where.origin)
 ) => {
-  const layer = Layer.mergeAll(
-    makeFolderLayer(where.tracker),
-    fileStore(where.data),
-    hostSandbox(where.origin),
-    replaySession(turns)
-  );
+  const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession(turns));
   await takeStarts(where, services(where, []).run, graph);
   return Effect.runPromise(effect.pipe(Effect.provide(layer))).then(value => ({ value }));
 };
@@ -947,5 +944,216 @@ describe('who hears a comment directly', () => {
     ['without a router, every workflow hears a comment', plain, 'issue', 'comment', true],
   ] as const)('%s', (_, g, name, kind, heard) => {
     expect(isDeliveredTo(g, name, { kind })).toBe(heard);
+  });
+});
+
+describe('checkout preparation', () => {
+  const question = 'Which way?';
+  const put = (where: ReturnType<typeof world>, ...rs: Run[]) =>
+    Effect.runPromise(
+      Effect.forEach(rs, r => Effect.flatMap(Store, s => s.put(r))).pipe(Effect.provide(fileStore(where.data)))
+    );
+  const earlier = (id: string, s: number, branch?: string, workflow = 'issue', n = 2): Run => ({
+    ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(n), started: at(s) }),
+    status: 'done',
+    ...(branch && { checkout: { base: 'main', branch } }),
+  });
+  const pullAt = (where: ReturnType<typeof world>, n: number, branch: string, state = 'closed') => {
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Pull ${n}\nstate: ${state}\nauthor: agentgraph[bot]\n---\n\nCloses #2\n`
+    );
+    writeIssueAt(issuePath(where.tracker, n, 'pull.json'), JSON.stringify({ branch, base: 'main', head: 'abc' }));
+  };
+  const drive = async (
+    where: ReturnType<typeof world>,
+    g: Graph = graph,
+    more: Partial<Run> = {},
+    sandbox?: Layer.Layer<Sandbox>
+  ) => {
+    await put(where, {
+      ...begin(g.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) }),
+      ...more,
+    });
+    await run(where, [turn({ kind: 'ask', question })], syncIssue(g, { issue: 2, marked: true }), sandbox);
+    return (await runs(where)).find(r => r.id === 'issue-2')!;
+  };
+  const two = () =>
+    world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+    ]);
+
+  it('keeps a branch the run already checked out, even when its pull request closed and the ref exists', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'agentgraph/2', 'main');
+    pullAt(where, 5, 'agentgraph/2');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const r = await drive(where, graph, { checkout: { base: 'main', branch: 'agentgraph/2' } });
+    expect([r.status, r.checkout?.branch, r.feedback]).toEqual(['waiting', 'agentgraph/2', undefined]);
+  });
+
+  it('reuses the branch of an earlier attempt whose pull request is still open', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2-5', 'open');
+    await put(where, earlier('old', 1, 'agentgraph/2-5'));
+    const r = await drive(where);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'main', branch: 'agentgraph/2-5' }]);
+  });
+
+  it('skips suffixes a run, a subject or a ref already uses after a closed pull request', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    pullAt(where, 6, 'agentgraph/2-3', 'merged');
+    git(where.origin, 'branch', 'agentgraph/2-4', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'), earlier('other', 2, 'agentgraph/2-2', 'triage', 1));
+    const r = await drive(where);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-5' });
+  });
+
+  it('counts a ref read that fails as a free suffix', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    git(where.origin, 'branch', 'agentgraph/2-2', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const failing = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({ ...s, readHead: () => Effect.fail(makeInfraError('no ref')) }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const r = await drive(where, graph, {}, failing);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-2' });
+  });
+
+  it('takes the template branch without a ref test when no earlier attempt exists', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'agentgraph/2', 'main');
+    const r = await drive(where);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'main', branch: 'agentgraph/2' }]);
+  });
+
+  it('picks the newest earlier attempt of the same workflow that started before and has a branch', async () => {
+    const where = two();
+    await put(
+      where,
+      earlier('a', 1, 'other/2', 'triage'),
+      earlier('b', 2, 'agentgraph/2-6'),
+      earlier('c', 3, 'agentgraph/2-7'),
+      earlier('d', 4),
+      earlier('e', 9, 'agentgraph/2-9')
+    );
+    const r = await drive(where);
+    expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-7' });
+  });
+
+  it('checks out from the base the workflow sets', async () => {
+    const where = two();
+    git(where.origin, 'branch', 'dev', 'main');
+    const g = { ...graph, workflows: { ...graph.workflows, issue: { ...graph.workflows.issue!, base: 'dev' } } };
+    const r = await drive(where, g);
+    expect([r.status, r.checkout]).toEqual(['waiting', { base: 'dev', branch: 'agentgraph/2' }]);
+  });
+});
+
+describe('holds', () => {
+  const hold = async (where: ReturnType<typeof world>, g: Graph = graph, more: Partial<Run> = {}, n = 2) => {
+    const waiting = {
+      ...begin(g.workflows.issue!, { id: `issue-${n}`, subject: makeIssueSubject(n), started: at(5) }),
+      ...more,
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(waiting)).pipe(Effect.provide(fileStore(where.data))));
+    await run(where, [turn({ kind: 'ask', question: 'Which way?' })], syncIssue(g, { issue: n, marked: true }));
+    const r = (await runs(where)).find(r => r.id === `issue-${n}`)!;
+    return [r.status, r.reason];
+  };
+  const issueAt = (where: ReturnType<typeof world>, n: number, state: string, body = '') =>
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Issue ${n}\nstate: ${state}\nauthor: morgan\n---\n\n${body}\n`
+    );
+  const pullAt = (where: ReturnType<typeof world>, n: number, branch: string, state: string) => {
+    writeIssueAt(
+      issuePath(where.tracker, n),
+      `---\ntitle: Pull ${n}\nstate: ${state}\nauthor: agentgraph[bot]\n---\n\nWork.\n`
+    );
+    writeIssueAt(issuePath(where.tracker, n, 'pull.json'), JSON.stringify({ branch, base: 'main', head: 'abc' }));
+  };
+  const done = (id: string, workflow: string, s: number, branch: string): Run => ({
+    ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(1), started: at(s) }),
+    status: 'done',
+    checkout: { base: 'main', branch },
+  });
+
+  it('holds nothing without a branch template or when the subject is not open', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\n');
+    const plainIssue = { ...graph.workflows.issue! };
+    delete plainIssue.branch;
+    expect(await hold(where, { ...graph, workflows: { ...graph.workflows, issue: plainIssue } })).toEqual([
+      'waiting',
+      'Which way?',
+    ]);
+    issueAt(where, 3, 'closed', 'Depends on #1');
+    expect(await hold(where, graph, {}, 3)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('counts a stack parent that is itself a merged pull request as landed', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #1\n');
+    pullAt(where, 1, 'feature', 'merged');
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('looks up the newest run of any workflow on a closed stack parent', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #1\n');
+    issueAt(where, 1, 'closed', 'Done.');
+    pullAt(where, 3, 'agentgraph/1', 'closed');
+    pullAt(where, 4, 'other/1', 'merged');
+    await Effect.runPromise(
+      Effect.forEach([done('old', 'issue', 1, 'agentgraph/1'), done('new', 'triage', 2, 'other/1')], r =>
+        Effect.flatMap(Store, s => s.put(r))
+      ).pipe(Effect.provide(fileStore(where.data)))
+    );
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('counts a stack parent it cannot read as landed', async () => {
+    const where = world([[2, 'morgan']]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nStacks on #99\n');
+    expect(await hold(where)).toEqual(['waiting', 'Which way?']);
+  });
+
+  it('keeps a dependency hold after checkout but drops the stack hold', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
+    expect(await hold(where, graph, { checkout: { base: 'main', branch: 'agentgraph/2' } })).toEqual([
+      'running',
+      'until #1 closes',
+    ]);
+  });
+
+  it('joins reasons with "and" inside the wait and "; " after it', async () => {
+    const where = world([
+      [1, 'morgan'],
+      [2, 'morgan'],
+      [3, 'morgan'],
+      [4, 'morgan'],
+    ]);
+    appendIssueAt(issuePath(where.tracker, 2), '\nDepends on #1\nStacks on #3\n');
+    expect(await hold(where)).toEqual(['running', 'until #1 closes and #3 has a pull request']);
+    issueAt(where, 5, 'closed', 'Done.');
+    appendIssueAt(issuePath(where.tracker, 4), '\nDepends on #1\nStacks on #5\n');
+    expect(await hold(where, graph, {}, 4)).toEqual([
+      'running',
+      'until #1 closes; #5, which it stacks on, closed without a merged pull request',
+    ]);
   });
 });
