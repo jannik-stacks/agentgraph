@@ -347,7 +347,7 @@ describe('session input and output', () => {
       again: again?.id,
       runs: runs.map(r => r.startKey).toSorted(),
     }).toEqual({
-      twin: 'could not start issue on #7: a live run holds #7 or its run id was taken',
+      twin: 'could not start issue on #7: live run or taken id',
       newer: 'running',
       again: first!.id,
       runs: ['k1', 'k3'],

@@ -330,13 +330,12 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
   Effect.gen(function* () {
     const store = yield* Store;
     const locked = yield* store.lock(run.id).pipe(
-      Effect.as(true),
       Effect.catchIf(
         e => e.cause instanceof LockHeldError,
         () => Effect.succeed(false)
       )
     );
-    if (!locked) return;
+    if (locked === false) return;
     const old = yield* store.getRecord(run.id);
     if (old && !(resume && old.pendingStart)) return;
     if (!old) yield* store.put(run);

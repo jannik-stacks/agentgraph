@@ -86,10 +86,7 @@ const startVerbRun = (graph: Graph, call: VerbCall, meta: { meta?: NonNullable<R
       startKey: call.id,
     };
     const child = yield* startWorkflowRun(graph, p, seed, { files, inputs: true, ...(text && { call: traced }) });
-    if (!child)
-      return yield* refuse(
-        `could not start ${p.workflow} on #${p.issue}: a live run holds #${p.issue} or its run id was taken`
-      );
+    if (!child) return yield* refuse(`could not start ${p.workflow} on #${p.issue}: live run or taken id`);
     return [child];
   });
 

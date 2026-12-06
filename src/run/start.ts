@@ -78,10 +78,9 @@ const initializeRun = (graph: Graph, r: Run) =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(r.id);
     const { files = {}, inputs, call } = yield* readStartSetup(runDir);
-    const dir = join(runDir, 'files');
     yield* Effect.forEach(Object.entries(files), ([path, body]) =>
       Effect.tryPromise({
-        try: () => writeFileUnder(dir, path, body),
+        try: () => writeFileUnder(join(runDir, 'files'), path, body),
         catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
       })
     );
@@ -135,12 +134,7 @@ export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: numbe
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1);
   const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
-  const kept = from !== undefined && last;
-  return {
-    step: from,
-    ...(kept && kept.reported && { reported: kept.reported }),
-    ...(kept && kept.answers && { answers: kept.answers }),
-  };
+  return { step: from, ...(from !== undefined && last && Struct.pick(last, ['reported', 'answers'])) };
 };
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>

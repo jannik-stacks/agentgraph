@@ -627,7 +627,7 @@ await runLocked(dir, async () => {
     );
     expect(run).toMatchObject({ workflow: 'triage', status: 'running', parent: 'cli' });
     await expect(w.run([], 1, makeCliCall('start', { workflow: 'triage', issue: 1 }))).rejects.toThrow(
-      'a live run holds #1'
+      'could not start triage on #1: live run or taken id'
     );
     await expect(w.run([], 1, makeCliCall('start', { workflow: 'nope', issue: 1 }))).rejects.toThrow(
       'the graph has no workflow nope'

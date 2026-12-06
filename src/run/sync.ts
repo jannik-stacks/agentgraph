@@ -93,7 +93,6 @@ const readSync = (
     const { issue: only, marked = false, meta, fork, calls = [], listing } = options;
     const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
-    const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
     const all = yield* store.list();
     const runs = all.filter(mine);
@@ -116,7 +115,6 @@ const readSync = (
       fork,
       supplied,
       store,
-      tracker,
       mine,
       all,
       runs,
