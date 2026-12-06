@@ -141,14 +141,14 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 
-export const readOwner = <C extends Instruction>(graph: Graph, call: C) =>
+export const readOwner = <C extends Instruction>(graph: Graph, call: C, list = findSubjects({ state: 'open' })) =>
   Effect.gen(function* () {
     if (!('verb' in call) || call.verb === 'start') return call;
     const place = call.on ?? call.issue;
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const named = runs.find(r => r.id === call.run);
     if (!named && place === undefined) return call;
-    const open = named ? [] : yield* findSubjects({ state: 'open' });
+    const open = named ? [] : yield* list;
     const owner =
       named ??
       runs.find(r => !isRunOn(r, place) && findRunPull(graph.workflows[r.workflow], r, open)?.number === place);

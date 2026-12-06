@@ -617,6 +617,21 @@ describe('dispatch', () => {
     expect((await runs(where)).find(r => r.id === 'triage-1')).toMatchObject({ status: 'stopped' });
   });
 
+  it('tells a live triage with no tracker listing beyond the sync pass', async () => {
+    const where = world();
+    const triage = {
+      ...begin(graph.workflows.triage!, { id: 'triage-1', subject: makeIssueSubject(1), started: at(0) }),
+      status: 'waiting' as const,
+      reason: 'Which size?',
+    };
+    await Effect.runPromise(Effect.flatMap(Store, s => s.put(triage)).pipe(Effect.provide(fileStore(where.data))));
+    mention(where, '/agent stop the triage, it is not needed');
+    const asked: string[] = [];
+    const counted = syncIssue(graph).pipe(Effect.provide(spySubjects(tag => void asked.push(tag))));
+    await run(where, [turn(makeTell(1, ':stop not needed'))], counted);
+    expect(asked.filter(tag => tag === 'subjects.find').length).toBe(3);
+  });
+
   it('refuses a tell where no run is live', async () => {
     const where = world();
     mention(where, '/agent tell the triage to stop');

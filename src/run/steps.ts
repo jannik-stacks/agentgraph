@@ -18,7 +18,7 @@ import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
-import { type Services, formatFailure, slotRankRef, waitForSlot } from './execute.ts';
+import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
@@ -30,7 +30,7 @@ import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
-export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run, StoreError, Services> =>
+export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<typeof findSubjects>) =>
   Effect.gen(function* () {
     const store = yield* Store;
     let current = run;
@@ -135,7 +135,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
         current = Struct.omit(current, ['passed']);
       while (current.status === 'running') {
         yield* store.put((current = { ...current, attempt: (current.passed && current.attempt) || randomUUID() }));
-        const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own);
+        const tried = yield* runAttempt({ ...w, base }, current, makeRunGraph(graph, current), work, own, list);
         if (!('saved' in tried))
           yield* sandbox.saveWorkspace({ run: run.id, work, ...(tried.tree && { tree: tried.tree }) });
         if ('failure' in tried) {

@@ -165,7 +165,6 @@ const dispatchInstruction = (
       if (!issue.pull || !issue.events.some(m => m.comment?.id === call.input.under && m.comment?.path !== undefined))
         return yield* refuse(`no review comment ${call.input.under} on #${issue.number}`);
     }
-    const placed = { ...call, issue: call.issue ?? queued.issue };
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
     if (call.verb === 'wake' && target && !verbTable.wake.apply(target)) return [target];
@@ -173,12 +172,12 @@ const dispatchInstruction = (
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
     if (queued.run) {
-      yield* queueVerbCall(queued.run, placed);
+      yield* queueVerbCall(queued.run, call);
       runCallWaiters((yield* Store).getRunDir(queued.run.id));
     } else if (call.verb !== 'restart' && (call.verb !== 'answer' || call.run !== undefined))
       return yield* refuse(`no live run on #${queued.issue} to ${call.verb}`);
     if (queue && queued.run) return [queued.run];
-    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [placed] };
+    const sync = { issue: queued.issue, marked: true, meta: supplied.meta, calls: [call] };
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync);
   });
 

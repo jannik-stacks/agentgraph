@@ -496,7 +496,7 @@ const driveRunningRuns = (s: SyncState, all: Run[], listed: readonly Run[]) =>
     );
     const running = live.filter(r => !hold(r)).toSorted((a, b) => a.started.localeCompare(b.started));
     return yield* runEach(s, running, r =>
-      runSteps(graph.workflows[r.workflow]!, r, graph).pipe(Effect.catch(logged(r)))
+      runSteps(graph.workflows[r.workflow]!, r, graph, Effect.succeed(issues)).pipe(Effect.catch(logged(r)))
     );
   });
 

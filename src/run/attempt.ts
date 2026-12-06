@@ -116,7 +116,8 @@ export const runAttempt = (
   run: Run,
   given: Graph,
   work: Checkout,
-  own?: string
+  own?: string,
+  list?: ReturnType<typeof findSubjects>
 ): Effect.Effect<
   { outcome: Outcome; run: Run; tree?: string } | { failure: TrackerError | SandboxError; run: Run; tree?: string },
   SandboxError | SessionStop | TrackerError | StoreError,
@@ -189,12 +190,8 @@ export const runAttempt = (
               const stored = prior?.id ? yield* store.get(prior.id) : undefined;
               const at = new Date().toISOString();
               const { kind: _kind, ...called } = p;
-              const call = yield* readOwner(graph, {
-                ...called,
-                id: `tell-${key}`,
-                at,
-                source: { origin: 'run', actor: run.id, trusted: true },
-              });
+              const source = { origin: 'run', actor: run.id, trusted: true } as const;
+              const call = yield* readOwner(graph, { ...called, id: `tell-${key}`, at, source }, list);
               return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
             })
         );
