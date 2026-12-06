@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Schema, Stream, Struct } from 'effect';
 import {
   FindHolds,
   findSubjects,
@@ -9,15 +9,16 @@ import {
   writeSubject,
   TrackerError,
 } from '../subjects.ts';
-import { type VerbCall, findBranchPull, isRunOn, makeSubject, isSameSubject, formatEventKey } from '../event.ts';
+import { type VerbCall, findBranchPull, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store, readLockedRun, startRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
-  begin,
+  findRunPull,
   findTrustedLabel,
+  formatRunBranch,
   makeRunWithFreshRound,
   transition,
   type Workflow,
@@ -34,17 +35,15 @@ import {
   pickCallOutcome,
   findCalls,
   readClearingCall,
-  writeReceivedEvents,
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, makeRunStart, queueVerbCall } from './start.ts';
+import { findResumedStart, queueVerbCall, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
-import { findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, type Trace } from '../types.ts';
 
@@ -122,6 +121,7 @@ const readSync = (
       issues,
       listing,
       touched,
+      calls,
       events: latest.filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
       router: findRouter(graph)?.name,
@@ -306,25 +306,13 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
       );
   });
 
-const startWorkflowRun = (s: SyncState, w: Workflow, issue: number, at: string, m?: VerbCall, restart?: string) =>
+const startSyncRun = (s: SyncState, w: Workflow, issue: number, at: string, m?: VerbCall, restart?: string) =>
   Effect.gen(function* () {
-    const { graph } = s;
     const { step, ...kept } = findResumedStart(s.all.map(s.current), w, issue, restart);
-    const begun = {
-      ...begin(
-        w,
-        { ...makeRunStart(w, makeSubject(s.tracker, issue), at), ...kept },
-        w.steps.find(s => s.name === step)
-      ),
-      ...s.supplied,
-      ...(m && { replyTo: s.findReplyThreads([m]) }),
-    };
-    const run = yield* startRun(begun, run =>
-      Effect.andThen(
-        writeReceivedEvents(run, [], run.started),
-        Effect.andThen(runStatusHooks(graph, run), m ? Effect.as(s.writeCallLine(run, m), run) : Effect.succeed(run))
-      )
-    );
+    const seed = { ...kept, ...s.supplied, ...(m && { replyTo: s.findReplyThreads([m]) }), started: at };
+    const call = m && s.calls.includes(m) && { call: m };
+    const p = { workflow: w.name, issue, ...(step && { step }) };
+    const run = yield* startWorkflowRun(s.graph, p, seed, { inputs: true, ...call });
     if (run) s.touched.push(run);
     return run;
   });
@@ -348,7 +336,7 @@ const startTriggeredRuns = (s: SyncState) =>
         r => isRunOn(r, issue) && (restart === undefined ? isDeliveredTo(graph, r.workflow) : r.workflow === w.name)
       );
       if (held || old) continue;
-      const run = yield* startWorkflowRun(s, w, issue, m.at, m, restart);
+      const run = yield* startSyncRun(s, w, issue, m.at, m, restart);
       if (!run) continue;
       busy.push(run);
     }
@@ -365,7 +353,7 @@ const startUnmarkedRun = (s: SyncState) =>
         Object.values(graph.workflows).find(w => w.on.issues?.label && findTrustedLabel(t.events, w.on.issues.label)) ??
         s.triggered[0]
     );
-    if (w) yield* startWorkflowRun(s, w, only, new Date().toISOString());
+    if (w) yield* startSyncRun(s, w, only, new Date().toISOString());
   });
 
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
@@ -493,6 +481,8 @@ export const syncIssue = (
       return yield* Effect.provideService(syncIssue(graph, { ...options, listing }), Subjects, cached);
     }
     const s = yield* readSync(graph, options);
+    for (const r of s.runs.filter(r => r.pendingStart))
+      yield* startRun(Struct.omit(r, ['pendingStart']), run => Effect.as(runStatusHooks(graph, run), run), true);
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);

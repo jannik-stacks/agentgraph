@@ -103,6 +103,8 @@ const RunFields = {
   ),
   archived: OptionalText,
   pendingStarts: Schema.optionalKey(Strings),
+  startKey: OptionalText,
+  pendingStart: Flag,
 };
 
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });

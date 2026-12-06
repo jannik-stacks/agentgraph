@@ -34,7 +34,7 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import type { FreezeDrafts } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
-import { findUndispatchable, pickCallRun, queueVerbCall, readOwner, startParts, startProposedRun } from './start.ts';
+import { findUndispatchable, pickCallRun, queueVerbCall, readOwner, startParts, startWorkflowRun } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';
@@ -189,8 +189,8 @@ export const runAttempt = (
               const at = new Date().toISOString();
               const { kind: _kind, ...called } = p;
               const source = { origin: 'run', actor: run.id, trusted: true } as const;
-              const call = yield* readOwner(graph, { ...called, id: `tell-${key}`, at, source }, list);
-              return { p, key, call, to: yield* pickCallRun(graph, call, stored) };
+              const { call, placed } = yield* readOwner(graph, { ...called, id: `tell-${key}`, at, source }, list);
+              return { p, key, call, to: yield* pickCallRun(graph, call, stored ?? placed) };
             })
         );
         const refused = [
@@ -227,7 +227,7 @@ export const runAttempt = (
           tried = rest;
         }
         const proposed = runs[0] && landed.every(a => a.ok) ? runs[0] : undefined;
-        const child = proposed && (yield* startProposedRun(graph, tried, proposed));
+        const child = proposed && (yield* startWorkflowRun(graph, proposed, { parent: tried.id }));
         const dispatched: Applied[] = !proposed
           ? []
           : child

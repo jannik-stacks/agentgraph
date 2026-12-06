@@ -43,7 +43,7 @@ export const startOnClose = async (
       if (!work) return true;
       if (runs.some(r => !isRunDone(r))) return false;
       const text = `#${subject} closed. Run ${work.id} of ${work.workflow} ended ${work.status}${work.reason ? `: ${work.reason}` : ''}.`;
-      return call(engine.startRun, { instance: name, workflow, subject, text }).then(
+      return call(engine.startRun, { instance: name, workflow, subject, text, key: `${m.id}/${workflow}` }).then(
         r => r.id,
         (e: unknown) => {
           if (!(e instanceof Refused)) throw e;

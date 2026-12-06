@@ -1,24 +1,18 @@
-import { Effect, Option, Schedule, Stream } from 'effect';
+import { join } from 'node:path';
+import { Effect, Option, Schedule, Stream, Struct } from 'effect';
 import type { Control } from '../proposal.ts';
-import { findSubjects, readSubject, Subjects, TrackerError } from '../subjects.ts';
-import { type Workflow, begin, isRunDone } from '../workflow.ts';
-import {
-  type Applied,
-  type Instruction,
-  type VerbCall,
-  isRunOn,
-  makeSubject,
-  readIssueNumber,
-  type Subject,
-} from '../event.ts';
+import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
+import { type Workflow, begin, isRunDone, readBranchTemplates } from '../workflow.ts';
+import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { startRun, Store } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { findRouter, isDeliveredTo } from './events.ts';
+import { findRouter, pickTriggerSettings, writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
-import { findRunPull } from './pull/branch.ts';
-import { isCommand, isParked, pickVerbTarget } from '../verbs.ts';
+import { isCommand, pickVerbTarget } from '../verbs.ts';
+import { PlaceCall } from '../plugins/place/requests.ts';
+import { formatCause, writeFileUnder } from '../read.ts';
 import { type Run } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -68,12 +62,11 @@ export const findUndispatchable = (
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
-export const startProposedRun = (
+export const startWorkflowRun = (
   graph: Graph,
-  run: Pick<Run, 'id'>,
-  p: Extract<typeof Control.Type, { kind: 'run' }>,
-  seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>,
-  at?: string
+  p: Omit<Extract<typeof Control.Type, { kind: 'run' }>, 'kind'>,
+  seed: Partial<Run> = {},
+  made: { call?: VerbCall; files?: Record<string, string>; inputs?: true } = {}
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
@@ -82,24 +75,36 @@ export const startProposedRun = (
     yield* store
       .lock(`issue-${p.issue}`)
       .pipe(Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis') }));
-    if (
-      (yield* store.list()).some(
-        r => isRunOn(r, p.issue) && r.workflow === p.workflow && !isRunDone(r) && r.id !== run.id
-      )
-    )
-      return undefined;
-    for (let tries = 0; tries < (at ? 1 : 3); tries++) {
-      const child: Run = {
-        ...begin(
-          w,
-          { ...makeRunStart(w, subject, at ?? new Date().toISOString()), ...seed },
-          w.steps.find(s => s.name === p.step)
-        ),
-        parent: run.id,
-        ...seed,
-      };
-      const started = yield* startRun(child, r => Effect.as(runStatusHooks(graph, r), r));
-      if (started) return started;
+    const runs = (yield* store.list()).filter(r => isRunOn(r, p.issue) && r.workflow === p.workflow);
+    const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
+    if (known && !known.pendingStart) return known;
+    if (!known && runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
+    const initialize = (r: Run) =>
+      Effect.gen(function* () {
+        const dir = join(store.getRunDir(r.id), 'files');
+        yield* Effect.forEach(Object.entries(made.files ?? {}), ([path, body]) =>
+          Effect.tryPromise({
+            try: () => writeFileUnder(dir, path, body),
+            catch: e => new TrackerError({ message: `start file ${path}: ${formatCause(e)}` }),
+          })
+        );
+        if (made.inputs) yield* writeReceivedEvents(r, [], r.started);
+        const ready = Struct.omit(r, ['pendingStart']);
+        yield* runStatusHooks(graph, ready);
+        const named = made.call?.verb === 'answer' && { run: r.id };
+        if (made.call) yield* queueVerbCall(r, { ...made.call, at: r.started, ...named });
+        return ready;
+      });
+    if (known) return yield* startRun(known, initialize, true);
+    for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
+      const at = seed.started ?? new Date().toISOString();
+      const begun = begin(
+        w,
+        { ...makeRunStart(w, subject, at), ...seed },
+        w.steps.find(s => s.name === p.step)
+      );
+      const run = yield* startRun({ ...begun, ...seed, pendingStart: true as const }, initialize);
+      if (run) return run;
       yield* Effect.sleep('1 millis');
     }
     return undefined;
@@ -119,14 +124,6 @@ export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: numbe
   };
 };
 
-const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: VerbCall) =>
-  runs.find(
-    r =>
-      isRunOn(r, issue) &&
-      !isRunDone(r) &&
-      (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow))
-  );
-
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
   Effect.gen(function* () {
     const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.id !== call.source.actor);
@@ -136,25 +133,30 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
     const target = pickVerbTarget(graph, runs, { ...call, issue }, findRouter(graph)?.name, named ?? stored);
     if ('why' in target) return { why: target.why };
-    const run = isCommand(call) ? target.run : (named ?? stored ?? findRecipient(graph, runs, issue, call));
+    const run = isCommand(call) ? target.run : (named ?? runs.find(r => r.id === stored?.id));
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 
-export const readOwner = <C extends Instruction>(graph: Graph, call: C, list = findSubjects({ state: 'open' })) =>
+export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ state: 'open' })) =>
   Effect.gen(function* () {
-    if (!('verb' in call) || call.verb === 'start') return call;
     const place = call.on ?? call.issue;
+    if (call.verb === 'start') return { call, placed: undefined };
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const named = runs.find(r => r.id === call.run);
-    if (!named && place === undefined) return call;
-    const open = named ? [] : yield* list;
-    const owner =
-      named ??
-      runs.find(r => !isRunOn(r, place) && findRunPull(graph.workflows[r.workflow], r, open)?.number === place);
-    const owned = owner ? readIssueNumber(owner.subject) : place!;
-    if (call.on !== undefined && (call.issue ?? owned) !== owned)
-      return yield* new TrackerError({ message: `${call.verb} on #${place} belongs to #${owned}` });
-    return place === undefined || place === owned ? { ...call, issue: owned } : { ...call, issue: owned, on: place };
+    const issue = named && readIssueNumber(named.subject);
+    if (issue !== undefined && call.on !== undefined && (call.issue ?? issue) !== issue)
+      return yield* new TrackerError({ message: `${call.verb} on #${place} belongs to #${issue}` });
+    if (issue !== undefined)
+      return {
+        call: { ...call, issue, ...(place !== issue && place !== undefined && { on: place }) },
+        placed: undefined,
+      };
+    if (place === undefined) return { call, placed: undefined };
+    const router = findRouter(graph);
+    const read = { runs, on: pickTriggerSettings(graph), branches: readBranchTemplates(graph.workflows) };
+    const sent = { call, ...read, listing: yield* list, ...(router && { router: router.name }) };
+    const { run, ...owned } = yield* runSubjectRequest(PlaceCall, place, sent);
+    return { call: { ...call, ...owned }, placed: runs.find(r => r.id === run) };
   });
 
 export const queueVerbCall = (run: Run, call: VerbCall) =>

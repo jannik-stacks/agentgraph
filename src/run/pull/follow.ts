@@ -2,6 +2,7 @@ import { Effect, Stream } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { readGit } from '../../git.ts';
 import {
+  formatRunBranch,
   type Workflow,
   isRunDone,
   isHumanWaitStep,
@@ -16,11 +17,10 @@ import { findBranchPull, type Issue, type Applied, readIssueNumber, type Subject
 import type { Push, Rebase } from '../../proposal.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
-import { startProposedRun } from '../start.ts';
+import { startWorkflowRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
 import type { Checkout, Run } from '../../types.ts';
-import { formatRunBranch } from './branch.ts';
 
 export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {
@@ -197,8 +197,8 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
         ].join('\n\n');
         const seed = { onto: { sha: onto, ...(merge && { merge: true as const }) }, feedback: why };
         if (!resolver) return { run: { ...reopened, onto: seed.onto }, outcome: { kind: 'back', why } as const };
-        const proposed = { kind: 'run', workflow: resolver.name, issue: readIssueNumber(run.subject) } as const;
-        if (yield* startProposedRun(graph, run, proposed, { ...seed, ...(run.checkout && { checkout: run.checkout }) }))
+        const resolved = { ...seed, parent: run.id, ...(run.checkout && { checkout: run.checkout }) };
+        if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
           return { run: current };
       }
       if (!applied.ok) {

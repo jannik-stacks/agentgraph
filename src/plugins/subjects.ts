@@ -26,10 +26,12 @@ import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
 import { ReadEvents } from './requests.ts';
 import { ReadSubjectView } from './subjects/requests.ts';
+import { PlaceCall } from './place/requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 import { findHolds, pickCheckout } from './checkout.ts';
+import { pickCallOwner } from './place/owner.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
@@ -59,6 +61,7 @@ const scoped = {
   exportPull: PullExport,
   close: SubjectClose,
   base: ReadBase,
+  place: PlaceCall,
 };
 const open = {
   find: FindSubjects,
@@ -343,7 +346,7 @@ const catchWrite =
   (payload, host) =>
     Effect.suspend(() => write(payload, host)).pipe(Effect.catchDefect(e => Effect.fail(makeTrackerError(e))));
 
-type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view'> & {
+type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base' | 'view' | 'place'> & {
   write?: WriteHandler;
   base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
 } & Handlers<Omit<typeof open, 'held'>, RequestHost>;
@@ -402,6 +405,7 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
             Effect.map(readOn(host)(k), t => ({ ...t, diff: k === pull?.number ? pull.diff : '' }))
           );
         })),
+    place: pickCallOwner,
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {

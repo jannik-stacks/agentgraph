@@ -10,9 +10,8 @@ import type { Instruction, VerbCall } from '../event.ts';
 import { engine, type PluginRequest, Refused } from '../requests.ts';
 import { fileStore, startRun, Store } from '../store.ts';
 import { isOnSubject, type RunRecord } from '../types.ts';
-import { isRunDone, readBranchTemplates } from '../workflow.ts';
+import { formatRunBranch, isRunDone, readBranchTemplates } from '../workflow.ts';
 import { findRouter, readRunSpend, writeReceivedEvents } from './events.ts';
-import { formatRunBranch } from './pull/branch.ts';
 import { getServed, serving, type ServedInstance } from './served.ts';
 
 const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({

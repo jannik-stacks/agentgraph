@@ -324,7 +324,8 @@ export const pruneLogs = async (dir: string, apply = false) => {
 
 export const startRun = <A extends RunRecord, E = never, R = never>(
   run: A,
-  ready: (run: A) => Effect.Effect<A, E, R> = Effect.succeed
+  ready: (run: A) => Effect.Effect<A, E, R> = Effect.succeed,
+  resume = false
 ) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -336,10 +337,11 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
       )
     );
     if (!locked) return;
-    if (yield* store.getRecord(run.id)) return;
-    yield* store.put(run);
+    const old = yield* store.getRecord(run.id);
+    if (old && !(resume && old.pendingStart)) return;
+    if (!old) yield* store.put(run);
     const first = yield* ready(run);
-    if (first !== run) yield* store.put(first);
+    if (first !== run || resume) yield* store.put(first);
     return first;
   }).pipe(Effect.scoped);
 

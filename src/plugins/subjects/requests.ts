@@ -4,8 +4,10 @@ import { Event, Issue } from '../../event.ts';
 import { TrackerError } from '../../subjects.ts';
 import { Run } from '../../types.ts';
 
+export const Runs = Schema.Array(Run.mapFields(Struct.omit(['meta'])));
+
 export const ReadSubjectView = Rpc.make('subject.view', {
-  payload: { runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))) },
+  payload: { runs: Runs },
   success: Schema.Array(
     Schema.Struct({
       ...Issue.fields,

@@ -5,7 +5,7 @@ import { SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
-import { type Workflow, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
+import { type Workflow, findRunPull, formatRunBranch, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
 import { getCallOutcome, makeCallEvent, mergeOutcomes } from '../verbs.ts';
 import {
   findSubjects,
@@ -21,7 +21,6 @@ import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
 import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
-import { findRunPull, formatRunBranch } from './pull/branch.ts';
 import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
 import { type Run, type Trace } from '../types.ts';

@@ -23,7 +23,7 @@ export default definePlugin({
             wake = Math.min(wake, due + period);
             last.set(id, due);
             if (due === from) continue;
-            await call(engine.startRun, { instance: name, workflow, subject: String(issue) }).catch((error: Error) => log(`${id}: ${error.message}`));
+            await call(engine.startRun, { instance: name, workflow, subject: String(issue), key: `${id}/${due}` }).catch((error: Error) => log(`${id}: ${error.message}`));
           }
         return wake - Date.now();
       }),

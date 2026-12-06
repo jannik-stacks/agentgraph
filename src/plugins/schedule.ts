@@ -45,7 +45,7 @@ export default definePlugin({
               const subject = String(plan.issue);
               const at = new Date(due).toISOString();
               if (!(await call(engine.listRuns, { instance: name, workflow, subject })).some(r => r.started >= at))
-                await call(engine.startRun, { instance: name, workflow, subject });
+                await call(engine.startRun, { instance: name, workflow, subject, key: `${key}/${at}` });
               last.set(key, due);
             } catch (error) {
               log(`${key}: ${(error as Error).message}`);

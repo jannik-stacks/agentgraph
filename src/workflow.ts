@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, type Event, type Issue } from './event.ts';
+import { findBranchPull, PositiveInt, readIssueNumber, type Event, type Issue } from './event.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
 import { formatReason, type Outcome, type Run, type RunRecord } from './types.ts';
@@ -387,6 +387,24 @@ export const readBranchTemplates = (workflows: Record<string, Pick<Workflow, 'br
 
 export const formatTemplate = (template: string, t: Pick<Issue, 'number' | 'parent'>) =>
   template.replaceAll('{issue}', String(t.number)).replaceAll('{parent}', String(t.parent ?? ''));
+
+export const formatRunBranch = (
+  w: Pick<Workflow, 'branch'> | undefined,
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[] = [],
+  n = run.subject && readIssueNumber(run.subject)
+) =>
+  run.checkout?.branch ??
+  (w?.branch === undefined || n === undefined
+    ? undefined
+    : formatTemplate(w.branch, issues.find(t => t.number === n) ?? { number: n }));
+
+export const findRunPull = (
+  w: Pick<Workflow, 'branch'> | undefined,
+  run: Pick<RunRecord, 'subject' | 'checkout'>,
+  issues: Issue[],
+  n?: number
+) => w && findBranchPull(issues, formatRunBranch(w, run, issues, n));
 
 export const isTemplateBranch = (template: string, branch: string, issue?: number) =>
   new RegExp(
