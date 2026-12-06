@@ -6,7 +6,7 @@ import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
 import { fileStore, getRecordPath, pruneLogs, Store, type InstanceHost } from './store.ts';
-import { findSubjects, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
+import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
 import { ReadEvents } from './plugins/requests.ts';
 import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
@@ -50,7 +50,13 @@ export const makeInstanceHost = (
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
-            : yield* provided(runSubjectRequest(ReadSubjectView, issue, { runs }));
+            : yield* provided(
+                Effect.flatMap(Subjects, s =>
+                  s.handles(ReadSubjectView)
+                    ? runSubjectRequest(ReadSubjectView, issue, { runs })
+                    : Effect.map(readSubject(issue), (t): Rpc.Success<typeof ReadSubjectView> => [t])
+                )
+              );
         return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
     say: ({ issue, text }) => provided(runSubjectRequest(SaySubject, issue, { text })).pipe(Effect.mapError(fail)),

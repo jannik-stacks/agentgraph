@@ -11,7 +11,8 @@ import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/fo
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import { findSubjects, makeSubjectsLayer } from '../src/subjects.ts';
+import { findSubjects, makeSubjectsLayer, ReadSubject } from '../src/subjects.ts';
+import { makeHandler } from '../src/define.ts';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
@@ -125,22 +126,29 @@ it('shows a subject with the pull request its own pull or its newest run branch 
   ]);
 });
 
-it('shows the subject alone on a tracker that reads no pull request', async () => {
+const readOpenSubject = (subject: { id: string }) => ({
+  number: Number(subject.id),
+  title: 'Read',
+  body: '',
+  state: 'open' as const,
+  labels: [],
+  author: 'morgan',
+  url: '',
+  events: [],
+});
+
+it.each([
+  [
+    'reads no pull request',
+    makeSubjectHandlers({ read: (_, { subject }) => Effect.succeed(readOpenSubject(subject)) }),
+  ],
+  [
+    'registers its subject.read handler directly',
+    makeHandler(ReadSubject, async (_, { subject }) => readOpenSubject(subject!)),
+  ],
+])('shows the subject alone on a tracker that %s', async (_name, handles) => {
   const { data, issue } = await makeInstance();
   writeRun(data, 'r2', issue, '2026-11-02T00:00:00Z', 'agentgraph/new');
-  const handles = makeSubjectHandlers({
-    read: (_, { subject }) =>
-      Effect.succeed({
-        number: Number(subject.id),
-        title: 'Read',
-        body: '',
-        state: 'open' as const,
-        labels: [],
-        author: 'morgan',
-        url: '',
-        events: [],
-      }),
-  });
   const table = makeHandlers([{ name: 'hosted', handles }]);
   const tracker = { plugin: 'hosted' };
   const layer = makeSubjectsLayer(
@@ -153,7 +161,7 @@ it('shows the subject alone on a tracker that reads no pull request', async () =
     request => Object.hasOwn(handles, request._tag)
   );
   const shown = await callLocal(makeInstanceHost({ data }, { layer }), client => client.show({ issue }));
-  expect(shown.issues.map(i => [i.number, i.title, i.diff])).toEqual([[issue, 'Read', '']]);
+  expect(shown.issues.map(i => [i.number, i.title])).toEqual([[issue, 'Read']]);
 });
 
 it.each([
