@@ -33,11 +33,11 @@ node bin/bench.ts judge v2 <case> <set> --point opencode:luna --repeat 1
 
 Run these stages separately from the clone. Scorers append `bench/*` check results. Judges compare the two changes without their authors' names. `--judges opus:1,sonnet:2` selects the panel, and `none` skips it. Paid steps respect `--max-codex` and `--max-claude-calls`. <!-- code: bin/bench.ts#runArm bin/bench.ts#score bin/bench.ts#judge -->
 
-Bench stores the case, arm, repeat and optional point, graph, labels and attempt in `run.meta.bench`. A slot groups the same case, arm, repeat, point, graph and comparison labels. Restart the driver to finish missing stages. It skips finished slots and reports version differences. Use `--label key=value` to run another comparison after a version change. One driver holds the set lock at a time. <!-- code: bench/runs.ts#BenchRun bench/runs.ts#makeEngineHost bench/runs.ts#isBenchRunDone bench/start-runs.ts#formatStaleSlots -->
+Bench stores the case, arm, repeat and optional point, graph, labels and attempt in its own `<data>/<run id>/bench.json`. A slot groups the same case, arm, repeat, point, graph and comparison labels. Restart the driver to finish missing stages. It skips finished slots and reports version differences. Use `--label key=value` to run another comparison after a version change. One driver holds the set lock at a time. <!-- code: bench/runs.ts#BenchRun bench/runs.ts#makeEngineHost bench/runs.ts#isBenchRunDone bench/start-runs.ts#formatStaleSlots -->
 
-In the clone, `makeEngineHost(configs, true)` accepts submissions for named stores. It validates labels and either starts a workflow on an issue or imports a change with `bench` as its origin plugin. Studio uses a read-only Bench host to get runs, labels and latest checks from the configured stores. <!-- code: bench/runs.ts#makeEngineHost bench/runs.ts#Submission bench/runs.ts#makeSetHost bin/bench.ts#submitBenchRun -->
+In the clone, `makeEngineHost(configs, true)` accepts submissions for named stores. It validates labels and either starts a workflow on an issue or imports a change, then writes the bench input beside each run. Studio uses a read-only Bench host to get runs, labels and latest checks from the configured stores. <!-- code: bench/runs.ts#makeEngineHost bench/runs.ts#Submission bench/runs.ts#makeSetHost bin/bench.ts#submitBenchRun -->
 
-`sh bin/overnight.sh <queue>` retries a queue of commands and records completed lines. `node bench/flatten.ts <set> --dry` previews conversion to the shared store and numbered attempts. Omit `--dry` to apply the conversion. <!-- code: bin/overnight.sh bench/flatten.ts#readFlatSetPlan bench/flatten.ts#writeFlatSet -->
+`sh bin/overnight.sh <queue>` retries a queue of commands and records completed lines. <!-- code: bin/overnight.sh -->
 
 ## Cost against quality
 
@@ -54,3 +54,5 @@ Choose a numeric field or label for the horizontal axis if every scored row has 
 ## Tune
 
 `node bin/tune.ts propose <tune-dir> --from <graph-dir> --why <text>` submits a candidate graph to a Tune experiment. Tune tests graph changes through Bench in the clone. <!-- code: bin/tune.ts#propose -->
+
+Tune keeps each variant in its own `<data>/<run id>/variant.json`. Proposal and decision checks remain on the run. <!-- code: tune/runs.ts#Variant tune/runs.ts#writeVariantRun tune/runs.ts#readTuneSteps -->

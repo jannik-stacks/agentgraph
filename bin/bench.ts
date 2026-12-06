@@ -461,8 +461,6 @@ const submitBenchRun = (set: string, input: BenchInput, submission: Submission) 
   makeEngineHost([{ name: basename(set), data: join(set, 'data') }], true).submit(
     basename(set),
     {
-      job: basename(set),
-      version: hash(readFileSync(new URL(import.meta.url), 'utf8')),
       input,
       labels: parseLabels(options.labels ?? {}),
     },
@@ -1203,7 +1201,7 @@ const scoreRuns = async (c: Case & Commands, set: string, repo: string, inputs: 
       const found = readSlotRun(set, wanted);
       if (!found || isCurrent(found, wantedResults(c), version)) continue;
       const diff = readRunChange(found.at, found.run);
-      const input = readBenchInput(found.run) as BenchInput;
+      const input = readBenchInput(found.data, found.run.id) as BenchInput;
       if (!existsSync(tree)) sh('git', ['clone', '-q', '--shared', '--no-checkout', resolve(repo), tree]);
       const tests = await step(set, { step: 'score', case: c.id, arm: input.arm, slot: getBenchSlot(input) }, () =>
         c.test || c.suite || c.typecheck ? check(c, tree, diff, findHiddenTests(c), resolve(repo)) : {}
@@ -1259,7 +1257,7 @@ const writeCaseValid = async (c: Case & Commands, set: string, repo: string) => 
         name => `${name}=${tests[name] ? (tests[name].ok ? 'pass' : 'fail') : 'not run'}`
       );
       const measured = tests.hidden ? counts(tests.hidden.tail) : { passed: 0, total: 0 };
-      return `${readBenchInput(found.run)?.arm} ${names.join(' ')} tests=${JSON.stringify(measured ?? 'unreported')}`;
+      return `${readBenchInput(found.data, found.run.id)?.arm} ${names.join(' ')} tests=${JSON.stringify(measured ?? 'unreported')}`;
     })
     .join(', ');
   const skipped = c.hasTests === false && c.why;

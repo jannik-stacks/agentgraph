@@ -37,7 +37,6 @@ const own = {
   step: text(Flag.String('step')),
   issue: text(Flag.String('issue')),
   from: text(Flag.String('from').pipe(Flag.withDescription('<commit>'))),
-  meta: text(Flag.String('meta').pipe(Flag.withDescription('<json file>'))),
   once: flag('once'),
   detach: flag('detach'),
   force: flag('force'),
@@ -66,7 +65,7 @@ const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[
   ['unarchive', 'run', [], 'unarchives a run'],
   ['studio', undefined, [], 'starts the studio for this repo and prints its URL'],
   ['prune-logs', undefined, ['apply'], 'counts the check logs no run names, or deletes them'],
-  ['import', 'commit|patch issue-file', ['from', 'meta'], 'records a change as an ended run, for check --runs'],
+  ['import', 'commit|patch issue-file', ['from'], 'records a change as an ended run, for check --runs'],
 ];
 
 type Values = {

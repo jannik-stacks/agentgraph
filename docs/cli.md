@@ -40,7 +40,7 @@ Open issues, comment, review and merge on the tracker. A plugin in the instance'
 | `loop` | `--once` runs one sync, and exits 1 with the reason when a plugin cannot serve the instance, such as a failed restore. `--detach` runs in the background. Repeat `--instance` to serve several instances. `--parallel <n>` limits concurrent sandbox commands in a continuous loop. |
 | `loop stop`, `loop restart` | `--force` sends SIGTERM. |
 | `resume`, `check --runs` | `resume --parked` queues all runs parked by engine errors. Filter end checks with `--issue` or `--workflow`. |
-| `prune-logs`, `import` | `--apply` deletes the reported logs. For imports, `--from <commit>` sets the base and `--meta <file>` reads JSON into `meta.engine.origin.input`. |
+| `prune-logs`, `import` | `--apply` deletes the reported logs. For imports, `--from <commit>` sets the base. |
 
 <!-- code: bin/cli.ts#readArgs bin/run.ts#runOnInstance bin/instance.ts#writeImportedRun -->
 

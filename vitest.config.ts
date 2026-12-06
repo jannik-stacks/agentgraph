@@ -37,7 +37,6 @@ const toolTests = [
   'tests/example-checks.test.ts',
   'tests/file-cli.test.ts',
   'tests/files.test.ts',
-  'tests/flatten.test.ts',
   'tests/folder.test.ts',
   'tests/github.test.ts',
   'tests/harnesses.test.ts',
@@ -148,7 +147,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', include: ['tests/**/*.test.ts'], exclude: [...configDefaults.exclude, ...toolTests], testTimeout: 15_000 },
+        test: {
+          name: 'unit',
+          include: ['tests/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...toolTests],
+          testTimeout: 15_000,
+        },
       },
       {
         extends: true,

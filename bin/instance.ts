@@ -15,7 +15,6 @@ import {
   runTrackerGit,
   writeInstance,
 } from '../src/instance.ts';
-import type { JsonValue, PluginMetadata } from '../src/meta.ts';
 import { fileStore, startRun } from '../src/store.ts';
 import type { RunRecord } from '../src/record.ts';
 import { readEngineEnv, readEnvFile } from '../src/main.ts';
@@ -103,13 +102,8 @@ export const writeImportedRun = async (
   i: Pick<Instance, 'checkout' | 'tracker' | 'data'>,
   change: string,
   o: {
-    version: string;
     from?: string;
     issue?: string;
-    input?: JsonValue;
-    plugin?: string;
-    job?: string;
-    meta?: PluginMetadata;
   }
 ) => {
   const at = new Date().toISOString();
@@ -139,12 +133,6 @@ export const writeImportedRun = async (
     startCommit: base,
     started: at,
     ended: at,
-    meta: {
-      ...o.meta,
-      engine: {
-        origin: { plugin: o.plugin ?? 'agi', version: o.version, job: o.job ?? 'import', input: o.input ?? null },
-      },
-    },
   };
   await Effect.runPromise(startRun(run).pipe(Effect.provide(fileStore(i.data))));
   return id;

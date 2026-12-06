@@ -439,6 +439,13 @@ describe('control runs', () => {
     expect(tuneRows(dir).pending.map(v => v.id)).toEqual(['i001-manual']);
     const pendingRun = JSON.parse(readFileSync(join(dir, 'data/tune-i001-manual/run.json'), 'utf8'));
     expect(pendingRun).toMatchObject({ workflow: 'tune', status: 'running', body: 'f1 needs care' });
+    expect(pendingRun).not.toHaveProperty('meta');
+    expect(JSON.parse(readFileSync(join(dir, 'data/tune-i001-manual/variant.json'), 'utf8'))).toMatchObject({
+      id: 'i001-manual',
+      iteration: 1,
+      proposer: 'manual',
+      rationale: 'f1 needs care',
+    });
     expect(status(dir)).toContain('evaluating i001-manual');
     await step(dir, { k: 1, proposers: ['manual'] }, io);
     expect(tuneRows(dir).pending).toEqual([]);

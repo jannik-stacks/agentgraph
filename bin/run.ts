@@ -45,7 +45,6 @@ import {
   writeImportedRun,
   writeInstanceProvider,
 } from './instance.ts';
-import { JsonValue } from '../src/meta.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
 import type { ServedInstance } from '../src/run/served.ts';
@@ -579,13 +578,9 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'import': {
       if (rest.length < 1 || rest.length > 2)
         fail(`import takes a commit or patch file, then an optional issue file\n${usage}`);
-      const input =
-        values.meta === undefined ? undefined : parseJson(JsonValue, readFileSync(values.meta, 'utf8'), values.meta);
       const id = await writeImportedRun(i, rest[0]!, {
-        version,
         ...(values.from && { from: values.from }),
         ...(rest[1] && { issue: rest[1] }),
-        ...(input !== undefined && { input }),
       }).catch((e: Error) => fail(e.message, 1));
       console.log(id);
       return;
