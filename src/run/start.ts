@@ -124,8 +124,7 @@ export const startWorkflowRun = (
       const at = seed.started ?? new Date().toISOString();
       const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
-      const pending: Run = { ...begun, ...seed, pendingStart: true };
-      const run = yield* startPendingRun(graph, pending, false);
+      const run = yield* startPendingRun(graph, { ...begun, ...seed, pendingStart: true }, false);
       if (run) return run;
       yield* Effect.sleep('1 millis');
     }
