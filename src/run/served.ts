@@ -23,6 +23,7 @@ export type ServedInstance = {
 
 export const serving = new Map<string, ServedInstance>();
 const unserved = new WeakSet<ServedInstance>();
+const drives = new Map<string, number>();
 
 export const getServed = () => {
   const all = [...serving.values()];
@@ -42,13 +43,22 @@ const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
     },
   };
   unserved.add(local);
-  serving.set(resolve(i.data), local);
+  if (drives.get(resolve(i.data)) !== 0) serving.set(resolve(i.data), local);
   return local;
 };
 
-export const removeFallback = (data: string) => {
-  const local = serving.get(resolve(data));
-  if (local && unserved.has(local)) serving.delete(resolve(data));
+export const useFallback = (data: string) => {
+  const key = resolve(data);
+  const count = (step: number) => drives.set(key, (drives.get(key) ?? 0) + step).get(key);
+  const release = () => count(-1) === 0 && unserved.has(serving.get(key)!) && serving.delete(key);
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.ensuring(
+      Effect.andThen(
+        Effect.sync(() => count(1)),
+        effect
+      ),
+      Effect.sync(release)
+    );
 };
 
 export const findRunInstance = (graph: Graph, id: string) =>

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
-import { findRunInstance, serving } from '../src/run/served.ts';
+import { findRunInstance, getServed, useFallback, serving } from '../src/run/served.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runGatedInstruction } from '../src/run/instruction.ts';
 import { Session } from '../src/session.ts';
@@ -270,6 +270,29 @@ describe('loop drives', () => {
     await run(findRunInstance(small, 'run-7'));
     await takeStarts(where, run, small);
     expect([...serving.values()].some(i => i.data === where.data)).toBe(true);
+  });
+
+  it('keeps a fallback listed while a second drive on the same data needs it after the first one ends', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const { promise: held, resolve: hold } = Promise.withResolvers<void>();
+    const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+    const second = run(
+      useFallback(where.data)(
+        Effect.gen(function* () {
+          const { name } = yield* findRunInstance(small, 'run-7');
+          hold();
+          yield* Effect.promise(() => ended);
+          return getServed().find(i => i.name === name)?.data;
+        })
+      )
+    );
+    await held;
+    await run(useFallback(where.data)(findRunInstance(small, 'run-7')));
+    end();
+    expect(await second).toBe(where.data);
+    await run(findRunInstance(small, 'run-7'));
+    expect([...serving.values()].some(i => i.data === where.data)).toBe(false);
   });
 
   it('keeps limits.sessions across passes and drives a run once', async () => {
