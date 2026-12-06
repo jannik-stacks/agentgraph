@@ -45,7 +45,7 @@ export const ReadContext = Rpc.make('subject.context', {
         open: Schema.Boolean,
         step: Schema.String,
         ref: OptionalText,
-        pr: Schema.optionalKey(PositiveInt),
+        pr: Schema.optionalKey(Schema.Struct(Struct.pick(Issue.fields, ['number', 'state']))),
       })
     ),
     gain: Schema.optionalKey(
@@ -69,7 +69,6 @@ export const ReadContext = Rpc.make('subject.context', {
     branch: OptionalText,
     answer: OptionalText,
     header: OptionalText,
-    checkout: OptionalText,
     gain: OptionalText,
     need: Schema.optionalKey(Schema.Array(PositiveInt)),
   }),

@@ -34,22 +34,14 @@ const runAsideSession = (
     const text = yield* readContext(run.subject, {
       read: t,
       remarks,
-      aside: { open, step: step.name, ...(ref !== undefined && { ref }), ...(pr && { pr: pr.number }) },
+      aside: {
+        open,
+        step: step.name,
+        ...(ref !== undefined && { ref }),
+        ...(pr && { pr: { number: pr.number, state: pr.state } }),
+      },
     });
-    const ask = (whole: boolean) =>
-      formatParagraphs([
-        whole && [w.body, text.context].join('\n\n'),
-        text.header,
-        text.checkout,
-        `Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.`,
-        open
-          ? 'When it asks for a change to this code, or you find one is needed, call back with why.'
-          : pr
-            ? `The run has ended and #${pr.number} is ${pr.state}, so code can no longer change there.`
-            : 'The run has ended, so code can no longer change from here.',
-        'The engine adds a link to each issue you file to your reply.',
-        'Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.',
-      ]);
+    const ask = (whole: boolean) => formatParagraphs([whole && [w.body, text.context].join('\n\n'), text.header]);
     const harness = graph.agents[agent]!.harness;
     const first = remarks[0];
     const aside = first?.comment?.id

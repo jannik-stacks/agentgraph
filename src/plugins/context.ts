@@ -196,8 +196,18 @@ const formatThread = (
         'A comment started this run. When it does not ask for work, answer it with comments only; that ends the run. When a later reply already settles it, call no tool.',
     }),
     ...(aside && {
-      header: `A person said this on #${subject}${aside.pr ? ` or its pull request #${aside.pr}` : ''}${aside.open ? ` while the run waits at ${aside.step}` : ''}:\n\n${remarks.map(formatRemark).join('\n\n')}`,
-      checkout: `This checkout is ${aside.open ? 'the pull request head' : (aside.ref ?? 'the base branch')}; anything you change here is thrown away.`,
+      header: formatParagraphs([
+        `A person said this on #${subject}${aside.pr ? ` or its pull request #${aside.pr.number}` : ''}${aside.open ? ` while the run waits at ${aside.step}` : ''}:\n\n${remarks.map(formatRemark).join('\n\n')}`,
+        `This checkout is ${aside.open ? 'the pull request head' : (aside.ref ?? 'the base branch')}; anything you change here is thrown away.`,
+        'Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.',
+        aside.open
+          ? 'When it asks for a change to this code, or you find one is needed, call back with why.'
+          : aside.pr
+            ? `The run has ended and #${aside.pr.number} is ${aside.pr.state}, so code can no longer change there.`
+            : 'The run has ended, so code can no longer change from here.',
+        'The engine adds a link to each issue you file to your reply.',
+        'Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why.',
+      ]),
     }),
   };
 };
