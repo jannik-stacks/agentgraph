@@ -31,9 +31,9 @@ import {
   findRouter,
   pickNewest,
   isDeliveredTo,
-  pickEventOutcome,
-  findCallEvents,
-  readClearingEvent,
+  pickCallOutcome,
+  findCalls,
+  readClearingCall,
   writeReceivedEvents,
   getReplyKey,
   writeHandled,
@@ -101,7 +101,7 @@ const readSync = (
     const issues = yield* listing!;
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
-      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCallEvents(trace, false))
+      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCalls(trace, false))
     );
     const latest = [
       ...calls,
@@ -238,9 +238,9 @@ const answerRuns = (s: SyncState) =>
                 ? (m.verb === 'stop' && m.run === run.id) || m.at > (findLastMove(trace) ?? at)
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
-          const cleared = yield* readClearingEvent(graph, run, fresh);
+          const cleared = yield* readClearingCall(graph, run, fresh);
           const taken = (m: VerbCall) => {
-            const o = pickEventOutcome(w, run, cleared, m);
+            const o = pickCallOutcome(w, run, cleared, m);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
           const answers = fresh.filter(m => taken(m));

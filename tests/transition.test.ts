@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Event, VerbCall } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
-import { getEventOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
-import { pickEventOutcome } from '../src/run/events.ts';
+import { getCallOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
+import { pickCallOutcome } from '../src/run/events.ts';
 import { fixture, makeCommentCall } from './fixtures.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
@@ -333,7 +333,7 @@ describe('transition, settled runs', () => {
   });
 });
 
-describe('getEventOutcome', () => {
+describe('getCallOutcome', () => {
   const said = (kind: Event['kind'], more: Partial<Event> = {}): Event => ({
     id: kind,
     bot: false,
@@ -357,26 +357,26 @@ describe('getEventOutcome', () => {
   const heard = (run: Run, m: VerbCall, commands: Graph['commands'] = {}, runs = [run]) => {
     const target = pickCommandTarget({ ...kit, commands }, runs, m, undefined);
     const to = 'why' in target ? undefined : isCommand(m) ? target.run : run;
-    return to?.id === run.id ? getEventOutcome(w, run, m) : undefined;
+    return to?.id === run.id ? getCallOutcome(w, run, m) : undefined;
   };
 
   it('waiting at a human step: a mention is an answer for the aside', () => {
-    expect(getEventOutcome(w, waiting, comment('/agent rename foo'))).toEqual({
+    expect(getCallOutcome(w, waiting, comment('/agent rename foo'))).toEqual({
       kind: 'answer',
       text: 'rename foo',
     });
-    expect(getEventOutcome(w, waiting, comment('@agent rename foo'))).toEqual({
+    expect(getCallOutcome(w, waiting, comment('@agent rename foo'))).toEqual({
       kind: 'answer',
       text: 'rename foo',
     });
   });
 
   it('waiting at an agent step: a mention is the answer, unless it is a command', () => {
-    expect(getEventOutcome(w, asked, comment('/agent use v2'))).toEqual({
+    expect(getCallOutcome(w, asked, comment('/agent use v2'))).toEqual({
       kind: 'answer',
       text: 'use v2',
     });
-    expect(getEventOutcome(w, asked, comment('/agent stop wrong issue'))).toEqual({
+    expect(getCallOutcome(w, asked, comment('/agent stop wrong issue'))).toEqual({
       kind: 'answer',
       text: 'stop wrong issue',
     });
@@ -420,20 +420,20 @@ describe('getEventOutcome', () => {
     ],
   ] as const)('on map: %s', (_, on, run, m, outcome) => {
     const mapped = { ...w, on: { ...w.on, ...on } };
-    expect(getEventOutcome(mapped, run, m)).toEqual(outcome);
+    expect(getCallOutcome(mapped, run, m)).toEqual(outcome);
   });
 
   it('ignores untrusted authors, calls named to other runs and finished runs', () => {
     const told = comment('/agent looks good', { origin: 'folder' });
-    expect(getEventOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
-    expect(getEventOutcome(w, asked, comment('/agent v2', { trusted: false }))).toBeUndefined();
-    expect(pickEventOutcome(w, asked, undefined, { ...told, run: 'other' })).toBeUndefined();
-    expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
+    expect(getCallOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
+    expect(getCallOutcome(w, asked, comment('/agent v2', { trusted: false }))).toBeUndefined();
+    expect(pickCallOutcome(w, asked, undefined, { ...told, run: 'other' })).toBeUndefined();
+    expect(getCallOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
   it('running: a comment is an answer, cancel parks the run, stop and restart end it', () => {
     const running = at('implement');
-    expect(getEventOutcome(w, running, comment('/agent use v2'))).toEqual({
+    expect(getCallOutcome(w, running, comment('/agent use v2'))).toEqual({
       kind: 'answer',
       text: 'use v2',
     });
@@ -448,7 +448,7 @@ describe('getEventOutcome', () => {
       restarted: true,
     });
     expect(heard(asked, comment('/agent:cancel'))).toBeUndefined();
-    expect(pickEventOutcome(w, running, undefined, comment('/agent:restart'))).toBeUndefined();
+    expect(pickCallOutcome(w, running, undefined, comment('/agent:restart'))).toBeUndefined();
   });
 
   it.each([

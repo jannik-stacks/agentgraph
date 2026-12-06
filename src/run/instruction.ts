@@ -20,7 +20,7 @@ import {
   readOwner,
   startProposedRun,
 } from './start.ts';
-import { findCallEvents, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
+import { findCalls, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
 import { formatCause, isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 import { isOnSubject, type Run, type RunRecord } from '../types.ts';
 
@@ -36,7 +36,7 @@ const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
     if (!run) return yield* new TrackerError({ message: `no run ${id}` });
     const refused = call && findCommandRefusal(graph, call.source.actor, 'resume');
     if (refused) return yield* new TrackerError({ message: refused });
-    if (call && findCallEvents(yield* Stream.runCollect(store.read(id))).some(m => m.id === call.id)) return run;
+    if (call && findCalls(yield* Stream.runCollect(store.read(id))).some(m => m.id === call.id)) return run;
     if (!outcome) return yield* new TrackerError({ message: `run ${id} is not parked by an engine error` });
     const workflow = graph.workflows[run.workflow];
     if (!workflow?.steps.some(s => s.name === run.step))

@@ -4,7 +4,7 @@ import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore, startRun } from '../src/store.ts';
 import { queueVerbCall } from '../src/run/start.ts';
-import { readEventOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
+import { readCallOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
 
 import type { Event } from '../src/event.ts';
 import { sumHumanInteractions } from '../src/results.ts';
@@ -172,7 +172,7 @@ it('lets a run on a conflict workflow take a stop call and still ignore comments
     Effect.gen(function* () {
       yield* startRun(run);
       yield* queueVerbCall(run, makeCliCall('stop', { run: run.id, issue: 7, at: later, input: { why: 'enough' } }));
-      return yield* readEventOutcome(graph, quiet, run);
+      return yield* readCallOutcome(graph, quiet, run);
     }).pipe(Effect.provide([fileStore(tmp('quiet-call')), makeFolderLayer(tmp('quiet-call-tracker'))]))
   );
   expect(heard?.outcome).toEqual({ kind: 'stop', why: 'enough' });

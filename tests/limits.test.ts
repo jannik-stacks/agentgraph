@@ -12,7 +12,7 @@ import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/schemas.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { transition } from '../src/workflow.ts';
-import { readClearingEvent } from '../src/run/events.ts';
+import { readClearingCall } from '../src/run/events.ts';
 import { fakeDocker, addTestHook, makeCliCall, reply, start, withLimits } from './fixtures.ts';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { driveStored, fresh, graph, makeTestEvent, readTrace, services, syncWithStarts, w, world } from './world.ts';
@@ -153,12 +153,12 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
     const waited = await run(driveStored(w, fresh(), capped));
     const raised = await label(where, 'agent:usd-per-run:3');
-    expect(await run(readClearingEvent(capped, waited, [tell(raised)]))).toBe(raised.id);
+    expect(await run(readClearingCall(capped, waited, [tell(raised)]))).toBe(raised.id);
     for (const other of [
       labelled('agent:needs-answer', 'agentgraph[bot]', false),
       labelled('agent:usd-per-run:3', 'outsider', false),
     ])
-      expect(await run(readClearingEvent(capped, waited, [tell(other)]))).toBeUndefined();
+      expect(await run(readClearingCall(capped, waited, [tell(other)]))).toBeUndefined();
     const resumed = transition(w, waited, { kind: 'answer', text: '' });
     expect(resumed).toMatchObject({ status: 'running', step: 'triage', tries: waited.tries });
     const asked = await run(driveStored(w, resumed, capped));
@@ -360,7 +360,7 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
       at: '2026-11-11T10:00:00.000Z',
       comment: { id: '1', author: 'morgan', body: 'go', at: '2026-11-11T10:00:00.000Z' },
     });
-    const cleared = await provide(readClearingEvent(timed, waited, [tell(said)]));
+    const cleared = await provide(readClearingCall(timed, waited, [tell(said)]));
     expect(cleared).toBeUndefined();
   });
 });

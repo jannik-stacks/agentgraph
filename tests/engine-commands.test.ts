@@ -7,7 +7,7 @@ import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readEventOutcome } from '../src/run/events.ts';
+import { readCallOutcome } from '../src/run/events.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
@@ -835,12 +835,12 @@ describe('named delivery', () => {
     await run(putRun());
     const told = makeCliCall('answer', { issue: 7, input: { text: 'use v2' } });
     await run(runInstruction(merging, told, undefined, true));
-    const heard = await run(readEventOutcome(merging, flow, (await run(readRun))!));
+    const heard = await run(readCallOutcome(merging, flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     const running = (await run(readRun))?.status;
     const stop = makeCliCall('stop', { issue: 7, input: { why: 'enough' } });
     await run(runInstruction(merging, stop, undefined, true));
-    const both = await run(readEventOutcome(merging, flow, (await run(readRun))!));
+    const both = await run(readCallOutcome(merging, flow, (await run(readRun))!));
     await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
     expect([heard?.outcome, running, both?.outcome, (await run(readRun))?.status]).toEqual([
       { kind: 'answer', text: 'use v2' },
@@ -865,7 +865,7 @@ describe('named delivery', () => {
     const cancel = makeCliCall('cancel', { run: 'run-7', issue: 7 });
     const stored = (await run(readRun))!;
     await run(queueVerbCall(stored, cancel));
-    const heard = await run(readEventOutcome(merging, flow, stored));
+    const heard = await run(readCallOutcome(merging, flow, stored));
     expect([heard?.outcome, heard?.events.map(m => m.id)]).toEqual([{ kind: 'answer', text: '' }, [cancel.id]]);
   });
 
@@ -876,9 +876,7 @@ describe('named delivery', () => {
     const cancel = makeCliCall('cancel', { issue: 7, workflow: 'issue' });
     await run(runInstruction(merging, cancel, undefined, true));
     const quiet = { ...flow, on: {} };
-    const heard = await run(
-      readEventOutcome({ ...merging, workflows: { issue: quiet } }, quiet, (await run(readRun))!)
-    );
+    const heard = await run(readCallOutcome({ ...merging, workflows: { issue: quiet } }, quiet, (await run(readRun))!));
     expect([heard?.outcome, (await run(readCalls('run-7'))).map(c => c.run)]).toEqual([
       { kind: 'ask', question: 'Cancelled. Answer with how to go on from here, or stop the run.' },
       ['run-7'],
@@ -952,7 +950,7 @@ describe('named delivery', () => {
     const heard = async (verb: string) => {
       await run(queueVerbCall(stored, makeCliCall(verb, { run: 'run-7', issue: 7 })));
       const asked: string[] = [];
-      const read = readEventOutcome(routed, quiet, stored).pipe(
+      const read = readCallOutcome(routed, quiet, stored).pipe(
         Effect.provide(spySubjects(tag => void asked.push(tag)))
       );
       return [(await run(read))?.outcome, asked.length];
@@ -990,7 +988,7 @@ describe('named delivery', () => {
     const one = services(answered, []);
     const told = makeCliCall('answer', { issue: 7, input: { text: 'go' } });
     const [begun] = (await one.run(runInstruction(merging, told, undefined, true))).filter(isOnSubject);
-    const heard = await one.run(readEventOutcome(merging, flow, begun!));
+    const heard = await one.run(readCallOutcome(merging, flow, begun!));
     const restarted = world();
     const two = services(restarted, []);
     await two.run(putRun({ status: 'done', ended: '2026-10-16T00:00:02.000Z' }));
@@ -1001,7 +999,7 @@ describe('named delivery', () => {
       heard?.outcome,
       again!.id === 'run-7',
       calls.map(c => c.verb),
-      await two.run(readEventOutcome(merging, flow, again!)),
+      await two.run(readCallOutcome(merging, flow, again!)),
     ]).toEqual([{ kind: 'answer', text: 'go' }, false, ['restart'], undefined]);
   });
 });

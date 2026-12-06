@@ -39,7 +39,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
         yield* store.trace(next.id, makeOutcomeLine(current.step, outcome, next, failure));
         current = yield* writeRun(graph, next);
       });
-    const deliverEvents = () =>
+    const deliverCalls = () =>
       Effect.gen(function* () {
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued) {
@@ -156,7 +156,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
           yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
           yield* writeHandled(current, queued.events);
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
-        if (!isRunDone(current)) yield* deliverEvents();
+        if (!isRunDone(current)) yield* deliverCalls();
       }
       const files = made.written && (yield* Effect.promise(made.written));
       if (files !== undefined)
@@ -188,7 +188,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
     if (current.status !== 'running') return { run: current, drove: false };
-    yield* deliverEvents();
+    yield* deliverCalls();
     while (current.status === 'running')
       yield* walk.pipe(
         Effect.catchDefect(defect =>

@@ -9,7 +9,7 @@ import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
-import { getEventOutcome, isParked } from '../src/verbs.ts';
+import { getCallOutcome, isParked } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
@@ -522,7 +522,7 @@ describe('drive', () => {
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
     const said = await run(readSubjectEvents('2026-10-16T23:00:00.000Z'));
     const calls = said.flatMap(m => makeCommentCall(graph, m) ?? []);
-    const answer = calls.flatMap(c => getEventOutcome(w, asked, c) ?? [])[0]!;
+    const answer = calls.flatMap(c => getCallOutcome(w, asked, c) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));
     expect(waiting).toMatchObject({ step: 'merge', status: 'waiting', rounds: { review: 1 } });

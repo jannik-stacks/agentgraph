@@ -155,7 +155,7 @@ export function pickVerbTarget(
   return why ? { why } : { verb, input, run, workflow };
 }
 
-export function getEventOutcome(w: Workflow, run: Run, call: VerbCall): Outcome | undefined {
+export function getCallOutcome(w: Workflow, run: Run, call: VerbCall): Outcome | undefined {
   if (!call.source.trusted) return undefined;
   const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
   if (handler && 'apply' in handler) return handler.apply(run, call.input as never, { origin: 'engine' }, w);
