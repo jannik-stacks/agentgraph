@@ -94,8 +94,6 @@ const decodeDraft =
         e => new TrackerError({ message: `${draft.kind} is not a proposal this tracker writes: ${e.message}` })
       )
     );
-const decodeProposal = decodeDraft(Proposal);
-const decodeSettled = decodeDraft(Schema.Union([IssueProposal, Proposal]));
 
 const unpushed = 'The push with this reply failed, so its changes are not on the pull request yet.';
 
@@ -236,7 +234,9 @@ const settleWrites =
     host: SubjectHost
   ) =>
     Effect.gen(function* () {
-      const decoded = yield* Effect.result(Effect.forEach(writes, w => decodeSettled(w.proposal)));
+      const decoded = yield* Effect.result(
+        Effect.forEach(writes, w => decodeDraft(Schema.Union([IssueProposal, Proposal]))(w.proposal))
+      );
       if (Result.isFailure(decoded)) return { applied: [], start: [], error: decoded.failure };
       const all = writes.map((w, i) => ({ ...w, proposal: decoded.success[i]! }));
       const applied: Applied[] = [];
@@ -358,7 +358,7 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
     ...given,
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
-        Effect.flatMap(decodeProposal(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
+        Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),
       settle: settleWrites(caught, read && find && fileIssues({ ...given, read, find, write: caught })),
     }),
     ...(caught && tracker && { say: sayLocally(caught, tracker) }),
