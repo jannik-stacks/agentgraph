@@ -1,6 +1,7 @@
 import { Result, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Drafted } from '../src/proposal.ts';
+import { Drafted } from '../src/plugins/proposal.ts';
+import { EngineProposal } from '../src/proposal.ts';
 import type { Step } from '../src/workflow.ts';
 import { pickTryOutcome } from '../src/run/attempt.ts';
 import { takeOutcomeDrafts } from '../src/plugins/outcomes.ts';
@@ -18,7 +19,8 @@ const facts = {
 };
 type Flags = Partial<Record<'replying' | 'held' | 'pulled' | 'untouched' | 'changed' | 'dirty', true>>;
 const settled: Flags = { held: true, pulled: true, changed: true };
-type Given = Partial<Omit<Parameters<typeof pickTryOutcome>[0], 'verdict' | 'plan'>> & {
+type Given = Partial<Omit<Parameters<typeof pickTryOutcome>[0], 'verdict' | 'plan' | 'proposals'>> & {
+  proposals?: readonly Drafted[];
   tools?: string[];
   view?: object;
   base?: string;
@@ -33,7 +35,12 @@ const decide = async (
   const frozen = [...o.proposals, ...extra].map(draft => ({ plugin: 'git', draft }));
   const run = { subject: { plugin: 'folder', id: '7' }, branch: 'agent/1', ...view } as never;
   const { verdict, plan } = await takeOutcomeDrafts({ run, frozen, tools: granted, base, ...flags }, {} as never);
-  return pickTryOutcome({ ...o, verdict: verdict!, plan: plan! });
+  return pickTryOutcome({
+    ...o,
+    proposals: o.proposals.filter(Schema.is(EngineProposal)),
+    verdict: verdict!,
+    plan: plan!,
+  });
 };
 const failed = (problems: string[]) => ({ outcome: { kind: 'failed', checks: [], proposals: [], problems } });
 const unpushed =

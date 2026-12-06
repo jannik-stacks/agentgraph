@@ -9,7 +9,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { readEngineEnv, readEnvFile, start as main, findTemporaryPaths } from '../src/main.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

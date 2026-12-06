@@ -5,7 +5,7 @@ import { Deferred, Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
 import type { Rpc } from 'effect/rpc';
 import { readSubject, findSubjects, type WriteSubject, TrackerError } from '../src/subjects.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';

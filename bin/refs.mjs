@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Proposal, Drafted } from '../src/proposal.ts';
+import { Proposal, Drafted } from '../src/plugins/proposal.ts';
 import { findCodeBlocks, findHeadings } from './markdown.ts';
 import { readUsage } from './usage.mjs';
 
@@ -172,12 +172,12 @@ const userFacing = () => {
   const members = ast => (ast._tag === 'Union' ? ast.types.flatMap(members) : [ast]);
   for (const { propertySignatures } of members(Drafted.ast))
     for (const p of propertySignatures) {
-      add('field', 'src/proposal.ts', [p.name]);
-      add('value', 'src/proposal.ts', literals(p.type));
+      add('field', 'src/plugins/proposal.ts', [p.name]);
+      add('value', 'src/plugins/proposal.ts', literals(p.type));
     }
   add(
     'proposal kind',
-    'src/proposal.ts',
+    'src/plugins/proposal.ts',
     Proposal.ast.types.flatMap(m => literals(m.propertySignatures.find(p => p.name === 'kind').type))
   );
   add('status', 'src/workflow.ts', strings(/status: ([^;]+);/.exec(read('src/workflow.ts'))?.[1] ?? ''));

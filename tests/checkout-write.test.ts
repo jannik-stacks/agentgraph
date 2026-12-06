@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import type { Applied } from '../src/event.ts';
 import {
   makeSubjectsLayer,

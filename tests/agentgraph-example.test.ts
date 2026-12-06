@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { change, git, runScript, tmp, write } from './kit.ts';
 import { context } from '../src/context.ts';
 import type { Event } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { makeTestEvent } from './world.ts';
 
 const scripts = resolve(import.meta.dirname, '../examples/agentgraph/scripts');

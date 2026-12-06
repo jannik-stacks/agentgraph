@@ -4,7 +4,7 @@ A session proposes by calling tools. Each call drafts a proposal under the curre
 
 ## Kinds
 
-The kinds a step may write follow from its tools. See `ProposalKind` in src/proposal.ts.
+The kinds a step may write follow from its tools. See `ProposalKind` in src/plugins/proposal.ts. The engine itself reads only the workflow controls `ask`, `back`, `run` and `tell` and the git work `push` and `rebase`; see `Control`, `Stuck` (an `ask` with `runner`), `Push`, `Rebase` and `EngineProposal` in src/proposal.ts. A tracker plugin decodes and writes every other kind.
 
 | `kind`         | Tool             | Fields                                                                  | Effect                                                                                                                                                                                                   |
 | -------------- | ---------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,7 +19,7 @@ The kinds a step may write follow from its tools. See `ProposalKind` in src/prop
 | `run`          | `workflow.start` | `workflow`, `issue`, optional `step`                                    | Start a child and wait. [Dispatch](workflows.md#dispatch)                                                                                                                                                |
 | `tell`         | `workflow.tell`  | `issue`, `verb`, `input`, optional `workflow`                           | Send a verb call to a live run.                                                                                                                                                                          |
 
-An agent's `tools` grant proposal kinds, and so do a script step's `tools`. Every session can call `workflow.ask`, and a step with a return target can call `workflow.back`. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/proposal.ts#Drafted src/proposal.ts#Proposal src/workflow.ts#getStepKinds src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
+An agent's `tools` grant proposal kinds, and so do a script step's `tools`. Every session can call `workflow.ask`, and a step with a return target can call `workflow.back`. The host can also write `react`, `field` and `rebase` proposals. <!-- code: src/plugins/proposal.ts#Drafted src/plugins/proposal.ts#Proposal src/plugins/proposal.ts#readToolKind src/run/check.ts#runStepChecks src/run/settle.ts#writeProposals -->
 
 ## Proposal order
 

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 
 const examples = join(import.meta.dirname, '..', 'examples');
 const graphs = readdirSync(examples).filter(graph => existsSync(join(examples, graph, 'scripts', 'sized.mjs')));

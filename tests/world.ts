@@ -6,7 +6,7 @@ import { onTestFinished } from 'vitest';
 import { comments } from '../examples/plugins/comments.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Event, RunLink } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

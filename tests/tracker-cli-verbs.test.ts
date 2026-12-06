@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } 
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';

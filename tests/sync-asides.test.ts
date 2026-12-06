@@ -4,7 +4,7 @@ import { Effect, Layer, Semaphore } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

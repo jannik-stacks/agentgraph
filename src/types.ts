@@ -1,7 +1,7 @@
 import { Schema, Struct, type Types } from 'effect';
 import { Applied, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
 import { JsonValue, PluginMetadata, ownerPattern } from './meta.ts';
-import { Draft, OptionalText, Proposal } from './proposal.ts';
+import { Control, Draft, OptionalText, Push } from './proposal.ts';
 import {
   NonNegativeInt,
   Positive,
@@ -160,7 +160,7 @@ export const Write = Schema.Struct({
 
 export const Frozen = Schema.Struct({
   drafts: Schema.Array(Schema.Struct({ plugin: Schema.String, draft: Schema.Unknown })),
-  world: Schema.Struct({ controls: Schema.Array(Proposal), pushes: Schema.Array(Proposal), plan: Schema.Array(Write) }),
+  world: Schema.Struct({ controls: Schema.Array(Control), pushes: Schema.Array(Push), plan: Schema.Array(Write) }),
 });
 
 export const Trace = Schema.Union([

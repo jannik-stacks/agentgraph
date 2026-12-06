@@ -5,7 +5,7 @@ import type { RequestContext } from '../define.ts';
 import { getEvents, type IssueWithPull } from '../context.ts';
 import { type Applied, type Event, findBranchPull, type Issue, makeStudioRunUrl, type RunLink } from '../event.ts';
 import { getSha } from '../hash.ts';
-import type { Proposal } from '../proposal.ts';
+import type { Proposal } from './proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { engine, RunView } from '../requests.ts';
 import { type SubjectFilter, TrackerError } from '../subjects.ts';

@@ -1,5 +1,5 @@
 import { Effect, Option, Schedule, Stream } from 'effect';
-import type { Proposal } from '../proposal.ts';
+import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, Subjects } from '../subjects.ts';
 import { type Workflow, begin, isRunDone } from '../workflow.ts';
 import {
@@ -59,7 +59,7 @@ export const formatSettled = (run: Run) =>
 export const findUndispatchable = (
   graph: Graph,
   run: Pick<Run, 'id'>,
-  proposed: Extract<Proposal, { kind: 'run' }>[],
+  proposed: Extract<typeof Control.Type, { kind: 'run' }>[],
   isHuman = false
 ) =>
   Effect.gen(function* () {
@@ -90,7 +90,7 @@ export const findUndispatchable = (
 export const startProposedRun = (
   graph: Graph,
   run: Pick<Run, 'id'>,
-  p: Extract<Proposal, { kind: 'run' }>,
+  p: Extract<typeof Control.Type, { kind: 'run' }>,
   seed?: Pick<Run, 'onto' | 'feedback' | 'replyTo' | 'meta' | 'checkout' | 'reported' | 'answers'>,
   at?: string
 ) =>

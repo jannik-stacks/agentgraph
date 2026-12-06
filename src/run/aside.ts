@@ -8,7 +8,7 @@ import { readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, useRunLink } from './settle.ts';
-import { Drafted } from '../proposal.ts';
+import { EngineProposal } from '../proposal.ts';
 import { runDraftHooks } from './live.ts';
 import { SessionStop } from '../schemas.ts';
 import { type Run } from '../types.ts';
@@ -90,7 +90,7 @@ const runAsideSession = (
       Effect.map(
         runDraftHooks(graph, { ...run, attempt: r.key }, { aside: to.name, ...(pr && { to: pr.number }) }),
         ({ drafts, verdict, plan }) => {
-          const drafted = drafts.map(d => d.draft).filter(Schema.is(Drafted));
+          const drafted = drafts.map(d => d.draft).filter(Schema.is(EngineProposal));
           const foreign = drafted.filter(p => refused.has(p.kind));
           return {
             plan,

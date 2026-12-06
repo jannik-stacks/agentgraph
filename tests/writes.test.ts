@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import type { Rpc } from 'effect/rpc';
 import type { Applied } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { readSubject, SettleSubject, Subjects, TrackerError, writeSubject } from '../src/subjects.ts';
 import { getOperationKey, readApplied, useRunLink, writeOnce, writeProposals, writeRun } from '../src/run/settle.ts';
 import { type Checkout, Frozen, type Run } from '../src/types.ts';

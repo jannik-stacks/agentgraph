@@ -4,7 +4,8 @@ import type { Located } from './locate.ts';
 import { getRunSpend } from '../../../src/trace.ts';
 import { makeRunTrail } from '../graph/visits.ts';
 import { formatOutcomeDetail } from '../../../src/workflow.ts';
-import { type Draft, Proposal } from '../../../src/proposal.ts';
+import type { Draft } from '../../../src/proposal.ts';
+import { Proposal } from '../../../src/plugins/proposal.ts';
 import { type CheckResult } from '../../../src/result.ts';
 import { type Outcome, type RunRecord, type TimelineLine, type Trace, isOnSubject } from '../../../src/types.ts';
 

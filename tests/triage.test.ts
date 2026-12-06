@@ -7,7 +7,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 
 import { type Event, readIssueNumber } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { type Graph } from '../src/folder.ts';
 import type { Sandbox } from '../src/sandbox.ts';
 import type { Session } from '../src/session.ts';

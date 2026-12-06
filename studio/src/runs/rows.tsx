@@ -2,7 +2,7 @@ import { Schema } from 'effect';
 import { useAtomValue } from 'jotai';
 import { createContext, memo, type ReactNode, useContext, useState } from 'react';
 import type { ServedRun } from '../../../src/actions.ts';
-import type { Proposal } from '../../../src/proposal.ts';
+import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { Pulse } from '../icons.tsx';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunResultBadge, RunResultLines } from '../results/ResultTable.tsx';

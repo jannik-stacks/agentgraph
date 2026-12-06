@@ -25,7 +25,7 @@ import { formatGraphName, whyGraphUncommitted } from '../bin/instance.ts';
 
 import { start as main } from '../src/main.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { fileStore } from '../src/store.ts';
 import { replaySession } from './doubles/session.ts';
 import { harnesses, reply, seeded, start, wrote, readTestSetup, loadShippedGraph } from './fixtures.ts';

@@ -9,7 +9,7 @@ import {
   type Subject,
 } from '../event.ts';
 import { type IssueStatus, issueStatuses } from './status.ts';
-import type { Drafted, Proposal } from '../proposal.ts';
+import type { Drafted, Proposal } from './proposal.ts';
 
 const makeStudioRunUrlAt = (studio: string, run: string, at: string) => `${makeStudioRunUrl(studio, run)}?at=${at}`;
 

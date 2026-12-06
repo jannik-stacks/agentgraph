@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Result } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
 import git from '../src/plugins/git.ts';

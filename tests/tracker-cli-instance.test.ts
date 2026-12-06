@@ -20,7 +20,7 @@ import {
   writeIssueFile,
   makeFolderLayer,
 } from '../examples/plugins/trackers/folder.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
 

@@ -12,7 +12,7 @@ import { isRunDone } from '../workflow.ts';
 import { isParked } from '../verbs.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import type { Draft, Proposal } from '../proposal.ts';
+import type { Draft, Push } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import { type Applied, readIssueNumber } from '../event.ts';
 import type { Services } from './execute.ts';
@@ -133,7 +133,7 @@ const makePushReceipt = (run: Run, traced: Applied[], landed: Applied[]) => {
 
 export const writeProposals = (
   run: Run,
-  pushes: readonly Proposal[],
+  pushes: readonly (typeof Push.Type)[],
   plan: readonly (typeof Write.Type)[],
   checkout?: { work: Checkout; tree: string }
 ): Effect.Effect<

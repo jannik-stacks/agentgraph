@@ -1,4 +1,5 @@
-import { type Step, type Workflow, getStepKinds, getStepsTogether, readToolKind } from '../../../src/workflow.ts';
+import { type Step, type Workflow, getStepTools, getStepsTogether } from '../../../src/workflow.ts';
+import { readToolKind } from '../../../src/plugins/proposal.ts';
 import type { Agent, Check } from '../../../src/schemas.ts';
 import type { Run } from '../../../src/types.ts';
 
@@ -65,7 +66,7 @@ export function makeWorkflowGraph(
     ...(getStepsTogether(w.steps, s.name).length > 1 && {
       beside: getStepsTogether(w.steps, s.name).flatMap(o => (o === s ? [] : [o.name])),
     }),
-    ...(getStepKinds(s, agents).includes('run') && { dispatches: true as const }),
+    ...(getStepTools(s, agents).flatMap(readToolKind).includes('run') && { dispatches: true as const }),
     ...(run && {
       run: { tries: running.includes(k) ? run.tries : 0, current: running.includes(k), visited: k <= reached },
     }),

@@ -13,7 +13,7 @@ import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { findSubjects, readSubject, writeSubject } from '../../subjects.ts';
 import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
-import type { Proposal } from '../../proposal.ts';
+import type { Push, Rebase } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
@@ -187,7 +187,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
       const merge = step.follow !== 'rebase';
       const branch = pull.branch;
       const verb = merge ? 'merges with' : 'rebases onto';
-      const proposal: Proposal = merge
+      const proposal: typeof Push.Type | typeof Rebase.Type = merge
         ? { kind: 'push', branch, message: `Merge ${pull.base} into ${branch}`, onto, merge: true }
         : { kind: 'rebase', branch, from, onto };
       const tried = (yield* Stream.runCollect(store.read(run.id))).filter(

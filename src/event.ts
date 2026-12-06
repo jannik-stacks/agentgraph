@@ -1,5 +1,5 @@
-import { Schema, Struct, type Types } from 'effect';
-import { Draft, FieldProposal, OptionalText } from './proposal.ts';
+import { Schema, type Types } from 'effect';
+import { Draft, OptionalText } from './proposal.ts';
 
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -82,7 +82,9 @@ export const Event = Schema.Struct({
   review: Schema.optionalKey(Schema.Literal(true)),
   reviewer: OptionalText,
   label: OptionalText,
-  field: Schema.optionalKey(FieldProposal.mapFields(Struct.omit(['kind']))),
+  field: Schema.optionalKey(
+    Schema.Struct({ project: Schema.String, field: Schema.String, value: Schema.NullOr(Schema.String) })
+  ),
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
   call: Schema.optionalKey(EventCall),

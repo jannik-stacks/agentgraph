@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
 import { Applied, type Issue, isAddable, makeSubject, type RunLink, type Subject } from '../event.ts';
 import { getSha } from '../hash.ts';
-import { IssueProposal, Proposal } from '../proposal.ts';
+import { IssueProposal, Proposal } from './proposal.ts';
 import {
   FindSubjects,
   makeTrackerError,

@@ -36,7 +36,9 @@ export const Event = Schema.Struct({
   review: Schema.optionalKey(Schema.Literal(true)),
   reviewer: OptionalText,
   label: OptionalText,
-  field: Schema.optionalKey(FieldProposal.mapFields(Struct.omit(['kind']))),
+  field: Schema.optionalKey(
+    Schema.Struct({ project: Schema.String, field: Schema.String, value: Schema.NullOr(Schema.String) })
+  ),
   commit: Schema.optionalKey(Schema.Struct({ sha: Schema.String, title: Schema.String })),
   check: Schema.optionalKey(Schema.Struct({ name: Schema.String, conclusion: Schema.String })),
   call: Schema.optionalKey(EventCall),
@@ -46,7 +48,7 @@ export type Event = Types.Mutable<typeof Event.Type>;
 
 At this HEAD, an event records a tracker change or carries an internal call. `issue` is a positive integer tracker item number, including a pull request number. `id` identifies the event at its source. `actor` is the actor's name. `at` is the event time as a string. `OptionalText` means an optional string. <!-- code: src/event.ts#Event src/event.ts#EventCall src/event.ts#PositiveInt src/proposal.ts#OptionalText -->
 
-`kind` describes the change. `label` names an added or removed label. `field` holds `{ project, field, value }`, where `value` is a string or `null`. `commit` holds a SHA and title. `check` holds a name and conclusion. `review: true` marks a review comment; `reviewer` names the requested reviewer. The schema makes these payloads optional independently of `kind`. <!-- code: src/event.ts#Event src/proposal.ts#FieldProposal src/plugins/github.ts#makeGithub -->
+`kind` describes the change. `label` names an added or removed label. `field` holds `{ project, field, value }`, where `value` is a string or `null`. `commit` holds a SHA and title. `check` holds a name and conclusion. `review: true` marks a review comment; `reviewer` names the requested reviewer. The schema makes these payloads optional independently of `kind`. <!-- code: src/event.ts#Event src/plugins/proposal.ts#FieldProposal src/plugins/github.ts#makeGithub -->
 
 ```ts
 export const Comment = Schema.Struct({

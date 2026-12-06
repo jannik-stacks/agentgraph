@@ -17,7 +17,7 @@ import { JsonValue } from '../../../src/meta.ts';
 import { waitForLock } from '../../../src/owner.ts';
 import { definePlugin, engine, makePlugin, makePluginFiles, pickReadyEvents, pollEach, Refused } from '../../../src/plugin.ts';
 import { ReadComment } from '../comments.ts';
-import type { Proposal } from '../../../src/proposal.ts';
+import type { Proposal } from '../../../src/plugins/proposal.ts';
 import { parseJson, parseJsonlRows, readDirEntriesOrEmpty, readFileUnder, readOrUndefined, readRecordSync, writeFileUnder } from '../../../src/read.ts';
 import { formatInstanceFlags } from '../../../src/status.ts';
 import { writeFileAtomic } from '../../../src/store.ts';

@@ -8,7 +8,7 @@ import { begin } from '../src/workflow.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { appendIssueAt, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {

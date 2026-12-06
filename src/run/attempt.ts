@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema, Effect } from 'effect';
-import { Drafted, type Proposal } from '../proposal.ts';
+import { EngineProposal, type Push } from '../proposal.ts';
 import {
   type IssueWithPull,
   formatEventLine,
@@ -16,7 +16,6 @@ import {
   type Step,
   type Workflow,
   formatTemplate,
-  getStepKinds,
   getStepTools,
   getStepsTogether,
   isQuiet,
@@ -98,7 +97,7 @@ const fail = (problems: string[]) => ({
 export const pickTryOutcome = (o: {
   step: Step;
   run: Pick<Run, 'onto'>;
-  proposals: readonly Drafted[];
+  proposals: readonly (typeof EngineProposal.Type)[];
   problems: string[];
   diff: string;
   verdict: NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']>;
@@ -112,7 +111,7 @@ export const pickTryOutcome = (o: {
   const ask = proposals.find(p => p.kind === 'ask');
   if (ask) return { outcome: { kind: 'ask', question: 'runner' in ask ? ask.runner : ask.question } satisfies Outcome };
   if (v.end) return fail(v.end.replace ? [...v.end.problems] : [...problems, ...v.problems, ...v.end.problems]);
-  const pushes = proposals.flatMap((p): Proposal[] =>
+  const pushes = proposals.flatMap((p): (typeof Push.Type)[] =>
     p.kind !== 'push' ? [] : [run.onto ? { ...p, onto: run.onto.sha, ...(run.onto.merge && { merge: true }) } : p]
   );
   const controls = proposals.filter(p => p.kind === 'run' || p.kind === 'tell');
@@ -144,8 +143,9 @@ export const runAttempt = (
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     let tree: string | undefined;
     const done = (outcome: Outcome, next = run) => ({ outcome, run: next, ...(tree !== undefined && { tree }) });
-    const kinds = getStepKinds(step, graph.agents, w);
-    const replying = kinds.includes('comment') && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
+    const tools = getStepTools(step, graph.agents, w);
+    const replying =
+      tools.some(t => t.endsWith('.comment')) && run.replyTo !== undefined && Object.keys(run.sessions).length === 0;
     const before = replying ? yield* sandbox.readSnapshot({ work }) : undefined;
     const t = yield* readIssueWithPull(w, run);
     yield* writeReceivedEvents(run, getEvents(t));
@@ -349,7 +349,8 @@ export const runAttempt = (
               'A comment started this run. When it does not ask for work, answer it with comments only; that ends the run. When a later reply already settles it, call no tool.',
             `Use ${sandboxPaths.scratch} for large temporary files, isolated source trees and build outputs outside the checkout. It is disk-backed, writable and removed when the checkout ends. /tmp is a small memory-backed filesystem.`,
             ...outside,
-            getStepKinds(member, graph.agents).includes('issue') && (yield* readFiledIssues(t.issue.number)),
+            getStepTools(member, graph.agents).some(t => t.endsWith('.issue')) &&
+              (yield* readFiledIssues(t.issue.number)),
             run.feedback,
             ending,
           ]);
@@ -468,7 +469,6 @@ export const runAttempt = (
     tree = yield* sandbox.readSnapshot({ work });
     const diff = yield* readCheckoutDiff(work);
     const published = yield* sandbox.readSnapshot({ work, at: work.published ?? work.head ?? work.base });
-    const tools = getStepTools(step, graph.agents, w);
     const {
       drafts,
       verdict: decided,
@@ -485,7 +485,7 @@ export const runAttempt = (
       base,
       ...(t.pull && { to: t.pull.number }),
     });
-    const drafted = drafts.flatMap(d => (Schema.is(Drafted)(d.draft) ? [d.draft] : []));
+    const drafted = drafts.map(d => d.draft).filter(Schema.is(EngineProposal));
     const verdict = pickTryOutcome({
       step,
       run,
