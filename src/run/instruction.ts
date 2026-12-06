@@ -123,6 +123,15 @@ const tellRun = (graph: Graph, call: VerbCall) =>
     return [marked];
   }).pipe(Effect.scoped);
 
+const findAcceptedRun = (call: VerbCall) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const runs = (yield* store.list()).filter(r => call.issue !== undefined && isRunOn(r, call.issue));
+    for (const r of runs)
+      if ((yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;
+    return undefined;
+  });
+
 const dispatchInstruction = (
   graph: Graph,
   call: Instruction,
@@ -154,6 +163,8 @@ const dispatchInstruction = (
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
+    const accepted = yield* findAcceptedRun(call);
+    if (accepted) return [accepted];
     if (call.verb === 'answer' && call.run !== undefined) {
       const changed = yield* tellRun(graph, call);
       if (changed) return changed;

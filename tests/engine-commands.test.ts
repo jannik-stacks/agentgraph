@@ -884,6 +884,19 @@ describe('named delivery', () => {
     ]);
   });
 
+  it('returns the run of an accepted call again when a retry comes after the run moved on', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const move = makeCliCall('move', { issue: 7, input: { move: 'pass' } });
+    await run(runInstruction(merging, move));
+    const again = await run(runInstruction(merging, move));
+    expect([again.map(r => [r.id, r.status]), (await run(readCalls('run-7'))).length]).toEqual([
+      [['run-7', 'done']],
+      1,
+    ]);
+  });
+
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
     const answered = world();
     const one = services(answered, []);
