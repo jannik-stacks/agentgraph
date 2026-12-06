@@ -97,13 +97,13 @@ describe('call ingress', () => {
     expect(started.map(r => r.subject?.id)).toEqual(['8']);
   });
 
-  it('checks a review thread on the pull request the call was made on', async () => {
+  it('rejects tracker placement in an engine call', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
     const said = makeCliCall('answer', { issue: 8, input: { text: 'fix it', under: 'r1' } });
     const refused = await run(Effect.flip(runInstruction(merging, said)));
-    expect(refused.message).toBe('no review comment r1 on #8');
+    expect(refused.message).toBe('answer takes text and comment.');
   });
 
   it('answers a call made on the pull request once, also after a restart', async () => {

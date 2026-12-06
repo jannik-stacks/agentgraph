@@ -293,7 +293,7 @@ describe('github starts', () => {
     writeFileSync(
       join(dir, 'starts', 'taken.json'),
       JSON.stringify({
-        taken: { '14:label:event-140': { at, run: 'taken' } },
+        taken: { '14:label:event-140': { item: { at }, run: 'taken' } },
         waiting: [],
       })
     );

@@ -378,6 +378,13 @@ export default definePlugin({
       fileStore(where.data),
       hostSandbox(where.origin, undefined, replay),
       session
+    ).pipe(
+      Layer.provideMerge(
+        Layer.succeed(
+          ConfigProvider.ConfigProvider,
+          ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
+        )
+      )
     );
     const run = begin(workflow, { id, subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const done = await Effect.runPromise(

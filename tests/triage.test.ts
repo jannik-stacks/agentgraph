@@ -1,7 +1,7 @@
 import { engine } from '../src/requests.ts';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect';
+import { ConfigProvider, Deferred, Effect, Fiber, Layer, Stream } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -105,7 +105,15 @@ const run = async <A, E>(
   const subjects = spy ? spySubjects(spy).pipe(Layer.provideMerge(folder)) : folder;
   const layer = Layer.mergeAll(subjects, fileStore(where.data), sandbox, replaySession(turns));
   await takeStarts(where, services(where, []).run, graph);
-  return Effect.runPromise(effect.pipe(Effect.provide(layer))).then(value => ({ value }));
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.provide(layer),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv({ env: { ...process.env, AGENTGRAPH_DATA: where.data } })
+      )
+    )
+  ).then(value => ({ value }));
 };
 
 const issues = (where: ReturnType<typeof world>) =>
