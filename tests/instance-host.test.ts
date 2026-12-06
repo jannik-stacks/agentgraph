@@ -76,6 +76,86 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   });
 });
 
+const writeRun = (data: string, id: string, issue: number, started: string, branch?: string) => {
+  mkdirSync(join(data, id), { recursive: true });
+  writeFileSync(
+    join(data, id, 'run.json'),
+    JSON.stringify({
+      id,
+      workflow: 'issue',
+      step: 'build',
+      status: 'done',
+      tries: 1,
+      rounds: {},
+      sessions: {},
+      started,
+      subject: { plugin: 'folder', id: String(issue) },
+      ...(branch && { checkout: { branch, base: 'main' } }),
+    })
+  );
+};
+
+const writePull = async (tracker: string, branch: string, diff: string) => {
+  const n = await writeIssueFile(tracker, { title: `Pull ${branch}`, author: 'bot', labels: [] }, 'body');
+  writeFileSync(join(tracker, String(n), 'pull.json'), JSON.stringify({ branch, base: 'main', head: 'abc' }));
+  writeFileSync(join(tracker, String(n), 'diff.patch'), diff);
+  return n;
+};
+
+it('shows a subject with the pull request its own pull or its newest run branch names, and its diff', async () => {
+  const { data, tracker, issue: plain } = await makeInstance();
+  const own = await writePull(tracker, 'agentgraph/own', 'own diff');
+  const related = await writePull(tracker, 'agentgraph/new', 'new diff');
+  await writePull(tracker, 'agentgraph/old', 'old diff');
+  const lone = await writeIssueFile(tracker, { title: 'Lone', author: 'morgan', labels: [] }, 'body');
+  writeRun(data, 'r2', plain, '2026-11-02T00:00:00Z', 'agentgraph/old');
+  writeRun(data, 'r3', plain, '2026-11-03T00:00:00Z', 'agentgraph/new');
+  writeRun(data, 'r4', plain, '2026-11-04T00:00:00Z');
+  writeRun(data, 'r5', own, '2026-11-05T00:00:00Z', 'agentgraph/new');
+  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker, 'morgan', ['morgan']) });
+  const show = (issue: number) =>
+    callLocal(host, client => client.show({ issue })).then(s => s.issues.map(i => [i.number, i.diff]));
+  expect([await show(own), await show(plain), await show(lone)]).toEqual([
+    [[own, 'own diff']],
+    [
+      [plain, ''],
+      [related, 'new diff'],
+    ],
+    [[lone, '']],
+  ]);
+});
+
+it('shows the subject alone on a tracker that reads no pull request', async () => {
+  const { data, issue } = await makeInstance();
+  writeRun(data, 'r2', issue, '2026-11-02T00:00:00Z', 'agentgraph/new');
+  const handles = makeSubjectHandlers({
+    read: (_, { subject }) =>
+      Effect.succeed({
+        number: Number(subject.id),
+        title: 'Read',
+        body: '',
+        state: 'open' as const,
+        labels: [],
+        author: 'morgan',
+        url: '',
+        events: [],
+      }),
+  });
+  const table = makeHandlers([{ name: 'hosted', handles }]);
+  const tracker = { plugin: 'hosted' };
+  const layer = makeSubjectsLayer(
+    tracker,
+    (subject, operation) =>
+      makeDispatch(table, () => ({ ...makeTestContext(), repo: data, tracker, signal: new AbortController().signal }))(
+        'engine',
+        { caller: 'engine', subject, operation }
+      ),
+    request => Object.hasOwn(handles, request._tag)
+  );
+  const shown = await callLocal(makeInstanceHost({ data }, { layer }), client => client.show({ issue }));
+  expect(shown.issues.map(i => [i.number, i.title, i.diff])).toEqual([[issue, 'Read', '']]);
+});
+
 it.each([
   ['labels a missing run', (client: LocalClient) => client.label({ id: 'r9', patch: { arm: 'x' } }), 'no run r9'],
   ['reads without a tracker', (client: LocalClient) => client.show({}), 'serves no tracker'],
