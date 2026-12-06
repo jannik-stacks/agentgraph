@@ -356,7 +356,11 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const handlers = {
     ...given,
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
-      Effect.sync(() => formatSubjectContext(payload, host.subject.id)),
+      formatSubjectContext(payload, host.subject.id, n =>
+        read
+          ? read(undefined, { ...host, subject: makeSubject(host.subject, n) })
+          : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }))
+      ),
     ...(caught && {
       write: (payload: Rpc.Payload<typeof WriteSubject>, host: SubjectHost) =>
         Effect.flatMap(decodeDraft(Proposal)(payload.proposal), proposal => caught({ ...payload, proposal }, host)),

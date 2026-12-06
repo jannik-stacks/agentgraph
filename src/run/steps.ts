@@ -96,7 +96,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       if (own) current = yield* moveSavedWork(made, own, current);
       if (current.moved) {
         const { moved, ...rest } = current;
-        const gain = yield* readBaseGain(made, ref, moved.from, moved.onto);
+        const gain = yield* readBaseGain(current.subject, made, ref, moved.from, moved.onto);
         yield* store.put((current = { ...rest, feedback: formatParagraphs([rest.feedback, gain]) }));
       }
       if (!readonly) yield* runSetup(makeRunGraph(graph, current), made, current);

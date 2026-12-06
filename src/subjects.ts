@@ -27,7 +27,7 @@ export const getEvents = (t: Pick<IssueWithPull, 'issue' | 'pull'>) => [t.issue,
 
 export const ReadContext = Rpc.make('subject.context', {
   payload: {
-    read: Schema.Struct({ issue: SubjectRead, pull: Schema.optionalKey(SubjectRead) }),
+    read: Schema.optionalKey(Schema.Struct({ issue: SubjectRead, pull: Schema.optionalKey(SubjectRead) })),
     listing: Schema.optionalKey(Schema.Array(Issue)),
     run: Schema.optionalKey(
       Schema.Struct({
@@ -49,6 +49,15 @@ export const ReadContext = Rpc.make('subject.context', {
         pr: Schema.optionalKey(PositiveInt),
       })
     ),
+    gain: Schema.optionalKey(
+      Schema.Struct({
+        base: Schema.String,
+        from: Schema.String,
+        onto: Schema.String,
+        log: Schema.String,
+        diff: Schema.String,
+      })
+    ),
   },
   success: Schema.Struct({
     context: Schema.String,
@@ -60,6 +69,7 @@ export const ReadContext = Rpc.make('subject.context', {
     answer: OptionalText,
     header: OptionalText,
     checkout: OptionalText,
+    gain: OptionalText,
   }),
   error: TrackerError,
 });

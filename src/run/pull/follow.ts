@@ -12,9 +12,8 @@ import {
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { findSubjects, getEvents, readContext, readSubject, writeSubject } from '../../subjects.ts';
-import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { findBranchPull, type Issue, type Applied, readIssueNumber, type Subject } from '../../event.ts';
 import type { Push, Rebase } from '../../proposal.ts';
-import { formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeRun, useRunLink } from '../settle.ts';
 import { startProposedRun } from '../start.ts';
@@ -132,29 +131,12 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     });
   }).pipe(Effect.scoped);
 
-export const readBaseGain = (work: Checkout, base: string, from: string, onto: string) =>
+export const readBaseGain = (subject: Subject, work: Checkout, base: string, from: string, onto: string) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
     const log = yield* sandbox.readLog({ work, from, to: onto });
     const diff = yield* sandbox.readDiff({ work, from, to: onto });
-    const read = (numbers: number[]) =>
-      Effect.filterMapEffect([...new Set(numbers)].slice(0, 10), n => Effect.result(readSubject(n)));
-    const named = yield* read([...log.matchAll(/(?<![\w/])#(\d+)\b/g)].map(m => Number(m[1])));
-    const closed = yield* read(
-      named
-        .flatMap(t => (t.pull ? [...t.body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)] : []))
-        .map(m => Number(m[1]))
-        .filter(n => !named.some(t => t.number === n))
-    );
-    return [
-      '## What the base gained',
-      `${base} moved from ${from.slice(0, 7)} to ${onto.slice(0, 7)} since this change was written. Read why before you judge or change anything that touches it.`,
-      ...[...named, ...closed].map(
-        t => `### #${t.number} ${t.title} (${t.pull ? 'pull request' : 'issue'})\n\n${formatSqueezed(t.body, 4000)}`
-      ),
-      `### Commits\n\n${formatSqueezed(log, 8000)}`,
-      `### Diff\n\n\`\`\`diff\n${formatSqueezed(diff, 60_000)}\n\`\`\``,
-    ].join('\n\n');
+    return (yield* readContext(subject, { gain: { base, from, onto, log, diff } })).gain!;
   });
 
 export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
@@ -210,7 +192,7 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
             `The work tree now starts on ${pull.base} with this change applied and conflict markers left where they clash.`,
             'Resolve each conflict so both sides keep working, remove every marker, and push.',
           ].join(' '),
-          yield* readBaseGain(work, pull.base, run.moved?.from ?? from, onto),
+          yield* readBaseGain(run.subject, work, pull.base, run.moved?.from ?? from, onto),
         ].join('\n\n');
         const seed = { onto: { sha: onto, ...(merge && { merge: true as const }) }, feedback: why };
         if (!resolver) return { run: { ...reopened, onto: seed.onto }, outcome: { kind: 'back', why } as const };
@@ -233,7 +215,9 @@ export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullabl
     const t = yield* readIssueWithPull(w, run);
     yield* writeReceivedEvents(run, getEvents(t));
     const moved =
-      since === undefined ? undefined : { from: since, text: yield* readBaseGain(work, pull.base, since, onto) };
+      since === undefined
+        ? undefined
+        : { from: since, text: yield* readBaseGain(run.subject, work, pull.base, since, onto) };
     const left = {
       run: run.id,
       ...work,
