@@ -2,6 +2,11 @@ import type { Issue } from '../src/event.ts';
 import { runFollow, runCatchUp } from '../src/run/pull/follow.ts';
 import { Effect, Schema } from 'effect';
 import { beforeAll, expect, it } from 'vitest';
+import { runAdmission } from '../src/run/settle.ts';
+import { myFolder } from '../examples/plugins/trackers/my-folder.ts';
+import { engine } from '../src/requests.ts';
+import { makePluginFiles } from '../src/plugin.ts';
+import { appendIssueAt, issuePath, writeIssueAt } from './kit.ts';
 import { Checkpoint } from '../src/record.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -139,4 +144,101 @@ it('rechecks refusal before review catch-up checks out a workspace', async () =>
     undefined,
     0,
   ]);
+});
+
+it.each([
+  { reason: 'Which file?' },
+  { reason: '' },
+  { waiting: { on: 'run' as const, id: 'child' }, reason: 'Child is working' },
+  { waiting: { on: 'engine' as const }, retried: true as const, reason: 'Retry later' },
+])('preserves an existing wait during base-follow admission and release: %j', async held => {
+  const where = world();
+  const { run, specs } = services(where, []);
+  let blocked = true;
+  const checked = addTestHook(graph, {
+    name: 'blocked',
+    on: { session: () => (blocked ? { wait: 'blocked' } : undefined) },
+  });
+  const initial = {
+    ...fresh(),
+    status: 'waiting' as const,
+    ...held,
+    stackBase: { pull: 8, branch: 'parent', sha: 'old' },
+  };
+  const parent: Issue = {
+    number: 8,
+    title: 'Parent',
+    body: '',
+    state: 'open',
+    labels: [],
+    author: 'morgan',
+    url: 'https://example.com/8',
+    pull: { branch: 'parent', base: 'main', head: 'new' },
+  };
+  await run(Effect.flatMap(Store, s => s.put(initial)));
+  await run(runFollow(w, initial, [parent], checked));
+  const refused = (await run(Effect.flatMap(Store, s => s.get(initial.id))))!;
+  blocked = false;
+  const released = await run(runAdmission(checked, refused));
+  expect(refused).toMatchObject(initial);
+  expect([refused.waiting, released.run.waiting, released.run.status, specs.length]).toEqual([
+    initial.waiting,
+    initial.waiting,
+    'waiting',
+    0,
+  ]);
+});
+
+it('keeps a parent waiting while its child is blocked by a plugin', async () => {
+  const where = world();
+  const { run, specs } = services(where, []);
+  const checked = addTestHook(graph, { name: 'blocked', on: { session: () => ({ wait: 'blocked' }) } });
+  const parent = { ...fresh(), id: 'parent', status: 'waiting' as const, waiting: { on: 'run' as const, id: 'child' } };
+  const child = { ...fresh(), id: 'child', parent: parent.id, status: 'waiting' as const, waiting: { why: 'blocked' } };
+  await run(Effect.flatMap(Store, s => Effect.andThen(s.put(parent), s.put(child))));
+  await run(syncIssue(checked, { issue: 7, marked: true }));
+  const stored = await run(Effect.flatMap(Store, s => s.get(parent.id)));
+  expect([stored, specs.length]).toEqual([parent, 0]);
+});
+
+it('applies a plugin stop even when another plugin refuses admission', async () => {
+  const where = world();
+  const { run, specs } = services(where, []);
+  const checked = addTestHook(addTestHook(graph, { name: 'blocked', on: { session: () => ({ wait: 'blocked' }) } }), {
+    name: 'stopper',
+    on: { session: () => ({ call: { verb: 'stop', input: { why: 'enough' } } }) },
+  });
+  const stopped = await run(driveStored(w, fresh(), checked));
+  expect([stopped.status, stopped.reason, stopped.waiting, specs.length]).toEqual(['stopped', 'enough', undefined, 0]);
+});
+
+it('checks dependency ordering through the documented tracker wrapper', async () => {
+  const where = world();
+  appendIssueAt(issuePath(where.tracker, 7), '\nDepends on #8\n');
+  writeIssueAt(
+    issuePath(where.tracker, 8),
+    '---\ntitle: Dependency\nstate: open\nauthor: morgan\n---\n\nFinish first.\n'
+  );
+  const plugin = myFolder();
+  const result = await plugin.on!.session!(
+    { run: { id: 'run-7', instance: 'app' }, spend: { usd: 0, input: 0, output: 0 }, minutes: 1 },
+    {
+      caller: 'engine',
+      operation: 'test',
+      subject: { plugin: 'my-folder', id: '7' },
+      tracker: { plugin: 'my-folder', dir: where.tracker },
+      settings: undefined,
+      env: {},
+      files: makePluginFiles(where.data, 'my-folder'),
+      log: () => {},
+      signal: new AbortController().signal,
+      call: async request => {
+        if (request._tag === engine.readInstances._tag)
+          return [{ name: 'app', branches: { issue: 'agentgraph/{issue}' } }] as never;
+        if (request._tag === engine.readRun._tag) return { run: fresh() } as never;
+        throw new Error(`unexpected request ${request._tag}`);
+      },
+    }
+  );
+  expect(result).toEqual({ wait: 'until #8 closes' });
 });

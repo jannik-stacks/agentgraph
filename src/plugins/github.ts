@@ -1662,7 +1662,7 @@ export const github = ({
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
       'session.checked': (input, host) =>
-        readCheckoutWait('github', input, host, () => ({
+        readCheckoutWait(input, host, () => ({
           read: n => readGithub(host).reads.issue(n),
           find: filter => readGithub(host).reads.find(filter),
         })),

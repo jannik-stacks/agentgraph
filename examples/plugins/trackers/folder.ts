@@ -134,7 +134,7 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
     },
     tools: makeOutcomeTools({ plugin: 'folder', open: openStatus }),
     hooks: {
-      'session.checked': (input, host) => readCheckoutWait('folder', input, host, () => makeFolder(host.tracker)),
+      'session.checked': (input, host) => readCheckoutWait(input, host, () => makeFolder(host.tracker)),
       'drafts.freeze': (input, { call, files, log, claim }) =>
         takeOutcomeDrafts(input, { plugin: 'folder', call, files, log, claim, open: openStatus }),
       'status.changed': async (change, { call, files, log, claim, tracker }) => {

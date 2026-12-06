@@ -21,12 +21,11 @@ const findStackBase = (template: string | undefined, stacksOn: number, open: rea
 };
 
 export const readCheckoutWait = async (
-  plugin: string,
   { run: id }: Rpc.Payload<Requests['session.checked']>,
-  host: Pick<RequestHost, 'call' | 'subject'>,
+  host: Pick<RequestHost, 'call' | 'subject' | 'tracker'>,
   open: () => Pick<StatusTracker, 'read' | 'find'>
 ) => {
-  if (host.subject?.plugin !== plugin) return undefined;
+  if (!host.subject || host.subject.plugin !== host.tracker?.plugin) return undefined;
   const instance = (await host.call(engine.readInstances, undefined)).find(i => i.name === id.instance);
   if (!instance) throw new Error(`no instance ${id.instance}`);
   const { run } = await host.call(engine.readRun, id);

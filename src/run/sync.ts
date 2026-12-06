@@ -286,6 +286,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
           const w = graph.workflows[parent.workflow];
           const waited = parent.waiting && 'id' in parent.waiting && parent.waiting.id;
           const child = all.find(c => c.parent === parent.id && c.id === waited && c.status !== 'running');
+          if (child?.waiting && 'why' in child.waiting) return;
           const due =
             !child &&
             parent.waiting &&

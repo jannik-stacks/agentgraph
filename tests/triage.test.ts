@@ -1392,10 +1392,10 @@ describe('holds', () => {
     });
     const r = begin(graph.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) });
     const holds = await readCheckoutWait(
-      'folder',
       { run: { id: r.id, instance: 'app' }, spend: { usd: 0, input: 0, output: 0 }, minutes: 1 },
       {
         subject: r.subject,
+        tracker: { plugin: 'folder' },
         call: async request => {
           if (request._tag === engine.readInstances._tag)
             return [{ name: 'app', branches: { issue: 'agentgraph/{issue}' }, stacks: true }] as never;

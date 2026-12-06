@@ -75,19 +75,18 @@ export const runAdmission = (graph: Graph, run: Run, input: Parameters<typeof ru
     const checked = yield* runSessionHooks(graph, run, input);
     const w = graph.workflows[run.workflow]!;
     let next = checked.run;
-    if (checked.wait !== undefined && !isRunDone(next))
+    const isHeld = next.status === 'waiting' && (next.waiting ? 'on' in next.waiting : next.reason !== undefined);
+    if (checked.wait !== undefined && !isRunDone(next) && !isHeld)
       next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
     else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
       const { waiting: _, ...rest } = next;
-      const status = isHumanWaitStep(w.steps.find(s => s.name === next.step)!) ? 'waiting' : 'running';
-      next = { ...rest, status };
+      next = { ...rest, status: isHumanWaitStep(w.steps.find(s => s.name === next.step)!) ? 'waiting' : 'running' };
     }
-    const outcome =
-      checked.wait === undefined && checked.call && verbTable[checked.call.verb].apply(next, checked.call.input);
+    const call = checked.wait === undefined || checked.call?.verb === 'stop' ? checked.call : undefined;
+    const outcome = call && verbTable[call.verb].apply(next, call.input);
     if (outcome) {
-      const moved = transition(w, next, outcome);
-      yield* (yield* Store).trace(run.id, makeOutcomeLine(run.step, outcome, moved));
-      next = moved;
+      next = transition(w, next, outcome);
+      yield* (yield* Store).trace(run.id, makeOutcomeLine(run.step, outcome, next));
     }
     return { run: yield* writeRun(graph, next), why: checked.wait ?? checked.call?.input.why };
   });
