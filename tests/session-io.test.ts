@@ -7,7 +7,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { makeRunStart, startWorkflowRun } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
-import { Subjects } from '../src/subjects.ts';
+import { Subjects, TrackerError } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { readFileUnder } from '../src/read.ts';
@@ -264,6 +264,34 @@ describe('session input and output', () => {
       )
     );
     expect([refused.message, 'busy' in refused && refused.busy]).toEqual([expect.stringContaining('#7 is busy'), true]);
+  });
+
+  it('places an answer itself when the tracker does not handle call.place', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const live = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), '2026-11-04T10:00:00.000Z'), id: 'issue-7-live' }),
+    };
+    await run(Effect.flatMap(Store, s => s.put(live)));
+    const answer = makeCliCall('answer', { issue: 7, input: { text: 'Use hello.txt.' } });
+    await run(
+      Effect.flatMap(Subjects, s =>
+        Effect.provideService(
+          runInstruction(graph, answer, undefined, true),
+          Subjects,
+          Subjects.of({
+            ...s,
+            handles: request => request._tag !== 'call.place' && s.handles(request),
+            send: (request, payload, subject, operation) =>
+              request._tag === 'call.place'
+                ? Effect.fail(new TrackerError({ message: 'no plugin handles call.place' }))
+                : s.send(request, payload, subject, operation),
+          })
+        )
+      )
+    );
+    const queued = readTrace(where.data, live.id).flatMap(t => ('call' in t ? [t.call.input.text] : []));
+    expect(queued).toEqual(['Use hello.txt.']);
   });
 
   it('returns the run of a start key and refuses a second key at the same time', async () => {

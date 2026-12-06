@@ -12,7 +12,7 @@ import { getSha } from '../hash.ts';
 import { findRouter, pickTriggerSettings, writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, pickVerbTarget } from '../verbs.ts';
-import { PlaceCall } from '../plugins/place/requests.ts';
+import { PlaceCall, pickCallOwner } from '../plugins/place/requests.ts';
 import { formatCause, writeFileUnder } from '../read.ts';
 import { type Run } from '../types.ts';
 
@@ -82,7 +82,7 @@ const initializeRun = (graph: Graph, r: Run) =>
     return ready;
   });
 
-export const finishRunStart = (graph: Graph, run: Run) => startRun(run, r => initializeRun(graph, r), true);
+export const startPendingRun = (graph: Graph, run: Run) => startRun(run, r => initializeRun(graph, r), true);
 
 export const startWorkflowRun = (
   graph: Graph,
@@ -92,6 +92,7 @@ export const startWorkflowRun = (
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
+    const step = w.steps.find(s => s.name === p.step);
     const subject = makeSubject((yield* Subjects).tracker, p.issue);
     const store = yield* Store;
     yield* store.lock(String(p.issue), 'issues').pipe(
@@ -100,18 +101,14 @@ export const startWorkflowRun = (
     );
     const runs = (yield* store.list()).filter(r => isRunOn(r, p.issue) && r.workflow === p.workflow);
     const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
-    const asked = ({ files, call }: typeof setup) => ({ files, input: call?.input });
-    if (known?.pendingStart && !isDeepStrictEqual(asked(known.pendingStart), asked(setup)))
+    const wanted = ({ files, call }: typeof setup) => ({ files, input: call?.input });
+    if (known?.pendingStart && !isDeepStrictEqual(wanted(known.pendingStart), wanted(setup)))
       return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
-    if (known) return known.pendingStart ? yield* finishRunStart(graph, known) : known;
+    if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
     if (runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
       const at = seed.started ?? new Date().toISOString();
-      const begun = begin(
-        w,
-        { ...makeRunStart(w, subject, at), ...seed },
-        w.steps.find(s => s.name === p.step)
-      );
+      const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);
       const pending: Run = { ...begun, ...seed, pendingStart: setup };
       const run = yield* startRun(pending, r => initializeRun(graph, r));
       if (run) return run;
@@ -153,19 +150,13 @@ export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ st
     if (call.verb === 'start') return { call, placed: undefined };
     const runs = yield* Effect.flatMap(Store, s => s.list());
     const named = runs.find(r => r.id === call.run);
-    const issue = named && readIssueNumber(named.subject);
-    if (issue !== undefined && call.on !== undefined && (call.issue ?? issue) !== issue)
-      return yield* new TrackerError({ message: `${call.verb} on #${place} belongs to #${issue}` });
-    if (issue !== undefined)
-      return {
-        call: { ...call, issue, ...(place !== issue && place !== undefined && { on: place }) },
-        placed: undefined,
-      };
-    if (place === undefined) return { call, placed: undefined };
+    if (!named && place === undefined) return { call, placed: undefined };
     const router = findRouter(graph);
     const read = { runs, on: pickTriggerSettings(graph), branches: readBranchTemplates(graph.workflows) };
-    const sent = { call, ...read, listing: yield* list, ...(router && { router: router.name }) };
-    const { run, ...owned } = yield* runSubjectRequest(PlaceCall, place, sent);
+    const sent = { call, ...read, listing: named ? [] : yield* list, ...(router && { router: router.name }) };
+    const placing =
+      named || !(yield* Subjects).handles(PlaceCall) ? pickCallOwner(sent) : runSubjectRequest(PlaceCall, place!, sent);
+    const { run, ...owned } = yield* placing;
     return { call: { ...call, ...owned }, placed: runs.find(r => r.id === run) };
   });
 

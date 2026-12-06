@@ -41,7 +41,7 @@ import {
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, finishRunStart, queueVerbCall, startWorkflowRun } from './start.ts';
+import { findResumedStart, startPendingRun, queueVerbCall, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
@@ -93,7 +93,8 @@ const readSync = (
     const store = yield* Store;
     const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
-    const all = (yield* store.list()).filter(r => !r.pendingStart);
+    const listed = yield* store.list();
+    const all = listed.filter(r => !r.pendingStart);
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
@@ -122,6 +123,7 @@ const readSync = (
       listing,
       touched,
       calls,
+      pending: listed.filter(r => r.pendingStart && mine(r)),
       events: latest.filter(m => only === undefined || m.issue === only),
       triggered: Object.values(graph.workflows).filter(w => w.on.issue_comment),
       router: findRouter(graph)?.name,
@@ -480,11 +482,9 @@ export const syncIssue = (
       const { listing, cached } = yield* makeOpenListing();
       return yield* Effect.provideService(syncIssue(graph, { ...options, listing }), Subjects, cached);
     }
-    for (const r of (yield* Effect.flatMap(Store, st => st.list())).filter(
-      r => r.pendingStart && isRunOn(r, options.issue)
-    ))
-      yield* finishRunStart(graph, r).pipe(Effect.catch(e => Effect.logError(`run ${r.id}`, e)));
     const s = yield* readSync(graph, options);
+    for (const r of s.pending)
+      yield* startPendingRun(graph, r).pipe(Effect.catch(e => Effect.logError(`run ${r.id}`, e)));
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);

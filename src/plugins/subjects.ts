@@ -26,12 +26,11 @@ import { ReadStatus, SetHeader, SetStatus } from './status.ts';
 import type { Binding } from '../requests.ts';
 import { ReadEvents } from './requests.ts';
 import { ReadSubjectView } from './subjects/requests.ts';
-import { PlaceCall } from './place/requests.ts';
+import { PlaceCall, pickCallOwner } from './place/requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 import { findHolds, pickCheckout } from './checkout.ts';
-import { pickCallOwner } from './place/owner.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),

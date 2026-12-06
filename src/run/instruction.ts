@@ -204,9 +204,7 @@ export const runInstruction = (
       });
     const { call } = yield* place(given);
     const driven = Effect.flatMap(place(given), fresh =>
-      'issue' in call && fresh.call.issue !== call.issue
-        ? Effect.fail(refuse(`the owner of #${call.issue} changed`, true))
-        : dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
+      dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
     );
     const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;
     const runs = yield* gate ? getGate(gates, gate).withPermits(1)(driven) : driven;
