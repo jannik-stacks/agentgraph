@@ -198,13 +198,14 @@ export const runInstruction = (
 ) =>
   Effect.gen(function* () {
     const { listing } = yield* makeOpenListing();
-    const place = (c: Instruction) =>
-      Effect.gen(function* () {
-        return 'verb' in c ? yield* readOwner(graph, c, listing) : { call: c, placed: undefined };
-      });
-    const { call } = yield* place(given);
-    const driven = Effect.flatMap(place(given), fresh =>
-      dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
+    const placing = Effect.gen(function* () {
+      return 'verb' in given ? yield* readOwner(graph, given, listing) : { call: given, placed: undefined };
+    });
+    const { call } = yield* placing;
+    const driven = Effect.flatMap(placing, fresh =>
+      Object.is(fresh.call.issue, call.issue)
+        ? dispatchInstruction(graph, fresh.call, meta, queue, fresh.placed)
+        : Effect.fail(refuse(`the owner of #${call.issue} changed`, true))
     );
     const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;
     const runs = yield* gate ? getGate(gates, gate).withPermits(1)(driven) : driven;

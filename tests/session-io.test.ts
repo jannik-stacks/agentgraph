@@ -250,6 +250,31 @@ describe('session input and output', () => {
     expect(queued).toEqual(['Use hello.txt.']);
   });
 
+  it('refuses a call as busy when its owner changed between the placement before the gate and the one inside it', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const answer = makeCliCall('answer', { issue: 7, input: { text: 'Use hello.txt.' } });
+    let placed = 0;
+    const refused = await run(
+      Effect.flatMap(Subjects, s =>
+        Effect.flip(
+          Effect.provideService(
+            runInstruction(graph, answer, undefined, true),
+            Subjects,
+            Subjects.of({
+              ...s,
+              send: (request, payload, subject, operation) =>
+                Effect.map(s.send(request, payload, subject, operation), out =>
+                  request._tag === 'call.place' && placed++ ? { ...(out as object), issue: 8, on: 7 } : out
+                ),
+            })
+          )
+        )
+      )
+    );
+    expect([placed, refused]).toEqual([2, expect.objectContaining({ busy: true })]);
+  });
+
   it('refuses a start as busy while another process holds the issue, beside a run lock of the same name', async () => {
     const where = world();
     const { run } = services(where, []);
