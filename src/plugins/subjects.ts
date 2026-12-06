@@ -357,17 +357,10 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const write = given.write && given.findWrite ? findWriteFirst(given.write, given.findWrite) : given.write;
   const caught = write && catchWrite(write);
   const { read, find, tracker, base } = given;
-  const readOn = (host: SubjectHost) => (n: number) =>
-    read
-      ? Effect.suspend(() => read(undefined, { ...host, subject: makeSubject(host.subject, n) })).pipe(
-          Effect.catchDefect(e => Effect.fail(makeTrackerError(e)))
-        )
-      : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }));
   const handlers = {
     ...given,
     base: (payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
       pickCheckout(payload, host.subject.id, {
-        read: readOn(host),
         find: branch =>
           find
             ? find({ branch }, host)

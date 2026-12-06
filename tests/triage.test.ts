@@ -1047,6 +1047,31 @@ describe('checkout preparation', () => {
     expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-5' });
   });
 
+  it('keeps the closed pull request decision while it tries suffixes, reading it once through the engine', async () => {
+    const where = two();
+    pullAt(where, 5, 'agentgraph/2');
+    git(where.origin, 'branch', 'agentgraph/2-2', 'main');
+    await put(where, earlier('old', 1, 'agentgraph/2'));
+    const reopening = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({
+        ...s,
+        readHead: (input: Parameters<typeof s.readHead>[0]) =>
+          Effect.tap(s.readHead(input), () => Effect.sync(() => pullAt(where, 5, 'agentgraph/2', 'open'))),
+      }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    const reads: string[] = [];
+    const r = await drive(where, graph, {}, reopening, (tag, subject) => {
+      if (tag === 'subject.read' && subject?.id === '5') reads.push(subject.id);
+    });
+    const prompt = readTrace(where.data, r.id).flatMap(t => ('prompt' in t ? [t.prompt.prompt] : []))[0];
+    expect([
+      r.checkout,
+      prompt?.includes('Pull request #5 from agentgraph/2 was closed without merging'),
+      reads,
+    ]).toEqual([{ base: 'main', branch: 'agentgraph/2-3' }, true, ['5']]);
+  });
+
   it('counts a ref read that fails as a free suffix', async () => {
     const where = two();
     pullAt(where, 5, 'agentgraph/2');
@@ -1114,6 +1139,8 @@ describe('checkout preparation', () => {
         issue: { number: 2, title: 'Two', body: '', state: 'open', labels: [], author: 'morgan', url: 'u' },
         runs: [],
         taken: [],
+        issues: [],
+        tried: [],
       },
       { subject: makeIssueSubject(2) } as RequestHost
     );

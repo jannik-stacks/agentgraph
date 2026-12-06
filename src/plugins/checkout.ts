@@ -1,13 +1,12 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn } from '../event.ts';
-import { type FindHolds, makeTrackerError, type ReadBase, type ReadSubject, type TrackerError } from '../subjects.ts';
+import { type FindHolds, makeTrackerError, type ReadBase, TrackerError } from '../subjects.ts';
 import type { Run } from '../types.ts';
 import { formatParagraphs, formatSettled, formatTemplate } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 
 type Reads = {
-  read: (n: number) => Effect.Effect<Rpc.Success<typeof ReadSubject>, TrackerError>;
   find: (branch: string) => Effect.Effect<Issue[], TrackerError>;
   base: Effect.Effect<string, TrackerError>;
 };
@@ -65,9 +64,21 @@ export const findHolds = (
   });
 
 export const pickCheckout = (
-  { workflow, run: id, stacks, template, base, issue, listing = [], runs, taken }: Rpc.Payload<typeof ReadBase>,
+  {
+    workflow,
+    run: id,
+    stacks,
+    template,
+    base,
+    issue,
+    listing = [],
+    runs,
+    taken,
+    issues,
+    tried,
+  }: Rpc.Payload<typeof ReadBase>,
   subject: string,
-  { read, find, base: readBase }: Reads
+  { find, base: readBase }: Reads
 ) =>
   Effect.gen(function* () {
     const findPulls = (branch: string) =>
@@ -90,10 +101,12 @@ export const pickCheckout = (
       .toSorted((a, b) => a.started.localeCompare(b.started))
       .at(-1);
     const earlier = run?.checkout || !named ? undefined : (before?.checkout?.branch ?? named);
-    const pull = earlier ? findBranchPull(yield* findPulls(earlier), earlier) : undefined;
-    const closed = pull?.state === 'closed' ? pull : undefined;
+    const [decided] = tried;
+    const pull = earlier && decided === undefined ? findBranchPull(yield* findPulls(earlier), earlier) : undefined;
+    const closed = decided ?? (pull?.state === 'closed' ? pull.number : undefined);
+    if (closed !== undefined && decided === undefined) return { need: [closed] as const };
     let fresh: string | undefined;
-    if (closed && named) {
+    if (closed !== undefined && named) {
       const last = taken.at(-1);
       let n = last === undefined ? 2 : Number(last.slice(named.length + 1)) + 1;
       while (runs.some(r => r.checkout?.branch === `${named}-${n}`) || (yield* findPulls(`${named}-${n}`)).length > 0)
@@ -114,8 +127,9 @@ export const pickCheckout = (
       ...(fresh && { fresh: true as const }),
       ...(stackBase && { stackBase }),
     };
-    if (!closed) return picked;
-    const closedPull = yield* read(closed.number);
+    if (closed === undefined) return picked;
+    const closedPull = issues.find(t => t.number === closed);
+    if (!closedPull) return yield* new TrackerError({ message: `could not read pull request #${closed}` });
     const feedback = formatParagraphs([
       `## The earlier attempt\n\nPull request #${closedPull.number} from ${earlier} was closed without merging: ${closedPull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
       before && `Its run: ${formatSettled(before)}.`,

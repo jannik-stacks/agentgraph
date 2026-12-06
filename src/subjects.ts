@@ -101,15 +101,20 @@ export const ReadBase = Rpc.make('checkout.base', {
     listing: Schema.optionalKey(Schema.Array(Issue)),
     runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))),
     taken: Schema.Array(Schema.String),
+    issues: Schema.Array(SubjectRead),
+    tried: Schema.Array(PositiveInt),
   },
-  success: Schema.Struct({
-    base: Schema.String,
-    ref: Schema.String,
-    branch: OptionalText,
-    fresh: Flag,
-    stackBase: Run.fields.stackBase,
-    feedback: OptionalText,
-  }),
+  success: Schema.Union([
+    Schema.Struct({ need: Schema.NonEmptyArray(PositiveInt) }),
+    Schema.Struct({
+      base: Schema.String,
+      ref: Schema.String,
+      branch: OptionalText,
+      fresh: Flag,
+      stackBase: Run.fields.stackBase,
+      feedback: OptionalText,
+    }),
+  ]),
   error: TrackerError,
 });
 
@@ -256,23 +261,22 @@ export const readContext = (subject: Subject, payload: Rpc.Payload<typeof ReadCo
 
 export const readSubject = (n: Subject | number) =>
   Effect.flatMap(Subjects, s => s.read(typeof n === 'number' ? makeSubject(s.tracker, n) : n));
-export const readNeededSubjects = <A extends { need?: readonly number[] }, E, R>(
-  ask: (read: { issues: Issue[]; tried: number[] }) => Effect.Effect<A, E, R>
+export const readNeededSubjects = <A extends object, E, R>(
+  ask: (read: { issues: (typeof SubjectRead.Type)[]; tried: number[] }) => Effect.Effect<A, E, R>
 ) =>
   Effect.gen(function* () {
-    const read = { issues: [] as Issue[], tried: [] as number[] };
-    let answer = yield* ask(read);
-    while (answer.need?.length) {
-      const need = [...new Set(answer.need)].filter(n => !read.tried.includes(n));
+    const read = { issues: [] as (typeof SubjectRead.Type)[], tried: [] as number[] };
+    for (let answer = yield* ask(read); ; answer = yield* ask(read)) {
+      const wanted: number[] = 'need' in answer && Array.isArray(answer.need) ? answer.need : [];
+      if (!wanted.length) return answer as Exclude<A, { need: readonly [number, ...number[]] }>;
+      const need = [...new Set(wanted)].filter(n => !read.tried.includes(n));
       if (!need.length)
         return yield* new TrackerError({
-          message: `the plugin asked again for ${answer.need.map(n => `#${n}`).join(', ')}, which it was given`,
+          message: `the plugin asked again for ${wanted.map(n => `#${n}`).join(', ')}, which it was given`,
         });
       read.tried.push(...need);
       read.issues.push(...(yield* Effect.filterMapEffect(need, n => Effect.result(readSubject(n)))));
-      answer = yield* ask(read);
     }
-    return answer;
   });
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
 

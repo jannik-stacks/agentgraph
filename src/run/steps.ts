@@ -7,6 +7,7 @@ import { Store, type StoreError } from '../store.ts';
 import {
   findSubjects,
   ReadBase,
+  readNeededSubjects,
   readSubject,
   runSubjectRequest,
   type Subjects,
@@ -70,28 +71,33 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
           ? yield* findSubjects({ state: 'open' })
           : undefined;
       const taken: string[] = [];
-      const prepare = Effect.suspend(() =>
-        runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
-          workflow: w.name,
-          run: run.id,
-          stacks: !!graph.stacks,
-          ...(w.branch !== undefined && { template: w.branch }),
-          ...(w.base !== undefined && { base: w.base }),
-          issue,
-          ...(listing && { listing }),
-          runs,
-          taken,
+      const prepared = yield* readNeededSubjects(read =>
+        Effect.gen(function* () {
+          const prepare = runSubjectRequest(ReadBase, readIssueNumber(run.subject), {
+            workflow: w.name,
+            run: run.id,
+            stacks: !!graph.stacks,
+            ...(w.branch !== undefined && { template: w.branch }),
+            ...(w.base !== undefined && { base: w.base }),
+            issue,
+            ...(listing && { listing }),
+            runs,
+            taken,
+            ...read,
+          });
+          let answer = yield* prepare;
+          while (
+            !('need' in answer) &&
+            answer.fresh &&
+            answer.branch &&
+            (yield* Effect.isSuccess(sandbox.readHead({ ref: answer.branch })))
+          ) {
+            taken.push(answer.branch);
+            answer = yield* prepare;
+          }
+          return answer;
         })
       );
-      let prepared = yield* prepare;
-      while (
-        prepared.fresh &&
-        prepared.branch &&
-        (yield* Effect.isSuccess(sandbox.readHead({ ref: prepared.branch })))
-      ) {
-        taken.push(prepared.branch);
-        prepared = yield* prepare;
-      }
       const { base, ref, branch: own, stackBase, feedback } = prepared;
       if (stackBase && !current.stackBase) yield* store.put((current = { ...current, stackBase }));
       current = { ...current, ...(feedback !== undefined && { feedback }) };
