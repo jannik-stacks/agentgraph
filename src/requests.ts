@@ -380,7 +380,7 @@ export type Answer<R> = [Rpc.SuccessChunk<R>] extends [never]
 
 export type RequestContext<K> = Binding & {
   keys: {
-    [P in keyof K]: K[P] extends { at: readonly 'on'[] }
+    [P in keyof K]: K[P] extends { at: readonly ('on' | 'agent' | 'check')[] }
       ? undefined
       : Schema.Schema.Type<K[P] extends { schema: infer S } ? S : K[P]>;
   };

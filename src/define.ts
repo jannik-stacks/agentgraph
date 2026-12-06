@@ -4,7 +4,7 @@ import type { KeyClaim, KeyLocation } from './keys.ts';
 import type { PageHost } from './page.ts';
 import type { Subjects } from './subjects.ts';
 import { ownerPattern } from './meta.ts';
-import { keyLocations } from './keys.ts';
+import { keyLocations, wrapping } from './keys.ts';
 import {
   CallTool,
   engine,
@@ -191,7 +191,7 @@ export const definePlugin = <
   const own: Record.ReadonlyRecord<string, PluginKey> = keys;
   for (const [key, value] of Record.toEntries(own))
     if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
-      throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
+      throw new Error(`plugin ${name}: key ${key} cannot sit in workflow or step; use the key ${name}`);
   const declared = new Map(handles.map(request => [request._tag, request]));
   if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
   const given = Record.filter(
@@ -219,7 +219,7 @@ export const definePlugin = <
       await Promise.all(
         Record.collect(tag === 'instances.changed' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
           if (Schema.isSchema(value)) return [key, host.settings] as const;
-          if (value.at.every(at => at === 'on')) return [key, undefined] as const;
+          if (!value.at.some(at => at !== 'on' && wrapping.has(at))) return [key, undefined] as const;
           const found = key === name ? host.key : await host.claim?.('settings', '', key);
           return [key, Schema.decodeUnknownSync(value.schema)(found ?? {})] as const;
         })

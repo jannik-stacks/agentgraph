@@ -83,7 +83,7 @@ steps:
 The first block is in `settings.yaml`. The second is frontmatter for a workflow with agent `a`. A plugin declares `keys: { limits: { at: ['settings', 'workflow', 'step'], schema: Limits } }` for `plugins.limits` at all three levels. Hooks and tools get the closest whole block in `keys.limits`. Step `x` gets 2, step `y` gets 4, and a workflow without an override gets 6. A claim of a key other than the plugin name sits at the top level, as `limits-max` does in `settings.yaml`. A plugin declares graph settings as a schema under its own name in `keys`. Page and runner contexts receive those settings as `settings`. A plugin with neither schema accepts only empty settings. <!-- code: tests/keys.test.ts src/plugin.ts#readPlugins src/keys.ts#readKey src/run/events.ts#readHooks src/run/execute.ts#openSession -->
 
 ```ts
-claims: [{ at: 'on', key: 'schedule', schema: Schedule }],
+keys: { schedule: { at: ['on'], schema: Schedule } },
 ```
 
 Each entry in `keys` names a schema or lists `at` locations with a `schema`. The engine registers those claims. A placed key adds a field in `settings`, `workflow`, `step`, `agent` or `check`. A claim at `on` registers a trigger. A hook can read its own graph claims with `await claim(at, name, key, step?)`. The loader reports unclaimed fields, invalid values, duplicate claims at one place and claims on engine fields. The wrapped plugin name can match a core field. For example, core `limits` and `plugins.limits` have separate schemas. <!-- code: src/plugins/schedule.ts src/define.ts#definePlugin src/keys.ts#makeKeyClaims src/keys.ts#compileKeys src/folder.ts#compileTriggers -->

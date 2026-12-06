@@ -1,7 +1,8 @@
+import { Rpc } from 'effect/rpc';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Effect, Result, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { loadGraph, type Graph } from '../src/folder.ts';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { type GraphKeys, readKey } from '../src/keys.ts';
@@ -93,6 +94,23 @@ describe('plugin keys', () => {
         expect.stringMatching(/^checks\/c\.md: size: is unexpected, no listed plugin claims it/),
       ])
     );
+  });
+
+  it('keeps agent and check keys out of a request settings context', async () => {
+    const Probe = Rpc.make('sizer.probe', { success: Schema.Undefined });
+    const sizer = definePlugin({
+      name: 'sizer',
+      keys: { size: { at: ['agent', 'check'], schema: Tier } },
+      handles: [Probe],
+      hooks: {
+        'sizer.probe': async (_, { keys }) => {
+          expectTypeOf(keys.size).toEqualTypeOf<undefined>();
+          return keys.size;
+        },
+      },
+    });
+    const { openRequests } = await readPlugins([sizer]);
+    await expect(openRequests('engine', { data: '/unused', env: {} }).call(Probe, undefined)).resolves.toBeUndefined();
   });
 
   it.each([
