@@ -5,7 +5,7 @@ import { type Event, Refused } from '../src/plugin.ts';
 import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
-import { unmarkedNote } from '../src/verbs.ts';
+import { unmarkedNote } from '../src/plugins/context.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { fakeCall, makeIssueSubject, tmp } from './kit.ts';
 import { reply, start } from './fixtures.ts';

@@ -18,7 +18,7 @@ import { getSha } from '../hash.ts';
 import { findRouter, isDeliveredTo } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { findRunPull } from './pull/branch.ts';
-import { isCommand, isParked, makeCallEvent, pickVerbTarget } from '../verbs.ts';
+import { isCommand, isParked, pickVerbTarget } from '../verbs.ts';
 import { type Run } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -124,7 +124,7 @@ const findRecipient = (graph: Graph, runs: readonly Run[], issue: number, call: 
     r =>
       isRunOn(r, issue) &&
       !isRunDone(r) &&
-      (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow, { kind: 'comment' }))
+      (call.source.origin === 'run' || isParked(r) || isDeliveredTo(graph, r.workflow))
   );
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
@@ -134,10 +134,9 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     const issue = call.issue ?? (named && readIssueNumber(named.subject));
     if (issue === undefined) return { why: `no run ${call.run}` };
     if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
-    const event = makeCallEvent(call, issue);
-    const target = pickVerbTarget(graph, runs, event, findRouter(graph)?.name, named ?? stored);
-    if (target && 'why' in target) return { why: target.why };
-    const run = isCommand(event) ? target?.run : (named ?? stored ?? findRecipient(graph, runs, issue, call));
+    const target = pickVerbTarget(graph, runs, { ...call, issue }, findRouter(graph)?.name, named ?? stored);
+    if ('why' in target) return { why: target.why };
+    const run = isCommand(call) ? target.run : (named ?? stored ?? findRecipient(graph, runs, issue, call));
     return run && !isRunDone(run) ? { issue, run } : { issue };
   });
 

@@ -207,7 +207,7 @@ export const readPendingKeys = (data: string, id: string) => {
   const waiting = existsSync(held) ? (JSON.parse(readFileSync(held, 'utf8')) as { waiting: Event[] }).waiting : [];
   return [
     ...waiting.flatMap(m => (m.kind === 'comment' ? [`${m.issue}:${m.comment!.id}`] : [])),
-    ...findUnansweredCalls({ id }, readTrace(data, id)).flatMap(m => (m.call?.verb === 'answer' ? [m.id] : [])),
+    ...findUnansweredCalls({ id }, readTrace(data, id)).flatMap(m => (m.verb === 'answer' ? [m.id] : [])),
   ];
 };
 

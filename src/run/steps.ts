@@ -17,7 +17,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
-import { readQueuedOutcome, writeTakenEvents, findRouter, runSessionHooks } from './events.ts';
+import { readQueuedOutcome, writeHandled, findRouter, runSessionHooks } from './events.ts';
 import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork } from './pull/follow.ts';
@@ -39,13 +39,13 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
         yield* store.trace(next.id, makeOutcomeLine(current.step, outcome, next, failure));
         current = yield* writeRun(graph, next);
       });
-    const deliverEvents = (all: boolean) =>
+    const deliverEvents = () =>
       Effect.gen(function* () {
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
-        if (queued && (all || queued.outcome.kind !== 'answer' || queued.events.every(m => m.source !== undefined))) {
+        if (queued) {
           const next = transition(w, current, queued.outcome);
           yield* settle(queued.outcome, { ...next, ...(isRunDone(next) && { ended: queued.at }) });
-          yield* writeTakenEvents(current, queued.events);
+          yield* writeHandled(current, queued.events);
         }
         if (current.status === 'running') yield* admit(t?.issue);
       });
@@ -154,9 +154,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
         const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
         if (queued && queued.outcome.kind !== 'answer') {
           yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
-          yield* writeTakenEvents(current, queued.events);
+          yield* writeHandled(current, queued.events);
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
-        if (!isRunDone(current)) yield* deliverEvents(true);
+        if (!isRunDone(current)) yield* deliverEvents();
       }
       const files = made.written && (yield* Effect.promise(made.written));
       if (files !== undefined)
@@ -188,7 +188,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
     if (current.status !== 'running') return { run: current, drove: false };
-    yield* deliverEvents(false);
+    yield* deliverEvents();
     while (current.status === 'running')
       yield* walk.pipe(
         Effect.catchDefect(defect =>

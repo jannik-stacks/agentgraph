@@ -19,14 +19,14 @@ import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { findSubjects, getEvents, readContext, type TrackerError } from '../subjects.ts';
 import { Store, StoreError, writeFileAtomic } from '../store.ts';
-import { type Applied, type Event } from '../event.ts';
+import { type Applied, type VerbCall } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
   readEventOutcome,
   readQueuedOutcome,
   writeReceivedEvents,
-  writeTakenEvents,
+  writeHandled,
   waitForCall,
   isDeliveredTo,
 } from './events.ts';
@@ -66,12 +66,12 @@ const writeInput = (run: Run, path: string, text: string) =>
     Effect.catch(e => Effect.logWarning(`input for run ${run.id}`, e))
   );
 
-const formatCall = (m: Event) => `@${m.actor}: ${m.comment?.body}`;
+const formatCall = (m: VerbCall) => `@${m.source.actor}: ${m.input.text ?? m.input.why ?? ''}`;
 
-const formatCalls = (news: string, calls: readonly Event[]) =>
+const formatCalls = (news: string, calls: readonly VerbCall[]) =>
   calls.length ? formatParagraphs([news || '## New since you last looked', ...calls.map(formatCall)]) : news;
 
-const writeNews = (run: Run, input: string, news: string, calls: readonly Event[] = []) =>
+const writeNews = (run: Run, input: string, news: string, calls: readonly VerbCall[] = []) =>
   writeInput(run, join(input, 'news.md'), `${formatCalls(news, calls) || 'Nothing new yet.'}\n`);
 
 const callCount = { calls: { op: 'count', of: ['call.id'] } } as const;
@@ -146,9 +146,7 @@ export const runAttempt = (
     const reuse = 'agent' in step.does ? graph.agents[step.does.agent]!.session : undefined;
     const keeps = reuse === 'same' || (alone && reuse !== 'fresh');
     const kept = keeps ? run.sessions[step.name] : undefined;
-    const looked = siblings.filter(
-      r => r.started < run.started && isDeliveredTo(graph, r.workflow, { kind: 'comment' })
-    );
+    const looked = siblings.filter(r => r.started < run.started && isDeliveredTo(graph, r.workflow));
     const isFiling = (s: Step) => 'agent' in s.does && getStepTools(s, graph.agents).some(t => t.endsWith('.issue'));
     const text = yield* readContext(run.subject, {
       read: t,
@@ -169,9 +167,9 @@ export const runAttempt = (
 
     const replies: { step: string; text: string; refused?: readonly string[] }[] = [];
     let tried = run;
-    const takeCut = (cut: { outcome: Outcome; at: string; events: Event[] }) =>
+    const takeCut = (cut: { outcome: Outcome; at: string; events: VerbCall[] }) =>
       Effect.gen(function* () {
-        yield* writeTakenEvents(tried, cut.events);
+        yield* writeHandled(tried, cut.events);
         return done(cut.outcome, tried);
       });
     let spoke: string | undefined;
@@ -438,10 +436,10 @@ export const runAttempt = (
       const session = alone ? tried.sessions[step.name] : undefined;
       const late = session && (yield* readEventOutcome(graph, w, tried));
       if (late && late.outcome.kind !== 'answer') return yield* takeCut(late);
-      const steering = late ? late.events.filter(m => !m.comment?.id) : [];
+      const steering = late ? late.events.filter(m => !m.input.comment) : [];
       if (steering.length) {
         const steer = `${formatCalls('', steering)}\n\nTake this into account. Your earlier tool calls are dropped, so make all of them again.`;
-        yield* writeTakenEvents(tried, steering);
+        yield* writeHandled(tried, steering);
         yield* store.put((tried = { ...tried, attempt: randomUUID() }));
         const r = yield* talk(lead, steer, `${lead.prompt}\n\n${steer}`, caught.cursor, session);
         if (r.cut) return yield* takeCut(r.cut);

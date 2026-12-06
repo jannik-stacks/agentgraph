@@ -16,7 +16,7 @@ import { findSubjects, readSubject, writeSubject, Subjects, WriteSubject } from 
 import {
   fakeDocker,
   harnesses,
-  makeEventWithCall,
+  makeCommentCall,
   makeTestGraph,
   reply,
   start,
@@ -521,7 +521,8 @@ describe('drive', () => {
 
     where.human('/agent it is fine, ship it', '2026-10-17T00:00:00.000Z');
     const said = await run(readSubjectEvents('2026-10-16T23:00:00.000Z'));
-    const answer = said.flatMap(m => getEventOutcome(w, asked, makeEventWithCall(graph, m)) ?? [])[0]!;
+    const calls = said.flatMap(m => makeCommentCall(graph, m) ?? []);
+    const answer = calls.flatMap(c => getEventOutcome(w, asked, c) ?? [])[0]!;
     expect(answer).toEqual({ kind: 'answer', text: 'it is fine, ship it' });
     const waiting = await run(driveStored(w, transition(w, asked, answer), graph));
     expect(waiting).toMatchObject({ step: 'merge', status: 'waiting', rounds: { review: 1 } });

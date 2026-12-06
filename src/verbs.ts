@@ -74,12 +74,12 @@ type Verb = keyof typeof verbTable;
 
 export const isVerb = (verb: string): verb is Verb => Object.hasOwn(verbTable, verb);
 
-export const isCommand = (m: Pick<Event, 'call'>) =>
-  m.call !== undefined && (m.call.verb !== 'answer' || m.call.workflow !== undefined);
+export const isCommand = (call: Pick<VerbCall, 'verb' | 'workflow'>) =>
+  call.verb !== 'answer' || call.workflow !== undefined;
 
-export const makeCallEvent = (call: VerbCall, issue = call.issue ?? 0): Event => ({
+export const makeCallEvent = (call: VerbCall): Event => ({
   id: call.id,
-  issue,
+  issue: call.issue ?? 0,
   ...(call.on !== undefined && { on: call.on }),
   kind: 'comment',
   actor: call.source.actor,
@@ -114,18 +114,16 @@ export const findCommandRefusal = (graph: { commands?: typeof CommandSettings.Ty
 export function pickVerbTarget(
   graph: { workflows: Record<string, Workflow>; commands?: typeof CommandSettings.Type },
   runs: Run[],
-  m: Event,
+  call: VerbCall,
   router: string | undefined,
   to?: Run
 ) {
-  const call = m.call;
-  if (call === undefined) return undefined;
   const picks = Object.values(graph.workflows).filter(w => w.on.issue_comment);
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
   const offered = Object.keys(verbTable).filter(
-    v => v !== 'wait' && ((v !== 'move' && v !== 'wake') || (m.source !== undefined && m.source !== 'run'))
+    v => v !== 'wait' && ((v !== 'move' && v !== 'wake') || call.source.origin !== 'run')
   );
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
@@ -134,16 +132,16 @@ export function pickVerbTarget(
   if (Result.isFailure(decoded))
     return { why: `${verb} takes ${Object.keys(verbTable[verb].input.fields).join(' and ') || 'no input'}.` };
   const input: { text?: string; why?: string; step?: string } = decoded.success;
-  if (!isCommand(m)) return { verb, input, run: undefined, workflow: undefined };
+  if (!isCommand(call)) return { verb, input, run: undefined, workflow: undefined };
   if (to && picked && to.workflow !== picked.name)
     return { why: `the call names ${picked.name}, but the run it goes to is ${to.workflow}.` };
   const worked = runs
-    .filter(r => isRunOn(r, m.issue) && r.started < m.at && graph.workflows[r.workflow])
+    .filter(r => isRunOn(r, call.issue ?? 0) && r.started < call.at && graph.workflows[r.workflow])
     .toSorted((a, b) => a.started.localeCompare(b.started));
   const work = worked.filter(r => r.workflow !== router || r.workflow === picked?.name);
   const pool = work.length ? work : worked;
   const run =
-    to ?? pool.findLast(r => (!isRunDone(r) || (r.ended ?? '') >= m.at) && (!picked || r.workflow === picked.name));
+    to ?? pool.findLast(r => (!isRunDone(r) || (r.ended ?? '') >= call.at) && (!picked || r.workflow === picked.name));
   const workflow = picked ?? graph.workflows[(run ?? pool.at(-1))?.workflow ?? ''] ?? picks[0];
   if (input.step !== undefined && !workflow?.steps.some(s => s.name === input.step))
     return {
@@ -152,37 +150,23 @@ export function pickVerbTarget(
       }.`,
     };
   const why = [picked?.name, verb === 'answer' ? undefined : verb]
-    .map(name => name && findCommandRefusal(graph, m.actor, name))
+    .map(name => name && findCommandRefusal(graph, call.source.actor, name))
     .find(Boolean);
   return why ? { why } : { verb, input, run, workflow };
 }
 
-export const unmarkedNote =
-  'This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
-
-const formatLineNote = ({ comment: c, call }: Event) =>
-  `${c!.path}${c!.line ? `:${c!.line}` : ''}, id ${c!.under ?? c!.id}: ${call?.input.text ?? c!.body}`;
-
-export function pickEventMove(w: Workflow, run: Run, m: Event): Move | undefined {
-  if (m.kind !== 'comment') return undefined;
+export function getEventOutcome(w: Workflow, run: Run, call: VerbCall): Outcome | undefined {
+  if (!call.source.trusted) return undefined;
+  const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
+  if (handler && 'apply' in handler) return handler.apply(run, call.input as never, { origin: 'engine' }, w);
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
-  const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
-  const moves: (Move | undefined)[] = [m.bot ? undefined : (w.on.comment as Move), m.call && 'answer'];
-  return moves.map(usable).find(Boolean);
-}
-
-export function getEventOutcome(w: Workflow, run: Run, m: Event): Outcome | undefined {
-  if (!m.trusted) return undefined;
-  const call = m.call;
-  const handler = call && isVerb(call.verb) ? verbTable[call.verb] : undefined;
-  if (handler && 'apply' in handler) return handler.apply(run, call!.input as never, { origin: 'engine' }, w);
-  const move = pickEventMove(w, run, m);
-  if (move === undefined || move === 'none' || isRunDone(run)) return undefined;
+  const policy = w.on.comment as Move | undefined;
+  const move = (policy === 'pass' || policy === 'back') && !human ? 'answer' : (policy ?? 'answer');
+  if (move === 'none' || isRunDone(run)) return undefined;
   if (move === 'pass') return { kind: 'pass' };
-  const why = call ? (call.input.text ?? '') : (m.comment?.path ? formatLineNote(m) : m.comment?.body.trim()) || m.kind;
-  if (move !== 'answer') return { kind: move, why };
-  return { kind: 'answer', text: m.kind === 'comment' && !m.call ? `${why}\n\n${unmarkedNote}` : why };
+  const why = call.input.text ?? '';
+  return move === 'answer' ? { kind: 'answer', text: why } : { kind: move, why };
 }
 
 export const mergeOutcomes = (outcomes: Outcome[]): Outcome | undefined => {

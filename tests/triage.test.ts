@@ -1096,12 +1096,11 @@ describe('a pass', () => {
 
 describe('who hears a comment directly', () => {
   it.each([
-    ['with a router, its runs hear a comment', graph, 'router', 'comment', true],
-    ['with a router, other workflows hear a comment only through it', graph, 'issue', 'comment', false],
-    ['with a router, every workflow hears a label', graph, 'issue', 'label', true],
-    ['without a router, every workflow hears a comment', plain, 'issue', 'comment', true],
-  ] as const)('%s', (_, g, name, kind, heard) => {
-    expect(isDeliveredTo(g, name, { kind })).toBe(heard);
+    ['with a router, its runs hear a comment', graph, 'router', true],
+    ['with a router, other workflows hear a comment only through it', graph, 'issue', false],
+    ['without a router, every workflow hears a comment', plain, 'issue', true],
+  ] as const)('%s', (_, g, name, heard) => {
+    expect(isDeliveredTo(g, name)).toBe(heard);
   });
 });
 

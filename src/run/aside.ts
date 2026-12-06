@@ -2,7 +2,7 @@ import { Effect, Schema } from 'effect';
 import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { type Event, type Issue } from '../event.ts';
+import { type Issue, type VerbCall } from '../event.ts';
 import { getEvents, readContext, readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, runSessionHooks, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
@@ -20,7 +20,7 @@ const runAsideSession = (
   { wait, to, agent }: Answerer,
   run: Run,
   graph: Graph,
-  remarks: readonly Event[],
+  remarks: readonly VerbCall[],
   pr: (Issue & { pull: NonNullable<Issue['pull']> }) | undefined
 ) =>
   Effect.gen(function* () {
@@ -44,13 +44,7 @@ const runAsideSession = (
     const ask = (whole: boolean) => formatParagraphs([whole && [w.body, text.context].join('\n\n'), text.header]);
     const harness = graph.agents[agent]!.harness;
     const first = remarks[0];
-    const aside = first?.comment?.id
-      ? {
-          issue: first.on ?? first.issue,
-          comment: first.comment.id,
-          ...(first.comment.path !== undefined && { review: true as const }),
-        }
-      : {};
+    const aside = first?.input.comment ? { issue: first.on ?? first.issue ?? 0, comment: first.input.comment } : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
     const refused = new Set(['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])]);
     const tools = open ? [...new Set([...spec.tools, 'workflow.back'])] : spec.tools;
@@ -118,7 +112,7 @@ export const runAside = (
   graph: Graph,
   w: Workflow,
   run: Run,
-  remarks: readonly Event[],
+  remarks: readonly VerbCall[],
   pr: Parameters<typeof runAsideSession>[5],
   wake: (r: Run) => Effect.Effect<Run, StoreError, Services>
 ) =>

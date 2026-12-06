@@ -43,7 +43,7 @@ const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
     const next = pickMovedRun(run, transition(workflow, run, outcome));
     if (call) yield* queueVerbCall(run, call);
-    if (call) yield* writeHandled(run, [call.id]);
+    if (call) yield* writeHandled(run, [call]);
     yield* store.trace(run.id, makeOutcomeLine(run.step, outcome, next));
     return yield* writeRun(graph, next);
   }).pipe(Effect.scoped);

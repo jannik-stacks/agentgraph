@@ -1,17 +1,11 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
-import type { Event } from '../src/event.ts';
+import type { Event, VerbCall } from '../src/event.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
-import {
-  getEventOutcome,
-  isCommand,
-  mergeOutcomes,
-  pickVerbTarget as pickCommandTarget,
-  unmarkedNote,
-} from '../src/verbs.ts';
+import { getEventOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
 import { pickEventOutcome } from '../src/run/events.ts';
-import { fixture, makeEventWithCall } from './fixtures.ts';
+import { fixture, makeCommentCall } from './fixtures.ts';
 import { type Outcome, type Run } from '../src/types.ts';
 
 const w = fixture('kit').workflows.issue!;
@@ -350,17 +344,19 @@ describe('getEventOutcome', () => {
     at: '2026-10-16T01:00:00Z',
     ...more,
   });
-  const comment = (body: string) =>
-    makeEventWithCall(
-      kit,
+  const comment = (body: string, source: Partial<VerbCall['source']> = {}, graph = kit) => {
+    const call = makeCommentCall(
+      graph,
       said('comment', { comment: { id: 'c1', author: 'morgan', body, at: '2026-10-16T01:00:00Z' } })
-    );
+    )!;
+    return { ...call, source: { ...call.source, ...source } };
+  };
   const waiting = at('merge', { status: 'waiting' });
   const asked = at('implement', { status: 'waiting', reason: 'which API?' });
   const kit = fixture('kit');
-  const heard = (run: Run, m: Event, commands: Graph['commands'] = {}, runs = [run]) => {
+  const heard = (run: Run, m: VerbCall, commands: Graph['commands'] = {}, runs = [run]) => {
     const target = pickCommandTarget({ ...kit, commands }, runs, m, undefined);
-    const to = target && !('why' in target) ? (isCommand(m) ? target.run : run) : undefined;
+    const to = 'why' in target ? undefined : isCommand(m) ? target.run : run;
     return to?.id === run.id ? getEventOutcome(w, run, m) : undefined;
   };
 
@@ -393,14 +389,6 @@ describe('getEventOutcome', () => {
   });
 
   it.each([
-    [
-      'answers any trusted comment',
-      { comment: 'answer' },
-      asked,
-      comment('looks good'),
-      { kind: 'answer', text: `looks good\n\n${unmarkedNote}` },
-    ],
-    ['never hears a bot', { comment: 'answer' }, asked, { ...comment('looks good'), bot: true }, undefined],
     ['silences a marked comment', { comment: 'none' }, asked, comment('/agent v2'), undefined],
     [
       'still takes a command',
@@ -420,14 +408,14 @@ describe('getEventOutcome', () => {
       'sends a comment back at a human wait',
       { comment: 'back' },
       waiting,
-      comment('redo it'),
+      comment('/agent redo it'),
       { kind: 'back', why: 'redo it' },
     ],
     [
       'never revives a finished run',
       { comment: 'answer' },
       at('implement', { status: 'done' }),
-      comment('hi'),
+      comment('/agent hi'),
       undefined,
     ],
   ] as const)('on map: %s', (_, on, run, m, outcome) => {
@@ -435,16 +423,11 @@ describe('getEventOutcome', () => {
     expect(getEventOutcome(mapped, run, m)).toEqual(outcome);
   });
 
-  it('leaves a plain comment to the tracker and ignores untrusted authors, other issues and finished runs', () => {
-    expect(getEventOutcome(w, asked, comment('looks good'))).toBeUndefined();
-    const told = {
-      ...comment('looks good'),
-      source: 'folder',
-      call: { verb: 'answer', input: { text: 'looks good' } },
-    };
+  it('ignores untrusted authors, calls named to other runs and finished runs', () => {
+    const told = comment('/agent looks good', { origin: 'folder' });
     expect(getEventOutcome(w, asked, told)).toEqual({ kind: 'answer', text: 'looks good' });
-    expect(getEventOutcome(w, asked, { ...comment('/agent v2'), trusted: false })).toBeUndefined();
-    expect(pickEventOutcome(w, asked, undefined, { ...told, call: { ...told.call, run: 'other' } })).toBeUndefined();
+    expect(getEventOutcome(w, asked, comment('/agent v2', { trusted: false }))).toBeUndefined();
+    expect(pickEventOutcome(w, asked, undefined, { ...told, run: 'other' })).toBeUndefined();
     expect(getEventOutcome(w, at('implement', { status: 'done' }), comment('/agent v2'))).toBeUndefined();
   });
 
@@ -497,7 +480,7 @@ describe('getEventOutcome', () => {
     ['the login it is kept to', { stop: ['morgan'] }, 'morgan', true, { kind: 'stop', why: 'a human said stop' }],
     ['the login, untrusted', { stop: ['morgan'] }, 'morgan', false, undefined],
   ])('a stop %s', (_, commands, actor, trusted, outcome) => {
-    const m = { ...comment('/agent:stop'), source: 'cli' as const, actor, trusted };
+    const m = comment('/agent:stop', { origin: 'cli', actor, trusted });
     expect(heard(at('implement'), m, commands)).toEqual(outcome);
   });
 
@@ -509,7 +492,7 @@ describe('getEventOutcome', () => {
     ['pass', 'merge', 'running', undefined, undefined],
   ] as const)('moves a run %s at %s while %s only at a human wait', (move, step, status, why, outcome) => {
     const call = { verb: 'move', input: { move, ...(why && { why }) } };
-    expect(heard(at(step, { status }), { ...comment(''), source: 'cli', call })).toEqual(outcome);
+    expect(heard(at(step, { status }), { ...comment('/agent', { origin: 'cli' }), ...call })).toEqual(outcome);
   });
 
   it.each([
@@ -529,9 +512,9 @@ describe('getEventOutcome', () => {
     ['/agent:issue:restart', { restart: false }, 'restart is turned off here.'],
   ])('picks what %s with %j asks, and of which run', (body, commands, expected) => {
     const target = pickCommandTarget({ ...kit, commands }, [at('implement')], comment(body), undefined);
-    expect(
-      target && ('why' in target ? target.why : { ...target, run: target.run?.id, workflow: target.workflow?.name })
-    ).toEqual(expected);
+    expect('why' in target ? target.why : { ...target, run: target.run?.id, workflow: target.workflow?.name }).toEqual(
+      expected
+    );
   });
 
   it('reads a command as its whole token, so dotted names and shared prefixes stay apart and a bad suffix is refused', () => {
@@ -545,15 +528,8 @@ describe('getEventOutcome', () => {
       },
     };
     const pick = (body: string) => {
-      const m = makeEventWithCall(dotted, {
-        ...comment(body),
-        call: undefined,
-      } as never);
-      const target = pickCommandTarget(dotted, [at('implement')], m, undefined);
-      return (
-        target &&
-        ('why' in target ? target.why : [target.verb, target.input.step, target.workflow?.name, target.input.text])
-      );
+      const target = pickCommandTarget(dotted, [at('implement')], comment(body, {}, dotted), undefined);
+      return 'why' in target ? target.why : [target.verb, target.input.step, target.workflow?.name, target.input.text];
     };
     expect(
       [
@@ -579,8 +555,8 @@ describe('getEventOutcome', () => {
   });
 
   it('gates commands the CLI or a router tells like any other', () => {
-    const cli = { ...comment('/agent:restart'), source: 'cli' as const };
-    const told = { ...comment('/agent:stop'), source: 'run' as const, actor: 'router-1' };
+    const cli = comment('/agent:restart', { origin: 'cli' });
+    const told = comment('/agent:stop', { actor: 'router-1' });
     const commands = { restart: false, stop: ['morgan'] };
     expect(pickCommandTarget({ ...kit, commands }, [at('implement')], cli, undefined)).toEqual({
       why: 'restart is turned off here.',
@@ -590,13 +566,10 @@ describe('getEventOutcome', () => {
     });
   });
 
-  const told = (body: string) => ({ ...comment(body), actor: 'router-1' });
+  const told = (body: string) => comment(body, { actor: 'router-1' });
 
   it('refuses an answer told under a comment id that is not a plain id', () => {
-    const m = {
-      ...told('/agent fix it'),
-      call: { verb: 'answer', input: { text: 'x', under: '../../issues/7/comments#' } },
-    };
+    const m = { ...told('/agent fix it'), input: { text: 'x', under: '../../issues/7/comments#' } };
     expect(pickCommandTarget(kit, [], m, undefined, at('implement'))).toEqual({
       why: 'answer takes text and comment and under.',
     });

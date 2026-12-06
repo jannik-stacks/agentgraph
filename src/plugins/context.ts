@@ -4,10 +4,13 @@ import { formatSqueezed } from '../context.ts';
 import { type Event, formatEventKey, type Issue, isAddable, PositiveInt } from '../event.ts';
 import type { NewsCursor } from '../schemas.ts';
 import { getEvents, type IssueWithPull, type ReadContext } from '../subjects.ts';
-import { isCommand, unmarkedNote } from '../verbs.ts';
+import { isCommand, makeCallEvent } from '../verbs.ts';
 import { formatParagraphs } from '../workflow.ts';
 
 const cap = 20_000;
+
+export const unmarkedNote =
+  'This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.';
 
 const formatEventLine = (m: Event): string => {
   const c = m.comment;
@@ -87,7 +90,7 @@ export function formatRequest(t: IssueWithPull, run: Pick<RunInput, 'started' | 
       (m.trusted &&
         !m.bot &&
         m.comment &&
-        !isCommand(m) &&
+        !(m.call && isCommand(m.call)) &&
         !around.includes(m) &&
         m.at > since &&
         (looked === undefined || m.at <= looked))
@@ -197,7 +200,7 @@ const formatThread = (
     }),
     ...(aside && {
       header: formatParagraphs([
-        `A person said this on #${subject}${aside.pr ? ` or its pull request #${aside.pr.number}` : ''}${aside.open ? ` while the run waits at ${aside.step}` : ''}:\n\n${remarks.map(formatRemark).join('\n\n')}`,
+        `A person said this on #${subject}${aside.pr ? ` or its pull request #${aside.pr.number}` : ''}${aside.open ? ` while the run waits at ${aside.step}` : ''}:\n\n${remarks.map(makeCallEvent).map(formatRemark).join('\n\n')}`,
         `This checkout is ${aside.open ? 'the pull request head' : (aside.ref ?? 'the base branch')}; anything you change here is thrown away.`,
         'Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.',
         aside.open

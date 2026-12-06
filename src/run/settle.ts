@@ -56,7 +56,7 @@ export const writeRun = (graph: Graph, given: Run, publish = false) =>
     const ended = isRunDone(given) && !(before && isRunDone(before));
     const pending =
       ended &&
-      findUnansweredCalls(given, yield* Stream.runCollect(store.read(given.id))).some(m => m.call?.verb === 'answer');
+      findUnansweredCalls(given, yield* Stream.runCollect(store.read(given.id))).some(m => m.verb === 'answer');
     const run = {
       ...given,
       ...(isRunDone(given) && !given.ended && { ended: new Date().toISOString() }),

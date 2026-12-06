@@ -318,14 +318,15 @@ export const readCall = (body: string, isWorkflow: (name: string) => boolean): E
   };
 };
 
-export const makeEventWithCall = (graph: { workflows: Record<string, Workflow> }, m: Event): Event => {
+export const makeCommentCall = (graph: { workflows: Record<string, Workflow> }, m: Event): VerbCall | undefined => {
   const workflows = new Set(
     Object.values(graph.workflows)
       .filter(w => w.on.issue_comment)
       .map(w => w.name)
   );
-  const call = m.trusted && !m.call && m.comment ? readCall(m.comment.body, name => workflows.has(name)) : undefined;
-  return call ? { ...m, call } : m;
+  const call = m.comment ? readCall(m.comment.body, name => workflows.has(name)) : undefined;
+  const source = { origin: 'run', actor: m.actor, trusted: m.trusted };
+  return call && { ...call, id: m.id, at: m.at, issue: m.issue, source };
 };
 
 export const makeTell = (issue: number, text: string, workflows = ['plan']) => ({
