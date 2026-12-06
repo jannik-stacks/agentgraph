@@ -247,13 +247,14 @@ const answerRuns = (s: SyncState) =>
           const step = w.steps.find(s => s.name === run.step);
           const human = step !== undefined && isHumanWaitStep(step);
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
+          const placed = new Set(trace.flatMap(t => ('call' in t && t.call.placed ? [t.call.id] : [])));
           const fresh = [...events, ...received].filter(
             m =>
               isRunOn(run, m.issue) &&
               queued.some(q => q.id === m.id) &&
               !used.has(m) &&
               (isParked(run)
-                ? (m.call?.verb === 'stop' && m.call.run === run.id) || m.at > (findLastMove(trace) ?? at)
+                ? (m.call?.verb === 'stop' && !placed.has(m.id)) || m.at > (findLastMove(trace) ?? at)
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
           const cleared = yield* readClearingEvent(graph, run, fresh);

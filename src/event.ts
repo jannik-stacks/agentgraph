@@ -101,8 +101,12 @@ export const VerbCall = Schema.Struct({
   on: Schema.optionalKey(PositiveInt),
   source: Schema.Struct({ origin: Schema.String, actor: Schema.String, trusted: Schema.Boolean }),
   files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  placed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type VerbCall = typeof VerbCall.Type;
+
+export const placeVerbCall = (call: VerbCall, run: string): VerbCall =>
+  call.run === undefined ? { ...call, run, placed: true } : call;
 
 export type Instruction = { kind: 'check'; checks: readonly string[]; workflow?: string; issue?: number } | VerbCall;
 

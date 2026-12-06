@@ -19,7 +19,7 @@ import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { findSubjects, getEvents, readContext, type TrackerError } from '../subjects.ts';
 import { Store, StoreError, writeFileAtomic } from '../store.ts';
-import { type Applied, type Event } from '../event.ts';
+import { type Applied, type Event, placeVerbCall } from '../event.ts';
 import {
   pickNewest,
   readIssueWithPull,
@@ -210,7 +210,7 @@ export const runAttempt = (
             tried,
             p.issue,
             key,
-            Effect.as(queueVerbCall(target, { ...call, run: target.id }), { proposal: p, ok: true, id: target.id })
+            Effect.as(queueVerbCall(target, placeVerbCall(call, target.id)), { proposal: p, ok: true, id: target.id })
           );
         });
         const landed = yield* Effect.gen(function* () {

@@ -13,6 +13,7 @@ import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
 import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
+import { makeOutcomeLine } from '../src/trace.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { isOnSubject, type Run } from '../src/types.ts';
@@ -914,6 +915,24 @@ describe('named delivery', () => {
     await run(runInstruction(both, stop('run-7'), undefined, true));
     const [second] = await run(runInstruction(both, stop('run-8'), undefined, true));
     expect([second?.id, (await run(readCalls('run-8'))).map(c => c.id)]).toEqual(['run-8', ['7:closed:a']]);
+  });
+
+  it('ignores an issue-only stop dated before the last move of a parked run, but not a stop that names it', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+    const parked = { status: 'waiting', waiting: { on: 'engine' }, retried: true, started: ago(60) } as const;
+    await run(putRun(parked));
+    const stored = (await run(readRun))!;
+    const moved = { ...makeOutcomeLine('implement', { kind: 'ask', question: 'Which file?' }, stored), at: ago(20) };
+    await run(Effect.flatMap(Store, s => s.trace('run-7', moved)));
+    const stop = (more: Partial<VerbCall>) => makeCliCall('stop', { issue: 7, at: ago(40), ...more });
+    await run(runInstruction(merging, stop({}), undefined, true));
+    await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
+    const kept = (await run(readRun))?.status;
+    await run(runInstruction(merging, stop({ run: 'run-7' }), undefined, true));
+    await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
+    expect([kept, (await run(readRun))?.status]).toEqual(['waiting', 'stopped']);
   });
 
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
