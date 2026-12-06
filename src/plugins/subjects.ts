@@ -365,15 +365,19 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
       : Effect.fail(new TrackerError({ message: 'this tracker cannot read subjects' }));
   const handlers = {
     ...given,
-    base:
-      base &&
-      find &&
-      ((payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
-        pickCheckout(payload, host.subject.id, {
-          read: readOn(host),
-          find: branch => find({ branch }, host),
-          base: base(undefined, host),
-        })),
+    base: (payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
+      pickCheckout(payload, host.subject.id, {
+        read: readOn(host),
+        find: branch =>
+          find
+            ? find({ branch }, host)
+            : Effect.fail(new TrackerError({ message: 'this tracker cannot find subjects' })),
+        base: Effect.suspend(() =>
+          base
+            ? base(undefined, host)
+            : Effect.fail(new TrackerError({ message: 'this tracker has no default branch' }))
+        ),
+      }),
     held:
       find &&
       ((payload: Rpc.Payload<typeof FindHolds>, host: RequestHost) =>

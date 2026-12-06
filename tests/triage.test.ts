@@ -26,6 +26,8 @@ import { graph as plain, makeTestEvent, readTrace, services, takeStarts } from '
 import { startParts } from '../src/run/start.ts';
 import { getSha } from '../src/hash.ts';
 import { findHolds } from '../src/plugins/checkout.ts';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
+import type { RequestHost } from '../src/define.ts';
 
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
@@ -1090,6 +1092,34 @@ describe('checkout preparation', () => {
     expect(await countListings(graph)).toEqual(await countListings({ ...graph, stacks: false }));
   });
 
+  it.each([
+    ['without a default branch read', { find: () => Effect.succeed([]) }, 'agentgraph/{issue}'],
+    ['without a subject lookup when no branch is named', {}, undefined],
+  ])('prepares a checkout from the workflow base %s, reading no default branch', async (_, more, template) => {
+    let bases = 0;
+    const handlers = makeSubjectHandlers({
+      read: () => Effect.die('unused'),
+      ...(template === undefined && {
+        base: () => Effect.sync(() => void bases++).pipe(Effect.as('main')),
+      }),
+      ...more,
+    });
+    const prepared = await handlers['checkout.base']!.hook(
+      {
+        workflow: 'issue',
+        run: 'issue-2',
+        stacks: false,
+        ...(template && { template }),
+        base: 'dev',
+        issue: { number: 2, title: 'Two', body: '', state: 'open', labels: [], author: 'morgan', url: 'u' },
+        runs: [],
+        taken: [],
+      },
+      { subject: makeIssueSubject(2) } as RequestHost
+    );
+    expect([prepared, bases]).toEqual([{ base: 'dev', ref: 'dev', ...(template && { branch: 'agentgraph/2' }) }, 0]);
+  });
+
   it('checks out from the base the workflow sets', async () => {
     const where = two();
     git(where.origin, 'branch', 'dev', 'main');
@@ -1198,7 +1228,7 @@ describe('holds', () => {
           listing: [makeIssue(2, 'open', { stacksOn: 1 })],
           stacks: true,
           runs: [r],
-          live: [{ id: 'issue-2', template: 'agentgraph/{number}' }],
+          live: [{ id: 'issue-2', template: 'agentgraph/{issue}' }],
           issues: [makeIssue(1, 'closed')],
           tried: [1],
         },
