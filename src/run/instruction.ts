@@ -20,7 +20,7 @@ import {
   readOwner,
   startProposedRun,
 } from './start.ts';
-import { findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
+import { findCallEvents, findRouter, runCallWaiters, writeHandled, writeReceivedEvents } from './events.ts';
 import { formatCause, isPlainPath, maxPluginFileBytes, writeFileUnder } from '../read.ts';
 import { isOnSubject, type Run, type RunRecord } from '../types.ts';
 
@@ -36,6 +36,7 @@ const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
     if (!run) return yield* new TrackerError({ message: `no run ${id}` });
     const refused = call && findCommandRefusal(graph, call.source.actor, 'resume');
     if (refused) return yield* new TrackerError({ message: refused });
+    if (call && findCallEvents(yield* Stream.runCollect(store.read(id))).some(m => m.id === call.id)) return run;
     if (!outcome) return yield* new TrackerError({ message: `run ${id} is not parked by an engine error` });
     const workflow = graph.workflows[run.workflow];
     if (!workflow?.steps.some(s => s.name === run.step))
@@ -155,8 +156,6 @@ const dispatchInstruction = (
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
       return yield* refuse(`run ${call.run} is archived`);
-    const accepted = call.verb === 'start' ? undefined : yield* findAcceptedRun(call);
-    if (accepted) return [accepted];
     if (call.verb === 'resume' && call.run !== undefined) return [yield* resumeRun(graph, call.run, call)];
     if (call.verb === 'resume' && call.issue === undefined) {
       const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
@@ -164,6 +163,8 @@ const dispatchInstruction = (
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call, supplied);
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
+    const accepted = yield* findAcceptedRun(call);
+    if (accepted) return [accepted];
     if (call.verb === 'answer' && call.run !== undefined) {
       const changed = yield* tellRun(graph, call);
       if (changed) return changed;

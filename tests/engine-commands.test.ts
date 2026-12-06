@@ -963,6 +963,17 @@ describe('named delivery', () => {
     ]);
   });
 
+  it('refuses a retried resume once commands turn resume off', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun({ status: 'waiting', waiting: { on: 'engine' }, retried: true }));
+    const resume = makeCliCall('resume', { run: 'run-7', issue: 7 });
+    await run(runInstruction(merging, resume, undefined, true));
+    const off = { ...merging, commands: { resume: false } };
+    const refused = await run(Effect.flip(runInstruction(off, resume, undefined, true)));
+    expect(refused.message).toBe('resume is turned off here.');
+  });
+
   it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
     const answered = world();
     const one = services(answered, []);
