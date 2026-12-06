@@ -149,7 +149,7 @@ export const findAnswerer = (w: Workflow, step: string) => {
 };
 
 export const pickEventOutcome = (w: Workflow, run: Run, cleared: string | undefined, m: Event) =>
-  (m.call?.run === run.id ? getEventOutcome(w, run, m) : undefined) ??
+  ((m.call?.run ?? (m.call?.verb === 'stop' && run.id)) === run.id ? getEventOutcome(w, run, m) : undefined) ??
   (m.id === cleared ? ({ kind: 'answer', text: '' } as const) : undefined);
 
 export const makeRunContext = (graph: Graph, plugin: string) => ({

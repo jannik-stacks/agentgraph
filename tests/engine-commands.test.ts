@@ -873,14 +873,14 @@ describe('named delivery', () => {
     const where = world();
     const { run } = services(where, []);
     await run(putRun());
-    const stop = makeCliCall('stop', { issue: 7, workflow: 'issue', input: { why: 'enough' } });
-    await run(runInstruction(merging, stop, undefined, true));
+    const cancel = makeCliCall('cancel', { issue: 7, workflow: 'issue' });
+    await run(runInstruction(merging, cancel, undefined, true));
     const quiet = { ...flow, on: {} };
     const heard = await run(
       readEventOutcome({ ...merging, workflows: { issue: quiet } }, quiet, (await run(readRun))!)
     );
     expect([heard?.outcome, (await run(readCalls('run-7'))).map(c => c.run)]).toEqual([
-      { kind: 'stop', why: 'enough' },
+      { kind: 'ask', question: 'Cancelled. Answer with how to go on from here, or stop the run.' },
       ['run-7'],
     ]);
   });

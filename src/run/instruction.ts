@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
 import { readSubject, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
-import { type Instruction, type VerbCall, isRunOn, makePlacedCall, readIssueNumber } from '../event.ts';
+import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import { makeOutcomeLine } from '../trace.ts';
@@ -126,10 +126,9 @@ const tellRun = (graph: Graph, call: VerbCall) =>
 const findAcceptedRun = (call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    if (call.run === undefined && call.issue === undefined) return undefined;
-    const runs = call.run === undefined ? yield* store.list() : [yield* store.get(call.run)];
-    for (const r of runs.filter(r => r !== undefined).filter(r => isRunOn(r, call.issue)))
-      if ((yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;
+    const listed = call.issue === undefined ? [] : (yield* store.list()).filter(r => isRunOn(r, call.issue));
+    for (const r of call.run === undefined ? listed : [yield* store.get(call.run)])
+      if (r && (yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;
     return undefined;
   });
 
@@ -183,7 +182,7 @@ const dispatchInstruction = (
     const w = target && graph.workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
-    const named = target ? makePlacedCall(call, target.id) : call;
+    const named = target && call.verb !== 'stop' ? { ...call, run: target.id } : call;
     if (target) {
       yield* queueVerbCall(target, named);
       runCallWaiters((yield* Store).getRunDir(target.id));
