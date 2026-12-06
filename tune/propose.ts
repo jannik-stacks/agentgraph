@@ -397,7 +397,7 @@ export const propose = async (o: {
   cases?: string;
   model?: string;
 }): Promise<Proposal> => {
-  const dir = join(o.tune, 'cands', o.id);
+  const dir = join(o.tune, 'variants', o.id);
   if (existsSync(join(dir, 'proposal.md'))) throw new Error(`${dir} already has a proposal`);
   const tune = JSON.parse(readFileOrEmpty(join(o.tune, 'tune.json'))) as { cases: Record<string, string> };
   const cases = o.cases ?? [join(o.tune, 'cases'), join(o.tune, '..', 'cases')].find(d => existsSync(d));
@@ -417,9 +417,9 @@ export const propose = async (o: {
   const edit = [...edits.slice(turn), ...edits.slice(0, turn)].find(e => menu.includes(e));
   const before = tried(o.tune);
   const key = JSON.stringify({ proposer: o.proposer, from: relative(o.tune, o.from), ids, edit, tried: before.length });
-  const cands = join(o.tune, 'cands');
-  const again = (existsSync(cands) ? readdirSync(cands) : []).some(
-    id => readFileOrEmpty(join(cands, id, 'asked.json')) === key
+  const variants = join(o.tune, 'variants');
+  const again = (existsSync(variants) ? readdirSync(variants) : []).some(
+    id => readFileOrEmpty(join(variants, id, 'asked.json')) === key
   );
   const skip = !ids.length
     ? 'no cases to learn from'
