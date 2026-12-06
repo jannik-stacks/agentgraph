@@ -5,6 +5,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { TrackerError, findSubjects, readSubject, Subjects } from '../src/subjects.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { begin } from '../src/workflow.ts';
+import { getReplyKey } from '../src/run/events.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
@@ -1062,6 +1063,44 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, mute, { issue: 7, marked: true });
     await syncWithStarts(where, run, mute, { issue: 7, marked: true });
     expect([handled(), readComments(where, 8).length]).toEqual([1, 1]);
+  });
+
+  it('posts a refusal with its text, thread, key and receipt once, also when its handled line is lost', async () => {
+    const mute = {
+      ...merging,
+      workflows: {
+        issue: {
+          ...flow,
+          steps: flow.steps.map(s => (s.name === 'merge' ? (({ back: _back, ...rest }) => rest)(s) : s)),
+        },
+      },
+    };
+    const { where, run } = await ended();
+    const at = '2026-10-16T00:05:00.000Z';
+    say(where, inline(asked, at));
+    await syncWithStarts(where, run, mute, { issue: 7, marked: true });
+    const body = 'agentgraph did not answer this: no step of issue answers comments';
+    const operation = getReplyKey('run-7', `8:r-${at}`, 'refuse');
+    const receipt = () => readTrace(where.data, 'run-7').flatMap(t => ('applied' in t ? [t.applied] : []));
+    const first = receipt();
+    expect(first).toMatchObject([
+      { proposal: { kind: 'comment', body, under: `r-${at}` }, ok: true, operation, issue: 8 },
+    ]);
+    expect(readComments(where, 8).map(m => [m.comment!.body.split('\n\n⁂')[0], m.comment!.under])).toEqual([
+      [body, `r-${at}`],
+    ]);
+    const path = join(where.data, 'run-7', 'trace.jsonl');
+    writeFileSync(
+      path,
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(l => !l.includes('"handled"'))
+        .join('\n')
+    );
+    await syncWithStarts(where, run, mute, { issue: 7, marked: true });
+    expect(readComments(where, 8)).toHaveLength(1);
+    expect(receipt()).toEqual(first);
+    expect(readPendingKeys(where)).toEqual([]);
   });
 
   it('joins two replies to one comment and posts them once across a retry that reverses them', async () => {
