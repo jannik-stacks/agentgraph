@@ -16,6 +16,7 @@ import { Store, StoreError } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
+import { removeFallback } from './run/served.ts';
 import { type Run, type RunRecord } from './types.ts';
 
 const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
@@ -180,6 +181,7 @@ export const start = (
   return Effect.runPromise(
     program.pipe(
       one.slots ? Effect.provideService(slotsRef, one.slots) : identity,
+      Effect.ensuring(Effect.sync(() => removeFallback(one.data))),
       one.instance ? Effect.annotateLogs('instance', basename(one.instance.dir)) : identity
     ),
     { signal }

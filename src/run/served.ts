@@ -1,4 +1,4 @@
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { Instruction } from '../event.ts';
@@ -42,8 +42,13 @@ const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
     },
   };
   unserved.add(local);
-  serving.set(i.data, local);
+  serving.set(resolve(i.data), local);
   return local;
+};
+
+export const removeFallback = (data: string) => {
+  const local = serving.get(resolve(data));
+  if (local && unserved.has(local)) serving.delete(resolve(data));
 };
 
 export const findRunInstance = (graph: Graph, id: string) =>
