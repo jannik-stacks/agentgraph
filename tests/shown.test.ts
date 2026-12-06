@@ -1,7 +1,7 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
 import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } from '../src/plugins/posts.ts';
-import { formatContext } from '../src/plugins/context.ts';
+import { formatContext, formatSubjectContext } from '../src/plugins/context.ts';
 import type { IssueWithPull } from '../src/subjects.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../src/plugins/status.ts';
 import { type Issue } from '../src/event.ts';
@@ -275,6 +275,23 @@ describe('the agent context', () => {
     ]);
     expect(text).not.toContain('rename the helper');
     expect(text).toContain('Thanks');
+  });
+
+  it('formats aside remarks from the queued calls', () => {
+    const source = { origin: 'folder', actor: 'morgan', trusted: true };
+    const remark = { id: 'k1', verb: 'answer', input: { text: 'rename it', comment: 'c1' }, at: run.started, source };
+    const { header } = formatSubjectContext(
+      {
+        read: { issue: { ...issue, events: [] } },
+        remarks: [
+          { ...remark, issue: 7 },
+          { ...remark, id: 'k2', verb: 'stop', input: { why: 'enough' } },
+        ],
+        aside: { open: false, step: 'review' },
+      },
+      '7'
+    );
+    expect(header?.split('\n\n').slice(1, 3)).toEqual(['id 7:c1, @morgan: rename it', 'id 0:k2, @morgan: enough']);
   });
 });
 
