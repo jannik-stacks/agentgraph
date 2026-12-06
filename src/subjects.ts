@@ -114,6 +114,22 @@ export const ReadBase = Rpc.make('checkout.base', {
   error: TrackerError,
 });
 
+export const FindHolds = Rpc.make('runs.held', {
+  payload: {
+    listing: Schema.Array(Issue),
+    stacks: Schema.Boolean,
+    runs: Schema.Array(Run.mapFields(Struct.omit(['meta']))),
+    live: Schema.Array(Schema.Struct({ id: Schema.String, template: Schema.String })),
+    issues: Schema.Array(Issue),
+    tried: Schema.Array(PositiveInt),
+  },
+  success: Schema.Struct({
+    held: Schema.Record(Schema.String, Schema.String),
+    need: Schema.optionalKey(Schema.Array(PositiveInt)),
+  }),
+  error: TrackerError,
+});
+
 export const CheckoutCredential = Schema.Struct({
   url: Schema.String.check(Schema.isPattern(/^https:\/\/[^\s"]+\/$/)),
   header: Schema.String.check(Schema.isPattern(/^[^\r\n]+$/)),
@@ -241,6 +257,19 @@ export const readContext = (subject: Subject, payload: Rpc.Payload<typeof ReadCo
 
 export const readSubject = (n: Subject | number) =>
   Effect.flatMap(Subjects, s => s.read(typeof n === 'number' ? makeSubject(s.tracker, n) : n));
+export const readNeededSubjects = <A extends { need?: readonly number[] }, E, R>(
+  ask: (read: { issues: Issue[]; tried: number[] }) => Effect.Effect<A, E, R>
+) =>
+  Effect.gen(function* () {
+    const read = { issues: [] as Issue[], tried: [] as number[] };
+    let answer = yield* ask(read);
+    while (answer.need) {
+      read.tried.push(...answer.need);
+      read.issues.push(...(yield* Effect.filterMapEffect(answer.need, n => Effect.result(readSubject(n)))));
+      answer = yield* ask(read);
+    }
+    return answer;
+  });
 export const findSubjects = (filter: SubjectFilter = {}) => Effect.flatMap(Subjects, s => s.find(filter));
 
 export const writeSubject = (issue: number, proposal: typeof Draft.Type, work?: Checkout) =>

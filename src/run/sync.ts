@@ -1,5 +1,13 @@
 import { Effect, Schema, Stream } from 'effect';
-import { findSubjects, readSubject, Subjects, writeSubject, TrackerError } from '../subjects.ts';
+import {
+  FindHolds,
+  findSubjects,
+  readNeededSubjects,
+  readSubject,
+  Subjects,
+  writeSubject,
+  TrackerError,
+} from '../subjects.ts';
 import {
   type Event,
   type VerbCall,
@@ -45,7 +53,7 @@ import { runStatusHooks, runUnaskedStatusHooks } from './live.ts';
 import { findResumedStart, makeRunStart, queueVerbCall } from './start.ts';
 import { runAside } from './aside.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
-import { findHold, findRunPull, formatRunBranch } from './pull/branch.ts';
+import { findRunPull, formatRunBranch } from './pull/branch.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, type Trace } from '../types.ts';
 
@@ -480,14 +488,22 @@ const runEach = (
       )
     : Effect.map(Effect.forEach(runs, f, { concurrency: graph.limits.parallel }), rs => rs.filter(r => !!r));
 
-const driveRunningRuns = (s: SyncState, listed: readonly Run[]) =>
+const driveRunningRuns = (s: SyncState, all: Run[], listed: readonly Run[]) =>
   Effect.gen(function* () {
     const { graph, issues } = s;
     const live = listed.filter(r => r.status === 'running' && graph.workflows[r.workflow]);
-    const holds = new Map(
-      yield* Effect.forEach(live, r => Effect.map(findHold(graph, r, issues), why => [r.id, why] as const))
-    );
-    const hold = (r: Run) => holds.get(r.id);
+    const branched = live.flatMap(({ id, workflow }) => {
+      const template = graph.workflows[workflow]!.branch;
+      return template === undefined ? [] : [{ id, template }];
+    });
+    const { held } = branched.length
+      ? yield* readNeededSubjects(read =>
+          Effect.flatMap(Subjects, x =>
+            x.send(FindHolds, { listing: issues, stacks: !!graph.stacks, runs: all, live: branched, ...read })
+          )
+        )
+      : { held: {} };
+    const hold = (r: Run) => held[r.id];
     yield* Effect.forEach(
       live.filter(r => r.reason !== hold(r)),
       before =>
@@ -518,8 +534,9 @@ export const syncIssue = (
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     yield* catchUpWaitingRuns(s);
-    const listed = (yield* s.store.list()).filter(s.mine);
-    const driven = yield* driveRunningRuns(s, listed);
+    const all = yield* s.store.list();
+    const listed = all.filter(s.mine);
+    const driven = yield* driveRunningRuns(s, all, listed);
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));
     yield* runUnaskedStatusHooks(s.graph, [...new Map([...listed, ...driven, ...ended].map(r => [r.id, r])).values()]);

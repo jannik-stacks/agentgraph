@@ -11,7 +11,7 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, getEvents, readContext, readSubject, writeSubject } from '../../subjects.ts';
+import { findSubjects, getEvents, readContext, readNeededSubjects, readSubject, writeSubject } from '../../subjects.ts';
 import { findBranchPull, type Issue, type Applied, readIssueNumber, type Subject } from '../../event.ts';
 import type { Push, Rebase } from '../../proposal.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -136,16 +136,8 @@ export const readBaseGain = (subject: Subject, work: Checkout, base: string, fro
     const sandbox = yield* Sandbox;
     const log = yield* sandbox.readLog({ work, from, to: onto });
     const diff = yield* sandbox.readDiff({ work, from, to: onto });
-    const issues: Issue[] = [];
-    const tried: number[] = [];
-    const ask = () => readContext(subject, { gain: { base, from, onto, log, diff, issues, tried } });
-    let answer = yield* ask();
-    while (answer.need) {
-      tried.push(...answer.need);
-      issues.push(...(yield* Effect.filterMapEffect(answer.need, n => Effect.result(readSubject(n)))));
-      answer = yield* ask();
-    }
-    return answer.gain!;
+    return (yield* readNeededSubjects(read => readContext(subject, { gain: { base, from, onto, log, diff, ...read } })))
+      .gain!;
   });
 
 export const runCatchUp = (w: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>

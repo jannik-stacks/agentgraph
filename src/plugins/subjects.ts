@@ -8,6 +8,7 @@ import { IssueProposal, Proposal } from './proposal.ts';
 import {
   FindSubjects,
   makeTrackerError,
+  FindHolds,
   ReadBase,
   ReadCheckoutToken,
   ReadContext,
@@ -27,7 +28,7 @@ import { ReadEvents } from './requests.ts';
 import type { PushReceipt } from '../types.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
-import { pickCheckout } from './checkout.ts';
+import { findHolds, pickCheckout } from './checkout.ts';
 
 export const ReadTrackerNotes = Rpc.make('tracker.notes', {
   success: Schema.Array(Schema.String),
@@ -64,6 +65,7 @@ const open = {
   token: ReadCheckoutToken,
   tracker: ReadTracker,
   notes: ReadTrackerNotes,
+  held: FindHolds,
 };
 
 type Handlers<T, H> = {
@@ -334,7 +336,7 @@ const catchWrite =
 type TrackerHandlers = Omit<SubjectHandlers, 'settle' | 'say' | 'write' | 'base'> & {
   write?: WriteHandler;
   base?: (payload: undefined, host: RequestHost) => Effect.Effect<string, TrackerError>;
-} & Handlers<typeof open, RequestHost>;
+} & Handlers<Omit<typeof open, 'held'>, RequestHost>;
 
 const sayLocally =
   (write: WriteHandler, tracker: NonNullable<TrackerHandlers['tracker']>) =>
@@ -372,6 +374,10 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
           find: branch => find({ branch }, host),
           base: base(undefined, host),
         })),
+    held:
+      find &&
+      ((payload: Rpc.Payload<typeof FindHolds>, host: RequestHost) =>
+        findHolds(payload, branch => find({ branch }, host))),
     context: (payload: Rpc.Payload<typeof ReadContext>, host: SubjectHost) =>
       Effect.succeed(formatSubjectContext(payload, host.subject.id)),
     ...(caught && {

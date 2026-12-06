@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { findBranchPull, type Issue, isRunOn } from '../event.ts';
-import type { ReadBase, ReadSubject, TrackerError } from '../subjects.ts';
+import type { FindHolds, ReadBase, ReadSubject, TrackerError } from '../subjects.ts';
 import type { Run } from '../types.ts';
 import { formatParagraphs, formatSettled, formatTemplate } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -18,6 +18,50 @@ const findStackBase = (template: string | undefined, stacksOn: number, open: rea
   const pull = on?.pull ? on : findBranchPull([...open], branch);
   return pull?.pull && { pull: pull.number, branch: pull.pull.branch, sha: pull.pull.head };
 };
+
+export const findHolds = (
+  { listing, stacks, runs, live, issues, tried }: Rpc.Payload<typeof FindHolds>,
+  find: Reads['find']
+) =>
+  Effect.gen(function* () {
+    const need = new Set<number>();
+    const isLanded = (template: string, n: number) => {
+      const parent = issues.find(t => t.number === n);
+      if (!tried.includes(n)) need.add(n);
+      if (!parent) return Effect.succeed(true);
+      if (parent.pull) return Effect.succeed(parent.state === 'merged');
+      const branch =
+        runs
+          .filter(r => isRunOn(r, n) && !!r.checkout?.branch)
+          .toSorted((a, b) => a.started.localeCompare(b.started))
+          .at(-1)?.checkout?.branch ?? formatTemplate(template, parent);
+      return find(branch).pipe(
+        Effect.map(found => found.some(p => p.pull?.branch === branch && p.state === 'merged')),
+        Effect.catch(e => Effect.as(Effect.logWarning(`stack parent #${n}`, e), true))
+      );
+    };
+    const held: Record<string, string> = {};
+    for (const { id, template } of live) {
+      const r = runs.find(r => r.id === id);
+      const t = r && listing.find(t => isRunOn(r, t.number));
+      if (!t) continue;
+      const closes = (t.dependsOn ?? []).filter(n => listing.some(o => o.number === n)).map(n => `#${n}`);
+      const on = stacks && !r.checkout ? t.stacksOn : undefined;
+      const parent = listing.find(o => o.number === on);
+      const waits = parent && !findStackBase(template, on!, listing);
+      const dropped = on !== undefined && !parent && !(yield* isLanded(template, on));
+      const until = [
+        closes.length && `${closes.join(', ')} ${closes.length > 1 ? 'close' : 'closes'}`,
+        waits && `#${on} has a pull request`,
+      ].filter(Boolean);
+      const why = [
+        until.length && `until ${until.join(' and ')}`,
+        dropped && `#${on}, which it stacks on, closed without a merged pull request`,
+      ].filter(Boolean);
+      if (why.length) held[id] = why.join('; ');
+    }
+    return need.size ? { held, need: [...need] } : { held };
+  });
 
 export const pickCheckout = (
   { workflow, run: id, stacks, template, base, issue, listing = [], runs, taken }: Rpc.Payload<typeof ReadBase>,
