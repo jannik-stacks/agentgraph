@@ -19,10 +19,10 @@ import {
   Subjects,
   TrackerError,
 } from '../src/subjects.ts';
-import { findIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
+import { findIssueStatus, readIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
 import { FindWrite, type SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, readConfiguredPlugins, settings } from '../src/services.ts';
-import { tmp } from './kit.ts';
+import { fakeCall, makeRun, tmp } from './kit.ts';
 import { type Checkout } from '../src/types.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
@@ -589,7 +589,49 @@ describe('githubTracker', () => {
     expect(new Set(found).size).toBe(1);
     expect(f.calls.filter(c => /\/(issues|pulls)\//.test(c.path)).map(c => c.path)).toEqual([
       '/repos/o/r/issues/7',
+      '/repos/o/r/issues/7/parent',
       ...(isPull ? ['/repos/o/r/pulls/7'] : []),
+    ]);
+  });
+
+  it('resolves a child pull with a parent branch template in status summaries without a checkout', async () => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/parent': issue(3),
+      'GET /repos/o/r/pulls': [
+        { ...issue(8), ...pull(8, { head: { ref: 'agentgraph/3-7', sha: 'head8', repo: { full_name: 'o/r' } } }) },
+      ],
+      'GET /repos/o/r/issues/8': issue(8, { pull_request: {} }),
+      'GET /repos/o/r/pulls/8': pull(8, { head: { ref: 'agentgraph/3-7', sha: 'head8', repo: { full_name: 'o/r' } } }),
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const run = {
+      ...makeRun({ id: 'child', status: 'waiting' }),
+      subject: makeSubject({ plugin: 'github' }, 7),
+      instance: 'app',
+      steps: ['work'],
+    };
+    const status = await readIssueStatus(run, {
+      plugin: 'github',
+      call: fakeCall({
+        readInstances: () => [
+          { name: 'app', repo: 'o/r', every: 1, data: '', on: {}, branches: { issue: 'agentgraph/{parent}-{issue}' } },
+        ],
+        listRuns: () => [run],
+        listCalls: () => [],
+      }),
+      open: () => ({
+        read: reads.issue,
+        find: reads.find,
+        setStatus: () => Effect.void,
+        setHeader: () => Effect.void,
+        write: () => Effect.succeed(undefined),
+      }),
+    });
+    expect(status).toBe('needs-review');
+    expect(f.calls.filter(c => c.path.startsWith('/repos/o/r/pulls')).map(c => c.path)).toEqual([
+      '/repos/o/r/pulls?state=open&head=o%3Aagentgraph%2F3-7&per_page=100',
+      '/repos/o/r/pulls/8',
     ]);
   });
 

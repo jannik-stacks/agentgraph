@@ -784,8 +784,12 @@ export const makeGithub = (
         const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
         const isPull = !!issue.pull_request;
         if (!history) {
+          const parent = yield* readParent(number);
           const pull = isPull ? yield* gh<RestPull>('GET', `${repo}/pulls/${number}`) : undefined;
-          return { ...toIssue(issue, self, yield* may(issue.user, issue.author_association), pull), events: [] };
+          return {
+            ...toIssue(issue, self, yield* may(issue.user, issue.author_association), pull, parent?.number),
+            events: [],
+          };
         }
         const none = Effect.succeed([]);
         const [comments, parent, pull, lined, reviews, commits, events] = yield* Effect.all(
