@@ -7,6 +7,7 @@ import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
+import { readEventOutcome } from '../src/run/events.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
@@ -14,10 +15,11 @@ import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { queueVerbCall } from '../src/run/start.ts';
+import type { Run } from '../src/types.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
 import { readTrace, say, services, world, driveStored } from './world.ts';
-import { addTestHook, reply, start } from './fixtures.ts';
+import { addTestHook, makeCliCall, reply, start } from './fixtures.ts';
 import { callAs, git, issuePath, makeIssueSubject, writeIssueAt } from './kit.ts';
 
 const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
@@ -796,5 +798,93 @@ describe('engine commands', () => {
       'issue has no step nonexistent',
       0,
     ]);
+  });
+});
+
+describe('named delivery', () => {
+  const flow = merging.workflows.issue;
+  const putRun = (more: Partial<Run> = {}) =>
+    Effect.flatMap(Store, s =>
+      Effect.as(
+        s.put({
+          ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          ...more,
+        }),
+        undefined
+      )
+    );
+  const readRun = Effect.flatMap(Store, s => s.get('run-7'));
+  const readCalls = (id: string) =>
+    Effect.flatMap(Store, s =>
+      Effect.map(Stream.runCollect(s.read(id)), lines => lines.flatMap(t => ('call' in t ? [t.call] : [])))
+    );
+  const queued = { fork: () => Effect.void };
+
+  it('stops an engine-parked run with a stop that names only the issue', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun({ status: 'waiting', waiting: { on: 'engine' }, retried: true }));
+    await run(runInstruction(merging, makeCliCall('stop', { issue: 7, input: { why: 'enough' } })));
+    expect(await run(readRun)).toMatchObject({ status: 'stopped', reason: 'enough' });
+  });
+
+  it('takes only a stop on a running run, and both for a session that asks for queued calls', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun());
+    const told = makeCliCall('answer', { issue: 7, input: { text: 'use v2' } });
+    await run(runInstruction(merging, told, undefined, true));
+    const heard = await run(readEventOutcome(merging, flow, (await run(readRun))!));
+    await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
+    const running = (await run(readRun))?.status;
+    const stop = makeCliCall('stop', { issue: 7, input: { why: 'enough' } });
+    await run(runInstruction(merging, stop, undefined, true));
+    const both = await run(readEventOutcome(merging, flow, (await run(readRun))!));
+    await run(syncIssue(merging, { issue: 7, marked: true, ...queued }));
+    expect([heard?.outcome, running, both?.outcome, (await run(readRun))?.status]).toEqual([
+      { kind: 'answer', text: 'use v2' },
+      'running',
+      { kind: 'stop', why: 'enough' },
+      'stopped',
+    ]);
+  });
+
+  it('moves a run at a human wait with a move that names only the issue', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    await run(runInstruction(merging, makeCliCall('move', { issue: 7, input: { move: 'pass' } })));
+    expect((await run(readRun))?.status).toBe('done');
+  });
+
+  it('clears a plugin wait with a queued call that changes nothing else', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(putRun({ status: 'waiting', waiting: { on: 'github', why: 'checks are red' } }));
+    const cancel = makeCliCall('cancel', { run: 'run-7', issue: 7 });
+    const stored = (await run(readRun))!;
+    await run(queueVerbCall(stored, cancel));
+    const heard = await run(readEventOutcome(merging, flow, stored));
+    expect([heard?.outcome, heard?.events.map(m => m.id)]).toEqual([{ kind: 'answer', text: '' }, [cancel.id]]);
+  });
+
+  it('hands a run an answer to an issue with no live run its call, but not a restart that started it', async () => {
+    const answered = world();
+    const one = services(answered, []);
+    const told = makeCliCall('answer', { issue: 7, input: { text: 'go' } });
+    const [begun] = await one.run(runInstruction(merging, told, undefined, true));
+    const heard = await one.run(readEventOutcome(merging, flow, begun!));
+    const restarted = world();
+    const two = services(restarted, []);
+    await two.run(putRun({ status: 'done', ended: '2026-10-16T00:00:02.000Z' }));
+    const restart = makeCliCall('restart', { issue: 7, input: { step: 'implement' } });
+    const [again] = await two.run(runInstruction(merging, restart, undefined, true));
+    const calls = await two.run(readCalls(again!.id));
+    expect([
+      heard?.outcome,
+      again!.id === 'run-7',
+      calls.map(c => c.verb),
+      await two.run(readEventOutcome(merging, flow, again!)),
+    ]).toEqual([{ kind: 'answer', text: 'go' }, false, ['restart'], undefined]);
   });
 });
