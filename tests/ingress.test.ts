@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
+import { Subjects } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
 import { makeCliCall, reply, start } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
@@ -28,12 +29,20 @@ const putReviewRun = Effect.flatMap(Store, s =>
   })
 );
 
+const listLate = (listed: number[]) =>
+  Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s =>
+      Subjects.of({ ...s, find: filter => (listed.push(1) === 1 ? Effect.succeed([]) : s.find(filter)) })
+    )
+  );
+
 describe('call ingress', () => {
   it('sends a call on a pull request to the run whose template branch it is, before any checkout', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
-    await run(runGatedInstruction(merging, stop({ issue: 8 })));
+    await run(runInstruction(merging, stop({ issue: 8 })));
     expect(await readStatus(run, 'run-7')).toBe('stopped');
   });
 
@@ -41,7 +50,7 @@ describe('call ingress', () => {
     const where = world();
     const { run } = services(where, []);
     await run(waiting(where));
-    await run(runGatedInstruction(merging, stop({ run: 'run-7', issue: 8 })));
+    await run(runInstruction(merging, stop({ run: 'run-7', issue: 8 })));
     expect(await readStatus(run, 'run-7')).toBe('stopped');
     const calls = readTrace(where.data, 'run-7').flatMap(t => ('call' in t ? [t.call] : []));
     expect(calls).toMatchObject([{ issue: 7, on: 8 }]);
@@ -51,8 +60,23 @@ describe('call ingress', () => {
     const where = world();
     const { run } = services(where, []);
     await run(Effect.andThen(waiting(where), putReviewRun));
-    await run(runGatedInstruction(merging, stop({ issue: 8 })));
+    await run(runInstruction(merging, stop({ issue: 8 })));
     expect([await readStatus(run, 'run-7'), await readStatus(run, 'a-8')]).toEqual(['stopped', 'running']);
+  });
+
+  it('reads the owner once, so a listing that changes mid-call cannot move it off its gate', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const listed: number[] = [];
+    const refused = await run(
+      Effect.flip(runInstruction(merging, stop({ issue: 8 }))).pipe(Effect.provide(listLate(listed)))
+    );
+    expect([refused.message, listed.length, await readStatus(run, 'run-7')]).toEqual([
+      'no live run on #8 to stop',
+      1,
+      'waiting',
+    ]);
   });
 
   it('starts on the subject a start names, even when another run owns it', async () => {
@@ -70,7 +94,7 @@ describe('call ingress', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const said = makeCliCall('answer', { issue: 8, input: { text: 'fix it', under: 'r1' } });
-    const refused = await run(Effect.flip(runGatedInstruction(merging, said)));
+    const refused = await run(Effect.flip(runInstruction(merging, said)));
     expect(refused.message).toBe('no review comment r1 on #8');
   });
 

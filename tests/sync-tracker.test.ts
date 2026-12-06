@@ -9,7 +9,7 @@ import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { findRunInstance, getServed, useFallback, serving } from '../src/run/served.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
-import { runGatedInstruction } from '../src/run/instruction.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
@@ -119,7 +119,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const poll = () =>
     takeStarts(where, services(where, []).run, graph, instruction =>
       Effect.runPromise(
-        syncTracker(drives, fork => runGatedInstruction(graph, instruction, drives.gates, undefined, true, fork)).pipe(
+        syncTracker(drives, fork => runInstruction(graph, instruction, undefined, true, drives.gates, fork)).pipe(
           Effect.provide(layer),
           Effect.provideService(slotsRef, slots)
         )

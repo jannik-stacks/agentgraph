@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
-import { runGatedInstruction } from './run/instruction.ts';
+import { runInstruction } from './run/instruction.ts';
 import type { Instruction } from './event.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
@@ -156,7 +156,7 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runGatedInstruction(graph, one.instruction, pool?.gates, one.meta, one.queue, fork)
+        ? runInstruction(graph, one.instruction, one.meta, one.queue, pool?.gates, fork)
         : one.issue === 'all'
           ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
           : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });

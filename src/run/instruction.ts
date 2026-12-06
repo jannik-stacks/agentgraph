@@ -123,14 +123,13 @@ const tellRun = (graph: Graph, call: VerbCall) =>
     return [marked];
   }).pipe(Effect.scoped);
 
-export const runInstruction = (
+const dispatchInstruction = (
   graph: Graph,
-  given: Instruction,
+  call: Instruction,
   meta?: Run['meta'],
   queue?: boolean
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const call = yield* readOwner(graph, given);
     if (!('verb' in call)) {
       const { checks, kind: _kind, issue, ...where } = call;
       const unknown = checks.filter(name => !(name in graph.checks));
@@ -183,21 +182,19 @@ export const runInstruction = (
     return yield* syncIssue(graph, queue ? { ...sync, fork: () => Effect.void } : sync);
   });
 
-export const runGatedInstruction = (
+export const runInstruction = (
   graph: Graph,
   given: Instruction,
-  gates = new Map<number, Semaphore.Semaphore>(),
   meta?: Run['meta'],
   queue?: boolean,
+  gates = new Map<number, Semaphore.Semaphore>(),
   fork?: DriveFork
 ) =>
   Effect.gen(function* () {
     const call = yield* readOwner(graph, given);
-    const id = 'run' in call ? call.run : undefined;
-    const run = id === undefined ? undefined : yield* Effect.flatMap(Store, s => s.get(id));
-    const issue = run ? readIssueNumber(run.subject) : 'issue' in call ? call.issue : undefined;
-    const driven = runInstruction(graph, call, meta, queue);
-    const runs = yield* issue === undefined || (queue && run) ? driven : getGate(gates, issue).withPermits(1)(driven);
+    const driven = dispatchInstruction(graph, call, meta, queue);
+    const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;
+    const runs = yield* gate ? getGate(gates, gate).withPermits(1)(driven) : driven;
     const findParentIssues = (touched: readonly RunRecord[]) =>
       Effect.gen(function* () {
         const store = yield* Store;
@@ -221,7 +218,8 @@ export const runGatedInstruction = (
         Effect.catch(e => Effect.logError(`drive #${n}`, e)),
         Effect.as(undefined)
       );
-    const idle = 'verb' in call && call.verb === 'wake' && run !== undefined && !verbTable.wake.apply(run);
+    const idle =
+      'verb' in call && call.verb === 'wake' && call.run && runs.some(r => isOnSubject(r) && !verbTable.wake.apply(r));
     if (queue && fork && tag && !idle)
       yield* Effect.forEach(new Set(runs.filter(isOnSubject).map(r => readIssueNumber(r.subject))), n =>
         fork(`${tag}:${n}`, drive(n, stopped))

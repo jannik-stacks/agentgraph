@@ -5,7 +5,7 @@ import { Effect, Result, Semaphore, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
-import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -412,7 +412,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const started = run(runGatedInstruction(small, call, new Map([[7, gate]]), undefined, true));
+    const started = run(runInstruction(small, call, undefined, true, new Map([[7, gate]])));
     await new Promise(done => setTimeout(done, 300));
     const before = await run(Effect.flatMap(Store, s => s.list()));
     await Effect.runPromise(Semaphore.release(gate, 1));
@@ -447,7 +447,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    await run(runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect)));
+    await run(runInstruction(small, call, undefined, true, new Map(), (_, effect) => Effect.asVoid(effect)));
     const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
     expect([(await run(Effect.flatMap(Store, s => s.get(child.id))))?.status, woken.length]).toEqual(['stopped', 1]);
   });
@@ -481,9 +481,7 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const stopping = run(
-      runGatedInstruction(small, call, new Map(), undefined, true, (_, effect) => Effect.asVoid(effect))
-    );
+    const stopping = run(runInstruction(small, call, undefined, true, new Map(), (_, effect) => Effect.asVoid(effect)));
     await new Promise(done => setTimeout(done, 300));
     await run(Effect.flatMap(Store, s => s.put({ ...child, status: 'stopped', ended: new Date().toISOString() })));
     await release();

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Semaphore } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { runGatedInstruction, runInstruction } from '../src/run/instruction.ts';
+import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -287,9 +287,7 @@ describe('syncIssue', () => {
     await run(waiting(where));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
     const held = new Map([[7, Semaphore.makeUnsafe(0)]]);
-    const queued = await run(
-      runGatedInstruction(merging, said, held, undefined, true).pipe(Effect.timeout('5 seconds'))
-    );
+    const queued = await run(runInstruction(merging, said, undefined, true, held).pipe(Effect.timeout('5 seconds')));
     expect(queued.map(r => r.id)).toEqual(['run-7']);
   });
 
