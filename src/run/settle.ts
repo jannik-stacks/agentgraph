@@ -155,16 +155,11 @@ export const writeProposals = (
         pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
       );
     }
-    const isFiling = (w: (typeof plan)[number]) => 'relation' in w.proposal;
-    const ahead = (w: (typeof plan)[number], i: number) =>
-      plan.slice(0, i).filter(o => isFiling(o) && o.answers === w.answers).length;
     const writes = plan.map((w, i) => ({
       ...w,
       operation: checkout
         ? getOperationKey(run, n, w.proposal, `land:${pushes.length + i}`)
-        : isFiling(w)
-          ? getSha(JSON.stringify([run.id, w.answers, 'issue', ahead(w, i)]))
-          : getReplyKey(run.id, w.answers),
+        : (w.operation ?? getReplyKey(run.id, w.answers)),
     }));
     const replies = checkout
       ? []

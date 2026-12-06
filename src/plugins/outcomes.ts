@@ -2,6 +2,7 @@ import { Effect, Result, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
 import { Event, findAnswered, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
+import { getSha } from '../hash.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId } from '../proposal.ts';
 import { Drafted, IssueProposal } from './proposal.ts';
@@ -269,7 +270,7 @@ const makePlan = (
   const writes = drafted.filter(p => !engineKinds.has(p.kind));
   const ordered = [...writes.filter(p => !('relation' in p)), ...writes.filter(p => 'relation' in p)];
   const placed = pickCommentPlaces(run, ordered, to, aside !== undefined);
-  return ordered.map((p, i) => {
+  const planned = ordered.map((p, i) => {
     const [issue, q] = placed[i]!;
     const answered = aside === undefined ? undefined : findAnswered(run, 'under' in p ? p.under : undefined);
     const on =
@@ -288,6 +289,11 @@ const makePlan = (
       ...(on && { on }),
       ...(answered && { answers: formatEventKey(answered.issue, answered) }),
     };
+  });
+  const isFiling = (w: (typeof planned)[number]) => aside !== undefined && 'relation' in w.proposal;
+  return planned.map((w, i) => {
+    const ahead = planned.slice(0, i).filter(o => isFiling(o) && o.answers === w.answers).length;
+    return isFiling(w) ? { ...w, operation: getSha(JSON.stringify([run.id, w.answers, 'issue', ahead])) } : w;
   });
 };
 

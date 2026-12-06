@@ -243,3 +243,41 @@ test('a recorded frozen world lands its comment, pull request and label under th
     ]
   `);
 });
+
+const asideIssueKeys = [
+  'b3a4a57f750dec28489a1c576f040058cc959f6fc0af518bc10b96ec392bb904',
+  'eff27ad45e5df1fcb8aa681de720845ca8956657fe3adaefcc5129d16fb4aeba',
+  '9bcbf643f7af0fd59280896cfd10ec8ea49115026628a53ee62558032170af70',
+];
+
+test('an aside lands its follow-up issues and replies under the keys they had before', async () => {
+  const run = fresh();
+  const on = { issue: 8, under: 'r2' };
+  const yes: Proposal = { kind: 'comment', body: 'Yes.', under: '8:e2' };
+  const issue = { kind: 'issue', relation: 'follow-up', title: 'Tidy', body: '## Done when\nTidy' } as const;
+  const plan = [
+    { proposal: yes, on, answers: '8:e2' },
+    { proposal: issue, on, answers: '8:e2', operation: asideIssueKeys[0] },
+    { proposal: { ...issue, title: 'More' }, on, answers: '8:e2', operation: asideIssueKeys[1] },
+    { proposal: issue, answers: '7:c1', operation: asideIssueKeys[2] },
+  ];
+  const { settles, layer } = recordSettles();
+  await Effect.runPromise(
+    writeProposals(run, [], plan).pipe(Effect.provide(Layer.merge(layer, fileStore(world().data))))
+  );
+  const { writes, replies } = settles[0]!;
+  expect([writes.map(w => w.operation), replies?.map(r => r.operation)]).toMatchInlineSnapshot(`
+    [
+      [
+        "2d4b1231a4bd1b3f2455d85733a57fc103a768fd6e227aafdeabaed62160286c",
+        "b3a4a57f750dec28489a1c576f040058cc959f6fc0af518bc10b96ec392bb904",
+        "eff27ad45e5df1fcb8aa681de720845ca8956657fe3adaefcc5129d16fb4aeba",
+        "9bcbf643f7af0fd59280896cfd10ec8ea49115026628a53ee62558032170af70",
+      ],
+      [
+        "2d4b1231a4bd1b3f2455d85733a57fc103a768fd6e227aafdeabaed62160286c",
+        "6de7c2617b29e67760771ac970db5780f9298f6be7ce2860f863866fac67279b",
+      ],
+    ]
+  `);
+});

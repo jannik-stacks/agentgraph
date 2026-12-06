@@ -156,6 +156,7 @@ export const Write = Schema.Struct({
   proposal: Draft,
   on: Schema.optionalKey(Schema.Struct({ issue: PositiveInt, under: OptionalText })),
   answers: OptionalText,
+  operation: OptionalText,
 });
 
 export const Frozen = Schema.Struct({

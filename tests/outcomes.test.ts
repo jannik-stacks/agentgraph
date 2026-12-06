@@ -278,7 +278,36 @@ describe('outcome tools', () => {
     });
     expect((await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context)).plan).toEqual([
       { proposal: { kind: 'comment', body: 'Yes.', under: '8:e2' }, on: { issue: 8, under: 'r2' }, answers: '8:e2' },
-      { proposal: follow, on: { issue: 8, under: 'r2' }, answers: '8:e2' },
+      {
+        proposal: follow,
+        on: { issue: 8, under: 'r2' },
+        answers: '8:e2',
+        operation: 'dc4b5357ffc0ebd4ba2f6a82e030ae13c218782a2cd8286f60e0fb4316d1be0b',
+      },
+    ]);
+  });
+
+  it('names each follow-up issue of an aside by the remark it answers and its place among them', async () => {
+    const w = makeWorld();
+    const issue = { kind: 'issue', title: 'Tidy', body: done, relation: 'follow-up' };
+    w.keep(
+      { kind: 'comment', body: 'Yes.', under: '8:e2' },
+      { ...issue, under: '8:e2' },
+      { ...issue, title: 'More', under: '8:e2' },
+      { ...issue, under: '7:c1' }
+    );
+    const answering = run('merge', {
+      replyTo: [
+        { issue: 7, id: 'c1' },
+        { issue: 8, id: 'e2', under: 'r2' },
+      ],
+    });
+    const { plan } = await takeOutcomeDrafts({ run: answering, frozen: [], aside: 'merge' }, w.context);
+    expect(plan!.map(p => [p.answers, p.operation])).toEqual([
+      ['8:e2', undefined],
+      ['8:e2', 'dc4b5357ffc0ebd4ba2f6a82e030ae13c218782a2cd8286f60e0fb4316d1be0b'],
+      ['8:e2', '08315a379d8c46857eee1eed5146697a98b8d93b274003010946c3b25ce9f2d8'],
+      ['7:c1', '93062885ec97fb509c5964800ea11cac18ed279fb47e8129f183b54597a48560'],
     ]);
   });
 
