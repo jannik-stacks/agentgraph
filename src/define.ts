@@ -233,9 +233,9 @@ export const definePlugin = <
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
     const run = runHook(request, async (payload, host) => hook(payload, (await open(host, tag)) as never), hook);
+    if (Object.hasOwn(handlers, tag)) throw new Error(`plugin ${name} handles ${tag} twice`);
     if (shipped) on[shipped.hook] = run;
     else {
-      if (Object.hasOwn(handlers, tag)) throw new Error(`plugin ${name} handles ${tag} twice`);
       handlers[tag] = { ...describeRequest(request), hook: run };
     }
   }

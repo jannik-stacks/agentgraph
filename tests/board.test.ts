@@ -8,6 +8,7 @@ import { folder } from '../examples/plugins/trackers/folder.ts';
 import { definePlugin, makeHandler, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { ReadStatus } from '../src/plugins/status.ts';
+import { sent } from '../src/requests.ts';
 import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
 
 const settings = {
@@ -192,6 +193,14 @@ describe('definePlugin', () => {
         hooks: { 'github.setField': async () => {} },
       },
       'plugin shared handles github.setField twice',
+    ],
+    [
+      {
+        name: 'lifecycle',
+        handlers: makeHandler(sent['instances.changed'].request, async () => undefined),
+        hooks: { 'instances.changed': async () => undefined },
+      },
+      'plugin lifecycle handles instances.changed twice',
     ],
     [
       { name: 'odd', handles: [Odd], hooks: { 'test.odd': async () => {} } },
