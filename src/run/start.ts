@@ -1,11 +1,11 @@
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { Effect, Option, Schedule, Stream, Struct } from 'effect';
+import { Effect, Option, Schedule, Schema, Stream, Struct } from 'effect';
 import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, readBranchTemplates } from '../workflow.ts';
-import { type Applied, type VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
-import { startRun, Store } from '../store.ts';
+import { type Applied, VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
+import { startRun, Store, writeFileAtomic } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
@@ -13,7 +13,8 @@ import { findRouter, pickTriggerSettings, writeReceivedEvents } from './events.t
 import { runStatusHooks } from './live.ts';
 import { isCommand, pickVerbTarget } from '../verbs.ts';
 import { PlaceCall } from '../plugins/place/requests.ts';
-import { formatCause, writeFileUnder } from '../read.ts';
+import { formatCause, parseJson, readRecordSync, writeFileUnder } from '../read.ts';
+import { Flag } from '../exec.ts';
 import { type Run } from '../types.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -65,10 +66,19 @@ export const findUndispatchable = (
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
+const StartSetup = Schema.Struct({ call: Schema.optionalKey(VerbCall), inputs: Flag, files: VerbCall.fields.files });
+
+const useStartSetup = <A>(dir: string, use: (path: string) => A) =>
+  Effect.try({ try: () => use(join(dir, 'start.json')), catch: e => new TrackerError({ message: formatCause(e) }) });
+
+const readStartSetup = (dir: string) =>
+  useStartSetup(dir, path => parseJson(StartSetup, readRecordSync(path) || '{}', path));
+
 const initializeRun = (graph: Graph, r: Run) =>
   Effect.gen(function* () {
-    const { files = {}, inputs, call } = r.pendingStart ?? {};
-    const dir = join((yield* Store).getRunDir(r.id), 'files');
+    const runDir = (yield* Store).getRunDir(r.id);
+    const { files = {}, inputs, call } = yield* readStartSetup(runDir);
+    const dir = join(runDir, 'files');
     yield* Effect.forEach(Object.entries(files), ([path, body]) =>
       Effect.tryPromise({
         try: () => writeFileUnder(dir, path, body),
@@ -88,7 +98,7 @@ export const startWorkflowRun = (
   graph: Graph,
   p: Omit<Extract<typeof Control.Type, { kind: 'run' }>, 'kind'>,
   seed: Partial<Run> = {},
-  setup: NonNullable<Run['pendingStart']> = {}
+  setup: typeof StartSetup.Type = {}
 ) =>
   Effect.gen(function* () {
     const w = graph.workflows[p.workflow]!;
@@ -102,14 +112,16 @@ export const startWorkflowRun = (
     const runs = (yield* store.list()).filter(r => isRunOn(r, p.issue) && r.workflow === p.workflow);
     const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
     const wanted = ({ files, call }: typeof setup) => ({ files, input: call?.input });
-    if (known?.pendingStart && !isDeepStrictEqual(wanted(known.pendingStart), wanted(setup)))
+    const before = known?.pendingStart && (yield* readStartSetup(store.getRunDir(known.id)));
+    if (before && !isDeepStrictEqual(wanted(before), wanted(setup)))
       return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
     if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
     if (runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
       const at = seed.started ?? new Date().toISOString();
       const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);
-      const pending: Run = { ...begun, ...seed, pendingStart: setup };
+      yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
+      const pending: Run = { ...begun, ...seed, pendingStart: true };
       const run = yield* startRun(pending, r => initializeRun(graph, r));
       if (run) return run;
       yield* Effect.sleep('1 millis');

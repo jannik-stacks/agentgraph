@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { makeRunStart, startWorkflowRun } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { Store } from '../src/store.ts';
+import { Store, writeFileAtomic } from '../src/store.ts';
 import { Subjects } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
 import { runStepChecks } from '../src/run/check.ts';
@@ -14,7 +14,6 @@ import { readFileUnder } from '../src/read.ts';
 import { makeCliCall, reply, result, start } from './fixtures.ts';
 import { fresh, graph, readChecks, readTrace, services, w, world, driveStored } from './world.ts';
 import type { SessionSpec } from '../src/schemas.ts';
-import type { Run } from '../src/types.ts';
 import { makeIssueSubject } from './kit.ts';
 
 const ask = (question: string) => ({ kind: 'ask', question });
@@ -173,15 +172,19 @@ describe('session input and output', () => {
     const asked = (text: string) =>
       makeCliCall('start', { id: 'k1', at, issue: 7, workflow: 'issue', input: { text } });
     const { files: _files, ...call } = asked('go');
-    const pending = (id: string, startKey: string, pendingStart: NonNullable<Run['pendingStart']>) => ({
-      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id }),
-      status: 'stopped' as const,
-      startKey,
-      pendingStart,
-    });
-    const a = pending('issue-7-a', 'k1', { files: { 'a.md': 'attached' }, inputs: true, call });
-    const b = pending('issue-7-b', 'k2', { files: { 'b.md': 'kept' }, inputs: true, call: { ...call, id: 'k2' } });
-    await run(Effect.flatMap(Store, s => Effect.andThen(s.put(a), s.put(b))));
+    const pending = (id: string, startKey: string, setup: object) => {
+      writeFileAtomic(join(where.data, id, 'start.json'), setup);
+      return Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id }),
+          status: 'stopped',
+          startKey,
+          pendingStart: true,
+        })
+      );
+    };
+    await run(pending('issue-7-a', 'k1', { files: { 'a.md': 'attached' }, inputs: true, call }));
+    await run(pending('issue-7-b', 'k2', { files: { 'b.md': 'kept' }, inputs: true, call: { ...call, id: 'k2' } }));
     const other = await run(Effect.flip(runInstruction(graph, { ...asked('other'), files: { 'a.md': 'attached' } })));
     const [retried] = await run(runInstruction(graph, { ...asked('go'), files: { 'a.md': 'attached' } }));
     await run(syncIssue(graph, { issue: 7, marked: true }));
@@ -206,6 +209,19 @@ describe('session input and output', () => {
       b: ['inputs', 'go'],
       files: ['attached', 'kept'],
     });
+  });
+
+  it('keeps start files out of the run record and its trace', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const call = makeCliCall('start', { id: 'k1', at: '2026-11-04T10:00:00.000Z', issue: 7, workflow: 'issue' });
+    const [started] = await run(runInstruction(graph, { ...call, files: { 'a.md': 'attached body' } }));
+    const id = started!.id;
+    const saved = JSON.stringify([readTrace(where.data, id), await run(Effect.flatMap(Store, s => s.list()))]);
+    expect([saved.includes('attached body'), readFileSync(join(where.data, id, 'files', 'a.md'), 'utf8')]).toEqual([
+      false,
+      'attached body',
+    ]);
   });
 
   it('returns the run of a start key that a slower check of the same key did not see yet', async () => {

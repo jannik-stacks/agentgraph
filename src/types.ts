@@ -104,9 +104,7 @@ const RunFields = {
   archived: OptionalText,
   pendingStarts: Schema.optionalKey(Strings),
   startKey: OptionalText,
-  pendingStart: Schema.optionalKey(
-    Schema.Struct({ call: Schema.optionalKey(VerbCall), inputs: Flag, ...Struct.pick(VerbCall.fields, ['files']) })
-  ),
+  pendingStart: Flag,
 };
 
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });
