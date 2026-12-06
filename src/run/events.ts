@@ -1,9 +1,8 @@
-import type { Requests } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
 import { type HookContext, readPluginHost } from '../plugin.ts';
-import { SessionResult } from '../requests.ts';
+import { type Requests, SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';

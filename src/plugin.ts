@@ -255,14 +255,12 @@ export const readPlugins = async (
       if (Object.hasOwn(verbs, verb)) throw new Error(`plugin ${name}: verb ${verb} is listed twice`);
       verbs[verb] = cli;
     }
-    const placedTriggers = listed.flatMap(c =>
-      c.at === 'on' ? [[c.key, { settingsSchema: c.schema } as Trigger] as const] : []
-    );
-    for (const [key, trigger] of placedTriggers) {
+    for (const { key, schema, at } of listed) {
+      if (at !== 'on') continue;
       const known = triggers[key];
-      if (known && known.settingsSchema !== trigger.settingsSchema)
+      if (known && known.settingsSchema !== schema)
         throw new Error(`plugin ${name}: trigger ${key} already defined in plugin ${known.plugin}`);
-      triggers[key] ??= { ...trigger, plugin: name };
+      triggers[key] ??= { settingsSchema: schema, plugin: name };
     }
     if (runner) runners[name] = h => runner({ ...h, ...context(h) });
     contexts[name] = context;

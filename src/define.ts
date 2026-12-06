@@ -84,6 +84,8 @@ export const PluginFile = Schema.Struct({
 export type CliVerb = NonNullable<typeof PluginFile.Type.cli>[string];
 
 type PluginKey = Schema.Top | { at: readonly (KeyLocation | 'on')[]; schema: Schema.Codec<unknown, unknown> };
+type PluginSettings<K, N extends string> =
+  K extends Record<N, infer S extends Schema.Top> ? Schema.Schema.Type<S> : undefined;
 type RequestHooks<K, T> = {
   [R in keyof T]?: (
     payload: Rpc.Payload<T[R]>,
@@ -172,13 +174,11 @@ export const definePlugin = <
     page?: {
       title: string;
       schema: Schema.Codec<D, I>;
-      read: (
-        context: PluginContext<N extends keyof K ? RequestContext<K>['keys'][N] : undefined> & PageHost
-      ) => Promise<D>;
+      read: (context: PluginContext<PluginSettings<K, N>> & PageHost) => Promise<D>;
       watch?: string[];
     };
     cli?: Record<string, CliVerb>;
-    runner?: (context: PluginContext<N extends keyof K ? RequestContext<K>['keys'][N] : undefined> & RunnerHost) => L;
+    runner?: (context: PluginContext<PluginSettings<K, N>> & RunnerHost) => L;
     handlers?: Record<string, typeof Handle.Type & { hook: RequestHook }>;
     env?: readonly string[];
     handles?: H;

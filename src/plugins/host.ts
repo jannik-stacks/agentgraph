@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Record, Redacted, Schema, type SchemaAST, Struct } from 'effect';
-import type { definePlugin, RequestHook, RequestHost } from '../define.ts';
+import type { PluginFile, RequestHook, RequestHost } from '../define.ts';
 import { isRecord } from '../meta.ts';
 import { parseJson, readFileUnder, readPluginEnv, writeFileUnder } from '../read.ts';
 import { type Handle, readDigest, readRequest, runRequest, sent } from '../requests.ts';
@@ -21,7 +21,7 @@ import {
   SchemaDocument,
 } from '../serve.ts';
 
-type DefinedPlugin = ReturnType<typeof definePlugin<string>>;
+type DefinedPlugin = typeof PluginFile.Type;
 
 const notNull = { type: ['object', 'array', 'string', 'number', 'boolean'] };
 

@@ -1648,7 +1648,7 @@ export const github = ({
       { poke: name => poke(name), readAppLogin: () => readAppLogin(app) }
     );
   };
-  const takeStarts = definePlugin({
+  return definePlugin({
     name: 'github',
     keys: {
       ...reviewTriggers,
@@ -1733,57 +1733,50 @@ export const github = ({
         return { due: polled.due };
       },
     },
-  });
-  return {
-    ...takeStarts,
-    ...definePlugin({
-      name: 'github',
-      handlers: {
-        ...takeStarts.handles,
-        ...makeHandler(setField, async (field, { subject, write }) => {
-          if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
-          const applied = await write(Number(subject.id), { kind: 'field', ...field });
-          if (!applied.ok)
-            throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
-        }),
-        ...makeSubjectHandlers({
-          read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
-          find: (filter, host) => readGithub(host).reads.find(filter),
-          events: ({ cursor, on }, host) =>
-            Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
-              Effect.tryPromise({
-                try: () => pickHeld(host.files.dir, found),
-                catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
-              })
-            ),
-          base: (_, host) => readGithub(host).reads.base,
-          write: (payload, host) =>
-            Effect.tap(readGithub(host).writes.write(payload, host), a =>
-              writePullLink(host.files.dir, payload.proposal, a, host.subject.id)
-            ),
-          findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
-          setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
-          setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
-          status: ({ run }, { call }) =>
+    handlers: {
+      ...makeHandler(setField, async (field, { subject, write }) => {
+        if (!subject || !write) throw new Refused({ reason: `field ${field.field} needs an issue` });
+        const applied = await write(Number(subject.id), { kind: 'field', ...field });
+        if (!applied.ok)
+          throw new Refused({ reason: `field ${field.field}: ${applied.reason ?? 'GitHub refused it'}` });
+      }),
+      ...makeSubjectHandlers({
+        read: (_, host) => readGithub(host).reads.issue(readIssueNumber(host.subject)),
+        find: (filter, host) => readGithub(host).reads.find(filter),
+        events: ({ cursor, on }, host) =>
+          Effect.flatMap(readGithub(host).reads.readEvents(cursor, findTriggerProjects(on)), found =>
             Effect.tryPromise({
-              try: () => readIssueStatus(run, { plugin: 'github', call, open: openStatus }),
-              catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
-            }),
-          tracker: (_, host) => {
-            const { app, fork } = readApp(host.repo);
-            return Effect.succeed({
-              origin: `https://github.com/${app.repo}.git`,
-              ...(fork && { push: `https://github.com/${fork.repo}.git` }),
-              links: true as const,
-            });
-          },
-          token: (_, host) => Effect.map(readApp(host.repo).token('read'), makeGitAuth),
-          notes: (_, host) => {
-            const { app, fork } = readApp(host.repo);
-            return readInstallationReach({ ...app, repo: fork?.repo ?? app.repo });
-          },
-        }),
-      },
-    }),
-  };
+              try: () => pickHeld(host.files.dir, found),
+              catch: e => new TrackerError({ message: `held events: ${String(e)}` }),
+            })
+          ),
+        base: (_, host) => readGithub(host).reads.base,
+        write: (payload, host) =>
+          Effect.tap(readGithub(host).writes.write(payload, host), a =>
+            writePullLink(host.files.dir, payload.proposal, a, host.subject.id)
+          ),
+        findWrite: (payload, host) => readGithub(host).writes.findWrite(payload, host),
+        setStatus: (payload, host) => readGithub(host).writes.setStatus(payload, host),
+        setHeader: (payload, host) => readGithub(host).writes.setHeader(payload, host),
+        status: ({ run }, { call }) =>
+          Effect.tryPromise({
+            try: () => readIssueStatus(run, { plugin: 'github', call, open: openStatus }),
+            catch: e => new TrackerError({ message: `status of run ${run.id}: ${String(e)}` }),
+          }),
+        tracker: (_, host) => {
+          const { app, fork } = readApp(host.repo);
+          return Effect.succeed({
+            origin: `https://github.com/${app.repo}.git`,
+            ...(fork && { push: `https://github.com/${fork.repo}.git` }),
+            links: true as const,
+          });
+        },
+        token: (_, host) => Effect.map(readApp(host.repo).token('read'), makeGitAuth),
+        notes: (_, host) => {
+          const { app, fork } = readApp(host.repo);
+          return readInstallationReach({ ...app, repo: fork?.repo ?? app.repo });
+        },
+      }),
+    },
+  });
 };

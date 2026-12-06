@@ -155,7 +155,7 @@ These helpers need only `call` and a folder, so they work in a plugin's own proc
 
 `startOnClose` starts each workflow with `closed` in its `on` map through `takeEachOnce` under `dir/closed`, keyed by close and workflow. See [run starts](workflows.md#run-starts). <!-- code: src/plugins/closed.ts#startOnClose -->
 
-Both trackers find their own work from `instances.changed`. For each instance they poll under `<instance name>/` in the plugin folder with `pollEach`, hold an issue's events with `pickReadyEvents`, and pass them to `takeStartEvents`. GitHub holds events for its `debounce` and polls every `every` minutes; its webhook listener pokes the poll. The folder tracker holds events for a second, skips the hold on the first read, since a foreground or `--once` pass stops right after it, and on a file change pokes the poll. <!-- code: src/plugins/github.ts#github examples/plugins/trackers/folder.ts#takeStarts -->
+Both trackers find their own work from `instances.changed`. For each instance they poll under `<instance name>/` in the plugin folder with `pollEach`, hold an issue's events with `pickReadyEvents`, and pass them to `takeStartEvents`. GitHub holds events for its `debounce` and polls every `every` minutes; its webhook listener pokes the poll. The folder tracker holds events for a second, skips the hold on the first read, since a foreground or `--once` pass stops right after it, and on a file change pokes the poll. <!-- code: src/plugins/github.ts#github examples/plugins/trackers/folder.ts#folder -->
 
 ### Poll files
 
