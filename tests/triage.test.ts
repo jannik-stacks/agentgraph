@@ -734,7 +734,7 @@ describe('dispatch', () => {
       );
       yield* land(cached);
       yield* Deferred.succeed(release, undefined);
-      return yield* Fiber.join(tell);
+      return (yield* Fiber.join(tell)).call;
     });
     const layer = Layer.mergeAll(deferred.pipe(Layer.provide(makeFolderLayer(where.tracker))), fileStore(where.data));
     expect(await Effect.runPromise(owned.pipe(Effect.provide(layer)))).toMatchObject({ issue: 7, on: 8 });

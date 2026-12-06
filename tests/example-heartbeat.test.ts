@@ -27,9 +27,11 @@ describe('the heartbeat example', () => {
     await tell({ data, env: {}, instances: [{ name: 'a', repo: 'o/r', every: 5, data: 'data', on }] });
     await expect.poll(() => started.length).toBeGreaterThanOrEqual(2);
     await tell({ data, env: {}, instances: [] });
+    const [first, second] = started as { key: string }[];
     expect(started.slice(0, 2)).toEqual([
-      { instance: 'a', workflow: 'fast', subject: '3' },
-      { instance: 'a', workflow: 'fast', subject: '3' },
+      { instance: 'a', workflow: 'fast', subject: '3', key: expect.stringMatching(/^a\/fast\/\d+$/) },
+      { instance: 'a', workflow: 'fast', subject: '3', key: expect.stringMatching(/^a\/fast\/\d+$/) },
     ]);
+    expect(first!.key).not.toBe(second!.key);
   });
 });

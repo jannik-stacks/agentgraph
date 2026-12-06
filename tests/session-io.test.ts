@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { startProposedRun } from '../src/run/start.ts';
+import { makeRunStart, startWorkflowRun } from '../src/run/start.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { Store } from '../src/store.ts';
+import { begin } from '../src/workflow.ts';
 import { runStepChecks } from '../src/run/check.ts';
 import { readFileUnder } from '../src/read.ts';
 import { makeCliCall, reply, result, start } from './fixtures.ts';
@@ -154,11 +157,68 @@ describe('session input and output', () => {
     const { run } = services(where, []);
     const p = { kind: 'run', workflow: 'issue', issue: 7 } as const;
     const started = await run(
-      Effect.all([startProposedRun(graph, { id: 'a' }, p), startProposedRun(graph, { id: 'b' }, p)], {
+      Effect.all([startWorkflowRun(graph, p, { parent: 'a' }), startWorkflowRun(graph, p, { parent: 'b' })], {
         concurrency: 'unbounded',
       })
     );
     expect(started.filter(r => r !== undefined)).toHaveLength(1);
+  });
+
+  it('finishes a start that crashed before its setup when the start or a sync comes again', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const pending = (id: string, startKey: string) => ({
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id }),
+      status: 'stopped' as const,
+      startKey,
+      pendingStart: true as const,
+    });
+    await run(
+      Effect.flatMap(Store, s => Effect.andThen(s.put(pending('issue-7-a', 'k1')), s.put(pending('issue-7-b', 'k2'))))
+    );
+    const later = makeCliCall('start', {
+      id: 'k1',
+      at: new Date().toISOString(),
+      issue: 7,
+      workflow: 'issue',
+      input: { text: 'go' },
+    });
+    const [retried] = await run(runInstruction(graph, later));
+    await run(syncIssue(graph, { issue: 7, marked: true }));
+    const stored = await run(Effect.flatMap(Store, s => Effect.all([s.get('issue-7-a'), s.get('issue-7-b')])));
+    expect({
+      id: retried?.id,
+      pending: stored.map(r => r?.pendingStart),
+      a: readTrace(where.data, 'issue-7-a').flatMap(t =>
+        'inputs' in t ? ['inputs'] : 'call' in t ? [t.call.input.text] : []
+      ),
+      b: readTrace(where.data, 'issue-7-b').flatMap(t => ('call' in t ? [t.call.id] : [])),
+    }).toEqual({ id: 'issue-7-a', pending: [undefined, undefined], a: ['inputs', 'go'], b: [] });
+  });
+
+  it('returns the run of a start key and refuses a second key at the same time', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const startCall = (id: string, when: string) => makeCliCall('start', { id, at: when, issue: 7, workflow: 'issue' });
+    const [first] = await run(runInstruction(graph, startCall('k1', at)));
+    await run(Effect.flatMap(Store, s => s.put({ ...first!, status: 'stopped', ended: at })));
+    const twin = await run(Effect.flip(runInstruction(graph, startCall('k2', at))));
+    const [newer] = await run(runInstruction(graph, startCall('k3', '2026-11-04T11:00:00.000Z')));
+    const [again] = await run(runInstruction(graph, startCall('k1', new Date().toISOString())));
+    const runs = await run(Effect.flatMap(Store, s => s.list()));
+    expect({
+      twin: twin.message,
+      newer: newer?.status,
+      again: again?.id,
+      runs: runs.map(r => r.startKey).toSorted(),
+    }).toEqual({
+      twin: 'could not start issue on #7: a live run holds it or its run id was taken',
+      newer: 'running',
+      again: first!.id,
+      runs: ['k1', 'k3'],
+    });
   });
 
   it('puts start files under the run, refusing paths that leave it', async () => {
