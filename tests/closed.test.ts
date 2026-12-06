@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { compileTriggers } from '../src/folder.ts';
 import type { Event } from '../src/event.ts';
-import { type HookContext, readPlugins, Refused } from '../src/plugin.ts';
+import { type RequestHost, readPlugins, Refused } from '../src/plugin.ts';
 import { startOnClose } from '../src/plugins/closed.ts';
 import { github } from '../src/plugins/github.ts';
 import schedule from '../src/plugins/schedule.ts';
@@ -19,7 +19,7 @@ import { bodies, closing, say, services, takeStarts, world, driveStored } from '
 
 const small = makeTestGraph('graph');
 type Watched = { name: string; on: Record<string, Record<string, unknown>>; dir: string };
-const pass = (engine: HookContext['call'], i: Watched, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
+const pass = (engine: RequestHost['call'], i: Watched, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
   startOnClose(engine, i, events, { dir: i.dir, since, self: async () => 'agentgraph[bot]' });
 const readTaken = (i: Watched) => JSON.parse(readFileSync(join(i.dir, 'closed', 'taken.json'), 'utf8'));
 const { branch: _branch, ...unbranched } = small.workflows.issue!;
@@ -203,7 +203,7 @@ it('records each start before the next one, so a crash in between starts nothing
 it('starts nothing again when a start went through but its answer was lost', async () => {
   const runs = { a: [worked('2026-10-16T00:00:01.000Z')] };
   const { engine, started } = makeClosedEngine(runs);
-  const lost: HookContext['call'] = (async (request: never, input: never) => {
+  const lost: RequestHost['call'] = (async (request: never, input: never) => {
     const made = await engine(request, input);
     if ((request as { _tag: string })._tag === 'run.start') throw new Error('the connection closed');
     return made;

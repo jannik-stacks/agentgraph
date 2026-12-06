@@ -7,7 +7,7 @@ import {
   FindSubjects,
   readPluginHost,
   readPlugins,
-  type HookContext,
+  type RequestHost,
   type PluginHost,
 } from '../src/plugin.ts';
 import { engine, type PluginRequest } from '../src/requests.ts';
@@ -78,7 +78,7 @@ describe('a plugin listed in the process', () => {
     const registry = await readPlugins([peek]);
     const hook = registry.hooks[0]!;
     const writes: number[] = [];
-    const context: HookContext<unknown> = {
+    const context: RequestHost = {
       ...makeTestHookContext(),
       ...registry.contexts[hook.plugin]!(host),
       write: async (issue, proposal) => (writes.push(issue), { proposal, ok: true }),
@@ -117,7 +117,7 @@ describe('a plugin listed in the process', () => {
       key: { 'usd-per-run': 20 },
       claim: async () => undefined,
       call: async (_: unknown, input: unknown) => (sent.push(input), { at: 'now' }),
-    } as unknown as HookContext<unknown>;
+    } as unknown as RequestHost;
     const input = { run: { id: 'run-2' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } };
     await hook!.session!(input, context);
     await hook!.session!(input, context);
@@ -138,7 +138,7 @@ describe('a plugin listed in the process', () => {
         if (sent.length === 1) throw new Error('two runs named run-3');
         return { at: 'now' };
       },
-    } as unknown as HookContext<unknown>;
+    } as unknown as RequestHost;
     const input = { run: { id: 'run-3', instance: 'a' }, minutes: 30, spend: { usd: 0, input: 0, output: 0 } };
     for (let i = 0; i < 3; i++) await hook!.session!(input, context);
     const line = { id: 'run-3', instance: 'a', data: { usdPerRun: { value: 20 } } };

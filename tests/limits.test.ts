@@ -6,7 +6,7 @@ import { formatRaise, readLimits } from '../src/plugins/limits.ts';
 import type { Event } from '../src/event.ts';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
-import type { HookContext } from '../src/plugin.ts';
+import type { RequestHost } from '../src/plugin.ts';
 import { readSubject, writeSubject } from '../src/subjects.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { SessionStop } from '../src/schemas.ts';
@@ -292,8 +292,8 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     const writer = {
       name: 'writer',
       on: {
-        session: async (_: unknown, { write }: HookContext) =>
-          void (await write(7, { kind: 'label', add: ['agent:usd-per-run:5'] })),
+        session: async (_: unknown, { write }: RequestHost) =>
+          void (await write!(7, { kind: 'label', add: ['agent:usd-per-run:5'] })),
       },
     };
     const { specs, run } = services(where, [spent]);

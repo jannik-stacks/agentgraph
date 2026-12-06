@@ -1,7 +1,7 @@
 import type { Rpc } from 'effect/rpc';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
-import { type HookContext, readPluginHost } from '../plugin.ts';
+import { type RequestHost, readPluginHost } from '../plugin.ts';
 import { type Requests, SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
 import { getSha } from '../hash.ts';
@@ -210,11 +210,11 @@ export const readRunSpend = (id: string) =>
 
 export const runHook = <A, I>(
   hook: {
-    context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => HookContext<unknown, unknown>;
+    context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => RequestHost;
   },
   run: Run,
   result: Schema.Codec<A, unknown>,
-  call: (input: I, context: HookContext<unknown, unknown>) => unknown,
+  call: (input: I, context: RequestHost) => unknown,
   bound: readonly number[],
   input: I
 ) =>

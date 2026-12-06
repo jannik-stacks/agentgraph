@@ -11,7 +11,7 @@ import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
 import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
 import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
-import { type HookContext, type PluginContext, readPlugins } from '../src/plugin.ts';
+import { type PluginContext, readPlugins } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
@@ -43,7 +43,7 @@ export const fakeCall = (handlers: FakeEngine) =>
     const run = Object.entries(handlers).find(([name]) => engine[name as keyof typeof engine] === request)?.[1];
     if (!run) throw new Error(`${request._tag} is unused here`);
     return run(input as never);
-  }) as HookContext['call'];
+  }) as RequestHost['call'];
 
 export const unusedCall = fakeCall({});
 
@@ -90,10 +90,10 @@ export const openGitRequests = ({ data, token, ...read }: GitOrigin) => {
 export const serveSandbox = (o: GitOrigin, runner: Layer.Layer<Runner>) =>
   makeSandbox({ openRequests: openGitRequests(o), run: runInProcess }).pipe(Layer.provide(makeSharedRunner(runner)));
 
-export const makeTestHookContext = <S = undefined>(
-  settings?: S,
-  write: HookContext<S>['write'] = async (_, proposal) => ({ proposal, ok: true })
-): HookContext<S> => ({
+export const makeTestHookContext = (
+  settings?: unknown,
+  write: NonNullable<RequestHost['write']> = async (_, proposal) => ({ proposal, ok: true })
+): RequestHost => ({
   ...makeTestContext(settings),
   repo: 'acme/app',
   signal: new AbortController().signal,

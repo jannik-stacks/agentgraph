@@ -8,18 +8,18 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Config, Effect, type Layer, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
-import type { Applied, Event, EventCall, Move, Issue, Subject } from './event.ts';
+import type { Event, EventCall, Move, Issue, Subject } from './event.ts';
 import { type KeyClaim, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
 import { PluginFile, makeHandler } from './define.ts';
 import type { PluginContext, PluginFiles, RunnerHost, CliVerb } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
-import type { Draft } from './proposal.ts';
 import { ContainerSettings, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
 import {
   CallTool,
   type Handle,
   type RequestHost,
+  type RequestHook,
   type CheckLogin,
   OpenWorkspace,
   ReadCredential,
@@ -49,7 +49,7 @@ export const readPluginHost = (env: Record<string, readonly string[]>) =>
 
 export { PositiveInt } from './event.ts';
 export type { PluginContext, PluginFiles, RunnerHost, CliHost, CliVerb } from './define.ts';
-export { type RequestContext, definePlugin, makeHandler } from './define.ts';
+export { type RequestContext, type RequestHost, definePlugin, makeHandler } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
 export { ReadEvents } from './plugins/requests.ts';
 export {
@@ -79,13 +79,6 @@ export const readPicks = (env: Readonly<Record<string, string | undefined>>) => 
   'command.run': env.AGENTGRAPH_RUNNER || 'local',
   'login.check': env.AGENTGRAPH_AUTH || 'token',
 });
-
-export type HookContext<S = undefined, K = undefined> = PluginContext<S> &
-  Omit<RequestHost, 'settings' | 'env' | 'repo' | 'files' | 'log' | 'write' | 'key' | 'readFile'> & {
-    readonly key: K | undefined;
-    readonly repo: string;
-    readonly write: (issue: number, proposal: typeof Draft.Type) => Promise<Applied>;
-  };
 
 const hookKinds = ['status', 'session', 'drafts'] as const;
 
@@ -180,11 +173,7 @@ export const readPlugins = async (
       call: (payload: Omit<Rpc.Payload<typeof CallTool>, 'tool'>, host: RequestHost) => Promise<unknown>;
     }
   > = {};
-  const hooks: ({
-    plugin: string;
-  } & Partial<
-    Record<(typeof hookKinds)[number], (input: unknown, context: HookContext<unknown, unknown>) => Promise<unknown>>
-  >)[] = [];
+  const hooks: ({ plugin: string } & Partial<Record<(typeof hookKinds)[number], RequestHook>>)[] = [];
   const triggers: Record<string, Trigger & { plugin: string }> = {
     archived: { settingsSchema: Schema.NullOr(Schema.Struct({})), plugin: 'engine' },
   };

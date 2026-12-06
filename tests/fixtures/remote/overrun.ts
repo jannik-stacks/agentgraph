@@ -10,8 +10,10 @@ export default definePlugin({
   keys: { overrun: { at: ['on'], schema: Schema.Struct({ issue: Schema.Int }) } },
   hooks: {
     'instances.changed': async ({ instances }, { call }) => void (seen = { instances, call }),
-    'session.checked': async ({ spend }, { repo }) => {
+    'session.checked': async ({ spend, run }) => {
       if (spend.usd <= 0.5 || !seen) return { watch };
+      const repo = seen.instances.find(i => i.name === run.instance)?.repo;
+      if (!repo) throw new Error(`unknown instance ${run.instance}`);
       for (const i of seen.instances)
         for (const [workflow, on] of Object.entries(i.on))
           if (on.overrun && i.repo === repo)

@@ -5,7 +5,7 @@ import board from '../src/plugins/board.ts';
 import { setField as SetField } from '../src/plugins/github/requests.ts';
 import { board as servedBoard, github } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
-import { definePlugin, makeHandler, type HookContext, readPlugins, Refused } from '../src/plugin.ts';
+import { definePlugin, makeHandler, type RequestHost, readPlugins, Refused } from '../src/plugin.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { ReadStatus } from '../src/plugins/status.ts';
 import { sent } from '../src/requests.ts';
@@ -28,7 +28,7 @@ const tracker = definePlugin({
 const fake = async (given = true, value: unknown = settings, plugins: unknown[] = [servedBoard(), github()]) => {
   const calls: unknown[][] = [];
   const state = { ok: given };
-  const write: HookContext<unknown>['write'] = async (...args) => {
+  const write: NonNullable<RequestHost['write']> = async (...args) => {
     calls.push(args);
     const { ok } = state;
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };

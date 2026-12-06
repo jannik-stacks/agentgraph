@@ -92,7 +92,7 @@ type RequestHooks<K, T> = {
     context: RequestContext<
       R extends 'instances.changed' ? { [P in keyof K as K[P] extends Schema.Top ? P : never]: K[P] } : K
     > &
-      Pick<RequestHost, 'env' | 'files' | 'repo' | 'write'>
+      Pick<RequestHost, 'env' | 'files' | 'write'>
   ) => Answer<T[R]>;
 };
 
@@ -211,7 +211,6 @@ export const definePlugin = <
       'call',
       'tracker',
       'env',
-      'repo',
       'write',
     ]),
     ...(host.claim && { claim: host.claim }),

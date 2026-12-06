@@ -5,7 +5,8 @@ import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
 import '../src/run/watch.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
-import { makeTestHookContext, tmp } from './kit.ts';
+import overrun from './fixtures/remote/overrun.ts';
+import { fakeCall, makeTestHookContext, tmp } from './kit.ts';
 
 const Ask = Rpc.make('test.ask', {
   payload: { text: Schema.String, subject: Schema.optionalKey(Schema.String) },
@@ -137,6 +138,25 @@ describe('calls across plugins', () => {
 });
 
 describe('instances.changed', () => {
+  it('still starts workflows across instances of the same repo using the session instance', async () => {
+    const started: unknown[] = [];
+    const host = { ...makeTestHookContext(), call: fakeCall({ startRun: async input => void started.push(input) }) };
+    const instances = [
+      { name: 'a', repo: 'acme/app' },
+      { name: 'b', repo: 'acme/app' },
+      { name: 'c', repo: 'acme/other' },
+    ].map(i => ({ ...i, every: 5, data: '', on: { followup: { overrun: { issue: 8 } } } }));
+    await overrun.on!.instances!({ instances }, host);
+    await overrun.on!.session!(
+      { run: { id: 'r1', instance: 'a' }, minutes: 30, spend: { usd: 1, input: 0, output: 0 } },
+      { ...host, repo: 'acme/other' }
+    );
+    expect(started).toEqual([
+      { instance: 'a', workflow: 'followup', subject: '8' },
+      { instance: 'b', workflow: 'followup', subject: '8' },
+    ]);
+  });
+
   it('hands back the due time a plugin returns', async () => {
     const plugin = definePlugin({ name: 'timer', hooks: { 'instances.changed': async () => ({ due: 5 }) } });
     const registry = await readPlugins([plugin]);

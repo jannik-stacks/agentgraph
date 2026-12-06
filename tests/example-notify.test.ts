@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
-import { definePlugin, type HookContext, readPlugins } from '../src/plugin.ts';
+import { definePlugin, type RequestHost, readPlugins } from '../src/plugin.ts';
 import { ReadStatus } from '../src/plugins/status.ts';
 import { makeIssueSubject, makeRun, makeTestHookContext, tmp } from './kit.ts';
 
@@ -25,7 +25,7 @@ const notify = async (settings: object, statuses: string[]) => {
   const context = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(),
     ...registry.contexts[plugin]!({ data: tmp('notify'), env: {} }),
-  }))('notify', binding) as HookContext<unknown>;
+  }))('notify', binding) as RequestHost;
   const run = { ...makeRun({ id: 'run-7' }), subject: makeIssueSubject(7), instance: 'app' };
   for (const to of statuses) {
     shown = to;
