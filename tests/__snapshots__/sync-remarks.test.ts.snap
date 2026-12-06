@@ -35,6 +35,24 @@ The engine adds a link to each issue you file to your reply.
 Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why."
 `;
 
+exports[`a plain comment on the pull request of a run > asks an aside on a merged pull request of an ended run with the same prompt 1`] = `
+"A person said this on #7 or its pull request #8:
+
+id 8:r-2026-10-16T00:05:00.000Z, @morgan: hello.txt:1: the 0x prefixing has to be consistent across helpers
+
+This comment is not addressed to the agent, so it may be meant for someone else. When it is a note to another person, an FYI or thanks, propose nothing and change nothing.
+
+This checkout is main; anything you change here is thrown away.
+
+Decide from what they said what it needs: a reply, separate work in a follow-up issue, a change to this code, or nothing. Saying nothing is fine: then call no tool.
+
+The run has ended and #8 is merged, so code can no longer change there.
+
+The engine adds a link to each issue you file to your reply.
+
+Use your tools: comment with under set to the id of the comment you answer, issue with relation follow-up and under set to the id of the comment that asked for it, back with why."
+`;
+
 exports[`a plain comment on the pull request of a run > retries the comments of a failed aside and leaves a newer comment to the next aside 1`] = `
 [
   "A person said this on #7 or its pull request #8 while the run waits at merge:

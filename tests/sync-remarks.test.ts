@@ -351,6 +351,14 @@ describe('a plain comment on the pull request of a run', () => {
     expect(specs[0]!.prompt.replaceAll(where.root, '<root>')).toMatchSnapshot();
   });
 
+  it('asks an aside on a merged pull request of an ended run with the same prompt', async () => {
+    const { where, specs, run } = await ended([start('f'), reply(answer)]);
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    await syncWithStarts(where, run, merging, { issue: 7, marked: true });
+    expect(specs).toHaveLength(1);
+    expect(specs[0]!.prompt.replaceAll(where.root, '<root>')).toMatchSnapshot();
+  });
+
   it('answers through the wait step when the stored step is gone, and traces when nothing can answer', async () => {
     const { where, specs, run } = setup();
     await run(waiting(where));
