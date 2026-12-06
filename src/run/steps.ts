@@ -65,7 +65,10 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
       current = yield* writeRun(graph, { ...current, title: issue.title, body: issue.body, graph: graph.sha });
       const sandbox = yield* Sandbox;
       const runs = yield* store.list();
-      const listing = graph.stacks && !current.stackBase ? yield* findSubjects({ state: 'open' }) : undefined;
+      const listing =
+        graph.stacks && !current.stackBase && issue.stacksOn !== undefined
+          ? yield* findSubjects({ state: 'open' })
+          : undefined;
       const taken: string[] = [];
       const prepare = Effect.suspend(() =>
         runSubjectRequest(ReadBase, readIssueNumber(run.subject), {

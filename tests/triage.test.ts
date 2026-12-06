@@ -87,9 +87,12 @@ const run = async <A, E>(
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
   effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>,
-  sandbox: Layer.Layer<Sandbox> = hostSandbox(where.origin)
+  sandbox: Layer.Layer<Sandbox> = hostSandbox(where.origin),
+  spy?: Parameters<typeof spySubjects>[0]
 ) => {
-  const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), sandbox, replaySession(turns));
+  const folder = makeFolderLayer(where.tracker);
+  const subjects = spy ? spySubjects(spy).pipe(Layer.provideMerge(folder)) : folder;
+  const layer = Layer.mergeAll(subjects, fileStore(where.data), sandbox, replaySession(turns));
   await takeStarts(where, services(where, []).run, graph);
   return Effect.runPromise(effect.pipe(Effect.provide(layer))).then(value => ({ value }));
 };
@@ -998,13 +1001,14 @@ describe('checkout preparation', () => {
     where: ReturnType<typeof world>,
     g: Graph = graph,
     more: Partial<Run> = {},
-    sandbox?: Layer.Layer<Sandbox>
+    sandbox?: Layer.Layer<Sandbox>,
+    spy?: Parameters<typeof spySubjects>[0]
   ) => {
     await put(where, {
       ...begin(g.workflows.issue!, { id: 'issue-2', subject: makeIssueSubject(2), started: at(5) }),
       ...more,
     });
-    await run(where, [turn({ kind: 'ask', question })], syncIssue(g, { issue: 2, marked: true }), sandbox);
+    await run(where, [turn({ kind: 'ask', question })], syncIssue(g, { issue: 2, marked: true }), sandbox, spy);
     return (await runs(where)).find(r => r.id === 'issue-2')!;
   };
   const two = () =>
@@ -1072,6 +1076,17 @@ describe('checkout preparation', () => {
     );
     const r = await drive(where);
     expect(r.checkout).toEqual({ base: 'main', branch: 'agentgraph/2-7' });
+  });
+
+  it('reads no extra open listing for a run that stacks on nothing when the graph stacks', async () => {
+    const countListings = async (g: Graph) => {
+      let listings = 0;
+      const r = await drive(two(), g, {}, undefined, (tag, _, filter) => {
+        if (tag === 'subjects.find' && JSON.stringify(filter) === '{"state":"open"}') listings++;
+      });
+      return [r.status, listings];
+    };
+    expect(await countListings(graph)).toEqual(await countListings({ ...graph, stacks: false }));
   });
 
   it('checks out from the base the workflow sets', async () => {
