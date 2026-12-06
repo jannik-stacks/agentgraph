@@ -1,0 +1,90 @@
+import { Schema, type Redacted } from 'effect';
+import type { Rpc } from 'effect/rpc';
+
+export type PluginRequest = Rpc.AnyWithProps;
+
+type Reply<R> = [Rpc.SuccessChunk<R>] extends [never] ? Promise<Rpc.Success<R>> : AsyncIterable<Rpc.SuccessChunk<R>>;
+
+export type RequestContext<S = undefined> = {
+  readonly settings: S;
+  readonly caller: string;
+  readonly operation: string;
+  readonly session?: { readonly run: RunView; readonly id: string };
+  readonly signal: AbortSignal;
+  readonly files: { readonly dir: string };
+  readonly env: Readonly<Record<string, Redacted.Redacted<string> | undefined>>;
+  log(line: string): void;
+  call<R extends PluginRequest>(request: R, input: NoInfer<Rpc.Payload<R>>): Promise<Awaited<Reply<R>>>;
+};
+
+const { TaggedError: makeErrorClass } = Schema;
+export class Refused extends makeErrorClass<Refused>()('Refused', {
+  reason: Schema.NonEmptyString,
+  busy: Schema.optionalKey(Schema.Literal(true)),
+}) {}
+
+declare const registered: unique symbol;
+
+export declare function definePlugin<S extends Schema.Top = Schema.Undefined>(plugin: {
+  name: string;
+  settings?: { at: readonly ('instance' | 'workflow' | 'step' | 'agent' | 'check')[]; schema: S };
+  env?: readonly string[];
+  setup: (
+    handle: <R extends PluginRequest>(
+      request: R,
+      run: (input: NoInfer<Rpc.Payload<R>>, context: RequestContext<S['Type']>) => NoInfer<Reply<R>>
+    ) => void
+  ) => void;
+  page?: { title: string; watch?: readonly string[] };
+  cli?: Readonly<Record<string, { what: string; args?: string; flags?: readonly string[] }>>;
+  tools?: Readonly<Record<string, { description: string; request: PluginRequest }>>;
+}): { readonly name: string; readonly [registered]: true };
+
+export const CheckResult = Schema.Union([
+  Schema.Struct({ status: Schema.Literals(['passed', 'failed']), text: Schema.String }),
+  Schema.Struct({ status: Schema.Literal('skipped'), why: Schema.NonEmptyString }),
+]);
+
+export type CheckResult = typeof CheckResult.Type;
+
+export type Workflow = {
+  name: string;
+  steps: Readonly<
+    Record<
+      string,
+      {
+        does: { agent: string; skill?: string } | { run: readonly string[] } | { ask: string };
+        needs?: readonly string[];
+        checks?: readonly string[];
+        tries?: number;
+        back?: { to: string; rounds: number };
+      }
+    >
+  >;
+  checks: Readonly<Record<string, { run: readonly string[] } | { judge: string }>>;
+  endChecks?: readonly string[];
+};
+
+const State = Schema.Union([
+  Schema.Struct({ status: Schema.Literal('running') }),
+  Schema.Struct({ status: Schema.Literal('waiting'), question: Schema.NonEmptyString }),
+  Schema.Struct({ status: Schema.Literal('waiting'), reasons: Schema.NonEmptyArray(Schema.NonEmptyString) }),
+  Schema.Struct({ status: Schema.Literal('waiting'), child: Schema.String }),
+  Schema.Struct({ status: Schema.Literal('parked'), why: Schema.NonEmptyString }),
+  Schema.Struct({ status: Schema.Literal('done'), result: Schema.String }),
+  Schema.Struct({ status: Schema.Literal('stopped'), why: Schema.NonEmptyString }),
+]);
+
+const RunRecord = Schema.Struct({
+  id: Schema.String,
+  instance: Schema.String,
+  workflow: Schema.String,
+  step: Schema.String,
+  tries: Schema.Int,
+  state: State,
+  rounds: Schema.Record(Schema.String, Schema.Int),
+  continuation: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
+export const RunView = RunRecord.mapFields(({ continuation: _continuation, ...view }) => view);
+export type RunView = typeof RunView.Type;
