@@ -128,6 +128,37 @@ describe('startup label discovery', () => {
     ]);
   });
 
+  it('keeps completed startup histories when another issue fails and discovery retries', async () => {
+    let failed = false;
+    const listed = [7, 8, 9, 10, 11].map(number => ({ number, state: 'open', labels: ['go'] }));
+    const f = fake({
+      'GET /search/issues': { items: listed },
+      'GET *': (_body: Body, _headers: Headers, path: string) =>
+        path.endsWith('/11/events') && !failed
+          ? ((failed = true), { status: 422, body: { message: 'try again' } })
+          : {
+              body: [
+                {
+                  id: Number(path.split('/').at(-2)),
+                  event: 'labeled',
+                  actor: { login: 'alice' },
+                  created_at: '2020-01-01T00:00:00Z',
+                  label: { name: 'go' },
+                },
+              ],
+            },
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const on = { issue: { issues: { label: 'go' } } };
+    const first = await Effect.runPromise(Effect.result(reads.readStarts(on)));
+    const events = await Effect.runPromise(reads.readStarts(on));
+    expect(first._tag).toBe('Failure');
+    expect(events.map(e => e.id)).toEqual(['event-7', 'event-8', 'event-9', 'event-10', 'event-11']);
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path))).toHaveLength(6);
+    expect(f.calls.filter(c => /issues\/7\/events/.test(c.path))).toHaveLength(1);
+    expect(f.calls.filter(c => /issues\/11\/events/.test(c.path))).toHaveLength(2);
+  });
+
   it.each([403, 429])('bounds discovery rate limit waits without delaying normal reads: %s', async status => {
     const f = fake({
       'GET /search/issues': () => ({ status, headers: { 'retry-after': '3600' }, body: { message: 'rate limit' } }),
@@ -301,6 +332,7 @@ const issue = (n: number, more: object = {}) => ({
 });
 const pull = (n: number, more: object = {}) => ({
   number: n,
+  updated_at: '2026-10-16T11:00:00Z',
   head: { ref: `agentgraph/${n}`, sha: `head${n}`, repo: { full_name: 'o/r' } },
   base: { ref: 'main' },
   ...more,
@@ -488,6 +520,56 @@ describe('githubTracker', () => {
       expect(f.calls).toEqual([]);
     }
   );
+
+  it.each([false, true])('reads a subject once per pass across 400 concurrent consumers, pull: %s', async isPull => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7, isPull ? { pull_request: {} } : {}),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'GET /repos/o/r/pulls/7': pull(7),
+      'GET /repos/o/r/pulls/7/comments': [],
+      'GET /repos/o/r/pulls/7/reviews': [],
+      'GET /repos/o/r/pulls/7/commits': [],
+      'GET /repos/o/r/commits/head7/check-runs': { check_runs: [] },
+      'GET /repos/o/r/commits/head7/status': { statuses: [] },
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const read = () => Effect.runPromise(reads.issue(7));
+    const found = await reads.pass(async () => {
+      const all = await Promise.all(Array.from({ length: 399 }, read));
+      return [...all, await read()];
+    });
+    const history = () => f.calls.filter(c => /\/(issues\/7|pulls\/7|commits\/head7)([/?]|$)/.test(c.path)).length;
+    expect(history()).toBe(isPull ? 10 : 4);
+    expect(new Set(found).size).toBe(1);
+    await reads.pass(read);
+    expect(history()).toBe(isPull ? 20 : 8);
+    await read();
+    expect(history()).toBe(isPull ? 30 : 12);
+  });
+
+  it('fetches reviews and commits only for changed pulls among 20 open pulls', async () => {
+    const cursor = '2026-10-16T09:00:00.000Z';
+    const f = fake({
+      'GET /repos/o/r/issues/comments': [],
+      'GET /repos/o/r/pulls/comments': [],
+      'GET /repos/o/r/issues/events': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': Array.from({ length: 20 }, (_, n) =>
+        pull(n + 1, { updated_at: n === 0 ? cursor : '2026-10-15T00:00:00.000Z' })
+      ),
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
+      'GET /repos/o/r/pulls/1/reviews': [],
+      'GET /repos/o/r/pulls/1/commits': [restCommit('changed', 'alice')],
+      'GET *': [],
+    });
+    const events = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.readEvents(cursor));
+    expect(events.map(e => e.id)).toEqual(['commit-changed']);
+    expect(f.calls.filter(c => /\/pulls\/\d+\/(reviews|commits)/.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/pulls/1/reviews?per_page=100',
+      '/repos/o/r/pulls/1/commits?per_page=100',
+    ]);
+    expect(f.calls.filter(c => c.path.startsWith('/repos/o/r/') && !c.path.endsWith('/installation'))).toHaveLength(8);
+  });
 
   it('authenticates as the App installation and reuses the token', async () => {
     const f = fake({

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { createHash, createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -30,7 +31,7 @@ import {
   makeStatusLabel,
   removeRunLink,
 } from './posts.ts';
-import { definePlugin, engine, makeHandler, makePlugin, Refused } from '../plugin.ts';
+import { definePlugin, makeHandler, makePlugin, Refused } from '../plugin.ts';
 import type { Rpc } from 'effect/rpc';
 import { setField } from './github/requests.ts';
 import { findTriggerProjects, IssueTrigger, reviewTriggers } from './defaults.ts';
@@ -73,6 +74,7 @@ import { readSnapshot } from './git/requests.ts';
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type User = { login: string; type?: string } | null | undefined;
 type RestIssue = {
+  updated_at?: string;
   id: number;
   number: number;
   title: string;
@@ -765,7 +767,7 @@ export const makeGithub = (
         )
       );
 
-    const issue = (number: number) =>
+    const readIssue = (number: number) =>
       Effect.gen(function* () {
         const self = yield* me;
         const issue = yield* gh<RestIssue>('GET', `${repo}/issues/${number}`);
@@ -806,6 +808,16 @@ export const makeGithub = (
           ...(yield* addBlockedBy(issue, toIssue(issue, self, trusted, pull, parent?.number))),
           events: timeline.sort((a, b) => a.at.localeCompare(b.at)),
         };
+      });
+
+    const subjects = new AsyncLocalStorage<Map<number, ReturnType<typeof readIssue>>>();
+    const issue = (number: number) =>
+      Effect.suspend(() => {
+        const pass = subjects.getStore();
+        if (!pass) return readIssue(number);
+        const read = pass.get(number) ?? Effect.runSync(Effect.cached(readIssue(number)));
+        pass.set(number, read);
+        return read;
       });
 
     const columns = Effect.runSync(
@@ -854,6 +866,7 @@ export const makeGithub = (
       )
     );
 
+    const started = new Map<string, Event[]>();
     const readStarts = (on: Parameters<typeof findTriggerProjects>[0]) =>
       Effect.gen(function* () {
         const labels = [
@@ -895,6 +908,9 @@ export const makeGithub = (
           issue =>
             Effect.gen(function* () {
               const marked = labels.filter(label => readLabelNames(issue.labels).includes(label));
+              const key = JSON.stringify([issue.number, issue.updated_at, marked]);
+              const kept = started.get(key);
+              if (kept) return kept;
               const events = yield* all<RestEvent>(`${repo}/issues/${issue.number}/events?per_page=100`);
               const latest = marked.flatMap(label => {
                 const event = events.findLast(
@@ -902,7 +918,9 @@ export const makeGithub = (
                 );
                 return event?.event === 'labeled' ? [event] : [];
               });
-              return (yield* Effect.forEach(latest, e => evented(issue, e, false))).flat();
+              const found = (yield* Effect.forEach(latest, e => evented(issue, e, false))).flat();
+              started.set(key, found);
+              return found;
             }),
           { concurrency: 4 }
         )).flat();
@@ -940,7 +958,7 @@ export const makeGithub = (
         );
         const ours = (p: RestPull) => isOwnPull(p) && isAgentBranch(p.head.ref);
         const reviews = yield* Effect.forEach(
-          [...open, ...closed.filter(p => ours(p) && settled(p.updated_at))],
+          [...open.filter(p => atOrAfter(p.updated_at)), ...closed.filter(p => ours(p) && settled(p.updated_at))],
           p =>
             Effect.map(all<RestReview>(`${repo}/pulls/${p.number}/reviews?per_page=100`), rs =>
               rs.map(r => ({ ...r, issue: p.number }))
@@ -949,7 +967,7 @@ export const makeGithub = (
         );
 
         const commits = yield* Effect.forEach(
-          open.filter(ours),
+          open.filter(p => ours(p) && atOrAfter(p.updated_at)),
           p =>
             Effect.map(all<RestCommit>(`${repo}/pulls/${p.number}/commits?per_page=100`), cs =>
               cs.map(c => ({ ...c, issue: p.number }))
@@ -1400,6 +1418,7 @@ export const makeGithub = (
     };
 
     const reads = {
+      pass: <A>(read: () => Promise<A>) => subjects.run(new Map(), read),
       base: Effect.map(gh<{ default_branch: string }>('GET', repo), r => r.default_branch),
       find: ({ query, limit, ...filter }: SubjectFilter) =>
         query === undefined ? issues(filter) : searchIssues(query, { ...filter, ...(limit && { limit }) }),
@@ -1660,45 +1679,34 @@ export const github = ({
             read: (n: number) => Effect.runPromise(readGithub(host).reads.issue(n)),
             self: async () => `${await readAppLogin(readApp(i.repo).app)}[bot]`,
           };
-          let kept: Promise<readonly (typeof Checkpoint.Type)[]> | undefined;
-          const readKept = () => (kept ??= Effect.runPromise(readGithub(host).reads.restore));
-          restores.push(makeRestorer(starts, readKept));
           const restore = makeRestorer(starts, () => Effect.runPromise(readGithub(host).reads.restore));
+          restores.push(restore);
           let discoveryAt = 0;
           let discoveryDelay = 60_000;
-          const read = async (since: string) => {
-            try {
-              await restore();
-              const found = await Effect.runPromise(
-                readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
-              );
-              const pending =
-                Date.now() < discoveryAt
-                  ? undefined
-                  : await Effect.runPromise(readGithub(host).reads.readStarts(i.on)).catch((e: Error) => {
-                      log(`${i.name} startup label discovery: ${e.message}`);
-                      discoveryAt = Date.now() + discoveryDelay;
-                      discoveryDelay = Math.min(discoveryDelay * 2, 15 * 60_000);
-                    });
-              const events = await pickHeld(dir, [...(pending ?? []), ...found], files.dir);
-              await takeStartEvents(starts, events, { dir, since });
-              if (pending) discoveryAt = Infinity;
-            } finally {
-              await writeWantedLabels(dir, openStatus(i));
-            }
-          };
-          const from = async () =>
-            [
-              ...(await call(engine.listRuns, { instance: i.name, live: true })),
-              ...(await readKept().catch((e: Error) => {
-                log(`${i.name} restore: ${e.message}`);
-                return [];
-              })),
-            ]
-              .filter(r => r.status === 'running' || r.status === 'waiting')
-              .map(r => r.started)
-              .toSorted()[0];
-          return [dir, () => ({ read, from, everyMs: i.every * 60_000 })] as const;
+          const read = (cursor: string) =>
+            readGithub(host).reads.pass(async () => {
+              const since = new Date(Math.max(Date.parse(cursor), Date.now() - settledLookbackMs)).toISOString();
+              try {
+                await restore();
+                const found = await Effect.runPromise(
+                  readGithub(host).reads.readEvents(since, findTriggerProjects(i.on))
+                );
+                const pending =
+                  Date.now() < discoveryAt
+                    ? undefined
+                    : await Effect.runPromise(readGithub(host).reads.readStarts(i.on)).catch((e: Error) => {
+                        log(`${i.name} startup label discovery: ${e.message}`);
+                        discoveryAt = Date.now() + discoveryDelay;
+                        discoveryDelay = Math.min(discoveryDelay * 2, 15 * 60_000);
+                      });
+                const events = await pickHeld(dir, [...(pending ?? []), ...found], files.dir);
+                await takeStartEvents(starts, events, { dir, since });
+                if (pending) discoveryAt = Infinity;
+              } finally {
+                await writeWantedLabels(dir, openStatus(i));
+              }
+            });
+          return [dir, () => ({ read, everyMs: i.every * 60_000 })] as const;
         });
         if (instances.length) await openWebhook(log);
         else {

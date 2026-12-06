@@ -221,7 +221,7 @@ describe('github starts', () => {
     }
   );
 
-  it.each([false, true])('discovers old labels once per poll lifetime with a saved cursor: %s', async saved => {
+  it.each([false, true, 'stale'])('discovers old labels once per poll lifetime, cursor: %s', async saved => {
     const fake = await startFakeGithub();
     stops.push(fake.stop);
     const at = '2020-01-01T00:00:00.000Z';
@@ -257,9 +257,12 @@ describe('github starts', () => {
     }))
       vi.stubEnv(name, value);
     const real = globalThis.fetch;
-    vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
-      real(url.replace('https://api.github.com', fake.url), init)
-    );
+    const windows: string[] = [];
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      const since = new URL(url).searchParams.get('since');
+      if (since) windows.push(since);
+      return real(url.replace('https://api.github.com', fake.url), init);
+    });
     const started: unknown[] = [];
     const old = makeRun({
       id: 'old',
@@ -285,7 +288,7 @@ describe('github starts', () => {
     const host = { data: tmp('github-discovery'), env: {} };
     const dir = join(host.data, 'plugins', 'github', 'a');
     mkdirSync(join(dir, 'starts'), { recursive: true });
-    if (saved) writeFileSync(join(dir, 'cursor'), new Date().toISOString());
+    if (saved) writeFileSync(join(dir, 'cursor'), saved === 'stale' ? live.started : new Date().toISOString());
     writeFileSync(
       join(dir, 'starts', 'taken.json'),
       JSON.stringify({
@@ -306,7 +309,12 @@ describe('github starts', () => {
       },
     ];
     try {
+      const now = Date.now();
       await registry.instancesChanged.github!({ ...host, instances });
+      expect(windows).toHaveLength(2);
+      expect(Math.min(...windows.map(Date.parse))).toBeGreaterThanOrEqual(
+        now - (saved === 'stale' ? 86_401_000 : 601_000)
+      );
       await registry.instancesChanged.github!({ ...host, instances });
       expect(fake.calls.filter(c => c === 'GET /search/issues')).toHaveLength(1);
       await registry.instancesChanged.github!({ ...host, instances: [] });
