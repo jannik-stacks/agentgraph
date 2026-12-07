@@ -85,7 +85,7 @@ const readSync = (
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
-    const issues = yield* listing!;
+    const subjects = yield* listing!;
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
       r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCalls(trace, false))
@@ -104,7 +104,7 @@ const readSync = (
       mine,
       all,
       runs,
-      issues,
+      issues: subjects,
       listing,
       touched,
       calls,
@@ -367,7 +367,7 @@ const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState)
 
 const findCatchUp = ({ graph, all, touched, issues }: SyncState, r: Run) =>
   Effect.gen(function* () {
-    if ((!r.checkout && !r.startCommit) || (r.status !== 'waiting' && r.status !== 'done')) return;
+    if (!issues.some(issue => issue.pull) || (r.status !== 'waiting' && r.status !== 'done')) return;
     if (r.onto || isParked(r) || r.pendingStart || (r.waiting && 'why' in r.waiting)) return;
     if ([...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started))
       return;
