@@ -26,15 +26,13 @@ import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, makeTrackerSetup, readConfiguredPlugins, settings } from '../src/services.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { makeCliCall } from './fixtures.ts';
 import { answerAfterRestart, questionGraph, questionTurns, resultTurns } from './tracker-restart-fixtures.ts';
-import { services, world } from './world.ts';
 import { fakeCall, makeRun, tmp } from './kit.ts';
 import { makeDrivePool, syncTracker } from '../src/run/pool.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { Store } from '../src/store.ts';
 import { world, graph, w, fresh, services, driveStored } from './world.ts';
-import { start, reply as sessionReply } from './fixtures.ts';
+import { makeCliCall, start, reply as sessionReply } from './fixtures.ts';
 import { type Checkout } from '../src/types.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
