@@ -139,18 +139,26 @@ What is missing: a thread the agent did not answer gets nothing. The reviewer on
 
 **The situation.** A plugin is written once, with [definePlugin](names.md#name-defineplugin). It can run inside the engine's own process, or in a separate process or container that talks to the engine through requests. A container is useful when a plugin needs other tools or should not see the engine's files.
 
-**Today.** Both work, from the same plugin code. In the settings, a plugin with no `container` or `group` key loads inside the engine. A plugin with one of those keys runs in its own process or container, and several plugins can share one with the same `group`. [src/plugin.ts:140-165](../src/plugin.ts#L140)
+**Today.** Both work, from the same plugin code. Two optional keys on a plugin's entry in `settings.yaml` choose where it runs. [src/plugin.ts:140-158](../src/plugin.ts#L140), [docs/plugins.md, Containers](../docs/plugins.md#containers)
+
+- **Neither key:** the plugin loads inside the engine. This is the default, and every plugin in our real setups runs this way today. Only the tests use the other two.
+- **`container`:** the plugin runs in its own Docker container. `container: true` uses the defaults: read-only, no network, no environment variables. A map sets Docker Compose style fields, and only these six: `image`, `network_mode`, `mem_limit`, `cpus`, `environment` (names of variables to pass through) and `volumes`. [src/serve.ts:85-96](../src/serve.ts#L85)
+- **`group`:** a name the operator makes up. No group exists by default, and the engine gives no name a special meaning. Plugins with the same group name share one process: a plain node process next to the engine, or one container if they also set `container`. Every plugin in a group must have the same `container` settings, or loading fails.
 
 ```yaml
 plugins:
-  limits: {}                    # inside the engine
-  ./plugins/notes.ts:           # its own container, can read only /srv/notes
+  limits: {}                    # no key: inside the engine
+  ./plugins/notes.ts:           # its own container, sees only /srv/notes and NOTES_TOKEN
     container: { network_mode: bridge, environment: [NOTES_TOKEN], volumes: ['/srv/notes:/srv/notes:ro'] }
-  ./plugins/links.ts:           # links and feeds share one process
+  ./plugins/links.ts:           # "web" is just a name: links and feeds share one container
     group: web
+    container: &web { network_mode: bridge }
   ./plugins/feeds.ts:
     group: web
+    container: *web
 ```
+
+A group is one trust boundary: its plugins share a process and can read each other's files. A plugin that must be isolated gets its own `container` and no group.
 
 **Example.** The `limits` plugin only reads usage numbers, so it runs inside the engine at no cost. A notes plugin needs a token and one folder on the server, so the operator puts it in a container that sees only that folder and that token.
 
