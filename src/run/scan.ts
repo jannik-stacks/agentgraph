@@ -8,7 +8,8 @@ import { Store, type StoreError } from '../store.ts';
 import { startArchivedRuns } from './archive.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import type { Run } from '../record.ts';
+import { isOnSubject, type Run } from '../record.ts';
+import { runEndChecks } from './settle.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
 
@@ -26,7 +27,9 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
     const listed = yield* listing;
     fetched.unshift(...listed);
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
-    const all = yield* Effect.flatMap(Store, s => s.list());
+    const records = yield* Effect.flatMap(Store, store => store.listRecords());
+    for (const run of records.filter(run => !isOnSubject(run) && run.checkRequest)) yield* runEndChecks(graph, run.id);
+    const all = records.filter(isOnSubject);
     const look = (n: number) =>
       syncIssue(graph, {
         issue: n,

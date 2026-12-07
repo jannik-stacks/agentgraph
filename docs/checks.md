@@ -50,6 +50,8 @@ Workflow-level checks accept `info` and `warn`. The engine reopens the saved cha
 
 `agi check <name>... --runs` checks ended runs. Filter with `--workflow` or `--issue`. The engine skips a check if its current version already has a summary at or after run end. It keeps `info`, runs other modes as `warn` and marks the result `later`. <!-- code: src/run/check.ts#runLaterChecks bin/run.ts -->
 
+Before running manual checks, the engine saves the accepted names and a result-log cursor with the run. Recovery continues them in their original mode and reuses a saved summary even if the process stopped before removing its pending name. Pending manual checks keep the run's saved work exclusive; workflow commands and new starts on that item wait until recovery finishes. Imported artifacts recover through the same scan using the check definition saved at acceptance. Once the request finishes, a new explicit check on an import can use the current definition. <!-- code: src/record.ts#Run src/run/check.ts#runPendingChecks src/run/check.ts#runLaterChecks src/run/settle.ts#runEndChecks src/run/scan.ts#readIssueScan src/run/instruction.ts#dispatchInstruction src/run/start.ts#startWorkflowRun -->
+
 ## The Results tab
 
 Studio serves `/results` for each instance, even if graph validation fails. Each cell uses the latest summary for the current check version. An `older` marker identifies the fallback when only another version exists. Group by labels or chart a field over time. The page hides ended issue runs with neither a session start nor a passing step by default. <!-- code: studio/plugins.ts#readResultsPage bin/results.ts#readRunResults src/trace.ts#findLatestChecks studio/src/results/ResultsPage.tsx#ResultsPage -->

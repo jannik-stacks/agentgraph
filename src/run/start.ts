@@ -127,7 +127,7 @@ export const startWorkflowRun = (
     if (before && !isDeepStrictEqual(wanted(before), wanted(setup)))
       return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
     if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
-    if (runs.some(r => !isRunDone(r) && r.id !== seed.parent)) return undefined;
+    if (runs.some(r => r.checkRequest || (!isRunDone(r) && r.id !== seed.parent))) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
       const at = seed.started ?? new Date().toISOString();
       const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);

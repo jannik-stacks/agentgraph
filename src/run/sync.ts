@@ -405,6 +405,10 @@ export const syncIssue = (
         Effect.map(ready => ready && s.touched.push(ready)),
         Effect.catch(e => Effect.logError(`run ${r.id}`, e))
       );
+    for (const run of s.runs.filter(run => run.checkRequest)) {
+      const ready = yield* runEndChecks(graph, run.id);
+      if (ready) s.touched.push(ready);
+    }
     yield* answerRuns(s);
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);

@@ -146,6 +146,8 @@ const dispatchInstruction = (
       return runs.filter(r => r !== undefined);
     }
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
+    if (call.run && (yield* Effect.flatMap(Store, store => store.getRecord(call.run!)))?.checkRequest)
+      return yield* refuse(`run ${call.run} is finishing accepted checks`, true);
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.run && (yield* Effect.flatMap(Store, s => s.get(call.run!)))?.archived)
       return yield* refuse(`run ${call.run} is archived`);
@@ -167,6 +169,7 @@ const dispatchInstruction = (
     if (placed && !queued.run) return yield* refuse(`run ${placed.id} is busy`, true);
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
+    if (target?.checkRequest) return yield* refuse(`run ${target.id} is finishing accepted checks`, true);
     const w = target && (yield* readRunGraph(graph, target)).workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
