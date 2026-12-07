@@ -29,7 +29,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [CheckResult.status](#name-type-checkresult-status) | field | changes |
 | [checks](#name-checks) | field | changes |
 | [child](#name-child) | field | changes |
-| [Comment](#name-type-comment) | type | removed |
+| ~~[Comment](#name-type-comment)~~ | type | removed |
 | [continuation](#name-continuation) | field | new |
 | [does](#name-does) | field | changes |
 | [endChecks](#name-endchecks) | field | changes |
@@ -39,12 +39,12 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [Graph](#name-type-graph) | type | changes |
 | [id](#name-id) | field | same |
 | [instance](#name-instance) | field | changes |
-| [issue](#name-issue) | field | removed |
-| [Issue](#name-type-issue) | type | removed |
+| ~~[issue](#name-issue)~~ | field | removed |
+| ~~[Issue](#name-type-issue)~~ | type | removed |
 | [judge](#name-judge) | field | changes |
 | [kind](#name-kind) | field | changes |
 | [measures](#name-measures) | field | changes |
-| [meta](#name-meta) | field | removed |
+| ~~[meta](#name-meta)~~ | field | removed |
 | [name](#name-name) | field | changes |
 | [needed](#name-needed) | field | changes |
 | [needs](#name-needs) | field | changes |
@@ -107,21 +107,21 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [AsyncIterable](#name-type-asynciterable) | type | same |
 | [at](#name-at) | field | changes |
 | [authorization](#name-authorization) | field | same |
-| [AuthRequest](#name-type-authrequest) | type | removed |
-| [AuthResult](#name-type-authresult) | type | removed |
+| ~~[AuthRequest](#name-type-authrequest)~~ | type | removed |
+| ~~[AuthResult](#name-type-authresult)~~ | type | removed |
 | [Awaited](#name-type-awaited) | type | same |
 | [busy](#name-busy) | field | same |
 | [bytes](#name-bytes) | field | same |
 | [call](#name-call) | method | same |
-| [call.list](#name-call-list) | request | removed |
+| ~~[call.list](#name-call-list)~~ | request | removed |
 | [caller](#name-caller) | field | same |
 | [change](#name-change) | request fields | changes |
 | [changed](#name-changed) | reply declaration | same |
 | [check](#name-check) | field | changes |
 | [cli](#name-cli) | field | changes |
-| [CliHost](#name-type-clihost) | type | removed |
+| ~~[CliHost](#name-type-clihost)~~ | type | removed |
 | [context](#name-context) | parameter | changes |
-| [costNote](#name-costnote) | field | removed |
+| ~~[costNote](#name-costnote)~~ | field | removed |
 | [count](#name-count) | field | new |
 | [ctx](#name-ctx) | parameter | same |
 | [data](#name-data) | field | changes |
@@ -131,7 +131,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [description](#name-description) | field | same |
 | [dict](#name-dict) | schema | changes |
 | [digest](#name-digest) | field | same |
-| [drafts.freeze](#name-drafts-freeze) | hook | removed |
+| ~~[drafts.freeze](#name-drafts-freeze)~~ | hook | removed |
 | [due](#name-due) | field | same |
 | [ended](#name-ended) | field | changes |
 | [engine](#name-engine) | request group | changes |
@@ -141,7 +141,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [engine.listRuns](#name-engine-listruns) | request | changes |
 | [engine.moveRun](#name-engine-moverun) | request | changes |
 | [engine.readHistory](#name-engine-readhistory) | request | new |
-| [engine.readInstances](#name-engine-readinstances) | request | removed |
+| ~~[engine.readInstances](#name-engine-readinstances)~~ | request | removed |
 | [engine.readRun](#name-engine-readrun) | request | changes |
 | [engine.restartRun](#name-engine-restartrun) | request | changes |
 | [engine.resumeRun](#name-engine-resumerun) | request | changes |
@@ -156,10 +156,10 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [files.dir](#name-files-dir) | field | same |
 | [handle](#name-handle) | function | new |
 | [hash](#name-hash) | field | changes |
-| [HookContext](#name-type-hookcontext) | type | removed |
+| ~~[HookContext](#name-type-hookcontext)~~ | type | removed |
 | [input](#name-input) | field | changes |
 | [instances.changed](#name-instances-changed) | hook | changes |
-| [instances.read](#name-instances-read) | request | removed |
+| ~~[instances.read](#name-instances-read)~~ | request | removed |
 | [checkout.chooseBase](#name-checkout-base) | name option | open |
 | [checkout.readCredential](#name-checkout-token) | name option | open |
 | [counts.countRuns](#name-counts-read) | name option | open |
@@ -225,7 +225,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [page](#name-page) | field | changes |
 | [payload](#name-payload) | field | same |
 | [plugin](#name-plugin) | field | changes |
-| [PluginContext](#name-type-plugincontext) | type | removed |
+| ~~[PluginContext](#name-type-plugincontext)~~ | type | removed |
 | [PluginRequest](#name-type-pluginrequest) | type | same |
 | [Promise](#name-type-promise) | type | same |
 | [readFile](#name-readfile) | method | changes |
@@ -266,9 +266,9 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [answer](#name-answer) | engine verb | same |
 | [cancel](#name-cancel) | engine verb | same |
 | [run.tell](#name-run-tell) | request | changes |
-| [run.unarchive](#name-run-unarchive) | request | removed |
-| [RunnerHost](#name-type-runnerhost) | type | removed |
-| [runs.restore](#name-runs-restore) | request | removed |
+| ~~[run.unarchive](#name-run-unarchive)~~ | request | removed |
+| ~~[RunnerHost](#name-type-runnerhost)~~ | type | removed |
+| ~~[runs.restore](#name-runs-restore)~~ | request | removed |
 | [schema](#name-schema) | field | changes |
 | [Schema](#name-type-schema) | library | same |
 | [Schema.Top](#name-type-schema-top) | type | same |
@@ -276,7 +276,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [session](#name-session) | field | changes |
 | [session.checked](#name-session-checked) | hook | changes |
 | [session.end](#name-session-end) | request | changes |
-| [SessionHook](#name-type-sessionhook) | type | removed |
+| ~~[SessionHook](#name-type-sessionhook)~~ | type | removed |
 | [settings](#name-settings) | field | changes |
 | [setup](#name-setup) | function | new |
 | [signal](#name-signal) | field | same |
@@ -317,7 +317,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [base64](#name-base64) | field | new |
 | [body](#name-body) | field | changes |
 | [branch](#name-branch) | field | changes |
-| [call.place](#name-call-place) | request | removed |
+| ~~[call.place](#name-call-place)~~ | request | removed |
 | [checkLogin](#name-checklogin) | request | changes |
 | [checkout.base](#name-checkout-base) | request | changes |
 | [checkout.token](#name-checkout-token) | request | changes |
@@ -340,7 +340,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [credential](#name-credential) | field | new |
 | [credential.read](#name-credential-read) | request | changes |
 | [credentials](#name-credentials) | field | same |
-| [defineSandbox](#name-definesandbox) | factory | removed |
+| ~~[defineSandbox](#name-definesandbox)~~ | factory | removed |
 | [detail](#name-detail) | field | same |
 | [dir](#name-dir) | field | changes |
 | [docker](#name-docker) | plugin example | changes |
@@ -411,26 +411,26 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [session.finish](#name-session-finish) | request | changes |
 | [session.prepare](#name-session-prepare) | request | changes |
 | [skipped](#name-skipped) | field | new |
-| [subject.close](#name-subject-close) | request | removed |
-| [subject.context](#name-subject-context) | request | removed |
+| ~~[subject.close](#name-subject-close)~~ | request | removed |
+| ~~[subject.context](#name-subject-context)~~ | request | removed |
 | [subject.findWrite](#name-subject-findwrite) | request | changes |
-| [subject.read](#name-subject-read) | request | removed |
-| [subject.say](#name-subject-say) | request | removed |
+| ~~[subject.read](#name-subject-read)~~ | request | removed |
+| ~~[subject.say](#name-subject-say)~~ | request | removed |
 | [subject.setHeader](#name-subject-setheader) | request | changes |
 | [subject.setStatus](#name-subject-setstatus) | request | changes |
-| [subject.settle](#name-subject-settle) | request | removed |
-| [subject.start](#name-subject-start) | request | removed |
+| ~~[subject.settle](#name-subject-settle)~~ | request | removed |
+| ~~[subject.start](#name-subject-start)~~ | request | removed |
 | [subject.status](#name-subject-status) | request | changes |
-| [subject.view](#name-subject-view) | request | removed |
-| [subject.write](#name-subject-write) | request | removed |
-| [subjects.events](#name-subjects-events) | request | removed |
-| [subjects.find](#name-subjects-find) | request | removed |
+| ~~[subject.view](#name-subject-view)~~ | request | removed |
+| ~~[subject.write](#name-subject-write)~~ | request | removed |
+| ~~[subjects.events](#name-subjects-events)~~ | request | removed |
+| ~~[subjects.find](#name-subjects-find)~~ | request | removed |
 | [thread](#name-thread) | field | changes |
 | [timeoutMs](#name-timeoutms) | field | same |
 | [tool.call](#name-tool-call) | request | changes |
 | [tracker](#name-tracker) | field | changes |
 | [tracker.notes](#name-tracker-notes) | request | changes |
-| [tracker.read](#name-tracker-read) | request | removed |
+| ~~[tracker.read](#name-tracker-read)~~ | request | removed |
 | [trusted](#name-trusted) | field | changes |
 | [url](#name-url) | field | same |
 | [user](#name-user) | field | same |

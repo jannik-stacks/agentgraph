@@ -12,6 +12,8 @@ The design starts at `ff52b895`. Any plugin can call the engine action [run.star
 
 ## How to review
 
+Struck-through rows are gone in the target.
+
 Start with [features](features.md) to find what the engine does today. Read [rulings](rulings.md) to challenge a boundary, [open questions](unsures.md) to see what would settle it, and the [migration plan](plan.md) to see which tasks each pick blocks.
 
 Read the system hierarchy below, then read the [decisions](decisions.md). Look up any request, hook, type or field in the [names reference](names.md). Each entry identifies who uses the name, shows its shape and points to the current implementation.
@@ -145,10 +147,10 @@ A plugin or operator sends text to the engine with `run.tell`. The engine handle
 | plugins > requests | [RequestContext.call](names.md#name-type-requestcontext-call) | [RPC, payload -> typed reply](types.ts#L17), including streams | changes |
 | plugins > settings (keys) | [definePlugin.settings](names.md#name-defineplugin-settings) | [locations, schema -> resolved settings](types.ts#L30) | changes |
 | plugins > tools ([tool.call](names.md#name-tool-call) bridge) | [definePlugin.tools](names.md#name-defineplugin-tools) | [tool name -> description, RPC](types.ts#L40) | changes |
-| plugins > drafts ([drafts.freeze](names.md#name-drafts-freeze)) | [keep draft settlement inside its owner](names.md#name-drafts-freeze) | [RPC, payload -> reply](types.ts#L17) | removed |
+| ~~plugins > drafts ([drafts.freeze](names.md#name-drafts-freeze))~~ | [keep draft settlement inside its owner](names.md#name-drafts-freeze) | [RPC, payload -> reply](types.ts#L17) | removed |
 | runs > start (a plugin calls the engine) | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
 | runs > schedule (per-plugin discovery) | [instances.changed](names.md#name-instances-changed) | [instance -> due?](requests.ts#L36), one discovery owner | changes |
-| runs > schedule ([instances.read](names.md#name-instances-read), [runs.restore](names.md#name-runs-restore)) | [discover per instance and recover in the engine](names.md#name-instances-changed) | [instance -> due?](requests.ts#L36) | removed |
+| ~~runs > schedule ([instances.read](names.md#name-instances-read), [runs.restore](names.md#name-runs-restore))~~ | [discover per instance and recover in the engine](names.md#name-instances-changed) | [instance -> due?](requests.ts#L36) | removed |
 | runs > input (send text to the engine) | [run.tell](names.md#name-run-tell) | [change, text -> RunView](requests.ts#L17) | changes |
 | runs > steps > move (pass or back) | [run.move](names.md#name-run-move) | [reason, move -> RunView](requests.ts#L18) | changes |
 | runs > steps > checks (saved check entries) | [result.changed](names.md#name-result-changed) | [run view, key, entry -> void](requests.ts#L41) | new |
@@ -158,7 +160,7 @@ A plugin or operator sends text to the engine with `run.tell`. The engine handle
 | runs > resume | [run.resume](names.md#name-run-resume) | [change -> RunView](requests.ts#L21) | changes |
 | runs > restart (restart at a step) | [run.restart](names.md#name-run-restart) | [change, step? -> RunView](requests.ts#L22) | changes |
 | runs > archive (separate archive operations) | [run.archive](names.md#name-run-archive) | [change, archived -> RunView](requests.ts#L23) | changes |
-| runs > archive ([run.unarchive](names.md#name-run-unarchive)) | fold into [run.archive](names.md#name-run-archive) | [change, archived=false -> RunView](requests.ts#L23) | removed |
+| ~~runs > archive ([run.unarchive](names.md#name-run-unarchive))~~ | fold into [run.archive](names.md#name-run-archive) | [change, archived=false -> RunView](requests.ts#L23) | removed |
 | runs > read (wrapped run and optional instance) | [run.read](names.md#name-run-read) | [run -> RunView](requests.ts#L25) | changes |
 | runs > list (run query filters) | [run.list](names.md#name-run-list) | [instance -> RunView array](requests.ts#L26) | changes |
 | runs > history (stored checks and trace) | [run.history](names.md#name-run-history) | [run -> checks, trace](requests.ts#L27) | new |
@@ -195,9 +197,9 @@ In the target (inferred), the engine sends [workspace.open](names.md#name-worksp
 | runs > steps > checks | [run.check](names.md#name-run-check) | [change, checks -> RunView](requests.ts#L24), persist continuation | internal base-change follow-up | new |
 | plugins > tracker > starts | [instances.changed](names.md#name-instances-changed) / [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | GitHub chooses issue triggers | changes |
 | plugins > tracker > replies | [status.changed](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40), resolve placement in tracker | tracker files identify the thread | same |
-| plugins > tracker > routing | interpret at source and send [run.tell](names.md#name-run-tell) or [run.start](names.md#name-run-start) | [change, text -> RunView](requests.ts#L17) | [call.place](names.md#name-call-place), [call.list](names.md#name-call-list), [subject.start](names.md#name-subject-start) | removed |
-| plugins > tracker > reads | [move lookup inside tracker](names.md#name-subject-read) | [instance -> due?](requests.ts#L36) | [subjects.events](names.md#name-subjects-events), [subjects.find](names.md#name-subjects-find), [subject.read](names.md#name-subject-read), [subject.context](names.md#name-subject-context), [subject.view](names.md#name-subject-view), [tracker.read](names.md#name-tracker-read) | removed |
-| plugins > tracker > writes | [apply in tracker](names.md#name-subject-write) | [run view, key -> void](requests.ts#L40) | [subject.say](names.md#name-subject-say), [subject.write](names.md#name-subject-write), [subject.settle](names.md#name-subject-settle), [subject.close](names.md#name-subject-close) | removed |
+| ~~plugins > tracker > routing~~ | interpret at source and send [run.tell](names.md#name-run-tell) or [run.start](names.md#name-run-start) | [change, text -> RunView](requests.ts#L17) | [call.place](names.md#name-call-place), [call.list](names.md#name-call-list), [subject.start](names.md#name-subject-start) | removed |
+| ~~plugins > tracker > reads~~ | [move lookup inside tracker](names.md#name-subject-read) | [instance -> due?](requests.ts#L36) | [subjects.events](names.md#name-subjects-events), [subjects.find](names.md#name-subjects-find), [subject.read](names.md#name-subject-read), [subject.context](names.md#name-subject-context), [subject.view](names.md#name-subject-view), [tracker.read](names.md#name-tracker-read) | removed |
+| ~~plugins > tracker > writes~~ | [apply in tracker](names.md#name-subject-write) | [run view, key -> void](requests.ts#L40) | [subject.say](names.md#name-subject-say), [subject.write](names.md#name-subject-write), [subject.settle](names.md#name-subject-settle), [subject.close](names.md#name-subject-close) | removed |
 | plugins > tracker > reviews | [keep review and merge inside the tracker](names.md#name-pull-merge) | [RPC, payload -> reply](types.ts#L17) | [pull.read](names.md#name-pull-read), [pull.review](names.md#name-pull-review), [pull.merge](names.md#name-pull-merge), [pull.export](names.md#name-pull-export) | same |
 | plugins > tracker > board | [observe a saved run](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [github.setField](names.md#name-github-setfield) | changes |
 | plugins > tracker > status | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus) | changes |
