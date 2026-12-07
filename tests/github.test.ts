@@ -1,3 +1,4 @@
+import { readPlugins } from '../src/plugin.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,12 @@ import {
 } from '../src/subjects.ts';
 import { findIssueStatus, readIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
 import { FindWrite, type SubjectBinding } from '../src/plugins/subjects.ts';
-import { makeProductionLayers, readConfiguredPlugins, settings } from '../src/services.ts';
+import { makeProductionLayers, makeTrackerSetup, readConfiguredPlugins, settings } from '../src/services.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { makeCliCall } from './fixtures.ts';
+import { answerAfterRestart, questionGraph, questionTurns, resultTurns } from './tracker-restart-fixtures.ts';
+import { services, world } from './world.ts';
 import { fakeCall, makeRun, tmp } from './kit.ts';
 import { type Checkout } from '../src/types.ts';
 
@@ -374,6 +380,59 @@ const comment = (id: number, login: string, association: string, body: string, m
   html_url: `https://github.com/o/r/issues/7#issuecomment-${id}`,
   issue_url: 'https://api.github.com/repos/o/r/issues/7',
   ...more,
+});
+
+it('delivers one GitHub result after the engine restarts at a human question', async () => {
+  const where = world();
+  const posted: ReturnType<typeof comment>[] = [];
+  const f = fake({
+    'GET /repos/o/r': { default_branch: 'main' },
+    'GET /repos/o/r/issues': [issue(7)],
+    'GET /repos/o/r/issues/7': issue(7),
+    'GET /repos/o/r/issues/7/comments': () => ({ body: posted }),
+    'GET /repos/o/r/issues/7/events': [],
+    'POST /repos/o/r/issues/7/labels': [],
+    'GET /repos/o/r/pulls': [],
+    'PATCH /repos/o/r/issues/7': {},
+    'POST /repos/o/r/issues/7/comments': ({ body }: Body) => {
+      const row = comment(posted.length + 1, 'helper[bot]', 'NONE', body!);
+      posted.push(row);
+      return { body: row };
+    },
+  });
+  vi.stubGlobal('fetch', f.fetch);
+  try {
+    await withEnv({ AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_APP_ID: app.id }, async () => {
+      const setup = await makeTrackerSetup({
+        repo: 'o/r',
+        studio: '',
+        data: where.data,
+        pluginEnv: {},
+        config: '',
+        trackerDir: '',
+      });
+      const graph = {
+        ...questionGraph,
+        repo: app.repo,
+        registry: await readPlugins([github(), git]),
+        agents: {
+          ...questionGraph.agents,
+          reviewer: { ...questionGraph.agents.reviewer!, tools: ['workflow.ask', 'github.comment'] },
+        },
+      };
+      const boot = (turns: ReturnType<typeof questionTurns>) => services({ ...where, subjects: setup.layer() }, turns);
+      const first = boot(questionTurns());
+      await first.run(runInstruction(graph, makeCliCall('start', { workflow: 'issue', issue: 7 })));
+      await first.run(syncIssue(graph, { issue: 7, marked: true }));
+      const { waiting, prompts, settled } = await answerAfterRestart(graph, 7, first, () => boot(resultTurns()));
+      expect(waiting).toMatchObject([{ status: 'waiting', reason: 'Which color?' }]);
+      expect(prompts).toEqual([expect.stringContaining('Use blue.')]);
+      expect(settled).toMatchObject([{ status: 'done' }]);
+      expect(posted.filter(row => row.body.startsWith('Selected blue.'))).toHaveLength(1);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 const restCommit = (sha: string, login: string) => ({

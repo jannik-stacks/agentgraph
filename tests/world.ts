@@ -88,7 +88,7 @@ export const failing = <A, E, R>(effect: Effect.Effect<A, E, R>, fails: (p: Prop
   );
 
 export const services = (
-  where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'>,
+  where: Pick<ReturnType<typeof world>, 'origin' | 'tracker' | 'data'> & { subjects?: Layer.Layer<Subjects> },
   turns: SessionEvent[][],
   opened: (spec: SessionSpec) => unknown = () => undefined,
   as?: string
@@ -114,15 +114,17 @@ export const services = (
       };
     })
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
-  const named = makeFolderLayer(where.tracker, as, undefined, (payload, _, send) =>
-    Effect.andThen(
+  const named =
+    where.subjects ??
+    makeFolderLayer(where.tracker, as, undefined, (payload, _, send) =>
       Effect.andThen(
-        Effect.yieldNow,
-        Effect.sync(() => marks.push([payload.proposal.kind, payload.link]))
-      ),
-      failWrite?.(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
-    )
-  );
+        Effect.andThen(
+          Effect.yieldNow,
+          Effect.sync(() => marks.push([payload.proposal.kind, payload.link]))
+        ),
+        failWrite?.(payload.proposal) ? Effect.fail(new TrackerError({ message: 'down' })) : send
+      )
+    );
   const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
   const started: Promise<unknown>[] = [];
   const ended = new AbortController();

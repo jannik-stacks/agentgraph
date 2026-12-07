@@ -24,7 +24,7 @@ const findStackBase = (template: string | undefined, stacksOn: number, open: rea
 export const readCheckoutWait = async (
   { run: id }: Rpc.Payload<Requests['session.checked']>,
   host: Pick<RequestHost, 'call' | 'subject' | 'tracker'>,
-  open: () => Pick<StatusTracker, 'read' | 'find'>
+  open: (repo: string) => Pick<StatusTracker, 'read' | 'find'>
 ) => {
   if (!host.subject || host.subject.plugin !== host.tracker?.plugin) return undefined;
   const instance = (await host.call(engine.readInstances, undefined)).find(i => i.name === id.instance);
@@ -32,7 +32,7 @@ export const readCheckoutWait = async (
   const { run } = await host.call(engine.readRun, id);
   const template = instance.branches?.[run.workflow];
   if (template === undefined) return undefined;
-  const reads = open();
+  const reads = open(instance.repo);
   const issue = await Effect.runPromise(reads.read(Number(host.subject.id)));
   if (
     issue.state !== 'open' ||

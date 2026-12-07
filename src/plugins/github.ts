@@ -1706,11 +1706,7 @@ export const github = ({
     },
     tools: makeOutcomeTools({ plugin: 'github', open: openStatus }),
     hooks: {
-      'session.checked': (input, host) =>
-        readCheckoutWait(input, host, () => ({
-          read: n => readGithub(host).reads.issue(n),
-          find: filter => readGithub(host).reads.find(filter),
-        })),
+      'session.checked': (input, host) => readCheckoutWait(input, host, repo => openStatus({ ...host, repo })),
       'drafts.freeze': (input, { call, files, log, claim }) =>
         takeOutcomeDrafts(input, { plugin: 'github', call, files, log, claim, open: openStatus }),
       'status.changed': async (change, { call, files, log, claim }) => {
