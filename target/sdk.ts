@@ -5,6 +5,8 @@ export {
   CheckResult,
   Refused,
   RunView,
+  Subject,
+  DefinitionSnapshot,
   StepOutcome,
   WorkspaceRequirements,
 } from './types.ts';

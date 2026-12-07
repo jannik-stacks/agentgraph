@@ -23,7 +23,13 @@ export const folder = definePlugin({
       for (const file of await readdir(settings.inbox)) {
         if (!file.endsWith('.md')) continue;
         const text = await readFile(join(settings.inbox, file), 'utf8');
-        await call(engine.startRun, { instance, key: file, workflow: 'repair', text });
+        await call(engine.startRun, {
+          instance,
+          key: file,
+          workflow: 'repair',
+          text,
+          subject: { plugin: 'folder', id: file },
+        });
       }
       return {};
     });
@@ -63,7 +69,13 @@ export const github = definePlugin({
       }
       const run = delivery.run
         ? await call(engine.tellRun, { instance, id: delivery.run, key, text })
-        : await call(engine.startRun, { instance, key, workflow: 'repair', text });
+        : await call(engine.startRun, {
+            instance,
+            key,
+            workflow: 'repair',
+            text,
+            subject: { plugin: 'github', id: thread },
+          });
       await recordDelivery(files.dir, instance, key, { run: run.id, thread });
       return {};
     });

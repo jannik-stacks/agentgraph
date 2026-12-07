@@ -1,4 +1,4 @@
-import { Schema, type Redacted } from 'effect';
+import { Schema, Struct, type Redacted } from 'effect';
 import { Rpc } from 'effect/rpc';
 
 export type PluginRequest = Rpc.AnyWithProps;
@@ -75,10 +75,21 @@ const State = Schema.Union([
   Schema.Struct({ status: Schema.Literal('stopped'), why: Schema.NonEmptyString }),
 ]);
 
+export const Subject = Schema.Struct({ plugin: Schema.NonEmptyString, id: Schema.NonEmptyString });
+
+export const DefinitionSnapshot = Schema.Struct({
+  hash: Schema.NonEmptyString,
+  entry: Schema.NonEmptyString,
+  files: Schema.Record(Schema.String, Schema.String),
+});
+
 const RunRecord = Schema.Struct({
   id: Schema.String,
   instance: Schema.String,
   workflow: Schema.String,
+  definition: DefinitionSnapshot,
+  subject: Schema.optionalKey(Subject),
+  parent: Schema.optionalKey(Schema.NonEmptyString),
   step: Schema.String,
   tries: Schema.Int,
   state: State,
@@ -86,7 +97,10 @@ const RunRecord = Schema.Struct({
   continuation: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
-export const RunView = RunRecord.mapFields(({ continuation: _continuation, ...view }) => view);
+export const RunView = RunRecord.mapFields(({ continuation: _continuation, definition, ...view }) => ({
+  ...view,
+  definition: definition.mapFields(Struct.pick(['hash', 'entry'])),
+}));
 export type RunView = typeof RunView.Type;
 
 export const StepOutcome = Schema.Union([

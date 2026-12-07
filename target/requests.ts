@@ -1,6 +1,6 @@
 import { Schema as S, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { CheckResult, Refused, RunView, WorkspaceRequirements } from './types.ts';
+import { CheckResult, Refused, Subject, RunView, WorkspaceRequirements } from './types.ts';
 
 const text = S.NonEmptyString;
 const dict = S.Record(S.String, S.String);
@@ -12,17 +12,34 @@ const entry = S.Struct({ at: text, step: text, check: text, result: CheckResult 
 const usage = S.Struct({ usd: S.Finite, minutes: S.Finite, input: S.Int, output: S.Int });
 
 export const engine = {
-  startRun: Rpc.make('run.start', { payload: { instance: run.instance, workflow: text, key: text, text }, ...changed }),
+  startRun: Rpc.make('run.start', {
+    payload: {
+      instance: run.instance,
+      workflow: text,
+      key: text,
+      text,
+      subject: S.optionalKey(Subject),
+      parent: S.optionalKey(run.id),
+    },
+    ...changed,
+  }),
   tellRun: Rpc.make('run.tell', { payload: { ...change, text }, ...changed }),
   moveRun: Rpc.make('run.move', { payload: { ...reason, move: S.Literals(['pass', 'back']) }, ...changed }),
   stopRun: Rpc.make('run.stop', { payload: reason, ...changed }),
   endSession: Rpc.make('session.end', { payload: reason, ...changed }),
   resumeRun: Rpc.make('run.resume', { payload: change, ...changed }),
-  restartRun: Rpc.make('run.restart', { payload: { ...change, step: S.optionalKey(text) }, ...changed }),
+  restartRun: Rpc.make('run.restart', {
+    payload: { ...change, step: S.optionalKey(text), definition: S.optionalKey(text) },
+    ...changed,
+  }),
   archiveRun: Rpc.make('run.archive', { payload: { ...change, archived: S.Boolean }, ...changed }),
   checkRun: Rpc.make('run.check', { payload: { ...change, checks: S.NonEmptyArray(text) }, ...changed }),
   readRun: Rpc.make('run.read', { payload: run, ...changed }),
-  listRuns: Rpc.make('run.list', { payload: { instance: run.instance }, success: S.Array(RunView), error: Refused }),
+  listRuns: Rpc.make('run.list', {
+    payload: { instance: run.instance, subject: S.optionalKey(Subject) },
+    success: S.Array(RunView),
+    error: Refused,
+  }),
   readHistory: Rpc.make('run.history', {
     payload: run,
     success: S.Struct({ checks: S.Array(entry), trace: S.Array(S.Json) }),

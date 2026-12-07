@@ -6,6 +6,8 @@ Any plugin can call [run.start](names.md#name-run-start) with an instance, workf
 
 [Types](types.ts) describe the public shapes. [Requests](requests.ts) define their payloads, successes, errors and streams. [Examples](examples.ts) and a [workflow](workflow.ts) type-check against those declarations with `NODE_OPTIONS= command npx tsc -p target --noEmit`.
 
+See [contract closure](contracts.md) for the identity and recovery boundaries under review and the remaining owner choices.
+
 ## How to review
 
 Struck-through rows are gone in the target.
