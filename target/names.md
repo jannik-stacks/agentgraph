@@ -440,6 +440,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [requirements](#name-requirements) | field | new |
 | [sessions](#name-sessions) | field | new |
 | [offlineCommands](#name-offlinecommands) | field | new |
+| [SDK](#name-sdk) | public imports | new |
 | [WorkspaceRequirements](#name-workspace-requirements) | schema | new |
 | [relay](#name-relay) | field | new |
 | [workspace.open](#name-workspace-open) | request | changes |
@@ -5533,6 +5534,12 @@ Whether setup or agent sessions need model access. See [WorkspaceRequirements](#
 ### offlineCommands
 
 Whether any command needs to run with network access blocked. See [WorkspaceRequirements](#name-workspace-requirements) (inferred).
+
+<a id="name-sdk"></a>
+
+### SDK
+
+The software development kit provides the schemas, types and helpers a plugin author imports. See the [package boundary](README.md#sdk) and its [exports](sdk.ts) (inferred).
 
 <a id="name-workspace-requirements"></a>
 

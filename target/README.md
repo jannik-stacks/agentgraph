@@ -182,6 +182,14 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 
 <!-- code: src/serve.ts src/plugin.ts src/plugins/host.ts -->
 
+#### SDK
+
+The [SDK](names.md#name-sdk) is the import boundary for a plugin author (inferred). The [export sketch](sdk.ts) supplies `definePlugin`, request and hook schemas, their payload and reply types through `Rpc`, and public records such as `RunView`. A runner uses the workspace requirements schema and the same typed handlers as any plugin. Workspace and runner helpers belong here when an external caller needs them. Scheduling, locks, the writable run record and the runner's open workspace lookup stay private.
+
+Today the package exports its root, `./plugins`, `./trackers` and `./runners`. The Modal example imports `makeBoxRunner` from the runners entry. The folder tracker and its CLI still import engine files by relative path, including dispatch and label parsing. <!-- code: package.json examples/plugins/modal/modal.ts examples/plugins/trackers/folder.ts examples/plugins/trackers/folder-cli.ts -->
+
+[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) sets the test for an export. Inventory real plugin imports, move each caller onto a supported entry or into its own plugin, then compile the examples against the packed package. Check the export list and reject imports into engine files. Start with a sub-export so engine and schemas ship together. A separate SDK package would let authors install and version it independently. The [package choice](unsures.md#plugin-contracts) remains open (inferred).
+
 #### Where commands run
 
 A sandbox runner can be an ordinary plugin (inferred). The engine calls three handlers registered with `setup(handle)`. The runner reads its data directory, default image, cache and direct gateway settings through the plugin settings contract.
@@ -285,7 +293,7 @@ The repair workflow runs the builder and tests, waits for a human answer, then r
 
 Today built-in plugins use definePlugin. The stack has tracker-owned reply placement, owner files for experiments and locked admission rechecks. Its session hooks can still return several answers for the engine to combine. D5 moves that composition inside one plugin. <!-- code: src/define.ts src/dispatch.ts src/plugins/runners.ts src/run/events.ts -->
 
-Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The main target contract exports six. The exploratory [step contract](steps.md) is a separate proposal. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
+Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The proposed [SDK](#sdk) groups the types plugin authors use. The exploratory [step contract](steps.md) is a separate proposal. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
 
 ## Design questions
 

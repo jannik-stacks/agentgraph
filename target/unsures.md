@@ -24,6 +24,7 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 
 | Question | Options and affected seams | What would settle it |
 | --- | --- | --- |
+| U25. Where should plugin authors import the SDK? | Prefer a sub-export of the engine package. A separate package could have its own dependencies and release cycle. | Compile an external tracker and runner against the packed entry. Identify a caller that needs a separate install or version before splitting the package. |
 | U21. Does a sandbox runner need its own plugin kind? | Recommend an ordinary plugin with open, streamed command and explicit close requests. See [where commands run](README.md#where-commands-run). | Open a remote workspace, interrupt a command and close it after reconnecting. Check whether ordinary handlers can enforce ownership and release every resource. |
 | U18. Does a harness need a special contract? | Require [session.prepare](names.md#name-session-prepare) and [session.finish](names.md#name-session-finish) as a pair, or let a plugin register ordinary handlers. | Compare two harnesses. Check what the engine must know to launch each command, read its result and report a rejected login. |
 

@@ -153,7 +153,7 @@ const body = args.slice(2).join(' ').trim();
 
 **Names.** [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [RunView](names.md#name-type-runview), [Refused](names.md#name-type-refused), [definePlugin](names.md#name-defineplugin), [command.run](names.md#name-command-run), [command.replay](names.md#name-command-replay), [workspace.close](names.md#name-workspace-close), [file.read](names.md#name-file-read), [file.write](names.md#name-file-write), [PluginContext](names.md#name-type-plugincontext), [RunnerHost](names.md#name-type-runnerhost), [CliHost](names.md#name-type-clihost), [AuthRequest](names.md#name-type-authrequest), [AuthResult](names.md#name-type-authresult), [HookContext](names.md#name-type-hookcontext), [SessionHook](names.md#name-type-sessionhook).
 
-Requests already declare input, success and error schemas. The dispatch path checks the schema digest and the runner streams command lines and exit information. The sandbox also opens a runner directly, and issue synchronization still interprets pull requests. The six target public types leave private execution and tracker policy to their owners. [src/sandbox.ts:63-66](../src/sandbox.ts#L63).
+Requests already declare input, success and error schemas. The dispatch path checks the schema digest and the runner streams command lines and exit information. The sandbox also opens a runner directly, and issue synchronization still interprets pull requests. The proposed [SDK](README.md#sdk) leaves private execution and tracker policy to their owners. [src/sandbox.ts:63-66](../src/sandbox.ts#L63).
 
 ```ts
   yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
@@ -479,7 +479,7 @@ profile: Schema.Struct({
 
 **Names.** [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [RunView](names.md#name-type-runview), [Refused](names.md#name-type-refused), [Workflow](names.md#name-type-workflow), [CheckResult](names.md#name-type-checkresult), [definePlugin](names.md#name-defineplugin).
 
-The plugin entry point exports host types, tracker helpers, events and page types. Plugin authors can therefore depend on several separate engine concepts. The target's six public types describe requests, context, run views, refusals, workflow input and check output. [src/plugin.ts:51-55](../src/plugin.ts#L51).
+The plugin entry point exports host types, tracker helpers, events and page types. Plugin authors can therefore depend on several separate engine concepts. The proposed [SDK](README.md#sdk) exposes requests, context, run views, refusals, workflow input and check output. [src/plugin.ts:51-55](../src/plugin.ts#L51).
 
 ```ts
 export { PositiveInt } from './event.ts';

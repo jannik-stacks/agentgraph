@@ -1,9 +1,20 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema } from 'effect';
-import { Rpc } from 'effect/rpc';
-import { definePlugin, makeStepRequest, Refused, type RequestContext, type StepSpec } from './types.ts';
-import { checkLogin, engine, notices, readPage, runCli, runner } from './requests.ts';
+import {
+  checkLogin,
+  definePlugin,
+  engine,
+  makeStepRequest,
+  notices,
+  readPage,
+  Refused,
+  runCli,
+  runner,
+  Rpc,
+  type RequestContext,
+  type StepSpec,
+} from './sdk.ts';
 
 export const folder = definePlugin({
   name: 'folder',
