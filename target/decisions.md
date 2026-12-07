@@ -160,11 +160,27 @@ plugins:
 
 A group is one trust boundary: its plugins share a process and can read each other's files. A plugin that must be isolated gets its own `container` and no group.
 
+Why `links` and `feeds` need both keys today: `group: web` says "share one process", and `container` says "that process is a container". With `group` alone they would share a plain node process. With `container` alone each would get its own container. And because every member must repeat the same `container` settings, the example uses a YAML anchor: `&web` names the map `{ network_mode: bridge }`, and `*web` repeats it. That is plain YAML, nothing the engine knows about.
+
 **Example.** The `limits` plugin only reads usage numbers, so it runs inside the engine at no cost. A notes plugin needs a token and one folder on the server, so the operator puts it in a container that sees only that folder and that token.
 
-**Decision.** Keep both. The same plugin code runs in either place, and the settings choose where.
+**Decision.** Keep both. The same plugin code runs in either place, and the settings choose where. A shared group's settings are written once, under a top-level `groups` key, so no plugin repeats them and no anchors are needed:
 
-**Why.** It is already built, and the choice belongs to whoever runs the engine, not to the plugin author. Allowing only separate processes would make every small plugin pay for a process boundary.
+```yaml
+groups:
+  web: { container: { network_mode: bridge } }   # one container for both
+plugins:
+  ./plugins/links.ts: { group: web }
+  ./plugins/feeds.ts: { group: web }
+  ./plugins/notes.ts:                             # alone: container on the plugin, as today
+    container: { network_mode: bridge, environment: [NOTES_TOKEN], volumes: ['/srv/notes:/srv/notes:ro'] }
+```
+
+A group with `{}` is a plain process, as today. A plugin with `group` names a group from `groups`, and an unknown name fails the load. `container` on a plugin in a group is refused, so there is one place to look.
+
+**Why.** It is already built, and the choice belongs to whoever runs the engine, not to the plugin author. Allowing only separate processes would make every small plugin pay for a process boundary. Writing group settings once removes the "same settings on every member" rule and its error.
+
+**Left to build.** The `groups` key and moving the check from "members disagree" to "unknown group". No real setup uses groups yet, so nothing needs migrating.
 
 <a id="d5"></a>
 
