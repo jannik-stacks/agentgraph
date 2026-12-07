@@ -98,10 +98,13 @@ export class Store extends Context.Service<
   }
 >()('agentgraph/Store') {}
 
-const traceListeners = new Map<string, () => Effect.Effect<void>>();
+const traceListeners = new Map<string, Map<string, () => Effect.Effect<void>>>();
 
-export const startTraceWatch = (runDir: string, listener: () => Effect.Effect<void>) =>
-  void traceListeners.set(runDir, listener);
+export const startTraceWatch = (runDir: string, listener: () => Effect.Effect<void>, owner = 'status') => {
+  const listeners = traceListeners.get(runDir) ?? new Map();
+  traceListeners.set(runDir, listeners.set(owner, listener));
+};
+const notifyTrace = (runDir: string) => Effect.forEach(traceListeners.get(runDir)?.values() ?? [], read => read());
 
 export const readLockedRun = (id: string) =>
   Effect.gen(function* () {
@@ -228,7 +231,8 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
     );
   const trace = (id: string, ...lines: Trace[]) =>
     appendJsonlRows(getRecordPath(dir, id, 'trace'), lines).pipe(
-      Effect.andThen(Effect.suspend(() => traceListeners.get(join(dir, id))?.() ?? Effect.void))
+      Effect.andThen(Effect.suspend(() => notifyTrace(join(dir, id)))),
+      Effect.asVoid
     );
 
   const isHash = (hash: string) => /^[0-9a-f]{64}$/.test(hash);
@@ -278,7 +282,11 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
       Stream.fromIterableEffect(
         Effect.map(readLines(getRecordPath(dir, id, 'trace'), Trace), lines => lines.slice(from))
       ),
-    addChecks: (id, ...entries) => appendJsonlRows(getRecordPath(dir, id, 'checks'), entries),
+    addChecks: (id, ...entries) =>
+      appendJsonlRows(getRecordPath(dir, id, 'checks'), entries).pipe(
+        Effect.andThen(Effect.suspend(() => notifyTrace(join(dir, id)))),
+        Effect.asVoid
+      ),
     readChecks: id => readLines(getRecordPath(dir, id, 'checks'), CheckEntry),
     lock: (name, space = '') => {
       const path = join(dir, '.locks', space, `${name.replaceAll('/', '_')}.lock`);

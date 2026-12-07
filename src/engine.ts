@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, Schedule, Semaphore, Stream, Struct } from 'effect';
-import { writeWatch } from './run/policy.ts';
+import { startPolicyNotices, writeWatch } from './run/policy.ts';
 import { makeHandler } from './define.ts';
 import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
@@ -223,9 +223,16 @@ const change = (request: PluginRequest, verb: string) =>
     return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
   });
 export const engineHandles = {
-  ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, { caller }) => {
+  ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, host) => {
     const { i } = await findRun({ id, instance });
-    return { revision: writeWatch(readStore(i).getRunDir(id), caller, key, watch) as string };
+    const store = readStore(i);
+    const dir = store.getRunDir(id);
+    const revision = writeWatch(dir, host.caller, key, watch) as string;
+    if ('request' in watch.action)
+      await Effect.runPromise(
+        startPolicyNotices(id, dir, revision, host, i.name).pipe(Effect.provideService(Store, store))
+      );
+    return { revision };
   }),
   ...makeHandler(engine.removeWatch, async ({ id, instance, key, revision }, { caller }) => {
     const { i } = await findRun({ id, instance });

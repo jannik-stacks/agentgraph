@@ -1,5 +1,6 @@
 import { Option, Predicate, Schema, type Types } from 'effect';
 import { Flag } from './exec.ts';
+import { JsonValue } from './meta.ts';
 import { OptionalText } from './proposal.ts';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
@@ -61,7 +62,29 @@ export const PolicyWatch = Schema.Struct({
     comparison: Schema.Literals(['above', 'atLeast', 'below', 'atMost', 'equal', 'notEqual']),
     value: Schema.Finite,
   }),
-  action: Schema.Struct({ command: Schema.Literal('session.wait'), why: Schema.NonEmptyString }),
+  action: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal('command'),
+      command: Schema.Literal('session.wait'),
+      why: Schema.NonEmptyString,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal('request'),
+      request: Schema.NonEmptyString,
+      digest: Schema.NonEmptyString,
+      input: JsonValue,
+      debounce: Schema.optionalKey(
+        Schema.Struct({
+          waitMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+          maxWaitMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+        }).check(
+          Schema.makeFilter(value => value.maxWaitMs >= value.waitMs || 'maxWaitMs must be at least waitMs', {
+            representation: { id: 'debounce-order', payload: {} },
+          })
+        )
+      ),
+    }),
+  ]),
 });
 
 export const spendMeasures = {
@@ -215,3 +238,15 @@ export const CheckResult = Schema.Struct({
 });
 
 export type CheckResult = Types.Mutable<typeof CheckResult.Type>;
+
+export const PolicyMatch = Schema.Struct({
+  instance: Schema.NonEmptyString,
+  run: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+  sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  key: Schema.NonEmptyString,
+  revision: Schema.NonEmptyString,
+  first: Schema.Struct({ at: Schema.String, value: Schema.Finite }),
+  latest: Schema.Struct({ at: Schema.String, value: Schema.Finite, matched: Schema.Boolean }),
+  crossings: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
