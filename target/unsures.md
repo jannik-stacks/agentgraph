@@ -19,6 +19,12 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 | U6. Who owns responses after completion? | Keep an aside under [session.checked](names.md#name-session-checked), or have a tracker start a separate workflow with [run.start](names.md#name-run-start) and a stored [thread](names.md#name-thread). | Replay one late review comment with the PR open and one after merge. Compare thread, spend, discarded edits and final state. Owner picks whether post-completion replies are required. |
 | U16. Which name tells callers who takes the text? | [run.answer](names.md#name-run-answer), [run.input](names.md#name-run-input) or [run.tell](names.md#name-run-tell). | The owner picks a name after reviewing the state rules in [D46](decisions.md#d46-input-request-name). |
 
+## Plugin contracts
+
+| Question | Options and affected seams | What would settle it |
+| --- | --- | --- |
+| U18. Does a harness need a special contract? | Require [session.prepare](names.md#name-session-prepare) and [session.finish](names.md#name-session-finish) as a pair, or let a plugin register ordinary handlers. | Compare two harnesses. Check what the engine must know to launch each command, read its result and report a rejected login. |
+
 ## Execution and storage
 
 | Question | Options and affected seams | What would settle it |

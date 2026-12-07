@@ -258,6 +258,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [after](#name-after) | field | new |
 | [args](#name-args) | field | changes |
 | [argv](#name-argv) | field | same |
+| [published port](#name-published-port) | deployment | new |
 | [auth](#name-auth) | plugin example | changes |
 | [base](#name-base) | field | changes |
 | [base64](#name-base64) | field | new |
@@ -3633,6 +3634,12 @@ A test check launches npm with the test argument.
 
 Today [src/requests.ts:296](../src/requests.ts#L296). Target **same**.
 
+<a id="name-published-port"></a>
+
+### published port
+
+A network address where clients can reach a plugin's server. In the target the plugin chooses how visitors sign in (inferred). The current container settings describe the image and network but have no port mapping. [Container host](../src/serve.ts).
+
 <a id="name-auth"></a>
 
 ### auth
@@ -5244,7 +5251,7 @@ Today [src/requests.ts:349](../src/requests.ts#L349). Target **changes**.
 
 ### tracker
 
-The current host identifies the selected work-item provider. The engine binds this value for the tracker plugin.
+In the target a tracker is an ordinary plugin (inferred). It reads its work items, calls the engine and saves delivery state in its own files. Today the host binds a selected work-item provider.
 
 ```ts
 { tracker?: typeof TrackerBinding.Type }

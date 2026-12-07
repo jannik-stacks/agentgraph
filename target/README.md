@@ -134,33 +134,48 @@ A plugin or operator sends text to the engine with `run.tell`. The engine handle
 
 ### Plugin kinds
 
-| Today (map primitive)                                                                                                                         | Target seam                                                | Signature                                                                             | Status  |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------- |
-| runs > steps > checks (internal base-change follow-up) | [run.check](names.md#name-run-check) | [change, checks -> RunView](requests.ts#L24), persist continuation | new |
-| plugins > tracker > starts (GitHub chooses issue triggers) | [instances.changed](names.md#name-instances-changed) / [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
-| plugins > tracker > replies (tracker files identify the thread) | [status.changed](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40), resolve placement in tracker | same |
-| plugins > tracker > routing ([call.place](names.md#name-call-place), [call.list](names.md#name-call-list), [subject.start](names.md#name-subject-start)) | interpret at source and send [run.tell](names.md#name-run-tell) or [run.start](names.md#name-run-start) | [change, text -> RunView](requests.ts#L17) | removed |
-| plugins > tracker > reads ([subjects.events](names.md#name-subjects-events), [subjects.find](names.md#name-subjects-find), [subject.read](names.md#name-subject-read), [subject.context](names.md#name-subject-context), [subject.view](names.md#name-subject-view), [tracker.read](names.md#name-tracker-read)) | [move lookup inside tracker](names.md#name-subject-read) | [instance -> due?](requests.ts#L36) | removed |
-| plugins > tracker > writes ([subject.say](names.md#name-subject-say), [subject.write](names.md#name-subject-write), [subject.settle](names.md#name-subject-settle), [subject.close](names.md#name-subject-close)) | [apply in tracker](names.md#name-subject-write) | [run view, key -> void](requests.ts#L40) | removed |
-| plugins > tracker > reviews ([pull.read](names.md#name-pull-read), [pull.review](names.md#name-pull-review), [pull.merge](names.md#name-pull-merge), [pull.export](names.md#name-pull-export)) | [keep review and merge inside the tracker](names.md#name-pull-merge) | [RPC, payload -> reply](types.ts#L17) | same |
-| plugins > tracker > board ([github.setField](names.md#name-github-setfield)) | [observe a saved run](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | changes |
-| plugins > tracker > status ([subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus)) | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | changes |
-| plugins > tracker > access ([checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite)) | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | changes |
-| plugins > git ([checkout.base](names.md#name-checkout-base) and saved versions) | [git-owned requests](names.md#name-git-owned-requests) | [RPC, payload -> reply](types.ts#L17), workspace carries a directory | changes |
-| plugins > sandbox > open (runners) | [workspace.open](names.md#name-workspace-open) | [run, image?, readonly -> dir](requests.ts#L71) | changes |
-| plugins > sandbox > close (close the checkout) | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L76), through opener | changes |
-| plugins > sandbox > command (run a command) | [command.run](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L77) | changes |
-| plugins > sandbox > replay (live session output) | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | new |
-| plugins > sandbox > files (checkout operations) | [file.read](names.md#name-file-read) | [dir, path -> base64](requests.ts#L84) | new |
-| plugins > sandbox > files (checkout operations) | [file.write](names.md#name-file-write) | [dir, path, base64 -> void](requests.ts#L85) | new |
-| plugins > harness > prepare (command and environment) | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L120) | changes |
-| plugins > harness > finish (parse output) | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L125) | changes |
-| plugins > credentials (credential lookup) | [credential.read](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | changes |
-| plugins > Studio > login (Studio sign-in) | [login.check](names.md#name-login-check) | [url, headers, form? -> user, login or refusal](requests.ts#L93) | changes |
-| plugins > pages | [OWNER.page.read](names.md#name-type-owner-page-read) | [instance -> views](requests.ts#L98) | changes |
-| plugins > CLI (plugin commands get a host) | [OWNER.cli.run](names.md#name-type-owner-cli-run) | [instance, command, args, flags -> exit, text](requests.ts#L112) | changes |
-| plugins > bench (bench.json associates a case and arm) | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), bench stores association | same |
-| plugins > tune (variant.json identifies the variant) | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), tune stores association | same |
+One plugin contract covers trackers, git, sandboxes and other services in the target (inferred). Their names describe the work they do. A tracker chooses when to call `run.start`, handles `status.changed` and keeps the reply thread in its own files.
+
+| Shared primitive | Target use (inferred) | Today |
+| --- | --- | --- |
+| Calls and hooks | Either side can send a typed request. A plugin uses [RequestContext.call](names.md#name-type-requestcontext-call) to call the engine and registers handlers for hooks the engine sends back. A reply is a value or a stream. | The served transport supports calls in both directions. |
+| Execution | Choose where the plugin runs, in a process or a container. Give plugins the same calls in either place. | The engine starts served groups and stops their children. |
+| Files and state | Each plugin keeps its own state under [files.dir](names.md#name-files-dir). The engine stores run state. | Plugins have a data directory. |
+| [Published port](names.md#name-published-port) | A plugin can serve its own clients and check who may connect. | Container settings have no field for publishing a port. |
+
+A [harness](names.md#name-harness) may need a shared pair of requests so the engine knows how to start an agent and read its result. Studio sign-in may need a shared identity check. Both are open design choices (inferred).
+
+<!-- code: src/serve.ts src/plugin.ts src/plugins/host.ts -->
+
+#### Request owners
+
+| Work | Target seam | Signature | Today | Status |
+| --- | --- | --- | --- | --- |
+| runs > steps > checks | [run.check](names.md#name-run-check) | [change, checks -> RunView](requests.ts#L24), persist continuation | internal base-change follow-up | new |
+| plugins > tracker > starts | [instances.changed](names.md#name-instances-changed) / [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | GitHub chooses issue triggers | changes |
+| plugins > tracker > replies | [status.changed](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40), resolve placement in tracker | tracker files identify the thread | same |
+| plugins > tracker > routing | interpret at source and send [run.tell](names.md#name-run-tell) or [run.start](names.md#name-run-start) | [change, text -> RunView](requests.ts#L17) | [call.place](names.md#name-call-place), [call.list](names.md#name-call-list), [subject.start](names.md#name-subject-start) | removed |
+| plugins > tracker > reads | [move lookup inside tracker](names.md#name-subject-read) | [instance -> due?](requests.ts#L36) | [subjects.events](names.md#name-subjects-events), [subjects.find](names.md#name-subjects-find), [subject.read](names.md#name-subject-read), [subject.context](names.md#name-subject-context), [subject.view](names.md#name-subject-view), [tracker.read](names.md#name-tracker-read) | removed |
+| plugins > tracker > writes | [apply in tracker](names.md#name-subject-write) | [run view, key -> void](requests.ts#L40) | [subject.say](names.md#name-subject-say), [subject.write](names.md#name-subject-write), [subject.settle](names.md#name-subject-settle), [subject.close](names.md#name-subject-close) | removed |
+| plugins > tracker > reviews | [keep review and merge inside the tracker](names.md#name-pull-merge) | [RPC, payload -> reply](types.ts#L17) | [pull.read](names.md#name-pull-read), [pull.review](names.md#name-pull-review), [pull.merge](names.md#name-pull-merge), [pull.export](names.md#name-pull-export) | same |
+| plugins > tracker > board | [observe a saved run](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [github.setField](names.md#name-github-setfield) | changes |
+| plugins > tracker > status | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus) | changes |
+| plugins > tracker > access | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | [checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite) | changes |
+| plugins > git | [git-owned requests](names.md#name-git-owned-requests) | [RPC, payload -> reply](types.ts#L17), workspace carries a directory | [checkout.base](names.md#name-checkout-base) and saved versions | changes |
+| plugins > sandbox > open | [workspace.open](names.md#name-workspace-open) | [run, image?, readonly -> dir](requests.ts#L71) | runners | changes |
+| plugins > sandbox > close | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L76), through opener | close the checkout | changes |
+| plugins > sandbox > command | [command.run](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L77) | run a command | changes |
+| plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | live session output | new |
+| plugins > sandbox > files | [file.read](names.md#name-file-read) | [dir, path -> base64](requests.ts#L84) | checkout operations | new |
+| plugins > sandbox > files | [file.write](names.md#name-file-write) | [dir, path, base64 -> void](requests.ts#L85) | checkout operations | new |
+| plugins > harness > prepare | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L120) | command and environment | changes |
+| plugins > harness > finish | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L125) | parse output | changes |
+| plugins > credentials | [credential.read](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | credential lookup | changes |
+| plugins > Studio > login | [login.check](names.md#name-login-check) | [url, headers, form? -> user, login or refusal](requests.ts#L93) | Studio sign-in | changes |
+| plugins > pages | [OWNER.page.read](names.md#name-type-owner-page-read) | [instance -> views](requests.ts#L98) | pages | changes |
+| plugins > CLI | [OWNER.cli.run](names.md#name-type-owner-cli-run) | [instance, command, args, flags -> exit, text](requests.ts#L112) | plugin commands get a host | changes |
+| plugins > bench | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), bench stores association | bench.json associates a case and arm | same |
+| plugins > tune | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), tune stores association | variant.json identifies the variant | same |
 
 ### Workflows
 
