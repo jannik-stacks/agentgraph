@@ -14,20 +14,29 @@ Read the current behaviour against `ff52b895`. Each option shows the part of a T
 
 **Status.** Open, your pick
 
-**Blocks.** Removing tracker policy from command delivery.
+**Today.** A person writes on a GitHub issue or pull request. A folder tracker can receive a file or label change instead. The workflow can map either source's events to a move. These examples show who acts and what each value means. [src/verbs.ts:149-159](../src/verbs.ts#L149), [src/plugins/starts.ts:74-100](../src/plugins/starts.ts#L74), [folder.ts:332](../examples/plugins/trackers/folder.ts#L332)
 
-**Names.** [on.comment](names.md#name-on-comment), [run.tell](names.md#name-run-tell), [run.move](names.md#name-run-move), [run.stop](names.md#name-run-stop), [Workflow](names.md#name-type-workflow), [Outcome](names.md#name-type-outcome).
+| Who | Where | Example | What it controls |
+| --- | --- | --- | --- |
+| Contributor | Issue 7 | “Use v2.” | `answer` supplies the text at a human wait. A plain comment during work can supply news for the run. |
+| Reviewer | Pull request 12 | “Looks good.” | `pass` approves the waiting step and the run moves on. |
+| Reviewer | Pull request 12 | “Please add a test.” | `back` sends the waiting run to its configured return step with the text as the reason. |
+| Operator | Folder tracker | A file records that work was closed. | `stop` ends the run. An approved label can pass a wait. |
+| Bot | Review event | An approval arrives on pull request 12. | The tracker uses the default move for the event. A human review can use a configured move instead. |
+| Contributor | GitHub issue | “Thanks.” | With `comment: none`, the run stays put. The tracker may react. |
+| Operator | CLI | `agi stop` | An explicit command goes to the engine. The comment setting plays no part. |
 
-An engine helper reads the workflow's comment setting to decide how a plain comment moves a run. Tracker code also interprets incoming events. A command from the CLI still needs the engine to check allowed commands and the run lock even when it came through no tracker. [src/verbs.ts:153](../src/verbs.ts#L153).
+**Today.** The `defaults` plugin registers [comment](names.md#name-on-comment). The GitHub and folder trackers register `approved`, `changes_requested` and `merged`. A workflow can say `on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }`. Move values are `answer`, `back`, `pass`, `stop` and `none`. For a plain comment, the engine ignores an untrusted author. It treats `back` and `pass` as `answer` outside a human wait. The example comments plugin parses explicit text such as `/agent:restart` and calls the engine. [src/plugins/defaults.ts:15](../src/plugins/defaults.ts#L15), [src/plugins/defaults.ts:35](../src/plugins/defaults.ts#L35), [src/event.ts:18](../src/event.ts#L18), [src/verbs.ts:149](../src/verbs.ts#L149), [examples/plugins/comments.ts:61](../examples/plugins/comments.ts#L61)
 
-```ts
-const policy = w.on.comment as Move | undefined;
-```
+**Problem.** The tracker understands the event, but the engine still reads `w.on.comment` to decide what it means. A tracker author cannot own the whole rule.
 
-- **Tracker interprets**. `(text: string) => 'answer' | 'back' | 'pass' | 'stop' | 'none'`. With comments disabled a plain reply can receive just a reaction.
-- **Engine interprets**. `(workflow: Workflow, text: string) => Outcome | undefined`. Every source has to share tracker comment semantics.
+**Example.** A reviewer writes “Add a test” while run 7 waits for approval. With `comment: back`, the reviewer wants the builder to receive that text and get another turn.
 
-**Recommendation.** Have the tracker select the run and send an explicit command. Keep command validation, permissions and locking at the engine so CLI callers receive the same checks.
+**Options.** A. The tracker registers the YAML key and its values, interprets the event and sends an explicit answer, pass, back or stop request. B. The engine interprets plain comments, so plugin authors and workflow authors share one comment vocabulary across trackers.
+
+**Recommendation.** A. The tracker understands its own files, labels and review threads. The engine checks trust, permission, the run lock and whether the step is waiting for a person before it accepts pass or back.
+
+**Your call.** Who interprets a plain comment, A or B?
 
 ### D3. Where does a reply destination survive a restart?
 
