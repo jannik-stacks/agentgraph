@@ -2607,9 +2607,18 @@ describe('githubTracker', () => {
     it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {
       const { dir, work } = repo();
       writeFileSync(join(dir, 'a.txt'), 'two\n');
+      let opened = false;
       const f = dataApi(
         work,
-        { 'POST /repos/o/r/pulls': { number: 9, html_url: 'https://github.com/o/r/pull/9' } },
+        {
+          'POST /repos/o/r/pulls': () => {
+            if (opened) return { status: 422, body: { message: 'A pull request already exists' } };
+            opened = true;
+            return { body: { number: 9, html_url: 'https://github.com/o/r/pull/9' } };
+          },
+          'GET /repos/o/r/pulls?state=open&head=me%3Aagentgraph%2F7': [{ number: 9, body: '' }],
+          'PATCH /repos/o/r/pulls/9': { number: 9, html_url: 'https://github.com/o/r/pull/9' },
+        },
         'me/r'
       );
       const outcome = await Effect.runPromise(
@@ -2653,6 +2662,22 @@ describe('githubTracker', () => {
         base: 'main',
         body: 'Closes #7',
       });
+      const retried = await Effect.runPromise(
+        writeSubject(7, {
+          kind: 'pull_request',
+          branch: 'agentgraph/7',
+          base: 'main',
+          title: 'Fix',
+          body: 'Closes #7',
+        }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
+      );
+      expect(retried).toMatchObject({ ok: true, url: 'https://github.com/o/r/pull/9' });
+      expect(
+        f.calls
+          .slice(sent.length)
+          .filter(c => c.method === 'PATCH')
+          .map(c => [c.path, c.headers.get('authorization')])
+      ).toEqual([['/repos/o/r/pulls/9', 'Bearer user']]);
     });
 
     it('records the published head again when a push that landed is retried after its reply was lost', async () => {
