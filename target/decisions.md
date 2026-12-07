@@ -8,7 +8,7 @@ Every section starts with a status:
 - **Decided, simpler option.** It does not change what the product is or does, so I picked the simpler option. Say so if you disagree.
 - **Your call.** It changes how the product behaves. The section ends with one question.
 
-"Today" always means the code on the current stack tip. Everything else describes the target.
+"Today" describes existing runtime behavior. Built notes link the implementation branch when it is ahead of this design branch. Proposals describe the target; they are not implemented APIs.
 
 ---
 
@@ -234,9 +234,10 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 ### C1. Several plugins can hold a run back. Who stops the run?
 
-**Status.** Your call, together with [D8](#d8). That section now contains the full example and three designs to vote on.
+**Status.** Your call, together with [D8](#d8). That section contains the current registration proposal for review.
 
 The choice covers both admission and live enforcement: A keeps returned limits and engine watches; B returns only an admission reason and lets plugins interrupt (recommended); C uses no-result hooks and plugin commands before and during a session. Every option preserves a budget wait and checks all policies again before resuming. Raising a GitHub limit cannot clear an unrelated blocker.
+
 ---
 
 <a id="d6"></a>
@@ -407,70 +408,83 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 ### D8. How does a plugin pause a run and let it go again?
 
-**Status.** Your call on the three designs below. The earlier decision still holds: a budget wait preserves the step, feedback and retry count, and can clear when the budget increases. This feedback reopens how plugins check, interrupt and resume work. A builds on the current mechanism; B and C are proposals. No new runtime change has been made.
+**Status.** New proposal for review: plugins register comparisons, the engine evaluates measurements, and only matches call a handler or apply a small engine action. The exact syntax and action names are not selected. A policy wait still preserves the step, feedback and retry count. This replaces the earlier A/B/C comparison for review; it implements none of these seams and does not settle [D56](#d56).
 
-**The situation.** A limit must work before the first session, during a session and after an operator changes it. Checking only live usage lets an already exhausted run start again. Checking only before a session lets a long session keep spending.
+**Today.** The runtime already has numeric measures, live watches and combined admission replies. It does not have the registration, replacement, match delivery or session-specific policy-wait interface below. The target's `run.stop` ends a run, while `session.end` interrupts and asks how to continue; neither is a policy wait. `session.stop` is not an accepted export here. [measures and watches](../src/result.ts#L47), [live watching](../src/run/live.ts), [target commands](requests.ts)
 
-**Today.** Before each session, the engine calls every eligible `session.checked` hook. Plugins return `wait`, `minutes` and `watch`; the engine keeps every reason, takes the smallest time limit and watches spending during the session. The limits plugin already reads trusted `agent:usd-per-run:40` and `agent:minutes:60` labels, bounded by `limits-max`. Conflicting, invalid or excessive overrides cause a wait. Its timeout wait clears only when the time limit increases. [limits plugin](../src/plugins/limits.ts#L25), [hook replies](../src/requests.ts#L159), [combining replies](../src/run/events.ts#L219), [live watch](../src/run/live.ts#L140)
+**Recommended shape.** Reuse named numeric measures and begin with one comparison, `atLeast`. It matches at equality, as required by [D20](#d20). Do not add arbitrary expressions, a TypeScript enum or a general rule language.
 
-The run waits with a saved reason and is checked again on later passes. It keeps its step and feedback. That behaviour exists; a void hook, usage notices and a dedicated request to pause for policy do not. Today's `run.stop` ends the run; `session.end` interrupts and asks how to continue. Neither means "wait for this budget to change". [saved wait](../src/run/settle.ts#L79), [session ending](requests.ts#L20)
-
-**One example for all three options.** Run 31 on issue 7 has spent $23 of $20. The limit plugin holds it at the build step. An operator replaces `agent:usd-per-run:20` with `agent:usd-per-run:40`, or, in the proposed board integration, moves its card to a column configured for $40. GitHub interprets that change, the new limit takes effect, and admission runs again. The same step can continue if every policy allows it. A login blocker can still keep it waiting. A stopped agent process need not remain alive while the run waits; the next session uses the saved context the harness supports.
-
-**A. Plugins return limits; the engine enforces them.** Keep today's split. Before starting, the engine asks every policy for data. During the session, it evaluates their watches and time limits. It interrupts into a saved wait when one fails. A label change wakes admission, which asks every policy again.
+The following type and request names illustrate a proposal, not SDK declarations:
 
 ```ts
-async function beforeSession({ usage }) {
-  const usd = await readCurrentLimit();
-  return usage.usd >= usd
-    ? { wait: `Spent $${usage.usd} of $${usd}` }
-    : { watch: { usd: { maximum: usd } } };
-}
+type MeasureWatch<R extends PluginRequest> = {
+  scope: { instance: string; run?: string };
+  key: string;
+  when: { measure: string; atLeast: number };
+  action:
+    | { request: R['_tag']; input: Rpc.Payload<R>; debounceMs?: number }
+    | { command: 'session.wait'; why: string };
+};
 ```
 
-This keeps policy plugins small and uses the existing mechanism. The engine retains the rules for combining limits and watching usage. The shown admission comparison follows [D20](#d20); today's inclusive `maximum` check still needs that correction.
+A handler action carries a request tag and schema-checked input, like an ordinary RPC. It never serializes a JavaScript function or an RPC implementation. The SDK can check the typed pair locally; the receiving process validates the registered request and input again. Delivery also supplies match identity, registration revision, first crossing and latest snapshot, plus the triggering run and session when applicable. An instance-wide notification has no arbitrarily chosen session.
 
-**B. Plugins answer admission and interrupt their own limits.** Before every session, each policy returns only a reason to wait or nothing. While work runs, usage notices and plugin timers let each policy react. A policy calls a generic engine request to interrupt the current session into a saved wait. The engine handles cancellation and recovery, but knows no budget units or watch language. A limit change requests another admission check; the engine also revisits saved policy waits after restart.
+The small command variant earns its place for hard limits: the engine must latch the blocker and interrupt current work without waiting for a plugin round trip. `session.wait` is a proposed missing operation, meaning a saved policy wait rather than a terminal stop or human question. It targets the sessions in the watch's scope and preserves workflow progress. Keep arbitrary engine commands out of this first variant. Handlers can still call authorized requests for reporting or other policy work.
+
+**Ownership and replacement.** A registration is identified by its instance, optional run, authenticated calling plugin and plugin-local key. `setWatch` atomically replaces that one registration and returns an opaque revision. An identical retry returns the same revision; a changed registration gets a new one. `removeWatch` takes that identity and revision, so a delayed removal cannot erase its replacement. Owners cannot replace another plugin's registration or publish another owner's measure. Native usage measures cannot be overwritten.
+
+The last accepted update wins only for that same owned key. There is no global priority system. Independent dollar, time, daily and weekly gates remain separate, even when they belong to the same plugin. Clearing or removing one gate never clears another. The plugin orders and authorizes its own configuration changes before registering them.
+
+**Changed labels.** Run 31 spent $23. GitHub interprets a trusted label change from $20 to $40, validates its ceiling and conflicts, then asks the limits plugin to replace its `usd` registration. The engine receives a number, not label syntax. The reporting handler below is optional; the direct gate already supplies a reason.
 
 ```ts
-async function beforeSession({ usage }) {
-  return usage.usd >= await readCurrentLimit() ? 'Budget reached' : undefined;
-}
-async function usageChanged({ run, session, usage }) {
-  if (usage.usd >= await readCurrentLimit())
-    await pauseForPolicy({ run, session, why: 'Budget reached' });
-}
+const scope = { instance: 'demo', run: '31' };
+const when = { measure: 'usage.usd', atLeast: 40 };
+await call(setWatch, {
+  scope, key: 'usd', when,
+  action: { command: 'session.wait', why: 'Run budget reached' },
+});
+await call(setWatch, {
+  scope, key: 'budget-note', when,
+  action: {
+    request: budgetReached._tag, input: { cap: 40 }, debounceMs: 100,
+  },
+});
 ```
 
-The admission reply and the live reaction use the same policy check. A plugin failure at admission also holds the run, as today. The first valid interrupt stops that session; later calls for the same session do nothing. On recheck, every policy runs, so clearing one reason cannot bypass another. This adds usage delivery and one waiting transition, and removes engine-owned limit aggregation and watches.
+**Matching and admission.** Installation and replacement evaluate the current value immediately, including an already-matched threshold. After that, a handler is notified on an unmatched-to-matched transition, rather than on every sample. A hard gate remains held while its comparison matches. A nonmatching value clears only that gate and rearms its next transition. Replacing a registration reevaluates it as a new revision; an identical retry does not create another match.
 
-**C. Hooks return nothing; plugins issue the commands.** A pre-session hook returns no policy result. It can call the same pause request used for live usage. Once all hooks finish, the engine starts only if none paused that proposed session. GitHub applies a changed limit and requests resume; resume runs these hooks again before work starts. A saved policy wait is revisited after restart too.
+Before every chargeable session, including an aside, the engine evaluates all required gates against current measurements and checks required policy readiness. Admission and registration changes are serialized: a session cannot start using an older permitted snapshot after a replacement blocks it. Every blocker is retained. A registration update or resume request schedules this complete recheck; it grants no permission by itself. Existing human waits and other admission failures still apply.
+
+For live work, latch the matched gate and stop the exact active session once. Repeated matches are harmless. A match from an older revision or an old session cannot stop its replacement. Any handler-driven action intended for the triggering session needs the same revision and session check at application time; the existing target commands do not yet carry that fence. Plugin callbacks run outside the run lock.
+
+**Optional debounce.** `debounceMs` applies only to handler notifications and defaults to zero. Evaluation, admission and direct engine actions are immediate. The proposed meaning is bounded coalescing: the first crossing fixes the delivery deadline; later samples update the latest snapshot without moving that deadline. A brief crossing is retained even if the value clears before delivery. The handler receives both the first evidence and the latest value, so it can distinguish them. This avoids indefinite delay under continuous updates. Replacement or removal cancels queued delivery for the old revision. Exact naming remains open because ordinary trailing debounce would mean something different.
+
+A failed handler delivery retains the same match identity for retry; handlers must tolerate repeated delivery. A handler-only notification is not a safety gate. Required limits use the immediate engine action, so a slow reporting handler cannot keep spending alive.
+
+**Daily and weekly budgets.** Keep [D21](#d21)'s aggregation in the budget plugin. It replays timestamped usage, deduplicates samples and saves its totals with its cursor. A narrow proposed `setMeasure` publishes an owner-qualified scalar and the usage boundary it covers; the engine compares it without learning calendar rules.
 
 ```ts
-async function beforeSession({ run, session, usage }) {
-  if (usage.usd >= await readCurrentLimit())
-    await pauseForPolicy({ run, session, why: 'Budget reached' });
-}
-async function limitChanged({ run }) {
-  await requestAdmissionAgain({ run });
-}
+const daily = await rebuildDailyUsage(savedUsage, settings.timezone);
+const scope = { instance: 'demo' };
+await call(setMeasure, {
+  scope, key: 'dailyUsd', value: daily.usd, through: daily.cursor,
+});
+await call(setWatch, {
+  scope, key: 'daily',
+  when: { measure: 'budgets.dailyUsd', atLeast: 100 },
+  action: { command: 'session.wait', why: 'Daily budget reached' },
+});
 ```
 
-This gives plugins the same command model before and during a session. It also needs an explicit ordering rule: allocate the proposed session, finish all hooks, then start under the run lock only if that session is still eligible. Hook calls must not wait on a lock held by their caller. A hook failure must save a wait. An interrupt naming an old session must never stop its replacement. These are additional mechanics compared with B's returned reason.
+The plugin owns the timezone, rollover timer, weekly aggregate, price policy and sampling cadence. Tomorrow it publishes the new daily total; a still-exhausted weekly gate continues to block. An aggregate must cover the required replay boundary before admission. Do not treat a stale aggregate as current, or a missing measurement as zero. Zero is valid only for a known empty ledger or a plugin-confirmed empty window. Unknown required values or unavailable required monitoring hold admission; lost required monitoring also interrupts live work with a reason. Delayed observations can still overshoot, and no shared spend reservation is proposed.
 
-**Policy failures in B and C.** Required policy monitoring must not disappear while work keeps spending. A failed policy or unavailable usage delivery pauses the session with that reason; recovery checks saved usage and restores any timer before admission. The detection and delivery contract is still to specify, not a feature these sketches already provide.
+**Ordering and restart.** Load the fixed process configuration, rebuild required ledgers, register policies, evaluate their initial values, then admit sessions. Every configured plugin completes initialization and registers its policies before work begins; a plugin with no gates explicitly completes with an empty set. A failed initialization leaves required policy readiness closed. Registrations can be rebuilt from plugin state on restart; revisions must distinguish process generations. Saved waits and match delivery obligations survive, and recovered work is rechecked after policies reinstall. Reconnection does not silently authorize an old session to keep running.
 
-The function names in these sketches describe proposed operations, not accepted SDK exports. Choosing B or C requires specifying that waiting transition; renaming `run.stop` does not supply it.
+For the label example: save the trusted policy update, replace the owned registration, evaluate $23 against $40, then recheck every gate before scheduling a session. For a live crossing: save the match and blocker, interrupt the current session, then deliver any reporting notification. For a daily rollover: replay through the required boundary, save and publish the new aggregate, then recheck daily and weekly gates. These are required orderings, not runtime guarantees already proved by these sketches.
 
-**Who reads GitHub labels?** In all three options, GitHub owns trusted label events and board fields. The generic limits policy owns dollars, minutes, defaults and ceilings. Today those concerns share `limits.ts`; separating them must preserve trusted-author checks, conflicting-label errors and `limits-max` enforcement. The engine receives neither label syntax nor board column names.
+**Review points.** Recommend owned atomic replacement, independent gates and the two bounded action variants, with no priorities. The registration names, session-wait command and debounce spelling remain proposed. Implementation still needs restart/replay, stale-revision, short-crossing, callback-failure and concurrent-admission proofs. D56 remains a separate choice about declaring request handlers.
 
-A small integration can call a typed request owned by the configured limits plugin. For example, `setLimit({ run, usd: 40 })` saves the normalized policy change before `requestAdmissionAgain({ run })`. These are illustrative request names; whether that policy applies to a run, subject or workflow remains a separate configuration choice. There is one handler for each request, following [D5](#d5), rather than a new chain of arbitrary plugin writes. Repeated delivery sets the same limit and safely requests admission again. A board move raises a limit only if the integration explicitly maps it that way.
-
-**Safety of resuming.** All options recheck before starting a chargeable session, including a side conversation. The run lock serializes admission and state changes. Live notices can arrive after spending passes a limit, so none promises an exact billing ceiling. [D20](#d20) still forbids starting at equality. [D21](#d21) still puts budgets across runs in a plugin; these sketches add no shared-budget reservation system.
-
-**Recommendation.** B. It keeps the before-start decision a small question with an answer and gives live enforcement to the policy plugin. C fits a strict no-result hook preference, with extra ordering rules to make commands safe. A keeps the most existing code.
-
-**Your call.** A: returned limits and engine watches, B: returned wait reason and plugin interrupts, or C: no-result hooks and plugin commands?
 ---
 
 <a id="d9"></a>
@@ -515,7 +529,8 @@ This uses the existing target request name, not a new pull-request command. The 
 
 Atomic replacement prevents a partly written file from appearing as a complete checkpoint. Mutual exclusion prevents concurrent owners from changing the same state. Durable intent and progress make recovery possible. A check may run again if it finished just before its result was saved. None alone makes an external action happen exactly once; the owner also needs a receipt, an idempotency key or a way to inspect the outcome.
 
-**Left to build.** Generalize saved operation recovery beyond final checks. Specify the accepted-operation record, work binding, progress and notification commit boundary, then test crashes before acceptance, after acceptance, during execution, after saving a result and before delivering the reply. The target's `continuation: string[]` is still an incomplete sketch, not this storage contract. No runtime change has been made here.
+**Left to build.** Generalize saved operation recovery beyond final checks. Specify the accepted-operation record, work binding, progress and notification commit boundary, then test crashes before acceptance, after acceptance, during execution, after saving a result and before delivering the reply. The target's `continuation: string[]` is still an incomplete sketch, not this storage contract. Accepted manual checks now recover from saved pending work and result checkpoints, with subject-owner checks and retryable completion publication. External effects before a saved checkpoint remain at least once and must be safe to repeat. General operation recovery remains unbuilt; combined runtime validation is in progress.
+
 ---
 
 <a id="d10"></a>
@@ -572,23 +587,18 @@ A Git plugin can use the same execution request with an argument list such as `[
 **Decision.** Keep repository and version semantics outside the engine. Preserve its workspace lifecycle, execution and recovery responsibilities. The remaining seam work is a verification condition on this decision, not a reason to silently require Git again.
 
 **Verification before implementation is called complete.** Run the plain-file example without invoking Git, then exercise a Git workspace with uncommitted changes and a plugin with another revision format. Crash after preparation, during execution and before saving outputs. Recover the selected work, route through the original runner and clean up after success, failure and cancellation. The same saved input must be used for any repeated check.
+
 ---
 
 <a id="d11"></a>
 
 ### D11. What happens when instance configuration changes?
 
-**Status.** Decided by you: restart the engine. Instances are fixed for the lifetime of that process; adding or removing one does not need hot reload.
+**Decision.** Configuration is fixed for the process lifetime. Edit it and restart to add or remove an instance or change its workflow. Discovery ticks, polling, delayed replies and foreground draining continue normally.
 
-**Today.** The runtime sends ordered full-list changes, keeps a query and replays the list when a served plugin restarts. The same path is also used to discover external work and drain delayed replies. These are separate concerns. [instance watching](../src/run/watch.ts), [plugin restart](../src/serve.ts), [foreground draining](../bin/foreground.ts)
+**Built.** The runtime loads graph and configuration once at startup and reuses them on later passes. A served plugin restarts with that same configuration. Focused tests cover restart boundaries and unchanged discovery. [process startup](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/bin/run.ts), [startup tests](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/tests/loop-lifecycle.test.ts)
 
-**Decision.** Plugins initialize from the relevant fixed configuration. Configuration changes take effect after shutdown and restart. A served plugin that crashes initializes again from the same configuration. Keep ordinary shutdown cleanup: stop watchers and polling, cancel active work and await the cleanup that owns its resources.
-
-**Example.** To add `demo`, edit configuration and restart. Existing saved runs and pending plugin work recover normally. There is no live-list reconciliation or ordered add/remove history to replay.
-
-External work can still arrive while the engine runs. Source polling, due times, debounced replies and a foreground command's finite drain remain. The target request currently called `instances.changed({ instance }) -> { due? }` is a discovery tick, not configuration reload; its name still needs to reflect that distinction. This decision removes dynamic configuration machinery, not work discovery or recovery.
-
-**Left to build.** Replace the runtime hot-change path with fixed startup configuration and verify restart, plugin reinitialization and cleanup. No runtime change has been made.
+**Remaining.** Combined runtime validation is in progress. The target discovery request name still needs to distinguish discovery from configuration reload.
 
 ---
 
@@ -610,15 +620,12 @@ External work can still arrive while the engine runs. Source polling, due times,
 
 ### D13. What happens when a model login is rejected?
 
-**Status.** Decided by you: fail clearly and publish the failure through the normal plugin path. No login probing or automatic recovery protocol.
+**Decision.** A rejected model login stops clearly and uses ordinary status delivery. No login probing or automatic recovery protocol.
 
-**Today.** A rejected login stops the run and saves a generic reason. The detailed trace and original progress remain in the saved run. Normal status delivery updates the issue and pull-request labels and sticky header. The sticky header does not include the stopped reason. A failure comment is not guaranteed: today's automatic question comment is for a waiting run. [login failure](../src/run/steps.ts), [saved status delivery](../src/run/settle.ts#L54), [tracker publication](../src/status.ts)
+**Built.** The safe stopped reason reaches a failure comment and persistent issue/pull-request status. Normal receipt and retry handling owns delivery. Focused login/status tests pass. [status delivery](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugins/status.ts)
 
-**Example.** Run 31 stops during build because the provider rejects its login. The engine saves a concise, safe reason. The GitHub plugin posts one explanatory comment and updates the issue and pull request's persistent status with the failure and next action. The operator fixes the login and uses the ordinary start or restart commands when ready.
+**Remaining.** Combined runtime validation is in progress. Further presentation polish is deferred; the user fixes credentials and uses the ordinary start or restart command.
 
-**Decision.** The harness supplies the failure; the engine records it and sends its ordinary status or result notification. GitHub owns comment formatting, sticky issue and pull-request updates, and delivery receipts. Preserve enough detail for a person to act without dumping raw credentials or provider output. A failed post is retried through the plugin's normal delivery mechanism.
-
-The target already has `session.finish`'s rejected reason, stopped state with `why`, and `status.changed`; use those seams. Ensure the concise reason reaches both the comment and persistent status. Polishing the sticky presentation is deferred. This ruling adds no credential timer, health check or special resume state. No runtime change has been made.
 ---
 
 <a id="d14-does-a-session-upload-need-a-permanent-copy"></a>
@@ -640,20 +647,34 @@ The target already has `session.finish`'s rejected reason, stopped state with `w
 | A copy received by GitHub or another plugin | That plugin chooses where to put it, whether to retain it and how to retry its own later publication. |
 | Run trace and check records | Durable engine data, separate from runner files. Transfer metadata in a trace does not promise that the original file bytes remain available. |
 
-**Example.** A screenshot lives in the runner as `empty-login.png`. The GitHub plugin needs its bytes for a comment. The engine routes them if needed; once the plugin has received them, the engine releases its transfer copy. The runner's original and any plugin copy follow their respective owners' policies.
+Still needed: send file contents from the runner to a plugin running in another process. Release temporary engine copies after delivery or when the transfer is abandoned. Existing archives stay untouched.
+
+**Transport options for review.** These three sketches are alternatives, not selected SDK requests. The receiver chooses whether its receipt promises delivery into memory or a durable saved copy. An RPC response alone does not establish durable storage. Release temporary routing bytes only after that agreed receipt, or after bounded retries are abandoned with an explicit failure. Runner originals and existing archives remain untouched.
+
+**A. Bounded bytes relay (recommended).** Send a size-limited byte payload through the existing transport. This is the smallest useful option for screenshots and small attachments; reject oversized input clearly.
 
 ```ts
-const screenshotBytes = await readScreenshotFromWorkspace(workspace, 'empty-login.png');
-try {
-  await deliverScreenshotToPlugin({ receiver: 'github', screenshotBytes });
-} finally {
-  releaseTemporaryTransfer(screenshotBytes);
-}
+const file = await readRunnerFile({ workspace, path, maxBytes });
+const receipt = await deliverBytes({ transfer, receiver: 'github', base64: file.base64 });
+await releaseTransfer({ transfer, receipt });
 ```
 
-These descriptive functions illustrate the flow, not accepted SDK exports. Delivery means the receiving plugin has the bytes, not merely that a read started. The delivery operation includes any bounded retries; if it fails, do not mark it received. Report failure and clean up. Releasing the transfer buffer does not delete the runner's source file. Any publication after receipt belongs to the receiver.
+**B. Streaming relay.** Relay bounded chunks with backpressure when larger files justify the added protocol. A completed stream still needs the receiver's receipt.
 
-**Seam still to specify.** Today an in-process tool gets a `readFile` host callback. The target `RequestContext` does not expose an equivalent byte-transfer request for served plugins. Runner `file.read` and `file.write` handle workspace files; they do not by themselves route an upload to another plugin. Demonstrate that transfer across the process boundary, including failed delivery and cleanup, before removing permanent copies for new transfers. No runtime change or existing-file deletion has been made.
+```ts
+const stream = await openRunnerFile({ workspace, path });
+const receipt = await relayToPlugin({ transfer, receiver: 'github', stream });
+await releaseTransfer({ transfer, receipt });
+```
+
+**C. Direct short-lived runner URL.** The plugin fetches from the runner, then acknowledges receipt. This avoids engine byte relay but adds authenticated reachability, URL expiry and retry handling.
+
+```ts
+const download = await createDownload({ workspace, path, expiresInMs });
+const receipt = await pluginFetch({ transfer, receiver: 'github', download });
+await closeDownload({ transfer, receipt });
+```
+
 ---
 
 <a id="d18-which-workflow-version-drives-a-saved-run"></a>
@@ -662,17 +683,14 @@ These descriptive functions illustrate the flow, not accepted SDK exports. Deliv
 
 ### D18. A workflow changes while a run waits. Which version does the run follow?
 
-**Status.** Decided by you: a run keeps the definition it started with, including after an engine restart. Workflow edits require a full process restart; no workflow hot reload.
+**Decision.** A run keeps the workflow definition it started with, including after process restart. New definitions take effect for new runs after restarting the engine. Recovery never silently adopts edited routes or instructions.
 
-**Today.** The runtime saves workflow files as a Git tree when work first opens its workspace, but never reads that saved tree to drive the run. The loop reloads the current graph on later passes. [saved graph](../src/run/steps.ts#L106), [current loading](../bin/run.ts)
+**Built.** Accepted starts save exact workflow contents and a content hash, including referenced workflow instructions and workflow-owned scripts. The captured content comes from the same startup load used for execution. Saved runs use that definition for routes, prompts, checks and ordinary restart, even after source files change or disappear. This uses per-run saved content, without a new registry or Git dependency. Credentials and current admission rules remain current. [saved definitions](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/run/definition.ts), [acceptance](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/run/start.ts)
 
-**Example.** Run 31 waits for review. Its saved workflow sends requested changes back to `build`. The operator edits that route to `draft` and restarts the engine. Run 31 still returns to `build`; new runs use `draft`. A deliberate manual restart can adopt the new definition, but ordinary recovery never does so silently.
+Missing snapshots produce an explicit error when execution needs them; unrelated legacy runs remain readable. Focused acceptance, source-edit and restart regressions pass. Compatibility fixtures and catch-up/recovery fixes are integrated.
 
-**Decision.** Load the configured graph once per process. When accepting a new run, save its workflow definition and a content hash, then reference that saved version throughout the run. Keep the saved content in engine data while runs need it, or use an immutable source that can retrieve exactly that content. Git can supply it, but is optional under [D10](#d10). A hash identifies the content; it cannot recover files that were edited or deleted.
+**Remaining.** Combined runtime validation is in progress; the previous combined run had four catch-up failures, now covered by focused fixes. Explicit manual restart adopting a newer definition is deferred. The capture excludes plugin binaries, secrets and the full execution environment; arbitrary external script dependencies are not captured.
 
-The snapshot must include workflow-owned inputs needed to interpret it, such as routes, checks and referenced agent instructions. Otherwise old steps could silently run new prompts. The exact boundary for referenced scripts still needs to be specified. This is not a snapshot of installed plugin binaries or the whole execution environment. Credentials and current admission rules still apply; saving a definition never preserves permission to bypass them.
-
-**Left to build.** Read and use the saved definition, record its hash with the run and stop automatic graph reload. The current target run schema does not yet carry that pin. Keep storage simple; no new cache registry is required. Manual version selection is not yet represented by the restart request. Missing old snapshots need an explicit migration or failure, not a silent fallback to the current graph. Verify old routes and instructions after edits and process restart, even if the original files are gone. No runtime change has been made.
 ---
 
 <a id="pick-d20"></a>
@@ -681,22 +699,11 @@ The snapshot must include workflow-owned inputs needed to interpret it, such as 
 
 ### D20. Can a new session start when spending is exactly at the limit?
 
-**Status.** Decided by you: consider the maximum reached at equality, especially before a new session.
+**Decision.** Measured spending at or above the cap blocks a new chargeable session, including an aside. Equality counts as reaching the limit.
 
-**The situation.** The limits plugin stops new agent sessions once a run has spent its budget. Its check has to say what happens when spending is exactly at the limit.
+**Built.** The limits plugin applies the equality guard at admission. Focused tests cover below, equal and above, a trusted budget increase and asides. Generic result-schema `maximum` remains inclusive. [limits](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugins/limits.ts)
 
-**Today.** The check only stops values above the limit, so a run at exactly $20 of $20 starts one more session. [src/result.ts:120-123](../src/result.ts#L120)
-
-```ts
-if (typeof value === 'number' && type.maximum !== undefined && value > type.maximum)
-  return `${at} must be at most ${type.maximum}${describe(type)}`;
-```
-
-**Example.** Run 31 has spent exactly $20 with a $20 limit. Today it starts another session, which can cost a few more dollars before the next spend report arrives.
-
-**Decision.** Reaching the limit is enough to wait: usage at or above the maximum blocks a new session. Keep the comparison simple; this adds no exact live-billing guarantee.
-
-**Why.** It is the same amount of code either way. "At most $20" should not mean "a bit more than $20".
+**Remaining.** Combined runtime validation is in progress. This adds no exact live-billing guarantee; the proposed registration mechanism remains under [D8](#d8).
 
 ---
 
@@ -704,7 +711,7 @@ if (typeof value === 'number' && type.maximum !== undefined && value > type.maxi
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the admission and interrupt mechanism remains the [D8 vote](#d8).
+**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the admission and interrupt mechanism remains the [D8 proposal](#d8).
 
 **Today.** Saved usage measures and live watches operate per run. The target offers `run.list`, `run.history` and admission usage, but no replayable live usage observation across runs. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
@@ -749,19 +756,19 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 **Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
 
 **Left to build.** Specify the smallest usage read/observation contract with stable identity and replay position, then prove two concurrent runs, a repeated sample, a missed update, a day boundary and restart. Keep the aggregate in plugin state, not the engine's run schema. No runtime change has been made.
+
 ---
 
 <a id="d25"></a>
 
 ### D25. Who starts and stops plugins?
 
-**Status.** Decided by you: the core manages plugin lifecycle from configuration. Its engine runs in the same process by default; no additional manager or daemon is required.
+**Decision.** The core starts and stops configured plugins. The engine runs in the same process by default; no additional manager or daemon is needed.
 
-**Today.** The CLI loads configuration and plugin modules, starts configured child processes or containers, connects their requests and stops them on shutdown. In-process plugins run alongside the engine. [plugin startup](../src/plugin.ts), [hosting](../src/serve.ts)
+**Built.** Existing managed startup, process/container hosting and shutdown remain. Cleanup handles startup failure and hung managed children. Focused lifecycle tests pass. [plugin startup](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugin.ts), [hosting](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/serve.ts)
 
-**Example.** `agi loop` starts the configured plugins and engine. A plugin configured for a shared container runs there; a local plugin stays in the main process. The operator does not start those plugin processes by hand.
+**Remaining.** Combined runtime validation is in progress. No new supervisor or lifecycle framework is proposed.
 
-**Decision.** Keep that managed startup and shutdown. Load configuration, prepare the host and engine request registry, then initialize the configured plugins. The hosting role can be split internally if that simplifies implementation, but this ruling requires neither another process nor a new public component name. Startup failure and shutdown still release resources already opened.
 ---
 
 <a id="d36"></a>
