@@ -104,7 +104,7 @@ describe('a plugin listed with container', () => {
     });
   });
 
-  it('serves reads through the sole tracker and refuses foreign subjects', async () => {
+  it('serves reads through the sole tracker with any bound subject', async () => {
     const registry = await readPlugins(
       [makeTestTracker('alpha', 1)],
       { './finder.ts': { container: true } },
@@ -121,9 +121,7 @@ describe('a plugin listed with container', () => {
         .call(Look, { query: 'q' });
     expect(await look()).toEqual(['1 by alpha']);
     expect(await look({ plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
-    await expect(look({ plugin: 'beta', id: '1' })).rejects.toThrow(
-      'plugin finder calls subjects.find for subject owned by plugin beta, which plugin alpha does not own'
-    );
+    expect(await look({ plugin: 'beta', id: '1' })).toEqual(['1 by alpha']);
     const boxed = await readPlugins(
       [],
       { './finder.ts': { container: true }, './boxed.ts': { container: true } },

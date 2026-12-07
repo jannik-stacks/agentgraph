@@ -17,3 +17,15 @@ export const ReadSubjectView = Rpc.make('subject.view', {
   ),
   error: TrackerError,
 });
+
+export const subjectWrites = new Set([
+  'subject.write',
+  'subject.settle',
+  'subject.say',
+  'subject.setStatus',
+  'subject.setHeader',
+  'subject.close',
+  'pull.review',
+  'pull.merge',
+  'pull.export',
+]);

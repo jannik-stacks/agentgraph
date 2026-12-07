@@ -12,7 +12,7 @@ import {
   SubjectClose,
   WriteSubject,
 } from '../../subjects.ts';
-import { PullExport, PullMerge, PullRead, PullReview } from '../pulls.ts';
+import { PullExport, PullMerge, PullReview } from '../pulls.ts';
 import { ReadStatus, SetHeader, SetStatus } from '../status.ts';
 import { ReadEvents } from '../requests.ts';
 import { PlaceCall } from '../place/requests.ts';
@@ -58,7 +58,3 @@ export const open = {
   tracker: ReadTracker,
   notes: ReadTrackerNotes,
 };
-
-export const trackerTags = new Set<string>(
-  [...Object.values(scoped), ...Object.values(open), FindWrite, PullRead].map(request => request._tag)
-);

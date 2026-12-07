@@ -1,13 +1,20 @@
-import { engineRequests } from './plugins/engine.ts';
 import { Predicate, Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
-import { trackerTags } from './plugins/subjects/catalog.ts';
+import { subjectWrites } from './plugins/subjects/requests.ts';
 import { getSha } from './hash.ts';
 import { ReadSubject, SettleSubject, WriteSubject } from './subjects.ts';
-import { type Binding, type PluginRequest, readDigest, Refused, RunCommand, runRequest } from './requests.ts';
+import { type Binding, type PluginRequest, engine, readDigest, Refused, RunCommand, runRequest } from './requests.ts';
 
 type Handles = Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
 type RequestHandler = { plugin: string } & Handles[string];
+
+export const engineRequests: Handles = Record.mapEntries(engine, request => [
+  request._tag,
+  {
+    digest: readDigest(request),
+    hook: async (...args) => (await import('./engine.ts')).engineHandles[request._tag]!.hook(...args),
+  },
+]);
 
 export const makeHandlers = (
   plugins: readonly { name: string; handles: Handles }[]
@@ -26,12 +33,12 @@ export const makeHandlers = (
 export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof Binding>>(
   { handlers }: ReturnType<typeof makeHandlers>,
   open: (plugin: string, binding: Binding) => O
-) => {
-  const tracker = handlers.get(ReadSubject._tag)?.plugin;
-  const host = (plugin: string, binding: Binding & { signal?: AbortSignal }): O & RequestHost => {
+) =>
+  function host(plugin: string, binding: Binding & { signal?: AbortSignal }): O & RequestHost {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
     const send = (tag: string, digest: string, input: unknown, request?: PluginRequest, signal = self.signal) => {
       const handler = handlers.get(tag);
+      const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
       const why =
         plugin !== 'engine' &&
         (tag === RunCommand._tag ||
@@ -42,22 +49,17 @@ export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof
             ? ', which no plugin handles'
             : handler.digest !== digest
               ? ` with another schema than plugin ${handler.plugin} handles`
-              : subject && subject.plugin !== tracker && (handler.plugin === tracker || trackerTags.has(tag))
+              : subject && subject.plugin !== tracker && subjectWrites.has(tag)
                 ? ` for subject owned by plugin ${subject.plugin}, which plugin ${tracker} does not own`
                 : undefined;
       if (!handler || why) return Promise.reject(new Refused({ reason: `plugin ${plugin} calls ${tag}${why}` }));
-      return runRequest(
-        `${tag} from plugin ${plugin} to plugin ${handler.plugin}`,
-        request,
-        'encode',
-        input,
-        encoded => {
-          const operation =
-            plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, tag, encoded]));
-          const next = { caller: plugin, subject, operation, signal };
-          return handler.hook(encoded, handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next));
-        }
-      );
+      const where = `${tag} from plugin ${plugin} to plugin ${handler.plugin}`;
+      return runRequest(where, request, 'encode', input, encoded => {
+        const operation =
+          plugin === 'engine' ? binding.operation : getSha(JSON.stringify([binding.operation, tag, encoded]));
+        const next = { caller: plugin, subject, operation, signal };
+        return handler.hook(encoded, handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next));
+      });
     };
     const self: O & RequestHost = {
       ...open(plugin, binding),
@@ -68,5 +70,3 @@ export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof
     };
     return self;
   };
-  return host;
-};

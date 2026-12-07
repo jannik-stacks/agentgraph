@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc';
 import { describe, expect, it, vi } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
-import { ReadSubject, SaySubject, WriteSubject } from '../src/subjects.ts';
+import { ReadSubject } from '../src/subjects.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { fakeCall, makeTestHookContext, tmp } from './kit.ts';
@@ -171,35 +171,71 @@ describe('calls across plugins', () => {
     );
   });
 
-  it.each([WriteSubject, SaySubject])('refuses foreign-subject writes before invoking $_tag', async request => {
-    const write = vi.fn(async (payload: Rpc.Payload<typeof WriteSubject> | Rpc.Payload<typeof SaySubject>) =>
-      'proposal' in payload ? { ok: true, proposal: payload.proposal } : undefined
-    );
-    const registry = await readPlugins([
-      definePlugin({
-        name: 'current',
-        handles: [ReadSubject],
-        hooks: {
-          'subject.read': async () => {
-            throw new Error('unused');
-          },
+  it.each(
+    [
+      'subject.write',
+      'subject.say',
+      'subject.settle',
+      'subject.setStatus',
+      'subject.setHeader',
+      'subject.close',
+      'pull.review',
+      'pull.merge',
+      'pull.export',
+    ].flatMap(tag =>
+      [true, false].flatMap(tracker =>
+        (tag === 'subject.settle' ? ['engine'] : ['engine', 'writer']).map(caller => ({ tag, tracker, caller }))
+      )
+    )
+  )('refuses foreign $tag writes with tracker=$tracker and caller=$caller', async ({ tag, tracker, caller }) => {
+    const request = Rpc.make(tag);
+    const write = vi.fn(async () => undefined);
+    const current = definePlugin({
+      name: 'current',
+      handles: [ReadSubject],
+      hooks: {
+        'subject.read': async () => {
+          throw new Error('unused');
         },
-      }),
-      definePlugin({ name: 'writer', handles: [request], hooks: { [request._tag]: write } }),
+      },
+    });
+    const registry = await readPlugins([
+      ...(tracker ? [current] : []),
+      definePlugin({ name: 'writer', handles: [request], hooks: { [tag]: write } }),
     ]);
-    const open = (plugin: string) =>
-      registry.openRequests('engine', { data, env: {}, tracker: { plugin: 'current' } }, undefined, {
-        plugin,
-        id: '7',
-      });
-    const payload = request === WriteSubject ? { proposal: { kind: 'comment', text: 'hello' } } : { text: 'hello' };
-    await expect(open('previous').call(request, payload as never)).rejects.toMatchObject({
+    const owner = tracker ? 'current' : 'writer';
+    const open = (plugin: string) => registry.openRequests(caller, { data, env: {} }, undefined, { plugin, id: '7' });
+    await expect(open('previous').call(request, undefined)).rejects.toMatchObject({
       _tag: 'Refused',
-      reason: `plugin engine calls ${request._tag} for subject owned by plugin previous, which plugin current does not own`,
+      reason: `plugin ${caller} calls ${tag} for subject owned by plugin previous, which plugin ${owner} does not own`,
     });
     expect(write).not.toHaveBeenCalled();
-    await open('current').call(request, payload as never);
+    await open(owner).call(request, undefined);
     expect(write).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])('allows another plugin to read subject status with tracker=%s', async tracker => {
+    const request = Rpc.make('subject.status', { success: Schema.String });
+    const current = definePlugin({
+      name: 'current',
+      handles: [ReadSubject],
+      hooks: {
+        'subject.read': async () => {
+          throw new Error('unused');
+        },
+      },
+    });
+    const registry = await readPlugins([
+      definePlugin({ name: 'observer' }),
+      ...(tracker ? [current] : []),
+      definePlugin({
+        name: 'status',
+        handles: [request],
+        hooks: { 'subject.status': async (_, { subject }) => subject!.id },
+      }),
+    ]);
+    const host = registry.openRequests('observer', { data, env: {} }, undefined, { plugin: 'previous', id: '7' });
+    await expect(host.call(request, undefined)).resolves.toBe('7');
   });
 
   it('fails the load on a second handler', async () => {
