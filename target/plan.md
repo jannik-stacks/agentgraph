@@ -56,7 +56,7 @@ The file-input trial is example-only. Each plugin chooses its own trigger, so th
 
 | ID | Goal | Seams and types | Depends on | Size | Owner pick | Verification |
 | --- | --- | --- | --- | --- | --- | --- |
-| T17 | Ship the plugin SDK, retire migrated hosts and enforce the supported imports. | [definePlugin](names.md#name-defineplugin), [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [Workflow](names.md#name-type-workflow), [RunView](names.md#name-type-runview), [CheckResult](names.md#name-type-checkresult), [Refused](names.md#name-type-refused) | T8, T12, T13, T14, T15, T16 | M | [D7](decisions.md#d7), [D41](decisions.md#d41) | Reject engine-internal imports and compare the packed exports with the reviewed list. Compile external plugin examples, check local and served parity, validate old inputs and compare engine lines. Run target type checking and the full branch check. |
+| T17 | Ship the plugin SDK, retire migrated hosts and enforce the supported imports. | [definePlugin](names.md#name-defineplugin), [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [Workflow](names.md#name-type-workflow), [RunView](names.md#name-type-runview), [CheckResult](names.md#name-type-checkresult), [Refused](names.md#name-type-refused) | T8, T12, T13, T14, T15, T16 | M | [D7](decisions.md#d7), [D41](decisions.md#d41) | Reject engine-internal imports and compare the packed exports with the reviewed list. Compile external plugin examples, validate old inputs and compare engine lines. Run target type checking and the full branch check. |
 
 ## Wave 8, Studio as a plugin
 
@@ -78,7 +78,7 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | --- | --- | --- | --- | --- |
 | S1 | Add a top-level `groups` key. A plugin's `group` names one of them, and `container` on a grouped plugin is refused. | [D4](decisions.md#d4) | S | Two plugins in one group share one container. An unknown group name and a `container` on a grouped plugin each fail the load with a message naming the plugin. |
 | S2 | No code picks one plugin as "the tracker". Each tracker reads its own instance files and reports when it next has work due. | [D5](decisions.md#d5), [Move 2](decisions.md#move-2) | M | Load GitHub and the folder tracker together. A comment held by the folder tracker until 14:05 keeps the engine waiting until then, and each tracker only sees its own items. |
-| S3 | Lower priority: a tiny example plugin that combines two sources and answers once. | [D5](decisions.md#d5) | S | The example lists items from both sources and its test passes in-process and served (D7). |
+| S3 | Lower priority: a tiny example plugin that combines two sources and answers once. | [D5](decisions.md#d5) | S | The example lists items from both sources and its test passes. |
 | S4 | Post a short plugin note in every thread the agent skipped, also when the run stops or fails. | [D3](decisions.md#d3) | M | Two threads, the agent answers one. The other gets a note with the commit. A failed run notes the reason in both. |
 | S5 | A run waits when spending reaches the limit, not only above it. | [D20](decisions.md#d20) | S | $20 of $20 starts no new session. Other checks that use `maximum` keep their meaning. |
 | S6 | Test that a hung plugin container is still removed when the engine stops. | [D25](decisions.md#d25) | S | A container that ignores stdin close is gone after the engine exits. |
@@ -108,6 +108,7 @@ Ideas that are wanted but not needed by any decision yet. Each starts once a rea
 | Idea | Why it waits | Comes from |
 | --- | --- | --- |
 | A daily budget plugin that adds up spending across runs, keeping its own counts. | No one has asked for a daily budget yet (D21 decides only who owns it). | [D21](decisions.md#d21) |
+| A source check that reports imports from outside the SDK and file system use outside `files.dir`. | Nice to have; no plugin has broken this way yet. | [D7](decisions.md#d7) |
 | Plugins read or search a run's trace, for example from the end to find the last reply in a thread. | Today every reply goes through the tracker as a tool call, so the tracker already knows (D3). | [D3](decisions.md#d3) |
 
 <!-- code: src/dispatch.ts src/run/start.ts src/run/scan.ts src/run/sync.ts src/define.ts src/workflow.ts -->

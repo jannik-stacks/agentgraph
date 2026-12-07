@@ -346,7 +346,7 @@ The generic `OWNER.cli.run` request, which carried a command name and raw string
 
 ### D7. How do we know the new plugin interface covers everything?
 
-**Status.** Decided: a plugin counts as working only when it works both inside the engine and in its own process.
+**Status.** Decided by you: a small static check, built later.
 
 **The situation.** A plugin can run inside the engine or in a separate process or container (see D4). The new request-based interface has to carry everything a plugin does in both places. A type check alone only proves the shapes match, not that the behaviour is the same.
 
@@ -358,11 +358,13 @@ yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
 opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 ```
 
-**Example.** The run-count example plugin counts the runs of the `demo` instance. Its test runs it once inside the engine and once in its own process, and checks that both give the same count. A runner test cancels a command halfway and checks that the workspace folder is released both ways.
+**Example.** The folder example reads its inbox with `readdir(settings.inbox)`. Inside the engine that works. In its own container it works only if the operator mounts that folder. A check that reads the plugin's source sees the `node:fs` import and reports it, so nobody finds out at run time.
 
-**Decision.** Each example plugin gets a test that runs it both ways and compares the results, including cleanup after a cancel. The sandbox shortcut above goes through requests like everything else.
+**Decision.** One small check reads each plugin's source and reports two things: imports from outside the SDK (the same check as D41) and direct file system use outside `files.dir`. Either one means the plugin may behave differently in its own process. Plugins are not run twice to compare results. The sandbox shortcut above goes through requests like everything else.
 
-**Why.** This is the only way to show the interface is complete. Without it, a feature can quietly work in one place and fail in the other.
+**Why.** Running every plugin both ways costs a test setup per plugin. Reading the imports catches the usual cause with one check.
+
+**Left to build.** Nice to have, not needed now. It is listed under [Later](plan.md#later).
 
 ---
 
