@@ -385,7 +385,7 @@ describe('drive', () => {
     const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const advanced: Run = { ...fresh(), step: 'review', status: 'waiting', reason: 'Ready?' };
     await run(Effect.flatMap(Store, s => s.put(advanced)));
-    const driven = await run(runSteps(w, fresh(), graph));
+    const { run: driven } = await run(runSteps(w, fresh(), graph));
     expect(driven).toMatchObject({ step: 'review', status: 'waiting', reason: 'Ready?' });
     expect(specs).toEqual([]);
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ step: 'review', reason: 'Ready?' });

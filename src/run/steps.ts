@@ -20,7 +20,7 @@ import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeHandled, findRouter } from './events.ts';
 import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
-import { readBaseGain, moveSavedWork } from './pull/follow.ts';
+import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run } from '../record.ts';
@@ -30,7 +30,13 @@ import { makeInfraError, type SandboxError } from '../exec.ts';
 
 const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
-export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<typeof findSubjects>) =>
+export const runSteps = (
+  w: Workflow,
+  run: Run,
+  graph: Graph,
+  list?: ReturnType<typeof findSubjects>,
+  catchUp: (run: Run) => ReturnType<typeof runCatchUp> | undefined = () => undefined
+) =>
   Effect.gen(function* () {
     const store = yield* Store;
     let current = run;
@@ -184,6 +190,15 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
       routes ? undefined : { stage: w.steps.findIndex(s => s.name === current.step), started: run.started };
     yield* store.lock(run.id);
     current = (yield* store.get(run.id)) ?? run;
+    const checks = catchUp(current);
+    if (checks) {
+      const caught = yield* checks;
+      if (!caught) return { run: current, drove: false };
+      current = caught.run;
+      if (caught.outcome) yield* settle(caught.outcome, transition(w, current, caught.outcome));
+      else return { run: yield* writeRun(graph, current), drove: false };
+      if (current.status !== 'running') return { run: current, drove: true };
+    }
     if (current.status !== 'running' && !(current.waiting && 'why' in current.waiting))
       return { run: current, drove: false };
     yield* deliverCalls();
@@ -203,7 +218,9 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
     return { run: current, drove: true };
   }).pipe(
     Effect.scoped,
-    Effect.flatMap(({ run, drove }) =>
-      drove && run.pendingChecks ? Effect.map(runEndChecks(graph, run.id), ended => ended ?? run) : Effect.succeed(run)
+    Effect.flatMap(result =>
+      result.drove && result.run.pendingChecks
+        ? Effect.map(runEndChecks(graph, result.run.id), ended => ({ ...result, run: ended ?? result.run }))
+        : Effect.succeed(result)
     )
   );

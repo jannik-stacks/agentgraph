@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/sync.ts';
+import { syncIssue, type DriveFork } from '../src/run/sync.ts';
 import { readSubject } from '../src/subjects.ts';
 import { findIssueNumbers } from '../examples/plugins/trackers/folder.ts';
 import { Session } from '../src/session.ts';
@@ -48,7 +48,17 @@ describe('a base that moved', () => {
   it('judges after the script checks pass when the step names a judged check, and only then', async () => {
     const where = await moved('other.txt');
     const { specs, run } = services(where, [judged]);
-    await run(syncIssue(merging({ checks: ['types', 'claims'] })));
+    const drives: Parameters<DriveFork>[1][] = [];
+    await run(
+      syncIssue(merging({ checks: ['types', 'claims'] }), {
+        fork: (_, drive) =>
+          Effect.sync(() => {
+            drives.push(drive);
+          }),
+      })
+    );
+    expect([drives.length, specs.length, behind(where)]).toEqual([1, 0, '1']);
+    await run(drives[0]!);
     expect(specs).toHaveLength(1);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'merge', status: 'waiting' });

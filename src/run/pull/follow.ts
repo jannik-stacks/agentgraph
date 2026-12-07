@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect';
+import { Effect, Result, Stream } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { readGit } from '../../git.ts';
 import {
@@ -21,6 +21,8 @@ import { writeAppliedTrace, writeRun, runAdmission, useRunLink } from '../settle
 import { startWorkflowRun } from '../start.ts';
 import { runSetup } from '../checkout.ts';
 import { runStepChecks } from '../check.ts';
+import { makeOutcomeLine } from '../../trace.ts';
+import { formatFailure } from '../execute.ts';
 import type { Run } from '../../record.ts';
 import type { Checkout } from '../../types.ts';
 
@@ -145,11 +147,10 @@ export const readBaseGain = (subject: Subject, work: Checkout, base: string, fro
       .gain!;
   });
 
-export const runCatchUp = (w: Workflow, given: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
+const follow = (w: Workflow, given: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
   Effect.gen(function* () {
-    const admitted = yield* runAdmission(graph, given);
-    const run = admitted.run;
-    if (admitted.why !== undefined) return;
+    const { run, why } = yield* runAdmission(graph, given);
+    if (why !== undefined) return;
     const store = yield* Store;
     const sandbox = yield* Sandbox;
     const at = w.steps.find(s => s.name === run.step)!;
@@ -253,15 +254,31 @@ export const runCatchUp = (w: Workflow, given: Run, graph: Graph, pull: NonNulla
       judges = { ...judges, ...second.judges };
     }
     const kept = (r: Run) => (judges ? { ...r, judges: { ...r.judges, ...judges } } : r);
-    return outcome.kind === 'failed'
-      ? {
-          run: kept(reopened),
-          outcome: {
-            kind: 'back',
-            why: formatParagraphs([formatFailedTryFeedback(outcome), moved?.text]),
-          } as const,
-        }
-      : outcome.kind === 'pass'
-        ? { run: kept(current) }
-        : { run: kept(current), outcome };
+    if (outcome.kind !== 'failed')
+      return { run: kept(current), outcome: outcome.kind === 'pass' ? undefined : outcome };
+    const whyBack = formatParagraphs([formatFailedTryFeedback(outcome), moved?.text]);
+    return { run: kept(reopened), outcome: { kind: 'back', why: whyBack } as const };
   }).pipe(Effect.scoped);
+
+export const runCatchUp = (w: Workflow, r: Run, graph: Graph, pull: NonNullable<Issue['pull']>) =>
+  Effect.gen(function* () {
+    if (r.status === 'waiting' && !w.steps.some(s => s.name === r.step))
+      return yield* Effect.logWarning(`catch up run ${r.id}: step ${r.step} is no longer in ${w.name}`);
+    const store = yield* Store;
+    const sandbox = yield* Sandbox;
+    const base = yield* sandbox.readHead({ ref: pull.base });
+    const head = yield* sandbox.readHead({ ref: pull.branch }).pipe(Effect.orElseSucceed(() => pull.head));
+    const same = r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha;
+    if (same && !r.blocked?.retry) return;
+    const { blocked: _, ...ready } = r;
+    if (r.blocked) yield* store.put(ready);
+    const caught = yield* Effect.result(follow(w, r, graph, pull));
+    if (Result.isSuccess(caught)) return caught.success;
+    if (caught.failure._tag === 'StoreError') return yield* caught.failure;
+    const question = `Catch-up failed: ${formatFailure(caught.failure)}`;
+    yield* store.trace(r.id, makeOutcomeLine(r.step, { kind: 'ask', question }, r));
+    const moved = (yield* store.get(r.id))?.moved;
+    const own = moved?.onto !== r.moved?.onto ? moved?.head : undefined;
+    const blocked = { base, head: own ?? head, graph: graph.sha, ...(!same && { retry: true as const }) };
+    return { run: { ...ready, ...(moved && { moved }), blocked }, outcome: undefined };
+  }).pipe(Effect.catchTag('SandboxError', e => Effect.logError(`catch up run ${r.id}`, e)));

@@ -38,7 +38,7 @@ it('keeps overlapping refusals across restarts and releases on sync without an a
   const restarted = (await run(Effect.flatMap(Store, s => s.get(initial.id))))!;
   expect([waited.waiting, specs.length, commands.length]).toEqual([{ why: 'second reason; first reason' }, 0, 0]);
   first = false;
-  const still = await run(runSteps(w, restarted, checked));
+  const { run: still } = await run(runSteps(w, restarted, checked));
   expect(still).toMatchObject({
     status: 'waiting',
     waiting: { why: 'second reason' },
@@ -87,7 +87,7 @@ it('accepts stop while a check refuses and decodes the wait checkpoint without a
   const waited = await run(driveStored(w, fresh(), checked));
   const checkpoint = Schema.decodeUnknownSync(Checkpoint)(waited);
   await run(queueVerbCall(waited, makeCliCall('stop', { run: waited.id, issue: 7, input: { why: 'enough' } })));
-  const stopped = await run(runSteps(w, waited, checked));
+  const { run: stopped } = await run(runSteps(w, waited, checked));
   expect([checkpoint.waiting, stopped.status, stopped.reason, specs.length]).toEqual([
     { why: 'blocked' },
     'stopped',

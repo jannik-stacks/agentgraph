@@ -11,7 +11,6 @@ import {
 import { type VerbCall, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
 import { findBranchPull } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Sandbox } from '../sandbox.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
@@ -360,57 +359,15 @@ const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState)
     }
   });
 
-const catchUpWaitingRuns = (s: SyncState) =>
-  Effect.gen(function* () {
-    const { graph, all, touched, issues, store } = s;
-    const newest = (r: Run) =>
-      ![...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started);
-    const findCatchUp = (r: Run) => {
-      if ((r.status !== 'waiting' && r.status !== 'done') || r.onto || isParked(r) || !newest(r)) return undefined;
-      if (r.pendingStart || (r.waiting && 'why' in r.waiting)) return undefined;
-      const w = graph.workflows[r.workflow];
-      const pull = w && findRunPull(w, r, issues)?.pull;
-      if (!w?.steps.some(isHumanWaitStep) || !pull || all.some(c => c.parent === r.id && !isRunDone(c)))
-        return undefined;
-      return { w, pull };
-    };
-    for (const before of s.runs.map(s.current).filter(findCatchUp))
-      yield* withLockedRun(before.id, r =>
-        Effect.gen(function* () {
-          const found = findCatchUp(r);
-          if (!found) return;
-          const { w, pull } = found;
-          if (r.status === 'waiting' && !w.steps.some(s => s.name === r.step))
-            return yield* Effect.logWarning(`catch up run ${r.id}: step ${r.step} is no longer in ${w.name}`);
-          const sandbox = yield* Sandbox;
-          const base = yield* sandbox.readHead({ ref: pull.base });
-          const head = yield* sandbox.readHead({ ref: pull.branch }).pipe(Effect.orElseSucceed(() => pull.head));
-          const same = r.blocked?.base === base && r.blocked.head === head && r.blocked.graph === graph.sha;
-          if (same && !r.blocked?.retry) return;
-          const fresh = same ? {} : { retry: true as const };
-          const { blocked: _, ...ready } = r;
-          if (r.blocked) yield* store.put(ready);
-          const caught = yield* runCatchUp(w, r, makeRunGraph(graph, r), pull).pipe(
-            Effect.catch(e =>
-              e._tag === 'StoreError'
-                ? Effect.fail(e)
-                : Effect.gen(function* () {
-                    yield* s.traceAsk(r, `Catch-up failed: ${formatFailure(e)}`);
-                    const moved = (yield* store.get(r.id))?.moved;
-                    const own = moved?.onto !== r.moved?.onto ? moved?.head : undefined;
-                    const blocked = { base, head: own ?? head, graph: graph.sha, ...fresh };
-                    return { run: { ...ready, ...(moved && { moved }), blocked }, outcome: undefined };
-                  })
-            )
-          );
-          const next = caught?.outcome && transition(w, caught.run, caught.outcome);
-          if (caught?.outcome && next) yield* s.record(caught.run, caught.outcome, next);
-          else if (caught) yield* writeRun(graph, caught.run);
-        })
-      ).pipe(
-        Effect.catch(e => (e._tag === 'StoreError' ? Effect.fail(e) : Effect.logError(`catch up run ${before.id}`, e)))
-      );
-  });
+const findCatchUp = ({ graph, all, touched, issues }: SyncState, r: Run) => {
+  if (r.status !== 'waiting' && r.status !== 'done') return;
+  if (r.onto || isParked(r) || r.pendingStart || (r.waiting && 'why' in r.waiting)) return;
+  if ([...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started)) return;
+  const w = graph.workflows[r.workflow];
+  if (!w?.steps.some(isHumanWaitStep) || all.some(c => c.parent === r.id && !isRunDone(c))) return;
+  const branch = findRunPull(w, r, issues)?.pull;
+  return branch && runCatchUp(w, r, makeRunGraph(graph, r), branch);
+};
 
 const runEach = (
   { fork, graph }: SyncState,
@@ -443,14 +400,21 @@ export const syncIssue = (
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
-    yield* catchUpWaitingRuns(s);
+    const catchUp = (run: Run) => findCatchUp(s, run);
     const listed = (yield* s.store.list()).filter(r => s.mine(r) && !r.pendingStart);
     const driven = yield* runEach(
       s,
       listed
-        .filter(r => (r.status === 'running' || (r.waiting && 'why' in r.waiting)) && s.graph.workflows[r.workflow])
+        .filter(
+          r =>
+            s.graph.workflows[r.workflow] && (r.status === 'running' || (r.waiting && 'why' in r.waiting) || catchUp(r))
+        )
         .toSorted((a, b) => a.started.localeCompare(b.started)),
-      r => runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing).pipe(Effect.catch(logged(r)))
+      r =>
+        runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing, catchUp).pipe(
+          Effect.map(({ run, drove }) => (drove ? run : undefined)),
+          Effect.catch(logged(r))
+        )
     );
     const pending = [...listed.filter(r => !driven.some(d => d.id === r.id)), ...driven].filter(r => r.pendingChecks);
     const ended = yield* runEach(s, pending, r => runEndChecks(s.graph, r.id));

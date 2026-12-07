@@ -219,7 +219,7 @@ export const bodies = (t: { events: Event[] }) => t.events.flatMap(m => (m.comme
 export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
   Effect.andThen(
     Effect.flatMap(Store, s => s.put(r)),
-    runSteps(flow, r, h)
+    Effect.map(runSteps(flow, r, h), result => result.run)
   );
 
 export const settleLongAgo = (id: string) =>
