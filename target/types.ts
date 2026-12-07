@@ -1,5 +1,5 @@
 import { Schema, type Redacted } from 'effect';
-import type { Rpc } from 'effect/rpc';
+import { Rpc } from 'effect/rpc';
 
 export type PluginRequest = Rpc.AnyWithProps;
 
@@ -88,3 +88,31 @@ const RunRecord = Schema.Struct({
 
 export const RunView = RunRecord.mapFields(({ continuation: _continuation, ...view }) => view);
 export type RunView = typeof RunView.Type;
+
+export const StepOutcome = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('pass'), report: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('failed'), why: Schema.NonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal('wait'), question: Schema.NonEmptyString }),
+  Schema.Struct({ kind: Schema.Literal('back'), why: Schema.NonEmptyString }),
+]);
+
+export function makeStepRequest<const Name extends string, Input extends Schema.Top>(name: Name, input: Input) {
+  return Rpc.make(name, {
+    payload: {
+      run: RunView,
+      input,
+      event: Schema.Union([
+        Schema.Struct({ kind: Schema.Literal('start') }),
+        Schema.Struct({ kind: Schema.Literal('resume'), answer: Schema.String }),
+      ]),
+    },
+    success: StepOutcome,
+    error: Refused,
+  });
+}
+
+export type StepSpec<R extends PluginRequest> = {
+  name: string;
+  kind: R['_tag'];
+  input: Rpc.Payload<R> extends { readonly input: infer Input } ? Input : never;
+};

@@ -10,6 +10,7 @@ Review each wave before approving implementation. Tasks in the same wave can run
 | T2 | Enforce durable start and mutation identity. | [key](names.md#name-key), [pendingStart](names.md#name-pendingstart), [run lock](names.md#name-run-lock), [RunRecord](names.md#name-type-runrecord) | None | M | [D1](decisions.md#d1-what-happens-when-a-start-arrives-twice), [D42](decisions.md#d42-what-is-the-destination-of-a-subjectless-reply) | Retry before and after initialization with matching and conflicting input. A foreign subject cannot acquire a write. |
 | T3 | Measure the issue sweep and its maintenance obligations. | [instances.changed](names.md#name-instances-changed), [due](names.md#name-due), [run.list](names.md#name-run-list), [pendingChecks](names.md#name-pendingchecks) | None | S | None | Capture read counts in the three cleanup cases and order in triage. Reproduce a base-only change after completion. |
 | T4 | Inventory external imports, settings and host capabilities. | [CliHost](names.md#name-type-clihost), [RunnerHost](names.md#name-type-runnerhost), [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext) | None | S | None | List callers for batch CLI, pages, tools, auth and streamed commands. Identify a production reader for each setting. |
+| T25 | Decide the step shape. | [Step kinds and outcomes](steps.md) | T1 | S | U22 | Compare the three built-ins and one plugin kind across a wait and a restart. |
 
 ## Wave 2, owners and persisted work
 

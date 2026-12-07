@@ -23,7 +23,7 @@ Read the system hierarchy below, then read the [decisions](decisions.md). Look u
 | [Instance](names.md#name-instance) | One configured project. It provides workflows and stores their runs. |
 | [Workflow](names.md#name-type-workflow) | A named set of steps and rules for moving between them. |
 | [Run](names.md#name-run) | One execution of a workflow in an instance. The engine saves its current step and state. |
-| [Step](names.md#name-step) | One part of the workflow. It can ask an agent to work, run a command or wait for a person. |
+| [Step](names.md#name-step) | One part of the workflow. See [step kinds and outcomes](steps.md). It can ask an agent to work, run a command or wait for a person. |
 | [Attempt](names.md#name-attempt) | One try at a step. A retry gives the step another attempt. |
 | [Session](names.md#name-session) | An agent attempt can open or resume harness sessions, while a human wait opens none. [session.end](names.md#name-session-end) calls the engine verb `cancel`, which interrupts active work and asks how to continue. |
 | [Plugin](names.md#name-defineplugin) and [source](names.md#name-source) | A plugin adds behavior through requests or hooks. A plugin acts as a source when it decides to send work to the engine. |
@@ -242,7 +242,7 @@ The repair workflow runs the builder and tests, waits for a human answer, then r
 
 The stack already uses definePlugin for built-ins. The sandbox factory proposed as defineSandbox landed as its scoped runner field. The target registers runner operations through setup(handle). The stack also has tracker-owned reply placement, owner files for experiments and locked admission rechecks. Its session hooks can still return several answers for the engine to combine. D5 moves that composition inside one plugin. <!-- code: src/define.ts src/dispatch.ts src/plugins/runners.ts src/run/events.ts -->
 
-Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The target exports six. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
+Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The main target contract exports six. The exploratory [step contract](steps.md) is a separate proposal. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
 
 ## Design questions
 

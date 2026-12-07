@@ -74,6 +74,10 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [state](#name-state) | field | changes |
 | [State](#name-type-state) | type | changes |
 | [status](#name-status) | field | changes |
+| [Step kind](#name-step-kind) | workflow operation | open |
+| [StepSpec](#name-step-spec) | workflow entry | open |
+| [StepOutcome](#name-step-outcome) | handler reply | open |
+| [makeStepRequest](#name-make-step-request) | registration helper | open |
 | [step](#name-step) | field | same |
 | [StepFile](#name-type-stepfile) | schema | changes |
 | [steps](#name-steps) | field | changes |
@@ -1227,6 +1231,30 @@ Distinguishes run states and, on check results, distinguishes passed, failed and
 The tracker publishes waiting while the reviewer decides.
 
 Today [src/record.ts:44](../src/record.ts#L44). Target **changes**.
+
+<a id="name-step-kind"></a>
+
+### Step kind
+
+The operation selected by a workflow step. The [step sketch](steps.md) gives each kind a typed request made by `makeStepRequest`. The plugin example registers `release.confirm` with that request.
+
+<a id="name-step-spec"></a>
+
+### StepSpec
+
+A named workflow entry with the kind and input accepted by one registered step request (inferred).
+
+<a id="name-make-step-request"></a>
+
+### makeStepRequest
+
+Builds a typed request for one step kind in the [exploratory contract](steps.md#step-contract).
+
+<a id="name-step-outcome"></a>
+
+### StepOutcome
+
+The reply to one start or resume in the [exploratory contract](types.ts). The engine uses pass, failed, wait or back to decide the next action.
 
 <a id="name-step"></a>
 

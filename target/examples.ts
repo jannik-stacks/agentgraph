@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, Refused, type RequestContext } from './types.ts';
+import { definePlugin, makeStepRequest, Refused, type RequestContext, type StepSpec } from './types.ts';
 import { checkLogin, engine, notices, readPage, runCli, runner } from './requests.ts';
 
 export const folder = definePlugin({
@@ -132,3 +132,22 @@ export const counts = definePlugin({
 });
 
 export const readCount = (ctx: RequestContext, instance: string) => ctx.call(countRuns, { instance });
+
+const confirmRelease = makeStepRequest('release.confirm', Schema.Struct({ version: Schema.NonEmptyString }));
+
+export const release = definePlugin({
+  name: 'release',
+  setup(handle) {
+    handle(confirmRelease, async ({ input, event }): Promise<Rpc.Success<typeof confirmRelease>> => {
+      if (event.kind === 'start') return { kind: 'wait', question: `Release ${input.version}?` };
+      if (event.answer === 'yes') return { kind: 'pass', report: `Approved ${input.version}` };
+      return { kind: 'failed', why: 'Release needs approval.' };
+    });
+  },
+});
+
+export const releaseApproval = {
+  name: 'approval',
+  kind: 'release.confirm',
+  input: { version: 'v2' },
+} satisfies StepSpec<typeof confirmRelease>;
