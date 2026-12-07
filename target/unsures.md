@@ -25,6 +25,16 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 | --- | --- | --- |
 | U18. Does a harness need a special contract? | Require [session.prepare](names.md#name-session-prepare) and [session.finish](names.md#name-session-finish) as a pair, or let a plugin register ordinary handlers. | Compare two harnesses. Check what the engine must know to launch each command, read its result and report a rejected login. |
 
+### Visitor access
+
+**U19. Is Studio the only service that needs a visitor identity?** Studio checks HTTP requests and live connections. It uses signed cookies or a bearer token and can ask the selected plugin to check a login. Actions receive the visitor identity. A page reader receives data readers without a visitor identity. The secret used for plugin calls identifies the caller on a different connection. <!-- code: studio/auth.ts studio/fixtures.ts studio/plugins.ts src/services.ts src/serve.ts -->
+
+| Option (inferred) | Who checks a visitor | What would settle it |
+| --- | --- | --- |
+| Built into Studio | Studio owns login, sessions and checks on its routes. | Exercise a page read, a label change and a live connection with an expired session. |
+| Express-style [middleware](names.md#name-middleware) | Each check can admit, refuse or pass the request to the next check. | Identify two checks that need to compose. Define their order and what happens on refusal, including a live connection. |
+| Per plugin | Each plugin that publishes a port chooses its own sign-in. Studio can keep its existing gate. | Open Studio and a second plugin on separate ports. Decide which visitors may use each and whether either service must pass a visitor identity to the engine. |
+
 ## Execution and storage
 
 | Question | Options and affected seams | What would settle it |

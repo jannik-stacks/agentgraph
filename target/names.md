@@ -258,6 +258,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [after](#name-after) | field | new |
 | [args](#name-args) | field | changes |
 | [argv](#name-argv) | field | same |
+| [middleware](#name-middleware) | access option | open |
 | [published port](#name-published-port) | deployment | new |
 | [auth](#name-auth) | plugin example | changes |
 | [base](#name-base) | field | changes |
@@ -3633,6 +3634,12 @@ Lists the executable followed by its arguments. The engine and workspace runner 
 A test check launches npm with the test argument.
 
 Today [src/requests.ts:296](../src/requests.ts#L296). Target **same**.
+
+<a id="name-middleware"></a>
+
+### middleware
+
+A function that checks an incoming request before it reaches its handler. In the chain option, each check can stop the request or pass it to the next check (inferred). See [visitor access](unsures.md#visitor-access).
 
 <a id="name-published-port"></a>
 

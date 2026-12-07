@@ -75,7 +75,7 @@ The [CLI](../bin/cli.ts) can start a workflow. In the target any plugin can call
 | OpenCode harness | Translate prompts and session output for OpenCode. | [session.prepare](names.md#name-session-prepare), [session.finish](names.md#name-session-finish) | 199 (opencode harness) | keep |
 | Pi harness | Translate prompts and session output for Pi. | [session.prepare](names.md#name-session-prepare), [session.finish](names.md#name-session-finish) | 157 (pi harness) | keep |
 | Model providers | Detect readiness and select credentials for the chosen harness. | [provider](names.md#name-provider), [ready](names.md#name-ready), [credential.read](names.md#name-credential-read) | 182 (providers) | keep |
-| Studio authentication | Use token, password or open access for Studio requests and live connections. | [login.check](names.md#name-login-check), [AuthResult](names.md#name-type-authresult) | 36 (auth choices) | fold into a plugin |
+| Studio authentication | Use token, password or open access for Studio requests and live connections. | [login.check](names.md#name-login-check), [AuthResult](names.md#name-type-authresult) | 36 (auth choices) | open, see [visitor access](unsures.md#visitor-access) |
 | Git workspaces | Open at the right base, save work and publish through the git provider. | [git-owned requests](names.md#name-git-owned-requests), [Checkout](names.md#name-type-checkout), [saved](names.md#name-saved) | 1020 (git plugin) | fold into a plugin |
 | Session uploads | Pass a PNG or JPEG to a tool through a one-read handle. A hashed copy persists on disk. | [upload](names.md#name-upload), [readFile](names.md#name-readfile), [hash](names.md#name-hash) | 341 (what a plugin can add: tools) | question |
 

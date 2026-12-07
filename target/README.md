@@ -143,7 +143,7 @@ One plugin contract covers trackers, git, sandboxes and other services in the ta
 | Files and state | Each plugin keeps its own state under [files.dir](names.md#name-files-dir). The engine stores run state. | Plugins have a data directory. |
 | [Published port](names.md#name-published-port) | A plugin can serve its own clients and check who may connect. | Container settings have no field for publishing a port. |
 
-A [harness](names.md#name-harness) may need a shared pair of requests so the engine knows how to start an agent and read its result. Studio sign-in may need a shared identity check. Both are open design choices (inferred).
+A [harness](names.md#name-harness) may need a shared pair of requests so the engine knows how to start an agent and read its result. Studio sign-in may need a shared identity check. The [visitor access options](unsures.md#visitor-access) cover Studio and other plugins that publish ports. Both are open design choices (inferred).
 
 <!-- code: src/serve.ts src/plugin.ts src/plugins/host.ts -->
 
