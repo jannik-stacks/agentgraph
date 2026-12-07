@@ -361,7 +361,7 @@ if (!i) {
 
 async function openTracker(instance: Instance, scope: InstanceEnv) {
   const current = scope.settings;
-  const setup = await makeTrackerSetup(current).catch((e: Error) => fail(e.message, 1));
+  const setup = await makeTrackerSetup(current, stopping.signal).catch((e: Error) => fail(e.message, 1));
   if (setup.mirror && !existsSync(setup.mirror))
     fail(
       `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
@@ -899,6 +899,7 @@ async function serveLocked(
   const slots = { sessions: makeSlots(), parallel: shared?.narrow() ?? makeSlots() };
   const done = new AbortController();
   const halted = AbortSignal.any([stopping.signal, done.signal]);
+  if (pool) halted.addEventListener('abort', pool.stop, { once: true });
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
   const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
@@ -989,9 +990,9 @@ async function serveLocked(
       }
     }
   } finally {
-    await unserve?.();
     done.abort();
     await pool?.stop();
+    await unserve?.();
   }
 }
 

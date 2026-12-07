@@ -193,7 +193,8 @@ export const whyRunnerRefuses = (
 
 export const makeTrackerSetup = async (
   s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'trackerDir'> &
-    Partial<Pick<Settings, 'graph' | 'harness' | 'provider'>>
+    Partial<Pick<Settings, 'graph' | 'harness' | 'provider'>>,
+  signal?: AbortSignal
 ) => {
   const registry = s.graph
     ? (await Effect.runPromise(readConfiguredGraph(s.graph, { harness: '', provider: '', ...s }))).registry
@@ -201,20 +202,15 @@ export const makeTrackerSetup = async (
   const plugin = registry.handlers.get(ReadSubject._tag)?.plugin;
   if (!plugin) throw new Error('the plugin list has no tracker');
   const dir = s.trackerDir;
-  const host = { data: s.data, env: s.pluginEnv };
+  const host = { data: s.data, env: s.pluginEnv, ...(signal && { signal }) };
   const binding = { plugin, ...(dir && { dir }) };
   const handles = (request: PluginRequest) => registry.handlers.get(request._tag)?.plugin === plugin;
   const makeLayer = (studio: string, trust?: readonly string[], as?: string) => {
-    const tracker = {
-      ...binding,
-      ...(trust && { trust }),
-      ...(as && { as }),
-      ...(studio && { studio }),
-    };
+    const tracker = { ...binding, ...(trust && { trust }), ...(as && { as }), ...(studio && { studio }) };
     return makeSubjectsLayer(
       tracker,
       (subject, operation) =>
-        registry.openRequests('engine', { ...host, repo: s.repo, tracker }, undefined, subject, operation),
+        registry.openRequests('engine', { ...host, repo: s.repo, tracker }, signal, subject, operation),
       handles
     );
   };

@@ -30,6 +30,11 @@ import { makeCliCall } from './fixtures.ts';
 import { answerAfterRestart, questionGraph, questionTurns, resultTurns } from './tracker-restart-fixtures.ts';
 import { services, world } from './world.ts';
 import { fakeCall, makeRun, tmp } from './kit.ts';
+import { makeDrivePool, syncTracker } from '../src/run/pool.ts';
+import { runSteps } from '../src/run/steps.ts';
+import { Store } from '../src/store.ts';
+import { world, graph, w, fresh, services, driveStored } from './world.ts';
+import { start, reply as sessionReply } from './fixtures.ts';
 import { type Checkout } from '../src/types.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
@@ -818,6 +823,66 @@ describe('githubTracker', () => {
     } finally {
       spy.mockRestore();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('interrupts a rate-limited run at shutdown and resumes its stored step after restart', async () => {
+    const where = world();
+    const halted = new AbortController();
+    const limited = Promise.withResolvers<void>();
+    let reads = 0;
+    const f = fake({
+      'GET /repos/o/r/issues': () => {
+        limited.resolve();
+        return ++reads === 1 ? { status: 429, headers: { 'retry-after': '1' }, body: {} } : { body: [] };
+      },
+    });
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    try {
+      await withEnv({ AGENTGRAPH_APP_ID: '99', AGENTGRAPH_APP_KEY: privateKey }, async () => {
+        const setup = await makeTrackerSetup(
+          {
+            repo: app.repo,
+            data: where.data,
+            studio: '',
+            pluginEnv: {},
+            config: join(import.meta.dirname, '../agentgraph.config.ts'),
+            trackerDir: '',
+          },
+          halted.signal
+        );
+        const first = services(where, []);
+        const initial = fresh();
+        const wait = findSubjects({}).pipe(Effect.provide(setup.layer()), Effect.uninterruptible);
+        const pool = makeDrivePool();
+        const drive = driveStored(w, initial, graph).pipe(
+          Effect.updateService(Subjects, subjects => ({
+            ...subjects,
+            read: subject => Effect.andThen(wait, subjects.read(subject)),
+          })),
+          Effect.orDie
+        );
+        try {
+          await first.run(syncTracker(pool, fork => fork(initial.id, drive)));
+          await limited.promise;
+        } finally {
+          const stopped = pool.stop();
+          halted.abort();
+          await stopped;
+        }
+        const stored = await first.run(Effect.flatMap(Store, store => store.get(initial.id)));
+        expect([reads, stored?.status, stored?.step, stored?.tries]).toEqual([
+          1,
+          'running',
+          initial.step,
+          initial.tries,
+        ]);
+        const next = services(where, [[start('resumed'), sessionReply({ kind: 'ask', question: 'Continue?' })]]);
+        expect((await next.run(runSteps(w, stored!, graph))).run.reason).toBe('Continue?');
+      });
+    } finally {
+      halted.abort();
+      spy.mockRestore();
     }
   });
 

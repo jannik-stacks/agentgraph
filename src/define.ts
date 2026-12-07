@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Effect, Layer, Scope } from 'effect';
 import { Predicate, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import type { SandboxRunner } from './runner.ts';
@@ -114,17 +115,18 @@ type PluginTool<I, C> = {
   ) => Promise<unknown>;
 };
 
-const runHook = (
-  request: PluginRequest,
-  run: (payload: unknown, host: RequestHost) => unknown,
-  hook: unknown
-): RequestHook => {
+export const requestSignal = new AsyncLocalStorage<AbortSignal>();
+
+const runHook = (request: PluginRequest, run: RequestHook, hook: unknown): RequestHook => {
   const stream = readRequest(request).stream;
   if (stream !== (Object.prototype.toString.call(hook) === '[object AsyncGeneratorFunction]'))
     throw new Error(
       `${request._tag} ${stream ? 'streams; hook it with an async function*' : 'answers once; hook it without a generator'}`
     );
-  return (input, host) => runRequest(request._tag, request, 'decode', input, async payload => run(payload, host));
+  return (input, host) =>
+    runRequest(request._tag, request, 'decode', input, async payload =>
+      requestSignal.run(host.signal, run, payload, host)
+    );
 };
 
 type Node = Record<string, unknown>;

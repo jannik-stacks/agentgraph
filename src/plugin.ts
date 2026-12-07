@@ -33,7 +33,9 @@ import { makeSharedRunner, runRunnerCommand } from './plugins/runners/serve.ts';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
 
-export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> };
+export type PluginHost = { data: string; env: Readonly<Record<string, string | undefined>> } & Partial<
+  Pick<RequestHost, 'signal'>
+>;
 
 export const makePluginFiles = (data: string, name: string): PluginFiles => {
   const root = join(data, 'plugins', name);
@@ -205,7 +207,7 @@ export const readPlugins = async (
   const openRequests = (
     plugin: string,
     h: PluginHost & Partial<Pick<RequestHost, 'repo' | 'tracker'>>,
-    signal = new AbortController().signal,
+    signal = h.signal ?? new AbortController().signal,
     subject?: Subject,
     operation = plugin === 'engine' ? randomUUID() : plugin
   ) =>

@@ -1,6 +1,8 @@
 import type { FindWrite } from './subjects/catalog.ts';
 import { readCheckoutWait } from './checkout.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { addAbortListener } from 'node:events';
+import { requestSignal } from '../define.ts';
 import { execFile } from 'node:child_process';
 import { createHmac, createPrivateKey, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -336,7 +338,19 @@ const requester = (fetch: Fetch = (url, init) => globalThis.fetch(url, init)) =>
       const cached = entry?.auth === auth && entry.version === version ? entry : undefined;
       const again = method !== 'POST' || path.endsWith('/access_tokens');
       const send = Effect.gen(function* () {
-        while (reset > (yield* Clock.currentTimeMillis)) yield* Effect.sleep(reset - (yield* Clock.currentTimeMillis));
+        for (let now = yield* Clock.currentTimeMillis; now < reset; now = yield* Clock.currentTimeMillis) {
+          const wait = Effect.sleep(reset - now);
+          const signal = requestSignal.getStore();
+          if (!signal) yield* wait;
+          else
+            yield* Effect.raceFirst(
+              wait,
+              Effect.callback<never>(resume => {
+                const listener = addAbortListener(signal, () => resume(Effect.interrupt));
+                return Effect.sync(() => listener[Symbol.dispose]());
+              })
+            );
+        }
         return yield* Effect.tryPromise({
           try: async signal => {
             const res = await fetch(url, {
