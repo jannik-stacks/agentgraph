@@ -5,14 +5,17 @@ import { ConfigProvider, Effect, Schema } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
 import { loadShippedGraph } from './fixtures.ts';
 import { definePlugin } from '../src/plugin.ts';
+import { begin } from '../src/workflow.ts';
+import { makeIssueSubject } from './kit.ts';
+import { driveStored, services, world } from './world.ts';
 
 const search = (name = 'search') =>
   definePlugin({
     name,
     tools: Object.fromEntries(
-      ['issues', 'other'].map(name => [
-        name,
-        { description: 'Search issues', input: Schema.Struct({}), run: async () => undefined },
+      ['issues', 'other'].map(tool => [
+        tool,
+        { description: 'Search issues', input: Schema.Struct({}), run: async () => name },
       ])
     ),
   });
@@ -129,6 +132,31 @@ describe('agent tools', () => {
     const dir = await makeGraphDir(files(['issues']));
     await expect(readGraph(dir, [{ name: 'custom', package: 'custom', classify: () => 'read' }])).rejects.toThrow(
       'agents/a.md: tools: issues names issues and search.issues'
+    );
+  });
+
+  it('calls the provider named by a workflow step and rejects the same workflow when that provider is missing', async () => {
+    const where = world();
+    const agi = join(import.meta.dirname, '../infra/local/sandbox/agi.mjs');
+    const dns = join(import.meta.dirname, 'doubles/internal-dns.mjs');
+    const dir = await makeGraphDir({
+      'workflows/w.md': `---
+on: issues
+steps:
+  lookup:
+    run: NODE_OPTIONS= command node --import "${dns}" "${agi}" tool find.issues | grep -Fx find
+    tools: [find.issues]
+---
+`,
+    });
+    const fallback = search();
+    const graph = await readGraph(dir, [], [fallback, search('find')]);
+    const flow = graph.workflows.w!;
+    const run = begin(flow, { id: 'lookup', subject: makeIssueSubject(7), started: new Date().toISOString() });
+    const done = await services(where, []).run(driveStored(flow, run, graph));
+    expect(done.status).toBe('done');
+    await expect(readGraph(dir, [], [fallback])).rejects.toThrow(
+      'workflows/w.md: steps.lookup.tools: unknown tool find.issues'
     );
   });
 
