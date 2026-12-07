@@ -1707,7 +1707,7 @@ Holds the uploaded image contents for a tool. The declaring plugin and engine us
 { bytes: Uint8Array }
 ```
 
-A posting tool consumes the screenshot while the session is open.
+A posting tool consumes the screenshot while the session is open. [D14](decisions.md#d14) requires an actual byte-transfer seam for served receivers; this host callback does not supply one.
 
 Today [src/tools.ts:68](../src/tools.ts#L68). Target **same**.
 
@@ -2753,7 +2753,7 @@ Reads bytes from a one-use session upload reference in the current tool host. An
 NonNullable<RequestHost['readFile']>
 ```
 
-A posting tool consumes the screenshot while the session is open.
+A posting tool consumes the screenshot while the session is open. [D14](decisions.md#d14) requires an actual byte-transfer seam for served receivers; this host callback does not supply one.
 
 Today [src/requests.ts:406](../src/requests.ts#L406). Target **changes**.
 
@@ -3639,7 +3639,7 @@ A session upload transfers image bytes under a temporary one-use reference. An a
 (source: AsyncIterable<Uint8Array>, signal: AbortSignal) => Promise<string>
 ```
 
-An agent uploads a screenshot for a tool running in the same session.
+An agent uploads a screenshot for a tool running in the same session. Under [D14](decisions.md#d14), the engine keeps only temporary transfer data; the runner and receiving plugin choose their own file retention. Existing archives remain under [D55](decisions.md#d55).
 
 Today [src/tools.ts:73](../src/tools.ts#L73). Target **changes**.
 

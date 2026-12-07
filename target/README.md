@@ -293,6 +293,7 @@ An engine-managed Studio could use the existing process or container transport a
 | Open mechanism ([D8](decisions.md#d8), [C1](decisions.md#c1)) | Permission to start work | Check before each chargeable session and interrupt live breaches into a saved wait. The vote is A: engine watches returned limits, B: admission reasons and plugin interrupts, or C: no-result hooks and plugin commands. A cleared policy wait keeps its step, feedback and retry counts; every policy checks again before resuming. |
 | Decided ([D12](decisions.md#d12)) | Plugin metadata | The engine stores generic run state. Bench and Tune are plugins and choose their own metadata formats and storage. Private [files.dir](names.md#name-files-dir) is available; files beside a run are an implementation choice. |
 | Decided ([D13](decisions.md#d13)) | Model rejection | Save a clear failure through normal engine state. GitHub publishes its safe reason in a comment and persistent issue and pull-request status. No login probing or automatic recovery protocol. |
+| Decided ([D14](decisions.md#d14)) | File delivery | Runner files and receiver copies follow their owners' retention policies. The engine releases temporary transfer bytes after receipt or abandonment; trace metadata remains separate. Existing archives stay ([D55](decisions.md#d55)). |
 | Decided ([D3](decisions.md#d3)) | Reply thread | The tracker saves each thread in its own files and passes the thread IDs to the agent. When a step ends or the run stops, it posts the agent's replies and a short note of its own in every thread the agent skipped. |
 
 ## Recovery
@@ -325,7 +326,6 @@ The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-i
 These are the decisions still open. Each line asks one question and gives my recommendation. The [decision page](decisions.md) has the situation, today's code and an example for each. Everything else on that page is decided.
 
 - [D56](decisions.md#d56) How does a plugin pair each request with its function? A. a `setup` function that calls `handle` once per request / B. one list of `handle(request, fn)` pairs / C. functions keyed by request name. I recommend B.
-- [D14](decisions.md#d14) How long does an uploaded file stay? A. forever, as today / B. only during the session / C. only during the session, unless a storage plugin keeps it. I recommend C.
 - [D44](decisions.md#d44) How does a workflow run two reviews side by side? A. keep today's rule (same `needs`) / B. also add `reads` to pick which reports a step sees. I recommend A.
 - [D46](decisions.md#d46) What is the request that sends a person's text to a run called? A. `run.answer` / B. `run.input` / C. keep `run.tell`. I recommend A.
 - [D47](decisions.md#d47) Which names change? Mark only the rows of the word table you disagree with. Unmarked rows take the recommended name.

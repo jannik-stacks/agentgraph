@@ -625,34 +625,35 @@ The target already has `session.finish`'s rejected reason, stopped state with `w
 
 <a id="d14"></a>
 
-### D14. How long does a file the agent uploads stay around?
+### D14. Where do uploaded files live after delivery?
 
-**Status.** Your call.
+**Status.** Decided by you: the runner owns its workspace files, receiving plugins choose their own retention, and the engine releases temporary transfer data after delivery. Existing archived uploads stay under [D55](#d55).
 
-**The situation.** An agent can hand a file to a plugin tool, for example a screenshot that the GitHub plugin attaches to a comment. The agent uploads the file and gets a short reference. The tool reads the file through that reference.
+**Today.** An agent uploads image bytes to the tool server. It keeps a one-use session reference and also writes a permanent copy under the engine data directory's `files/<hash>`. Reading the reference consumes the session copy; closing the session clears unused references. The trace records transfer metadata. This duplicates bytes beyond their delivery lifetime. [session uploads](../src/tools.ts#L73), [engine copy](../src/store.ts#L247)
 
-**Today.** Every upload is saved twice: in memory for the session, and on disk under `files/<hash>`. Reading the file through the reference removes it from memory, but the disk copy stays forever. [src/tools.ts:97-102](../src/tools.ts#L97), [src/store.ts:252](../src/store.ts#L252)
+**Where the data belongs.**
+
+| Data | Owner and lifetime |
+| --- | --- |
+| Original screenshot or other workspace file | The runner owns its disk and recycling policy. A plugin can request cleanup under its normal lifecycle; the engine does not prescribe retention until merge or close. |
+| Bytes temporarily passing through the engine | Only for routing to the receiver. Release them when receipt succeeds, or when the bounded transfer is abandoned. No new permanent engine copy. |
+| A copy received by GitHub or another plugin | That plugin chooses where to put it, whether to retain it and how to retry its own later publication. |
+| Run trace and check records | Durable engine data, separate from runner files. Transfer metadata in a trace does not promise that the original file bytes remain available. |
+
+**Example.** A screenshot lives in the runner as `empty-login.png`. The GitHub plugin needs its bytes for a comment. The engine routes them if needed; once the plugin has received them, it can release its transfer copy. The runner's original and any plugin copy follow their respective owners' policies.
 
 ```ts
-const hash = await save(bytes, signal);
-ensureOpen(signal);
-await note('put', { ref, bytes: size, type, hash });
-files.set(ref, { bytes, type, hash });
-return ref;
+const screenshotBytes = await readScreenshotFromWorkspace(workspace, 'empty-login.png');
+try {
+  await deliverScreenshotToPlugin({ receiver: 'github', screenshotBytes });
+} finally {
+  releaseTemporaryTransfer(screenshotBytes);
+}
 ```
 
-**Example.** The agent on issue 7 takes `empty-login.png` to show a bug and uploads it, and the GitHub plugin posts it in a comment. A year later, that screenshot and every other one is still on disk, though GitHub has its own copy.
+These descriptive functions illustrate the flow, not accepted SDK exports. Delivery means the receiving plugin has the bytes, not merely that a read started. The delivery operation includes any bounded retries; if it fails, do not mark it received. Report failure and clean up. Releasing the transfer buffer does not delete the runner's source file. Any publication after receipt belongs to the receiver.
 
-**Options.**
-
-- **A. Keep everything.** Today's behaviour. Disk use keeps growing.
-- **B. Only during the session.** The file lives until the session ends. A tool must read it before then.
-- **C. A storage plugin decides.** By default B. A storage plugin can keep copies longer and decide for how long.
-
-**Recommendation.** C. The engine only holds files during the session, and keeping them longer is a plugin's choice. D55 covers the copies that are already on disk.
-
-**Your call.** Keep everything (A), keep files only during the session (B), or only during the session unless a storage plugin keeps them (C)?
-
+**Seam still to specify.** Today an in-process tool gets a `readFile` host callback. The target `RequestContext` does not expose an equivalent byte-transfer request for served plugins. Runner `file.read` and `file.write` handle workspace files; they do not by themselves route an upload to another plugin. Demonstrate that transfer across the process boundary, including failed delivery and cleanup, before removing permanent copies for new transfers. No runtime change or existing-file deletion has been made.
 ---
 
 <a id="d18-which-workflow-version-drives-a-saved-run"></a>
@@ -1521,7 +1522,7 @@ const own = all.filter(r => r.subject.id === String(m.issue));
 
 **Status.** Decided, simpler option: they stay where they are.
 
-**The situation.** If D14 stops keeping uploads after the session, there are still the files saved so far under `files/<hash>`.
+**The situation.** [D14](#d14) releases future engine transfer copies after delivery. Files already saved under `files/<hash>` still exist.
 
 **Today.** Each upload is written to disk under its hash, readable only by the owner. [src/store.ts:251-255](../src/store.ts#L251)
 
