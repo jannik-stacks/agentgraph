@@ -109,6 +109,21 @@ A failed status hook logs a warning, and the next sync calls it again. A failed 
 
 ## Reactive totals
 
+The `budgets` plugin applies daily and weekly USD limits across the runs of each configured instance. List instance names in the shared plugin settings:
+
+```yaml
+plugins:
+  budgets:
+    instances:
+      demo: { dailyUsd: 100, weeklyUsd: 500, timezone: UTC }
+```
+
+Time windows use UTC and weeks start on Monday. `timezone` may be omitted and currently accepts only `UTC`. When a process serves several instances, give each instance's graph the same map. Instance names are matched exactly; an entry for an instance outside this process does not create gates, and an instance without an entry has no budget from this plugin. The plugin saves its per-run usage cursors and daily totals in its own files and renews its measures while the instance runs. Admission waits until the measures cover saved usage. Unpriced usage holds admission. Delayed usage can exceed a limit; the budget does not reserve spending. <!-- code: src/plugins/budgets.ts src/plugins/budgets/state.ts -->
+
+Keep the engine's run traces and checks records available for replay. A first replay cannot distinguish an absent checks file from one removed outside the engine. A saved cursor that moves backwards stops budget publication. <!-- code: src/plugins/budgets/state.ts#makeBudgetState -->
+
+To remove a budget, remove its instance entry and restart with the `budgets` plugin still registered. The plugin removes its gates. If the plugin itself is removed first, its gates stay and block after their measurements expire; restore the plugin and remove the instance entry to clear them. <!-- code: src/plugins/budgets.ts -->
+
 ```ts
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
