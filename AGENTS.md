@@ -43,6 +43,21 @@ The agentgraph bot, humans and Claude Code meet one bar here: the rules above, t
 - Private notes live in the operator's private repo, not here: UNSURE, CAVEATS and PAPERCUTS files, plans, review
   loops, run data and repo-specific setups.
 
+## Primitives map
+
+The global Claude skill `primitives-map` owns the generator and viewer.
+This repo keeps `primitives.yaml` sidecars and `primitives/primitives.json`.
+After changing sidecars or mapped files, generate and check the map before committing.
+Run these commands from the repo root:
+
+```sh
+NODE_OPTIONS= command node ~/.claude/skills/primitives-map/primitives.ts .
+NODE_OPTIONS= command node ~/.claude/skills/primitives-map/primitives.ts . --check
+NODE_OPTIONS= command node ~/.claude/skills/primitives-map/viewer/vite.config.ts . --port 5199
+```
+
+The global check catches stale sidecars and JSON. CI does not run it.
+
 ## Releasing
 
 The package is `@jannik-stacks/agi` on npm. `npm run build` bundles the CLI into `dist/`, and `npm pack --dry-run`

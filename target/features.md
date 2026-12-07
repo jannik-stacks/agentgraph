@@ -2,6 +2,8 @@
 
 Start with the action you use. Follow its names to compare the current contract with the target. Lines count the whole owning primitive in the [map](../primitives/primitives.json), including code shared by other rows. They cannot be added or read as savings. “Fold into a plugin” includes keeping an existing plugin as the sole owner. Verdicts are recommendations (inferred).
 
+Use the global Claude skill `primitives-map` to generate, check and view the map. See the [commands](../AGENTS.md#primitives-map).
+
 ## Command line
 
 [Built-in verbs](../bin/cli.ts) and [folder verbs](../examples/plugins/trackers/folder-cli.ts). The map measures the shared CLI dispatcher. It does not give the folder verbs individual line counts.

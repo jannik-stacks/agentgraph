@@ -2,6 +2,8 @@
 
 Read each row as a choice the owner can keep, narrow or reverse. The source column identifies recorded behaviour and proposals. “Snapshot” refers to chat-snapshot-for-target.md. The synthesis and audit filenames refer to the private review notes. Counts describe shared primitives in the [map](../primitives/primitives.json). The case and recommendation are design judgments (inferred).
 
+Use the global Claude skill `primitives-map` to generate, check and view the map. See the [commands](../AGENTS.md#primitives-map).
+
 ## Work intake and recovery
 
 | Ruling or proposal | Where written | Cost today | Case for narrowing | Recommendation |

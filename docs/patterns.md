@@ -24,3 +24,9 @@ node bin/lsp.ts rename-symbol <name> <newName> --dry
 Install the commit hooks with `npm run hooks`. Run `npm run check:static` before a commit and `npm run check` once per branch before merge. The static check runs the example checks through `sh bin/precommit.sh`. <!-- code: package.json bin/precommit.sh bin/check.sh -->
 
 In tests, `hostSandbox` supplies a checkout and `replaySession` supplies recorded harness events. Browser tests report a skip with a reason when Chrome or Chromium is unavailable. Studio renders the Markdown markers `<!-- unfinished -->` and `<!-- untested -->` as status pills. <!-- code: src/sandbox.ts#Sandbox src/session.ts#Session tests/doubles/sandbox.ts#hostSandbox tests/doubles/session.ts#replaySession tests/studio-controls.e2e.test.ts#startBrowser studio/src/Markdown.tsx#remarkStatus studio/src/Markdown.tsx#rehypeStatus -->
+
+## Primitives map
+
+The global Claude skill `primitives-map` reads this repo's `primitives.yaml` sidecars.
+It generates and checks `primitives/primitives.json` and serves the viewer.
+Run the [global commands](../AGENTS.md#primitives-map) after changing sidecars or mapped files.

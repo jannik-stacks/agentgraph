@@ -34,7 +34,7 @@ Engine core
     Graph, steps, attempts, checks, human answers
 ```
 
-Open the [primitives map](../skills/primitives-map/SKILL.md) with `npm run primitives:view`. Choose a target label to find the corresponding owners and their files. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
+Open the [primitives map](../primitives/primitives.json) with the global Claude skill `primitives-map`. From the repo root, run `NODE_OPTIONS= command node ~/.claude/skills/primitives-map/viewer/vite.config.ts . --port 5199`. Choose a target label to find the corresponding owners and their files. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
 
 The core table compares storage responsibilities. The public run projection and the admission payload both change shape, as their name entries show.
 

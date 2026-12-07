@@ -2,4 +2,4 @@
 "@jannik-stacks/agi": patch
 ---
 
-Explore the engine's primitives and their dependencies in the repository viewer.
+Keep the engine's primitives map as repository data. Use the global Claude skill `primitives-map` to generate, check and view it.
