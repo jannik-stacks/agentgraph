@@ -349,6 +349,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [rejected](#name-rejected) | field | changes |
 | [rows](#name-rows) | field | changes |
 | [runCli](#name-runcli) | function | changes |
+| [sandbox runner](#name-sandbox-runner) | plugin role | open |
 | [runner](#name-runner) | request group | changes |
 | [runner.close](#name-runner-close) | request | changes |
 | [runner.exec](#name-runner-exec) | request | changes |
@@ -4875,6 +4876,12 @@ This factory constructs the named request for one plugin. Invokes a command supp
 The counts command prints the number of runs and exits successfully.
 
 Today [src/define.ts:35](../src/define.ts#L35). Target **changes**.
+
+<a id="name-sandbox-runner"></a>
+
+### Sandbox runner
+
+The plugin that opens the workspace, runs a command and streams its output and exit. See [where commands run](README.md#where-commands-run) and the [runner requests](#name-runner).
 
 <a id="name-runner"></a>
 

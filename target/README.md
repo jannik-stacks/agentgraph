@@ -27,6 +27,7 @@ Read the system hierarchy below, then read the [decisions](decisions.md). Look u
 | [Attempt](names.md#name-attempt) | One try at a step. A retry gives the step another attempt. |
 | [Session](names.md#name-session) | An agent attempt can open or resume harness sessions, while a human wait opens none. [session.end](names.md#name-session-end) calls the engine verb `cancel`, which interrupts active work and asks how to continue. |
 | [Plugin](names.md#name-defineplugin) and [source](names.md#name-source) | A plugin adds behavior through requests or hooks. A plugin acts as a source when it decides to send work to the engine. |
+| [Sandbox runner](names.md#name-sandbox-runner) | The plugin that opens a workspace and runs commands there. The engine asks it to run work for a step. |
 | [Subject](names.md#name-type-subject) | A work item identified by its tracker and that tracker's local ID. |
 | [Key](names.md#name-key) | A caller's stable ID for one action. The caller reuses it when retrying the same action. |
 
@@ -79,7 +80,7 @@ These arrows show who calls whom in the target design (inferred).
         status.changed          session.prepare         workspace.open
               |                 session.finish           command.run
               v                       v                       v
-          [tracker]                [harness]               [sandbox]
+          [tracker]                [harness]               [sandbox runner]
 
 [engine] --git.readHead--> [git plugin]
 ```
@@ -147,6 +148,12 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 
 <!-- code: src/serve.ts src/plugin.ts src/plugins/host.ts -->
 
+#### Where commands run
+
+Today a plugin becomes a sandbox runner by supplying `runner` to `definePlugin`. Its factory receives the host and returns `open` and an optional `whyRefused`. The host connects the factory to `command.run`. The local plugin opens Docker workspaces. The box plugin opens remote ones. The runner modules also handle disk storage and replay. <!-- code: src/define.ts src/plugin.ts src/runner.ts src/plugins/runners.ts -->
+
+In the target (inferred), the engine sends [workspace.open](names.md#name-workspace-open) the instance, run ID, read-only flag and optional image. The reply names a directory. For [command.run](names.md#name-command-run) the engine supplies that directory, session ID, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered output lines and a final exit code with usage. The opener handles [workspace.close](names.md#name-workspace-close).
+
 #### Request owners
 
 | Work | Target seam | Signature | Today | Status |
@@ -162,7 +169,7 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 | plugins > tracker > status | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus) | changes |
 | plugins > tracker > access | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | [checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite) | changes |
 | plugins > git | [git-owned requests](names.md#name-git-owned-requests) | [RPC, payload -> reply](types.ts#L17), workspace carries a directory | [checkout.base](names.md#name-checkout-base) and saved versions | changes |
-| plugins > sandbox > open | [workspace.open](names.md#name-workspace-open) | [run, image?, readonly -> dir](requests.ts#L71) | runners | changes |
+| where commands run: sandbox runner | [workspace.open](names.md#name-workspace-open) | [run, image?, readonly -> dir](requests.ts#L71) | scoped runner factory | changes |
 | plugins > sandbox > close | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L76), through opener | close the checkout | changes |
 | plugins > sandbox > command | [command.run](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L77) | run a command | changes |
 | plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | live session output | new |

@@ -23,6 +23,7 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 
 | Question | Options and affected seams | What would settle it |
 | --- | --- | --- |
+| U21. Does a sandbox runner need its own plugin kind? | Keep the scoped factory or let an ordinary plugin answer workspace and command requests. | Open a remote workspace, interrupt a command and close it after reconnecting. Check whether ordinary handlers can enforce ownership and release every resource. |
 | U18. Does a harness need a special contract? | Require [session.prepare](names.md#name-session-prepare) and [session.finish](names.md#name-session-finish) as a pair, or let a plugin register ordinary handlers. | Compare two harnesses. Check what the engine must know to launch each command, read its result and report a rejected login. |
 
 ### Visitor access
