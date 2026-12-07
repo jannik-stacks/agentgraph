@@ -83,6 +83,44 @@ export const DefinitionSnapshot = Schema.Struct({
   files: Schema.Record(Schema.String, Schema.String),
 });
 
+export const WorkIdentity = Schema.Struct({ plugin: Schema.NonEmptyString, revision: Schema.NonEmptyString });
+
+export const AcceptedOperation = Schema.Struct({
+  id: Schema.NonEmptyString,
+  caller: Schema.NonEmptyString,
+  key: Schema.NonEmptyString,
+  request: Schema.NonEmptyString,
+  input: Schema.Json,
+  work: Schema.optionalKey(WorkIdentity),
+  state: Schema.Union([
+    Schema.Struct({ status: Schema.Literal('accepted') }),
+    Schema.Struct({ status: Schema.Literal('running'), progress: Schema.Json }),
+    Schema.Struct({ status: Schema.Literal('waiting'), why: Schema.NonEmptyString, progress: Schema.Json }),
+    Schema.Struct({
+      status: Schema.Literal('completed'),
+      result: Schema.Union([Schema.Struct({ success: Schema.Json }), Schema.Struct({ error: Schema.Json })]),
+      pendingNotifications: Schema.Array(
+        Schema.Struct({ key: Schema.NonEmptyString, request: Schema.NonEmptyString, input: Schema.Json })
+      ),
+    }),
+  ]),
+});
+
+export const UsageSample = Schema.Struct({
+  id: Schema.NonEmptyString,
+  at: Schema.NonEmptyString,
+  run: Schema.Struct({ id: Schema.NonEmptyString, instance: Schema.NonEmptyString }),
+  session: Schema.NonEmptyString,
+  usage: Schema.Struct({
+    usd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    minutes: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    input: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    output: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+});
+
+export const UsageEntry = Schema.Struct({ cursor: Schema.NonEmptyString, sample: UsageSample });
+
 const RunRecord = Schema.Struct({
   id: Schema.String,
   instance: Schema.String,
@@ -94,10 +132,11 @@ const RunRecord = Schema.Struct({
   tries: Schema.Int,
   state: State,
   rounds: Schema.Record(Schema.String, Schema.Int),
-  continuation: Schema.optionalKey(Schema.Array(Schema.String)),
+  operations: Schema.Array(AcceptedOperation),
+  usage: Schema.Array(UsageEntry),
 });
 
-export const RunView = RunRecord.mapFields(({ continuation: _continuation, definition, ...view }) => ({
+export const RunView = RunRecord.mapFields(({ operations: _operations, usage: _usage, definition, ...view }) => ({
   ...view,
   definition: definition.mapFields(Struct.pick(['hash', 'entry'])),
 }));

@@ -7,6 +7,10 @@ export {
   RunView,
   Subject,
   DefinitionSnapshot,
+  AcceptedOperation,
+  WorkIdentity,
+  UsageSample,
+  UsageEntry,
   StepOutcome,
   WorkspaceRequirements,
 } from './types.ts';

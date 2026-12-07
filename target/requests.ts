@@ -1,6 +1,16 @@
 import { Schema as S, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { CheckResult, Refused, Subject, RunView, WorkspaceRequirements } from './types.ts';
+import {
+  AcceptedOperation,
+  CheckResult,
+  Refused,
+  Subject,
+  RunView,
+  WorkIdentity,
+  UsageSample,
+  UsageEntry,
+  WorkspaceRequirements,
+} from './types.ts';
 
 const text = S.NonEmptyString;
 const dict = S.Record(S.String, S.String);
@@ -9,7 +19,7 @@ const change = { ...run, key: text };
 const reason = { ...change, why: text };
 const changed = { success: RunView, error: Refused };
 const entry = S.Struct({ at: text, step: text, check: text, result: CheckResult });
-const usage = S.Struct({ usd: S.Finite, minutes: S.Finite, input: S.Int, output: S.Int });
+const usage = UsageSample.fields.usage;
 
 export const engine = {
   startRun: Rpc.make('run.start', {
@@ -33,7 +43,26 @@ export const engine = {
     ...changed,
   }),
   archiveRun: Rpc.make('run.archive', { payload: { ...change, archived: S.Boolean }, ...changed }),
-  checkRun: Rpc.make('run.check', { payload: { ...change, checks: S.NonEmptyArray(text) }, ...changed }),
+  checkRun: Rpc.make('run.check', {
+    payload: { ...change, checks: S.NonEmptyArray(text), work: WorkIdentity },
+    ...changed,
+  }),
+  readOperation: Rpc.make('operation.read', {
+    payload: change,
+    success: AcceptedOperation,
+    error: Refused,
+  }),
+  readUsage: Rpc.make('usage.read', {
+    payload: { instance: run.instance, after: S.optionalKey(text) },
+    success: S.Struct({ samples: S.Array(UsageEntry), cursor: text }),
+    error: Refused,
+  }),
+  observeUsage: Rpc.make('usage.observe', {
+    payload: { instance: run.instance, after: text },
+    success: UsageEntry,
+    stream: true,
+    error: Refused,
+  }),
   readRun: Rpc.make('run.read', { payload: run, ...changed }),
   listRuns: Rpc.make('run.list', {
     payload: { instance: run.instance, subject: S.optionalKey(Subject) },
