@@ -239,7 +239,7 @@ describe('watch', () => {
     errors.mockRestore();
   });
 
-  it('keeps an instance available until plugins finish using the announced instance list', async () => {
+  it.each(['unserve', 'stop'])('keeps instances available until notifications drain during %s', async mode => {
     const reading = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     const watching = makeWatchHost();
@@ -256,7 +256,7 @@ describe('watch', () => {
       const first = await serve('first');
       const second = serve('second');
       await reading.promise;
-      const leaving = first();
+      const leaving = mode === 'stop' ? watching.stop() : first();
       resume.resolve();
       await Promise.all([leaving, second]);
       expect(seen).toEqual(['first', 'second']);
