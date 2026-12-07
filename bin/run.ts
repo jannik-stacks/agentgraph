@@ -709,6 +709,7 @@ function openStudio(i: Instance) {
       fail('the studio install failed', 1);
   }
   const flags = ['--instance', basename(i.dir), '--data', root, ...(values.dir ? ['--dir', resolve(values.dir)] : [])];
+  for (const name of ['host', 'port'] as const) if (values[name] !== undefined) flags.push(`--${name}`, values[name]);
   const config = values.config ?? process.env.AGENTGRAPH_CONFIG;
   const { status } = spawnSync(process.execPath, [join(dir, 'watch.ts'), '--repo', i.checkout, ...flags], {
     cwd: dir,

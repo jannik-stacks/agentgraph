@@ -35,6 +35,10 @@ describe('agi arguments', () => {
     [['loop', '--once', '--logs', 'off'], { verb: 'loop', values: { once: true, logs: 'off' } }],
     [['loop'], { verb: 'loop', values: { once: false } }],
     [
+      ['studio', '--host', '127.0.0.1', '--port', '5197'],
+      { verb: 'studio', values: { host: '127.0.0.1', port: '5197' } },
+    ],
+    [
       ['export', '3', '--as', 'mine', '--patch', 'p.diff'],
       { verb: 'export', flags: { as: ['mine'], patch: ['p.diff'] } },
     ],
@@ -157,6 +161,8 @@ describe('agi arguments', () => {
     [['start', 'x', '--parked']],
     [['loop', '--apply']],
     [['studio', '--label', 'x']],
+    [['show', '--port', '5197']],
+    [['loop', '--host', '127.0.0.1']],
     [['show', '--workflow', 'w']],
     [['status']],
     [['merge', '--nope']],
@@ -242,6 +248,7 @@ describe('the agi command', () => {
     ['merge', ['--data', '--config'], ['--once', '--workflow', '--run-label', '--tracker']],
     ['label', ['--data', '--config'], ['--run-label', '--workflow', '--meta']],
     ['import', ['--from', '--data'], ['--run-label', '--workflow', '--once', '--meta']],
+    ['studio', ['--host', '--port', '--data'], ['--once', '--workflow']],
   ])('prints the flags %s takes', (verb, shown, hidden) => {
     const ran = run(verb, '--help');
     expect(ran.status).toBe(0);

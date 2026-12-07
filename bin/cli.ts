@@ -33,6 +33,8 @@ const shared = {
   model: text(Flag.String('model')),
 };
 const own = {
+  host: text(Flag.String('host')),
+  port: text(Flag.String('port')),
   workflow: text(Flag.String('workflow')),
   step: text(Flag.String('step')),
   issue: text(Flag.String('issue')),
@@ -63,7 +65,7 @@ const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[
   ['resume', 'run', ['parked'], 'resumes runs parked by engine errors'],
   ['archive', 'run', [], 'archives an ended run and starts the on: archived workflows on its issue'],
   ['unarchive', 'run', [], 'unarchives a run'],
-  ['studio', undefined, [], 'starts the studio for this repo and prints its URL'],
+  ['studio', undefined, ['host', 'port'], 'starts the studio for this repo and prints its URL'],
   ['prune-logs', undefined, ['apply'], 'counts the check logs no run names, or deletes them'],
   ['import', 'commit|patch issue-file', ['from'], 'records a change as an ended run, for check --runs'],
 ];

@@ -14,6 +14,8 @@ const { values } = parseArgs({
     tracker: { type: 'string' },
     repo: { type: 'string' },
     auth: { type: 'string' },
+    host: { type: 'string' },
+    port: { type: 'string' },
   },
 });
 const quit = (e: Error) => {
@@ -53,6 +55,8 @@ if (names.length) {
   if (values.tracker) process.env.AGI_STUDIO_TRACKER = resolve(values.tracker);
 }
 if (values.auth) process.env.AGI_STUDIO_AUTH = values.auth;
+if (values.host !== undefined) process.env.AGI_HOST = values.host;
+if (values.port !== undefined) process.env.AGI_PORT = values.port;
 
 for (const one of await makeServedGraphs().read()) {
   if ((named.length || repo) && one.problems.some(p => p.path === 'instance.yaml'))
@@ -73,7 +77,7 @@ const vite = await createServer({ root: import.meta.dirname }).catch((e: Error) 
   return process.exit(2);
 });
 await vite.listen().catch((e: Error) => {
-  console.error(`agi: ${e.message}; pick another port with AGI_PORT`);
+  console.error(`agi: ${e.message}; pick another port with --port`);
   process.exit(1);
 });
 vite.printUrls();
