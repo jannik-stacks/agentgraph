@@ -275,6 +275,37 @@ if (verdict === 'changes_requested') await host.prepare('Nothing was posted.');
 else await host.sync();
 ```
 
+**Target (proposed).** A command is declared once and answered by an ordinary request, `folder.cli.run`, like every other plugin call. Instead of `host` helpers, the command calls engine requests itself. The review command from above becomes:
+
+```ts
+export const folder = definePlugin({
+  name: 'folder',
+  cli: { review: { what: 'Review the pull request of item n', args: 'n approve|changes text', flags: [] } },
+  setup(handle) {
+    handle(runCli('folder'), async ({ instance, command, args }, { call, files, signal }) => {
+      if (command !== 'review') throw new Refused({ reason: `unknown command ${command}` });
+      const [n, verdict, ...text] = args;
+      if (verdict !== 'approve' && verdict !== 'changes') throw new Refused({ reason: 'review takes approve or changes' });
+      await writeReview(files.dir, n, verdict, text.join(' '), signal); // the tracker's own file
+      const [run] = await call(engine.listRuns, { instance, subject: { plugin: 'folder', id: n }, live: true });
+      if (!run) return { exit: 0, text: `recorded the review of #${n}, no run waits for it` };
+      await call(engine.moveRun, { ...run, move: verdict === 'approve' ? 'pass' : 'back', why: text.join(' ') });
+      return { exit: 0, text: `${verdict === 'approve' ? 'approved' : 'sent back'} run ${run.id}` };
+    });
+  },
+});
+```
+
+How each ability maps:
+
+| Ability today (`CliHost`) | Target |
+| --- | --- |
+| `host.fail('...')` checks input | `throw new Refused({ reason })`. The CLI prints the reason and exits 1. |
+| `host.prepare`, `host.sync`, `host.drive` for the work behind a review | The tracker writes its own files and calls `run.move` (recommended name `run.moveStep`, D47) on the run it finds with `run.list` by plugin and item (D54). |
+| Cleanup when the operator presses Ctrl-C | The context carries `signal`. The CLI cancels the request, and the handler stops at its next `await`. |
+| Results per item | The reply gains an optional `items: { id, ok, text }[]`, so `agi folder close 7 8 9` can report "8 failed: already closed". This field is new. |
+| Page tables with buttons | Unchanged: a page view `{ label, command, args }` is a button that runs a CLI command through the same request. |
+
 **Example.** An operator works with the folder tracker. They run `agi review 12 changes "add a test"`. The command checks the input, prepares a new round of work for pull request 12, and records the review. If the operator presses Ctrl-C halfway, the prepared work is cleaned up. `agi review 12 approve` skips the preparation.
 
 **Decision.** Every ability stays: checking input, doing work only for the inputs that need it, cleaning up when cancelled, rich page tables with buttons, and results per item for commands that act on several items. Each one becomes an engine request the command or page calls, instead of a method on `host`.
