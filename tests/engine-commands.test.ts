@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createLock } from '../src/owner.ts';
 import { join } from 'node:path';
-import { Effect, Result, Semaphore, Stream } from 'effect';
+import { Effect, Result, Schema, Semaphore, Stream } from 'effect';
+import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
-import { readDataDir, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
@@ -55,6 +56,72 @@ const endRun = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })));
 
 describe('engine commands', () => {
+  it('delivers plugin-selected queued input through sync after reconstruction', async () => {
+    const where = world();
+    git(where.origin, 'update-ref', 'refs/heads/agentgraph/7', 'main');
+    const first = services(where, []);
+    await first.run(waiting(where));
+    await first.run(
+      Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'running' })))
+    );
+    const Send = Rpc.make('test.input', {
+      payload: { text: Schema.String },
+      success: engine.inputRun.successSchema,
+      error: engine.inputRun.errorSchema,
+    });
+    const selector = definePlugin({
+      name: 'selector',
+      handles: [Send],
+      hooks: {
+        'test.input': ({ text }, { call }) => call(engine.inputRun, { id: 'run-7', key: 'chosen', text }),
+      },
+    });
+    const registry = await readPlugins([selector]);
+    const send = () =>
+      registry.openRequests('selector', { data: where.data, env: {} }).call(Send, { text: 'Use blue.' });
+    const watching = makeWatchHost();
+    const serve = (run: typeof first.run) =>
+      watching.serve({
+        name: 'input',
+        repo: 'acme/app',
+        every: 5,
+        data: where.data,
+        graph: merging,
+        tracker: 'folder',
+        drive: instruction => run(runInstruction(merging, instruction, true)),
+      });
+    await serve(first.run);
+    const accepted = await send();
+    await watching.stop();
+    const restarted = services(where, [
+      [start('delivery'), reply({ kind: 'comment', body: 'Selected blue.' }, { kind: 'back', why: 'Use blue.' })],
+      asks,
+    ]);
+    await restarted.run(
+      Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'waiting' })))
+    );
+    const again = makeWatchHost();
+    await again.serve({
+      name: 'input',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      drive: instruction => restarted.run(runInstruction(merging, instruction, true)),
+    });
+    expect(await send()).toEqual(accepted);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const sessions = restarted.specs.length;
+    expect(await send()).toEqual(accepted);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const trace = readTrace(where.data, 'run-7');
+    expect(trace.filter(t => 'call' in t && t.call.id === accepted.id)).toHaveLength(1);
+    expect(trace.filter(t => 'handled' in t && t.handled.events.includes(accepted.id))).toHaveLength(1);
+    expect(restarted.specs.map(spec => spec.prompt).join('\n')).toContain('Use blue.');
+    expect(restarted.specs).toHaveLength(sessions);
+    await again.stop();
+  });
   it('queues keyed input across restart until a human wait without interrupting an active step', async () => {
     const where = world();
     const first = services(where, []);
