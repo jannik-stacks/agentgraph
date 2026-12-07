@@ -902,147 +902,187 @@ The table gives the current spelling, its meaning and the proposed alternative (
 
 <a id="pick-d48"></a>
 
-### D48. Where does a late review comment go?
+### D48. Someone comments after the work is done. Who answers?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The engine can start a side conversation for a review on a finished run. [src/run/aside.ts:111](../src/run/aside.ts#L111)
+**The situation.** A run finishes and its pull request is open. Later, a reviewer asks a question in a review thread, such as "Why did you add this check?". Answering costs another agent session. Following D2, the GitHub plugin decides what to do with the comment. The question here is what it should do by default.
 
-**Problem.** A follow-up question can consume another session after the original workflow has ended.
+**Today.** The engine answers on the original run, in a short side session. It finds a step that answers comments, checks the spending limits, wakes the run, and runs the side session. [src/run/aside.ts:121-126](../src/run/aside.ts#L121)
 
-**Example.** A reviewer asks “Why this check?” on pull request 12 after repair finishes. The tracker still owns thread 42.
+```ts
+if (!found) return { run, why: `no step of ${w.name} answers comments` };
+const { labels, events } = yield* readSubject(run.subject);
+const hooked = yield* runAdmission(makeRunGraph(graph, run), run, { labels, events });
+if (hooked.why !== undefined) return { run: hooked.run, why: hooked.why };
+const woken = yield* wake(hooked.run);
+```
 
-**Options.** A. A side conversation answers on the original run after an admission check. B. The tracker starts an answer workflow with its own start key and posts to the saved thread. C. The tracker leaves late comments unanswered after completion.
+**Example.** Repair run 31 finished pull request 12. A reviewer asks "Why this check?" on line 20. With A, run 31 wakes briefly, answers in the thread, and its spending grows by that answer. With B, a new run 35 answers, with its own spending and history.
 
-**Recommendation.** B gives the follow-up its own history and spending record.
+**Options.**
 
-**Your call.** Which option do you want, A, B or C?
+- **A. The original run answers.** Everything about pull request 12 stays in run 31's history.
+- **B. A new run answers.** The GitHub plugin starts a small answer workflow for each late comment.
+- **C. Nobody answers.** Late comments are ignored.
+
+**Recommendation.** A. It is built, and the answer sits next to the work it explains.
+
+**Your call.** The original run answers (A), a new run answers (B), or nobody (C)?
 
 <a id="pick-d49"></a>
 
-### D49. How much process output survives a disconnect?
+### D49. Studio loses its connection while a command runs. What can it still show?
 
-**Status.** Open, your pick
+**Status.** Decided, simpler option: the runner keeps all output until the workspace closes.
 
-**Today.** The command request streams output and its terminal result. [src/requests.ts:320](../src/requests.ts#L320)
+**The situation.** Studio shows a command's output live. If the browser or the connection drops, the command keeps running. On reconnect, Studio should show the lines it missed.
 
-**Problem.** After a disconnect, a client needs to know whether it has seen the complete output.
+**Today.** Output comes as a stream of lines with no line numbers, so a client that reconnects cannot ask for "everything after line 20". [src/requests.ts:315-320](../src/requests.ts#L315)
 
-**Example.** A runner produces 500 lines after Studio disconnects at offset 20. Studio asks for output after 20.
+```ts
+success: Schema.Union([
+  Schema.Struct({ type: Schema.Literal('line'), text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal('exit'), code: Schema.Int, used: ResourceUsage }),
+]),
+```
 
-**Options.** A. The runner keeps all chunks until workspace close so Studio can read every line. B. The runner keeps a bounded window and tells Studio when the requested offset has expired.
+**Example.** Run 31's tests print 500 lines. Studio drops at line 20 and reconnects at line 300. It asks for everything after line 20 and gets lines 21 to 500.
 
-**Recommendation.** B limits storage and makes lost output visible.
+**Decision.** Each line gets a number, and the runner keeps all lines until the workspace closes. A reconnecting client asks for the lines after the last number it saw.
 
-**Your call.** Which option do you want, A or B?
+**Why.** Keeping only a window of lines would need a rule for how many and a "those lines are gone" answer. Output is small next to the workspace itself.
 
 <a id="pick-d50"></a>
 
-### D50. What can a plugin page display?
+### D50. What can a plugin page show?
 
-**Status.** Open, your pick
+**Status.** Decided: what pages show today stays.
 
-**Today.** Plugin pages return a list of typed views for Studio to render. [src/page.ts:7](../src/page.ts#L7)
+**The situation.** A plugin can add a page to Studio, such as a table of spending per day. The question was whether pages should be limited to text and rows.
 
-**Problem.** A table can carry measurements but cannot describe the plot a plugin author wants the visitor to see.
+**Today.** Pages can already show a daily view with a counter, bar, line or table chart, a note, rows, and the reasons rows were skipped. [src/page.ts:14-19](../src/page.ts#L14)
 
-**Example.** A Bench page compares the cost of arms A and B across ten cases. A keyboard user needs the values as well as the trend.
+```ts
+view: Schema.Literal('days'),
+title: Schema.String,
+note: Schema.String,
+chart: Schema.Literals(['counter', 'bar', 'line', 'table']),
+total: Schema.String,
+```
 
-**Options.** A. The plugin publishes text and rows that Studio can display directly. B. The plugin can also publish chart data and a text description that Studio displays accessibly.
+**Example.** A bench comparison page shows tokens per day for variants A and B as a line chart, with the note "A uses fewer tokens", and the same numbers as a table below.
 
-**Recommendation.** B supports comparisons while keeping the page data readable.
+**Decision.** Keep charts. Every chart comes with its numbers as a table, so it can be read without seeing the chart.
 
-**Your call.** Which option do you want, A or B?
+**Left to build.** A keyboard and screen reader check of the page view.
 
 <a id="pick-d51"></a>
 
-### D51. Who checks a browser visitor?
+### D51. Who checks who a browser visitor is?
 
-**Status.** Open, your pick
+**Status.** Decided by you: Studio checks its own visitors, and every plugin with its own port does its own login.
 
-**Today.** Studio checks HTTP requests and live connections and can delegate login to the configured plugin. [studio/auth.ts:118](../studio/auth.ts#L118)
+**The situation.** People open Studio in a browser, and some plugins serve their own web pages on their own port. Each has to know who is visiting before it lets them act, for example before adding a label to issue 7 in that person's name.
 
-**Problem.** A second plugin with a browser port needs a rule for admitting visitors. The engine’s service credential identifies a different caller.
+**Today.** Studio asks one login plugin to check each request, then keeps a signed session cookie. That check also guards live connections. [studio/auth.ts:147-151](../studio/auth.ts#L147)
 
-**Example.** A visitor with a valid Studio cookie opens a separate Bench port. A later label change needs the identity of the person who requested it.
+```ts
+const readAccess = async (req: IncomingMessage, url: URL, form?: URLSearchParams) => {
+  const result = await check({ url, headers: req.headers, ...(form && { form }) });
+  if (result.kind !== 'login') return { result };
+  const session = await readSession(req);
+```
 
-**Options.** A. Studio checks visitors to its routes and other ports get no shared login contract. B. Services run ordered checks that can admit, refuse or pass the visitor to the next check. C. Each plugin with a port controls its own login and passes the visitor identity when acting for that user.
+**Example.** A visitor signs in to Studio through Cloudflare Access. They then open a dashboard plugin on its own port and click "add label ready" on issue 7. The dashboard checks the visitor itself, and sends the label request with that visitor's name, so the change shows who made it.
 
-**Recommendation.** C allows different access rules for Studio and Bench without requiring an ordered chain.
-
-**Your call.** Which option do you want, A, B or C?
+**Decision.** Studio's check stays built in for now. A plugin that opens a port checks its own visitors and passes the visitor's name with each request it makes on their behalf. There is no shared login chain.
 
 <a id="pick-d52"></a>
 
 ### D52. Who starts Studio?
 
-**Status.** Open, your pick
+**Status.** Decided, following D25: the engine starts Studio like any other plugin. Today it does not.
 
-**Today.** The CLI starts Studio with its own server and data directory. [studio/dev.ts:1](../studio/dev.ts#L1)
+**The situation.** Studio is the browser view of the engine. The engine can run with no terminal (for example in Docker Compose). Studio should then come up and go down with it, and reconnect after an engine restart.
 
-**Problem.** An independently started Studio needs to find the running engine and reconnect after a restart.
+**Today.** `agi studio` starts Studio as its own program in the foreground. Studio reads the engine's files directly instead of asking the engine. [bin/run.ts:705-710](../bin/run.ts#L705)
 
-**Example.** An operator opens Studio on port 5194, then restarts the headless engine while reviewing run 7.
+```ts
+const { status } = spawnSync(process.execPath, [join(dir, 'watch.ts'), '--repo', i.checkout, ...flags], {
+  cwd: dir,
+  stdio: 'inherit',
+```
 
-**Options.** A. The engine launches Studio as a child and restarts it with the other services. B. The operator starts Studio separately and it reconnects to the engine.
+**Example.** An operator runs the engine and Studio in Docker Compose on one server. They restart the engine after an update. Studio restarts with it and shows run 31 again, without anyone running `agi studio`.
 
-**Recommendation.** A uses the same service lifetime as other managed plugins.
+**Decision.** Studio becomes a plugin. The engine starts and stops it (D25), and Studio reads everything through engine requests instead of from disk.
 
-**Your call.** Which option do you want, A or B?
+**Left to build.** This is a large step. The [Studio as a plugin](README.md#studio-as-a-plugin) section lists the missing read requests. The first one is "read one run with its traces and checks".
 
 <a id="pick-d53"></a>
 
-### D53. Who can add a workflow step kind?
+### D53. Can a plugin add a new kind of workflow step?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The compiler accepts an agent, command or human wait as the operation for a step. [src/workflow.ts:112](../src/workflow.ts#L112)
+**The situation.** A workflow step does one of three things today: run an agent, run a command, or wait for a person. A plugin author may want another kind, such as a release approval that asks "Publish v2?" in Slack and waits, even across restarts.
 
-**Problem.** A plugin author who wants a different operation must express it through one of those three kinds.
+**Today.** Every step must name exactly one of `agent`, `run` and `wait`. [src/workflow.ts:110-114](../src/workflow.ts#L110)
 
-**Example.** A release plugin wants `{ kind: "release.confirm", input: { version: "v2" } }` to ask for approval and resume after restart.
+```ts
+const doers = [s.agent, s.run, s.wait].filter(d => d !== undefined);
+if (doers.length !== 1) say(key, 'name exactly one of agent, run and wait');
+```
 
-**Options.** A. The author builds the approval using a human wait and the three built-in kinds. B. The author registers a typed step handler that the engine calls on start and resume.
+**Example.** A release plugin wants a step `confirm: { release.confirm: { version: v2 } }`. With A, the author writes it as a `wait` step and the plugin posts the question and answers the wait. With B, the plugin registers the `release.confirm` kind and the engine calls the plugin when the step starts and when it resumes after a restart.
 
-**Recommendation.** A. This covers the approval with an existing wait and keeps validation and restart rules small.
+**Options.**
 
-**Your call.** Which option do you want, A or B?
+- **A. Three kinds only.** New behaviour is built from agent, command and wait steps plus plugin requests.
+- **B. Plugins can register step kinds.** Agent, command and wait stay built in, and plugins add more. The [steps page](steps.md) sketches this.
+
+**Recommendation.** B, which you suggested. It keeps the engine's own list to three and gives plugins the same power as the built-ins. It needs a clear rule for what the engine saves across a restart, which the steps page proposes.
+
+**Your call.** Three kinds only (A), or plugins can register more (B)?
 
 <a id="pick-d54"></a>
 
-### D54. Who indexes runs by external item?
+### D54. How does someone find the runs for a GitHub issue when a folder item has the same number?
 
-**Status.** Open, your pick
+**Status.** Decided, following D5: every run saves which plugin owns its item, and lookups use both.
 
-**Today.** Tracker code selects runs whose subject ID matches the issue. [src/plugins/starts.ts:77](../src/plugins/starts.ts#L77)
+**The situation.** With GitHub and the folder tracker loaded together (D5), both can have an item 7. Asking for "the runs of item 7" has to return the right ones.
 
-**Problem.** The same local ID can refer to a folder item and a GitHub issue. Multiple deliveries can start different runs for one item.
+**Today.** The tracker looks runs up by number alone. [src/plugins/starts.ts:75-78](../src/plugins/starts.ts#L75)
 
-**Example.** The folder tracker and GitHub both own item 7. The CLI asks for both repair runs on GitHub issue 7 after restart.
+```ts
+const all = await call(engine.listRuns, { instance: i.name });
+const own = all.filter(r => r.subject.id === String(m.issue));
+```
 
-**Options.** A. The engine saves the plugin name and item ID and offers a shared item lookup. B. The starting plugin saves its mapping from item and delivery to run and answers the lookup.
+**Example.** GitHub bug 7 has repair run 31. Folder chore 7 has run 40. A lookup for GitHub item 7 returns run 31 only.
 
-**Recommendation.** B keeps external identities with their owner. The two-source test checks listing, reply routing and refusal of a foreign write.
-
-**Your call.** Which option do you want, A or B?
+**Decision.** Runs already save the owning plugin and the item ID together. `run.list` filters by both, so a lookup always names the plugin.
 
 <a id="pick-d55"></a>
 
-### D55. What happens to upload copies already on disk?
+### D55. What happens to uploads already saved on disk?
 
-**Status.** Open, your pick
+**Status.** Decided, simpler option: they stay where they are.
 
-**Today.** The upload handler saves a copy by hash before handing its one-use reference to a tool. [src/tools.ts:97](../src/tools.ts#L97)
+**The situation.** If D14 stops keeping uploads after the session, there are still the files saved so far under `files/<hash>`.
 
-**Problem.** Changing future retention leaves existing files on disk. Removing those files can affect readers outside the session.
+**Today.** Each upload is written to disk under its hash, readable only by the owner. [src/store.ts:251-255](../src/store.ts#L251)
 
-**Example.** An operator upgrades with an old screenshot already on disk. A plugin still has the hash.
+```ts
+const hash = getSha(bytes);
+writeFileAtomic(join(dir, 'files', hash), bytes, { mode: 0o600, signal });
+```
 
-**Options.** A. Existing files remain readable and the upgrade leaves them in place. B. The operator can explicitly remove old copies after checking for readers.
+**Example.** An old screenshot for issue 7 sits in `files/3fa9...`. A custom plugin may still hold that hash.
 
-**Recommendation.** A preserves existing data while callers establish whether cleanup is needed.
-
-**Your call.** Which option do you want, A or B?
+**Decision.** Nothing is deleted automatically. The operator can delete old files by hand after checking that nothing reads them.
 
 ## Two-source proof
 
