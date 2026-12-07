@@ -17,7 +17,7 @@ export const parked = async () => {
   expect(await first.run(driveStored(w, fresh(), graph))).toMatchObject({
     step: 'merge',
     status: 'waiting',
-    graph: 'fixture',
+    graph: graph.definition!.hash,
   });
   return where;
 };

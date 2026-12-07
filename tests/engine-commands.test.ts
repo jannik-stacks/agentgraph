@@ -43,13 +43,14 @@ const makeArchivedGraph = (names: string[]) => {
 };
 const putLiveRun = (graph: ReturnType<typeof makeArchivedGraph>, name: string) =>
   Effect.flatMap(Store, s =>
-    s.put(
-      begin(graph.workflows[name]!, {
+    s.put({
+      ...begin(graph.workflows[name]!, {
         id: `${name}-live`,
         subject: makeIssueSubject(7),
         started: '2026-10-16T00:00:02.000Z',
-      })
-    )
+      }),
+      definition: graph.definition!,
+    })
   );
 const endRun = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })));
@@ -304,7 +305,13 @@ describe('engine commands', () => {
     const { run } = services(where, []);
     const at = '2026-10-16T00:00:01.000Z';
     const begun = begin(merging.workflows.issue, { id: 'run-7', subject: makeIssueSubject(7), started: at });
-    const parked = { ...begun, status: 'waiting' as const, waiting: { on: 'engine' as const }, retried: true as const };
+    const parked = {
+      ...begun,
+      definition: merging.definition!,
+      status: 'waiting' as const,
+      waiting: { on: 'engine' as const },
+      retried: true as const,
+    };
     const source = { origin: 'comments', actor: 'morgan', trusted: true };
     const stop = { id: 's', at, verb: 'stop', run: 'run-7', issue: 7, input: { why: 'not now' }, source };
     await run(
@@ -436,8 +443,15 @@ describe('engine commands', () => {
     await run(
       Effect.flatMap(Store, s =>
         Effect.andThen(
-          s.put({ ...parent, status: 'waiting', waiting: { on: 'run', id: child.id } }),
-          s.put({ ...child, parent: parent.id, status: 'waiting', waiting: { on: 'engine' }, retried: true })
+          s.put({ ...parent, definition: small.definition!, status: 'waiting', waiting: { on: 'run', id: child.id } }),
+          s.put({
+            ...child,
+            definition: small.definition!,
+            parent: parent.id,
+            status: 'waiting',
+            waiting: { on: 'engine' },
+            retried: true,
+          })
         )
       )
     );
@@ -466,11 +480,15 @@ describe('engine commands', () => {
     const parent = begin(small.workflows.issue!, { id: 'parent-8', subject: makeIssueSubject(8), started: at });
     const child = {
       ...begin(small.workflows.issue!, { id: 'child-7', subject: makeIssueSubject(7), started: at }),
+      definition: small.definition!,
       parent: parent.id,
     };
     await run(
       Effect.flatMap(Store, s =>
-        Effect.andThen(s.put({ ...parent, status: 'waiting', waiting: { on: 'run', id: child.id } }), s.put(child))
+        Effect.andThen(
+          s.put({ ...parent, definition: small.definition!, status: 'waiting', waiting: { on: 'run', id: child.id } }),
+          s.put(child)
+        )
       )
     );
     mkdirSync(join(where.data, '.locks'), { recursive: true });
@@ -809,6 +827,7 @@ describe('named delivery', () => {
       Effect.as(
         s.put({
           ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+          definition: merging.definition!,
           ...more,
         }),
         undefined
