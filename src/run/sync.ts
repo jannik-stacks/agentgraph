@@ -350,7 +350,7 @@ const startUnmarkedRun = (s: SyncState) =>
 
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
   Effect.gen(function* () {
-    for (const r of runs.map(current).filter(r => !isRunDone(r) && !r.pendingStart)) {
+    for (const r of runs.map(current).filter(r => r.stackBase && !isRunDone(r) && !r.pendingStart)) {
       const saved = yield* readRunGraph(graph, r);
       const w = saved.workflows[r.workflow];
       if (!w) continue;
@@ -367,7 +367,7 @@ const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState)
 
 const findCatchUp = ({ graph, all, touched, issues }: SyncState, r: Run) =>
   Effect.gen(function* () {
-    if (r.status !== 'waiting' && r.status !== 'done') return;
+    if ((!r.checkout && !r.startCommit) || (r.status !== 'waiting' && r.status !== 'done')) return;
     if (r.onto || isParked(r) || r.pendingStart || (r.waiting && 'why' in r.waiting)) return;
     if ([...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started))
       return;
