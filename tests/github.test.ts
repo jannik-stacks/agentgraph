@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
-import git from '../src/plugins/git.ts';
+import git, { makeGitCalls } from '../src/plugins/git.ts';
 import type { RequestHost } from '../src/define.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
@@ -2519,9 +2519,9 @@ describe('githubTracker', () => {
       const content = Buffer.from(base64, 'base64');
       return createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
     };
-    const dataApi = (work: Checkout, more: Record<string, Route> = {}, at = 'o/r') => {
-      const bare = tmp('bare');
-      sh(['init', '-q', '--bare', bare]);
+    const dataApi = (work: Checkout, more: Record<string, Route> = {}, at = 'o/r', existing?: string) => {
+      const bare = existing ?? tmp('bare');
+      if (!existing) sh(['init', '-q', '--bare', bare]);
       writeFileSync(join(bare, 'objects', 'info', 'alternates'), `${join(work.git.GIT_DIR, 'objects')}\n`);
       const committer = { GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'noreply@github.com' };
       const remote = (args: string[], env: Record<string, string> = {}, input?: string) =>
@@ -2573,7 +2573,7 @@ describe('githubTracker', () => {
         },
         ...more,
       });
-      return { ...api, remote };
+      return { ...api, remote, bare };
     };
     const pushTo = (f: ReturnType<typeof fake>, work: Checkout, branch = 'agentgraph/7', message = 'Fix the typo') =>
       run(f, writeSubject(7, { kind: 'push', branch, message }, work));
@@ -2605,12 +2605,22 @@ describe('githubTracker', () => {
     });
 
     it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {
-      const { dir, work } = repo();
-      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const source = repo();
+      const upstream = join(tmp('upstream'), 'origin.git');
+      const forkOrigin = join(tmp('fork-origin'), 'fork.git');
+      sh(['init', '-q', '--bare', upstream]);
+      sh(['--git-dir', upstream, 'fetch', source.work.git.GIT_DIR, '+HEAD:refs/heads/main']);
+      sh(['clone', '-q', '--bare', upstream, forkOrigin]);
+      const gitCalls = makeGitCalls({ data: tmp('fork-mirror'), origin: upstream, push: forkOrigin });
+      const firstBase = await Effect.runPromise(gitCalls.readHead({ ref: 'main' }));
       let opened = false;
       const f = dataApi(
-        work,
+        source.work,
         {
+          'GET /repos/o/r/issues/7': issue(7),
+          'GET /repos/o/r/issues/7/comments': [],
+          'GET /repos/o/r/issues/7/events': [],
+          'GET /user': { login: 'me' },
           'POST /repos/o/r/pulls': () => {
             if (opened) return { status: 422, body: { message: 'A pull request already exists' } };
             opened = true;
@@ -2619,8 +2629,23 @@ describe('githubTracker', () => {
           'GET /repos/o/r/pulls?state=open&head=me%3Aagentgraph%2F7': [{ number: 9, body: '' }],
           'PATCH /repos/o/r/pulls/9': { number: 9, html_url: 'https://github.com/o/r/pull/9' },
         },
-        'me/r'
+        'me/r',
+        forkOrigin
       );
+      const upstreamIssue = await Effect.runPromise(
+        makeGithub(app, { fetch: f.fetch, token: asUser, fork }).reads.issue(7)
+      );
+      writeFileSync(join(source.dir, 'base.txt'), 'upstream advanced\n');
+      source.git('add', '-A');
+      source.git('commit', '-qm', 'upstream advances');
+      const advanced = source.git('rev-parse', 'HEAD');
+      sh(['--git-dir', upstream, 'fetch', source.work.git.GIT_DIR, '+HEAD:refs/heads/main']);
+      const work = await Effect.runPromise(gitCalls.open({ from: 'main', owner: 'test' }));
+      writeFileSync(
+        join(f.bare, 'objects', 'info', 'alternates'),
+        `${join(source.work.git.GIT_DIR, 'objects')}\n${join(gitCalls.mirror, 'objects')}\n`
+      );
+      writeFileSync(join(work.dir, 'a.txt'), 'two\n');
       const outcome = await Effect.runPromise(
         Effect.gen(function* () {
           const applied = yield* Effect.forEach(
@@ -2641,6 +2666,15 @@ describe('githubTracker', () => {
         }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
       );
       const head = f.calls.find(c => c.path === '/repos/me/r/git/refs')!.body!;
+      expect([upstreamIssue.number, upstreamIssue.title, firstBase, work.base]).toEqual([
+        7,
+        'Issue 7',
+        source.base,
+        advanced,
+      ]);
+      expect(f.calls.find(c => c.path === '/repos/o/r/issues/7')?.headers.get('authorization')).toBe('Bearer user');
+      expect(sh(['--git-dir', upstream, 'for-each-ref', '--format=%(refname)', 'refs/heads'])).toBe('refs/heads/main');
+      expect(f.remote(['rev-parse', 'refs/heads/agentgraph/7'])).toBe(head.sha);
       expect(outcome.applied.map(a => [a.ok, a.url ?? a.reason])).toEqual([
         [true, `https://github.com/me/r/commit/${head.sha}`],
         [true, 'https://github.com/o/r/pull/9'],
