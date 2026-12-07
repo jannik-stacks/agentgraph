@@ -1,12 +1,8 @@
 # Engine types and seams
 
-From this worktree, start the dev docs and open [the review index](http://127.0.0.1:5197/docs/target-README). For environment overrides, set `AGI_HOST` or `AGI_PORT` when you omit the matching flag.
+This page shows which part of the target engine owns each action. The tables pair today’s code with the proposed types, and the final list collects the choices that need your answer.
 
-```sh
-NODE_OPTIONS= command node studio/dev.ts --host 127.0.0.1 --port 5197 --auth none --data ~/agentgraph-work/session-notes/engine-domain-audit/studio-target-data
-```
-
-The design starts at `ff52b895`. Any plugin can call the engine action [run.start](names.md#name-run-start) with an instance, workflow name, stable key and text. The plugin decides when and why to start. In the target, the engine is the sole writer of the run. The source keeps its delivery cursor and reply destination.
+Any plugin can call [run.start](names.md#name-run-start) with an instance, workflow name, stable key and text. The plugin decides when to start and saves its delivery position. The engine writes the run.
 
 [Types](types.ts) describe the public shapes. [Requests](requests.ts) define their payloads, successes, errors and streams. [Examples](examples.ts) and a [workflow](workflow.ts) type-check against those declarations with `NODE_OPTIONS= command npx tsc -p target --noEmit`.
 
@@ -14,9 +10,7 @@ The design starts at `ff52b895`. Any plugin can call the engine action [run.star
 
 Struck-through rows are gone in the target.
 
-Start with [features](features.md) to find what the engine does today. Read [rulings](rulings.md) to challenge a boundary, [open questions](unsures.md) to see what would settle it, and the [migration plan](plan.md) to see which tasks each pick blocks.
-
-Read the system hierarchy below, then read the [decisions](decisions.md). Look up any request, hook, type or field in the [names reference](names.md). Each entry identifies who uses the name, shows its shape and points to the current implementation.
+[Features](features.md) lists current behavior. [Rulings](rulings.md) explains the boundaries, [design checks](unsures.md) gives examples to test them, and the [migration plan](plan.md) shows task dependencies. The [decisions](decisions.md) explain each choice. The [names reference](names.md) gives each name, type, caller and source location.
 
 ## Words
 
@@ -30,8 +24,8 @@ Read the system hierarchy below, then read the [decisions](decisions.md). Look u
 | [Session](names.md#name-session) | An agent attempt can open or resume harness sessions, while a human wait opens none. [session.end](names.md#name-session-end) calls the engine verb `cancel`, which interrupts active work and asks how to continue. |
 | [Plugin](names.md#name-defineplugin) and [source](names.md#name-source) | A plugin adds behavior through requests or hooks. A plugin acts as a source when it decides to send work to the engine. |
 | [Sandbox runner](names.md#name-sandbox-runner) | The plugin that opens a workspace and runs commands there. The engine asks it to run work for a step. |
-| [Subject](names.md#name-type-subject) | This pair tells the engine which plugin owns an item and where the run reports its status and replies. For GitHub issue 7 it is `{ plugin: 'github', id: '7' }`. Runs can be found for that item. The host refuses a tracker write when the selected plugin differs from the saved owner. A tracker can also save a more precise reply thread. Today's start request still expects an issue number. In the target a timer could start a run with no external item (inferred). |
-| [Key](names.md#name-key) | The calling plugin chooses a stable ID for one action, such as a GitHub delivery or comment ID. It sends the same ID if it loses the reply, even after restart. Today the field is optional. A matching start finds the saved run. A repeated input with the same ID adds no second call to its trace. The ID matters across restarts for as long as those records are kept. |
+| [Subject](names.md#name-type-subject) | This pair tells the engine which plugin owns an item and where the run reports its status and replies. For GitHub issue 7 it is `{ plugin: 'github', id: '7' }`. Runs can be found for that item. The host refuses a tracker write when the selected plugin differs from the saved owner. A tracker can also save a more precise reply thread. In the target a timer could start a run with no external item (inferred). |
+| [Key](names.md#name-key) | The calling plugin chooses a stable ID for one action, such as a GitHub delivery or comment ID. It sends the same ID if it loses the reply, even after restart. A repeated start returns the saved run when its input matches. A change with the same ID adds no second call to its trace. The ID matters across restarts for as long as those records are kept. |
 
 <!-- code: src/instance.ts src/workflow.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/verbs.ts src/event.ts src/run/start.ts -->
 
@@ -87,16 +81,18 @@ These arrows show who calls whom in the target design (inferred).
 
 Tracker calls use [run.start](names.md#name-run-start), [run.tell](names.md#name-run-tell) and [status.changed](names.md#name-status-changed). Studio reads through [run.read](names.md#name-run-read) and [run.list](names.md#name-run-list). Agent work uses [tool.call](names.md#name-tool-call), [session.prepare](names.md#name-session-prepare), [session.finish](names.md#name-session-finish), [workspace.open](names.md#name-workspace-open) and [command.run](names.md#name-command-run). Git owns [git.readHead](names.md#name-git-readhead).
 
-Today the engine sends [status.changed](names.md#name-status-changed) when a run starts or its status or step changes. Run status is `running`, `waiting`, `done` or `stopped`. The plugin gets the current `RunView` and, when available, the previous `{ status, step }` in `from`. GitHub updates the issue status and header. The board plugin sets the card's status field. A plugin can reply with a [watch](names.md#name-watch) to hear again when a condition on measured totals starts or stops passing. The engine logs failed deliveries and retries them on a later scan. <!-- code: src/record.ts src/requests.ts src/run/settle.ts src/run/live.ts src/plugins/github.ts src/plugins/board.ts -->
+**Today.** In `src/run/settle.ts` and `src/requests.ts:177`, the engine sends [status.changed](names.md#name-status-changed) when a run starts or its status or step changes. Run status is `running`, `waiting`, `done` or `stopped`. The plugin gets the current `RunView` and, when available, the previous `{ status, step }` in `from`. GitHub updates the issue status and header. The board plugin sets the card's status field. A plugin can reply with a [watch](names.md#name-watch) to hear again when a condition on measured totals starts or stops passing. The engine logs failed deliveries and retries them on a later scan. <!-- code: src/record.ts src/requests.ts src/run/settle.ts src/run/live.ts src/plugins/github.ts src/plugins/board.ts -->
 
 <!-- code: src/run/start.ts src/run/scan.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/plugins/git/requests.ts -->
 
 ## Scheduler
 
-| Today | Engine behavior |
+**Today.** The scan reads issues and saved runs in `src/run/scan.ts:49`. Capacity and lock rules live in `src/run/pool.ts`, and recovery runs through `src/run/sync.ts:405`.
+
+| Part | Today |
 | --- | --- |
 | Issue sweep | Each loop reads open issues and saved runs. It scans issue numbers held by unfinished runs or pending checks or calls first, then other open issues. It skips pull requests in the open listing. The loop sleeps for the configured interval between scans. |
-| Ready work | For each issue, finish pending starts, process calls, wake parents and follow moved bases. A run with a known workflow can drive its current step when running. The engine revisits waits with a policy reason to check admission. Eligible waiting or finished runs can catch up to a moved base. Pending end checks also get a turn. |
+| Ready work | Each issue scan finishes pending starts, processes calls, wakes parents and follows moved bases. A run with a known workflow can drive its current step when running. The engine revisits waits with a policy reason to check admission. Eligible waiting or finished runs can catch up to a moved base. Pending end checks also get a turn. |
 | Capacity | The graph defaults to two concurrent issue scans and two harness sessions. The parallel limit also caps checkout and shell operations. A continuous loop can share a `--parallel` cap across instances. A run waiting on a slot can still have an active driver. The router bypasses ranked slots. |
 | Order | Within an issue, the engine offers ready runs oldest first. When a slot is contested, later workflow steps go first, then the earlier run start. A request can enter when its instance and shared limits allow it. An early step has no promised maximum wait (inferred). |
 | Locks | One loop holds the checkout lock. Within the loop, one scan at a time holds the gate for an issue number. Starts also lock that issue in the store. The pool starts at most one driver per run ID. The driver takes the [run lock](names.md#name-run-lock) and rereads the saved state before changing it. |
@@ -119,11 +115,11 @@ The target [scheduler](names.md#name-scheduler) keeps locks, capacity, saved wai
                                           [drive ready work]
 ```
 
-The proposed [instances.changed](names.md#name-instances-changed) handler has the shape `(input: { instance: string }) => Promise<{ due?: number }>`. The plugin can return the next time it needs attention. [R1](rulings.md#work-intake-and-recovery) keeps a narrowed timer while the [base-move question](unsures.md#issue-sweep) is open. A base can move after a run finishes without generating an intake event. Removing the sweep depends on proving that one check is scheduled across a restart and that cleanup still runs.
+The proposed [instances.changed](names.md#name-instances-changed) handler has the shape `(input: { instance: string }) => Promise<{ due?: number }>`. The plugin can return the next time it needs attention. [R1](rulings.md#work-intake-and-recovery) keeps a narrowed timer for the [base-change check](unsures.md#issue-sweep). A base can move after a run finishes without generating an intake event. Removing the sweep depends on proving that one check is scheduled across a restart and that cleanup still runs.
 
 ## Engine seams
 
-Open the [primitives map](../primitives/primitives.json) with the global Claude skill `primitives-map`. From the repo root, run `NODE_OPTIONS= command node ~/.claude/skills/primitives-map/viewer/vite.config.ts . --port 5199`. Choose a target label to find the corresponding owners and their files. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
+The [primitives map](../primitives/primitives.json) identifies the files behind each boundary. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
 
 The core table compares storage responsibilities. The public run projection and the admission payload both change shape, as their name entries show.
 
@@ -174,7 +170,7 @@ One plugin contract covers trackers, git, sandboxes and other services in the ta
 | Shared primitive | Target use (inferred) | Today |
 | --- | --- | --- |
 | Calls and hooks | Either side can send a typed request. A plugin uses [RequestContext.call](names.md#name-type-requestcontext-call) to call the engine and registers handlers for hooks the engine sends back. A reply is a value or a stream. | The served transport supports calls in both directions. |
-| Execution | Choose where the plugin runs, in a process or a container. Give plugins the same calls in either place. | The engine starts served groups and stops their children. |
+| Execution | The operator chooses a process or container. The plugin uses the same calls in either place. | The engine starts served groups and stops their children. |
 | Files and state | Each plugin keeps its own state under [files.dir](names.md#name-files-dir). The engine stores run state. | Plugins have a data directory. |
 | [Published port](names.md#name-published-port) | A plugin can serve its own clients and check who may connect. | Container settings have no field for publishing a port. |
 
@@ -186,25 +182,27 @@ A [harness](names.md#name-harness) handles prepare and finish so the engine know
 
 The [SDK](names.md#name-sdk) is the import boundary for a plugin author (inferred). The [export sketch](sdk.ts) supplies `definePlugin`, request and hook schemas, their payload and reply types through `Rpc`, and public records such as `RunView`. A runner uses the workspace requirements schema and the same typed handlers as any plugin. Workspace and runner helpers belong here when an external caller needs them. Scheduling, locks, the writable run record and the runner's open workspace lookup stay private.
 
-Today the package exports its root, `./plugins`, `./trackers` and `./runners`. The Modal example imports `makeBoxRunner` from the runners entry. The folder tracker and its CLI still import engine files by relative path, including dispatch and label parsing. <!-- code: package.json examples/plugins/modal/modal.ts examples/plugins/trackers/folder.ts examples/plugins/trackers/folder-cli.ts -->
+**Today.** In `package.json:8`, the package exports its root, `./plugins`, `./trackers` and `./runners`. The Modal example imports `makeBoxRunner` from the runners entry. The folder tracker and its CLI still import engine files by relative path, including dispatch and label parsing. <!-- code: package.json examples/plugins/modal/modal.ts examples/plugins/trackers/folder.ts examples/plugins/trackers/folder-cli.ts -->
 
-[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) sets the test for an export. Inventory real plugin imports, move each caller onto a supported entry or into its own plugin, then compile the examples against the packed package. Check the export list and reject imports into engine files. The SDK has no test-only hooks. Tests use the same requests and hooks as shipped plugins. Start with a sub-export so engine and schemas ship together. A separate SDK package would let authors install and version it independently. [U25](unsures.md#plugin-contracts) selects the sub-export so plugin and engine schemas ship together.
+[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) bases the SDK on actual plugin imports. Examples compile against the packed package. Tests use the same requests and hooks as shipped plugins. [U25](unsures.md#plugin-contracts) selects a sub-export so plugin and engine schemas ship together.
 
 #### Where commands run
 
-A sandbox runner can be an ordinary plugin (inferred). The engine calls three handlers registered with `setup(handle)`. The runner reads its data directory, default image, cache and direct gateway settings through the plugin settings contract.
+A sandbox runner is an ordinary plugin (U21). Its workspace lifecycle uses three handlers registered with `setup(handle)`. The runner reads its data directory, default image, cache and direct gateway settings through the plugin settings contract.
 
 1. [workspace.open](names.md#name-workspace-open) takes the run, its workspace requirements and a read-only flag. The runner returns `{ dir, relay }` or a typed [Refused](names.md#name-type-refused) with a reason. The engine keeps the opener with the directory reference. The relay is the address the workspace uses to call tools.
 2. [command.run](names.md#name-command-run) takes the directory, session, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered lines and one exit with resource use.
 3. [workspace.close](names.md#name-workspace-close) takes the directory. The engine calls the opener with a fresh cleanup signal after success, failure or cancellation. The reply confirms release.
 
-**Startup check.** Today the engine asks `whyRefused(graph)` before starting the loop. The local runner accepts the graph. A box refuses a graph that picks its own image or sets memory or CPU limits. Modal also refuses sessions without model network access, offline commands beside those sessions, or a gateway the box cannot reach over public HTTPS. <!-- code: bin/run.ts src/services.ts src/plugins/runners/remote.ts examples/plugins/modal/modal.ts -->
+**Today.** In `bin/run.ts:250`, the engine asks `whyRefused(graph)` before starting the loop. The local runner accepts the graph. A box refuses a graph that picks its own image or sets memory or CPU limits. Modal also refuses sessions without model network access, offline commands beside those sessions, or a gateway the box cannot reach over public HTTPS. <!-- code: bin/run.ts src/services.ts src/plugins/runners/remote.ts examples/plugins/modal/modal.ts -->
 
 **Target (U21).** The runner checks requirements when the engine calls `workspace.open`. It returns `{ dir, relay }` or refuses with the unsupported requirement.
 
-**Tool calls.** Today a remote box cannot reach the relay. The agent puts calls in a fenced tools block at the end of its reply. The engine executes those calls after the session. In the target every runner must supply a reachable relay. Retire the fallback when a remote session can call a real tool, see a refusal and settle an allowed write on pass (inferred). Reading saved process output through [command.replay](names.md#name-command-replay) remains a separate operation. <!-- code: src/plugins/runners/replay.ts src/plugins/runners/remote.ts src/run/execute.ts src/run/attempt.ts -->
+**Today.** In `src/plugins/runners/remote.ts:295`, a remote box cannot reach the relay. The agent puts calls in a fenced tools block at the end of its reply. The engine executes those calls after the session.
 
-Today `command.run` already streams through the request registry. Opening a runner still calls its factory's `open` in a scope. The open workspace and command handler share an in-memory lookup. Scope exit releases the workspace. <!-- code: src/define.ts src/runner.ts src/sandbox.ts src/services.ts src/plugins/runners/serve.ts -->
+**Target.** Every runner must supply a reachable relay. A remote tool can refuse a call or settle an allowed write when the step passes. Reading saved process output through [command.replay](names.md#name-command-replay) remains a separate operation. <!-- code: src/plugins/runners/replay.ts src/plugins/runners/remote.ts src/run/execute.ts src/run/attempt.ts -->
+
+**Today.** In `src/requests.ts:320`, `command.run` streams through the request registry. Opening a runner still calls its factory's `open` in a scope. The open workspace and command handler share an in-memory lookup. Scope exit releases the workspace. <!-- code: src/define.ts src/runner.ts src/sandbox.ts src/services.ts src/plugins/runners/serve.ts -->
 
 The runner plugin owns two parts of preparing a workspace (inferred).
 
@@ -249,15 +247,17 @@ Studio could serve its browser app on its own port and call the engine as an ord
 
 | Data or action | Studio today | Target boundary (inferred) |
 | --- | --- | --- |
-| Runs and actions | The browser calls Studio's HTTP [Actions](names.md#name-actions). Its server builds `runs` and `run` from local records, labels, traces and checks. It serves results, verdicts and stored logs. Page buttons call `say` or `label`. | Keep the browser calls. Behind them, ask the engine for run data and send writes with the visitor's identity. |
-| Startup | Studio loads instance settings and plugins. Its launcher can also prepare a repository and create an instance. | Let the engine serve configured instances. Keep repository setup in the command that prepares the instance. |
-| Graph and links | Studio loads workflows, checks, agent text and validation errors from graph files. Link lookup searches stored trace entries across instances. | Request graph source, problems and link matches for the selected instances. |
-| Results, Bench and plugin pages | Results reads stored runs. Bench also reads set and case files, labels and prices. A local page callback reads runs, checks, traces and tracker events. | Ask each owner for a snapshot. A plugin page returns fixed views. Studio needs its own server and React routes to serve the whole app. |
-| Live updates | Studio watches graph, instance, run and page files. It tells browsers when to refresh. | Stream changes for those same data sets. After reconnect, refresh anything the browser missed. |
+| Runs and actions | The browser calls Studio's HTTP [Actions](names.md#name-actions). Its server builds `runs` and `run` from local records, labels, traces and checks. It serves results, verdicts and stored logs. Page buttons call `say` or `label`. | Studio keeps the browser calls, reads run data from the engine and sends writes with the visitor’s identity. |
+| Startup | Studio loads instance settings and plugins. Its launcher can also prepare a repository and create an instance. | The engine serves configured instances. The setup command prepares the repository. |
+| Graph and links | Studio loads workflows, checks, agent text and validation errors from graph files. Link lookup searches stored trace entries across instances. | Studio requests graph source, problems and link matches for the selected instances. |
+| Results, Bench and plugin pages | Results reads stored runs. Bench also reads set and case files, labels and prices. A local page callback reads runs, checks, traces and tracker events. | Each owner supplies a snapshot. A plugin page returns fixed views. Studio needs its own server and React routes to serve the whole app. |
+| Live updates | Studio watches graph, instance, run and page files. It tells browsers when to refresh. | Studio streams changes and refreshes missed data after reconnect. |
 
-Today the CLI launches Studio separately. Studio opens its own disk-backed instance host. The engine loop can run headlessly with `--detach`. Studio runs in the foreground. Plugins can already call [instances.read](names.md#name-instances-read), [run.list](names.md#name-run-list), [run.read](names.md#name-run-read) and [call.list](names.md#name-call-list). They cover only part of what the HTTP Actions serve. A first slice could keep the browser's `run` Action and fetch one record with its traces and checks through a typed request (inferred).
+**Today.** In `studio/dev.ts:1`, the CLI launches Studio separately. Studio opens its own disk-backed instance host. The engine loop can run headlessly with `--detach`. Studio runs in the foreground. Plugins can already call [instances.read](names.md#name-instances-read), [run.list](names.md#name-run-list), [run.read](names.md#name-run-read) and [call.list](names.md#name-call-list). They cover only part of what the HTTP Actions serve.
 
-An engine-managed Studio could use the existing process or container transport and its streaming replies (inferred). It still needs a published port, packaged assets and a way to carry visitor permissions. The CLI currently needs a checkout. The engine creates a socket and secret for each child and closes its input on shutdown. Starting Studio independently as a [daemon](names.md#name-daemon) would also require engine discovery, credentials and reconnect after restart (inferred). The [later Studio wave](plan.md#wave-8-studio-as-a-plugin) covers both launch options.
+**Target.** A first slice keeps the browser's `run` Action and fetch one record with its traces and checks through a typed request (inferred).
+
+An engine-managed Studio could use the existing process or container transport and its streaming replies (inferred). It still needs a published port, packaged assets and a way to carry visitor permissions. Starting Studio independently as a [daemon](names.md#name-daemon) would also require engine discovery, credentials and reconnect after restart (inferred). The [later Studio wave](plan.md#wave-8-studio-as-a-plugin) covers both launch options.
 
 <!-- code: src/actions.ts src/requests.ts src/serve.ts src/page.ts studio/fixtures.ts studio/served.ts studio/plugins.ts studio/dev.ts bin/run.ts bench/runs.ts -->
 
@@ -282,31 +282,61 @@ An engine-managed Studio could use the existing process or container transport a
 | [RequestContext](names.md#name-type-requestcontext) | Caller identity, settings, files, environment, session, cancellation and typed calls. |
 | [Refused](names.md#name-type-refused) | Checked failure with a reason and an optional busy flag. |
 
-## Ownership and replay
+<a id="ownership-and-replay"></a>
 
-- **Registration (D5).** Load one handler per request tag across the configuration, including engine commands and lifecycle hooks. Reject duplicates at load even for unused tags. Check grants, required handlers and schema digests before invocation. When discovery needs two sources or admission needs two policies, one plugin calls both and returns one answer. A discovery owner returns the earliest due time. An admission owner combines reasons and takes the tightest ceiling per measure. A named page or CLI includes the plugin name in its request tag.
-- **Admission (D8).** A plugin returns a wait reason. The engine saves it and rechecks under the run lock before opening a checkout or starting a session, including an aside. Failure to check blocks admission with a reason. A live breach interrupts the session and triggers a recheck. Once clear, continue the same step with its feedback, tries and rounds. Human answers carry text. Child completion carries a result. <!-- code: src/run/events.ts src/run/steps.ts src/run/sync.ts -->
-- **Owner files (D12).** The engine owns start.json, run.json, trace.jsonl, checks.jsonl and run inputs. A caller cannot add metadata to a run. Bench and tune write bench.json and variant.json beside their runs. Plugins keep their state under files.dir and can append evidence with engine.writeTrace. <!-- code: bench/runs.ts tune/runs.ts src/store.ts -->
-- **Reply placement (D3).** The tracker saves where to reply and looks up the destination on delivery. The current checkpoint can identify a comment. Its thread placement belongs to the tracker. If placement is missing, refuse the post visibly. A keyed start or answer can be retried after a crash between the call and its receipt. Reusing the key with different input fails. <!-- code: src/plugins/replies.ts src/plugins/posts.ts src/record.ts -->
-- **Execution.** Bind the workspace to its opener for commands, output reads, file transfer and close. Resume after the last stored output offset and require one terminal exit. Close with a fresh cleanup signal after success, failure or cancellation. The harness interprets login failures. Git owns saved versions, branch selection and publication.
-- **Recovery.** Save a checks-only continuation before rerunning checks after a base change. A restart can finish it without another agent attempt. Deliver durable status and check results with a stable key so the observer can checkpoint its own effects.
+## Request ownership
 
-## Read the examples
+| Status | Topic | Target behavior |
+| --- | --- | --- |
+| Decided ([D5](decisions.md#d5-how-many-plugins-may-answer-one-request)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
+| Decided ([D5](decisions.md#d5-how-many-plugins-may-answer-one-request)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
+| Decided ([D8](decisions.md#d8-how-does-a-plugin-pause-and-release-a-run)) | Permission to start work | One plugin combines reasons to wait and takes the tightest limit. The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
+| Decided ([D12](decisions.md#d12-where-does-experiment-metadata-live)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
+| Open ([D3](decisions.md#d3-where-does-a-reply-destination-survive-a-restart)) | Reply thread | The tracker can save the thread itself (recommended), or the engine can carry the tracker's token. |
 
-The GitHub plugin handles instances.changed. It records a counted skip for an untrusted delivery. The limits plugin owns session.checked. The Docker plugin implements six runner requests. The access plugin verifies a token. The counts plugin exposes the same count request through a tool, a page and a CLI.
+## Recovery
 
-The repair workflow runs the builder and tests, waits for a human answer, then runs the writer, judge and final tests. The answer enters through engine.tellRun. A failed check can consume a second try.
+| Status | Topic | Target behavior |
+| --- | --- | --- |
+| Decided ([D1](decisions.md#d1-what-happens-when-a-start-arrives-twice)) | Repeated start | After a lost reply, the source sends the same key and input. It gets the same run. Different input with that key fails. |
+| Decided ([U7](unsures.md#execution-and-storage)) | Workspace | The original runner handles commands, file access and close. A reader resumes output after its last saved position and receives one exit. Close uses a fresh cleanup signal after success, failure or cancellation. |
+| Decided ([D9](decisions.md#d9-what-must-survive-a-restart-when-only-checks-need-to-run-again)) | Checks | The engine saves the checks before running them. After a restart it can finish without spending another agent try. Each status or result notification carries a key so the plugin can recognize repeated delivery. |
 
-## Design baseline
+<a id="read-the-examples"></a>
 
-Today built-in plugins use definePlugin. The stack has tracker-owned reply placement, owner files for experiments and locked admission rechecks. Its session hooks can still return several answers for the engine to combine. D5 moves that composition inside one plugin. <!-- code: src/define.ts src/dispatch.ts src/plugins/runners.ts src/run/events.ts -->
+## Examples
 
-Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The proposed [SDK](#sdk) groups the types plugin authors use. The exploratory [step contract](steps.md) is a separate proposal. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
+In the [plugin examples](examples.ts), GitHub records a counted skip when the sender is untrusted. The limits plugin checks admission. The Docker plugin handles six workspace, process and file requests. The access plugin checks a token. The counts plugin returns the same count to a tool, a page and a CLI command.
 
-## Design questions
+The [repair workflow](workflow.ts) runs the builder and tests, then waits for a person. The answer becomes input for the writer. A judge and final tests check the result. A failed check can consume a second try.
 
-- Can a saved workspace still close through its original owner after configuration changes?
-- How much command output must a remote runner retain between disconnect and close?
-- Can the owner settings schema express the most complex existing agent and check keys?
-- Do the page view shapes cover time series and accessible labels?
-- Can the workflow input express parallel steps and resume checks without spending a try?
+<a id="design-baseline"></a>
+
+## Plugin types
+
+The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-in and runners. Registration supplies the settings and handler context types. The [step contract](steps.md) shows the plugin-step option in D53 (inferred).
+
+<a id="design-questions"></a>
+
+## Needs your pick
+
+Each line gives the choices in letter order and the recommendation. The [decision records](decisions.md) explain what each answer changes.
+
+- [D2](decisions.md#d2-who-interprets-a-plain-comment) Who interprets plain comments? A. the tracker plugin / B. the engine. Recommended A.
+- [D3](decisions.md#d3-where-does-a-reply-destination-survive-a-restart) Who remembers the reply thread? A. the tracker / B. the engine carries a tracker token. Recommended A.
+- [D13](decisions.md#d13-who-detects-a-rejected-model-login-and-resumes-the-run) Who wakes a run after its model login works again? A. the harness checks automatically / B. the operator resumes it. Recommended A.
+- [D14](decisions.md#d14-does-a-session-upload-need-a-permanent-copy) Who keeps new uploads after a session? A. nobody by default / B. an optional storage plugin / C. the engine always keeps a copy. Recommended A.
+- [D18](decisions.md#d18-which-workflow-version-drives-a-saved-run) Which workflow does a waiting run resume? A. its starting version / B. the edited version / C. its starting version with an explicit live-update setting. Recommended C.
+- [D42](decisions.md#d42-what-is-the-destination-of-a-subjectless-reply) What happens to a public reply without a destination? A. the caller sees a refusal / B. the caller gets a run-local result. Recommended A.
+- [D44](decisions.md#d44-how-should-parallel-steps-declare-their-report-inputs) How does a workflow declare parallel reviews? A. adjacent steps with matching dependencies / B. a group with explicit report inputs. Recommended B.
+- [D46](decisions.md#d46-input-request-name) What is the public name for sending text? A. `run.answer` / B. `run.input` / C. `run.tell`. Recommended A.
+- [D47](decisions.md#d47-word-names) Which public words should change? A. keep the present names / B. use the recommended names / C. pick exceptions by row. Recommended B.
+- [D48](unsures.md#run-identity-and-delivery) Where does a late review comment go? A. a side conversation on the finished run / B. a separate workflow / C. the tracker leaves it unanswered. Recommended B.
+- [D49](unsures.md#execution-and-storage) How much process output survives a disconnect? A. all output until close / B. a bounded window with an explicit gap. Recommended B.
+- [D50](unsures.md#execution-and-storage) What can a plugin page display? A. text and rows / B. also charts with text descriptions. Recommended B.
+- [D51](unsures.md#visitor-access) Who checks a browser visitor? A. Studio / B. shared checks in order / C. each plugin that serves a port. Recommended C.
+- [D52](unsures.md#studio-process) Who starts Studio? A. the engine / B. the operator independently. Recommended A.
+- [D53](unsures.md#execution-and-storage) Who can add a workflow step kind? A. only the engine / B. a plugin author too. Recommended A.
+- [D54](unsures.md#run-identity-and-delivery) Who indexes runs by external item? A. the engine stores the plugin and item ID / B. the starting plugin stores the mapping. Recommended B.
+- [D55](unsures.md#execution-and-storage) What happens to upload copies already on disk? A. keep them / B. offer explicit operator cleanup. Recommended A.
+- [D20](rulings.md#sessions-and-effects) Does a new session start at the spending limit? A. wait at the limit / B. wait only above the limit. Recommended A.
