@@ -180,10 +180,10 @@ one without that check.
   The added tracker-line match is the generic `label` field, not tracker behavior.
   <!-- code: src/record.ts#RunMetadata src/engine.ts#engineHandles -->
 
-- **Queued run input raises the engine ceiling by 41 lines and the tracker-line count by one:**
+- **Queued run input raises the engine ceiling by 45 lines:**
   The input request keeps a caller-keyed call until a human wait and refuses live steering.
-  The tracker-line match comes from placing the existing call on its subject. Reduce this when input
-  delivery no longer needs the source-bound call path.
+  Input receipt and delivery selection use saved run identity; legacy source-bound requests retain
+  their subject check.
   <!-- code: src/engine.ts#engineHandles src/verbs.ts#getCallOutcome -->
 
 - **Saved definitions, check recovery and served transfers raise the engine ceiling to 11,690 lines:**

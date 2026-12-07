@@ -3,7 +3,7 @@ import { type Move, type VerbCall, isRunOn } from './event.ts';
 import { type Event } from './plugins/events.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings } from './schemas.ts';
-import type { Outcome, Run, Trace } from './record.ts';
+import { isOnSubject, type Outcome, type Run, type RunRecord, type Trace } from './record.ts';
 import { isHumanWaitStep, isRunDone, type Workflow } from './workflow.ts';
 
 const Step = Schema.optionalKey(Schema.NonEmptyString);
@@ -145,12 +145,13 @@ export function pickVerbTarget(
   return why ? { why } : { verb, input, run, workflow };
 }
 
-export function getCallOutcome(w: Workflow, run: Run, call: VerbCall): Outcome | undefined {
+export function getCallOutcome(w: Workflow, run: RunRecord, call: VerbCall): Outcome | undefined {
   if (!call.source.trusted) return undefined;
   if (call.verb === 'input') {
     const human = w.steps.some(s => s.name === run.step && isHumanWaitStep(s));
     return run.status === 'waiting' && human ? { kind: 'answer', text: call.input.text ?? '' } : undefined;
   }
+  if (!isOnSubject(run)) return undefined;
   const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
   if (handler && 'apply' in handler) return handler.apply(run, call.input as never, { origin: 'engine' }, w);
   const step = w.steps.find(s => s.name === run.step);

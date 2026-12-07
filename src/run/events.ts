@@ -27,13 +27,13 @@ import { spendMeasures, type Watch } from '../result.ts';
 import { readTotal } from './totals.ts';
 import { findRunInstance } from './served.ts';
 import { formatCause } from '../read.ts';
-import { type Run, type Trace } from '../record.ts';
+import { type Run, type RunRecord, type Trace } from '../record.ts';
 
 const callWaiters = new Map<string, Set<() => void>>();
 
 export const runCallWaiters = (runDir: string) => callWaiters.get(runDir)?.forEach(wake => wake());
 
-export const queueVerbCall = (run: Run, call: VerbCall) =>
+export const queueVerbCall = (run: Pick<RunRecord, 'id' | 'step'>, call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const trace = yield* Stream.runCollect(store.read(run.id));
@@ -67,7 +67,9 @@ export const readIssueWithPull = (
       : w.branch === undefined
         ? (run.replyTo?.find(s => s.issue !== readIssueNumber(run.subject))?.issue ?? (yield* readWorkedPull))
         : findRunPull(w, run, yield* findSubjects(isRunDone(run) ? {} : { state: 'open' }))?.number;
-    const typed = findCalls(yield* Stream.runCollect(store.read(run.id)), false).map(makeCallEvent);
+    const typed = findCalls(yield* Stream.runCollect(store.read(run.id)), false)
+      .filter(call => call.verb !== 'input')
+      .map(makeCallEvent);
     const review = pull !== undefined ? yield* readSubject(pull) : undefined;
     const add = (t: Issue & { events: Event[] }) => {
       const own = typed.filter(m => ((m.on ?? m.issue) === review?.number) === (t === review));
@@ -130,7 +132,7 @@ export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[
     ['answer', 'refuse'].some(kind =>
       landed.has(getReplyKey(run.id, formatEventKey(m.on ?? m.issue ?? 0, m.input.comment || m.id), kind))
     );
-  return findUntakenCalls(trace).filter(m => !isAnswered(m));
+  return findUntakenCalls(trace).filter(m => m.verb === 'input' || !isAnswered(m));
 };
 
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, calls: readonly Pick<VerbCall, 'id'>[], why?: string) =>
@@ -153,7 +155,7 @@ export const findAnswerer = (w: Workflow, step: string) => {
   return to && 'agent' in to.does ? { wait, to, agent: to.does.agent } : undefined;
 };
 
-export const pickCallOutcome = (w: Workflow, run: Run, m: VerbCall) =>
+export const pickCallOutcome = (w: Workflow, run: RunRecord, m: VerbCall) =>
   (m.run ?? (m.verb === 'stop' && run.id)) === run.id ? getCallOutcome(w, run, m) : undefined;
 
 export const makeRunContext = (graph: Graph, plugin: string) => ({
@@ -259,7 +261,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     return { run: current, call, watches, wait: waits.length ? waits.join('; ') : undefined };
   });
 
-export const readCallOutcome = (w: Workflow, run: Run) =>
+export const readCallOutcome = (w: Workflow, run: RunRecord) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const fresh = findUntakenCalls(yield* Stream.runCollect(store.read(run.id)));

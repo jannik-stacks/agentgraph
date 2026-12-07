@@ -183,14 +183,21 @@ const findInstance = (name: string) => {
   return i;
 };
 const listNamed = (instance?: string) => getServed().filter(i => (instance ?? i.name) === i.name);
-const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
+const findRunRecord = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
   const found = (
-    await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
+    await Promise.all(
+      listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).getRecord(id)) }))
+    )
   ).flatMap(({ i, run }) => (run ? [{ i, run }] : []));
   if (found.length > 1)
     throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
   if (!found[0]) throw new Refused({ reason: `no run ${id}` });
   return found[0];
+};
+const findRun = async (given: Parameters<typeof findRunRecord>[0]) => {
+  const { i, run } = await findRunRecord(given);
+  if (!isOnSubject(run)) throw new Refused({ reason: `no subject-bound run ${given.id}` });
+  return { i, run };
 };
 const drive = async (i: ServedInstance, instruction: Instruction) => {
   if (i.unready !== undefined && !('source' in instruction && instruction.source.origin === i.tracker))
@@ -300,14 +307,14 @@ export const engineHandles = {
   ...change(engine.tellRun, 'answer'),
   ...makeHandler(engine.inputRun, async ({ id, instance, text, key, mode }, { caller }) => {
     if (mode === 'steer') throw new Refused({ reason: 'live steering is not supported' });
-    const { i } = await findRun({ id, instance });
+    const { i } = await findRunRecord({ id, instance });
     const store = readStore(i);
     const callId = getSha(JSON.stringify([caller, id, key]));
     return Effect.runPromise(
       Effect.gen(function* () {
         if (!(yield* Effect.isSuccess(store.lock(id, 'calls'))))
           return yield* new Refused({ reason: `run ${id} input is busy`, busy: true });
-        const run = yield* store.get(id);
+        const run = yield* store.getRecord(id);
         if (!run) return yield* new Refused({ reason: `no run ${id}` });
         const prior = (yield* Stream.runCollect(store.read(id))).find(t => 'call' in t && t.call.id === callId);
         if (prior && 'call' in prior) {
@@ -321,7 +328,6 @@ export const engineHandles = {
             at: new Date().toISOString(),
             verb: 'input',
             run: id,
-            issue: Number(run.subject.id),
             input: { text },
             source: { origin: caller, actor: caller, trusted: true },
           }).pipe(Effect.provideService(Store, store));
@@ -353,13 +359,8 @@ export const engineHandles = {
         throw new Refused({ reason: 'run metadata contains an invalid URL' });
       }
     }
-    const found = (
-      await Promise.all(
-        listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).getRecord(id)) }))
-      )
-    ).filter(found => found.run);
-    if (found.length !== 1) throw new Refused({ reason: found.length ? `run ${id} is ambiguous` : `no run ${id}` });
-    const store = readStore(found[0]!.i);
+    const { i } = await findRunRecord({ id, instance });
+    const store = readStore(i);
     await Effect.runPromise(
       Effect.gen(function* () {
         if (!(yield* Effect.isSuccess(store.lock(id))))
