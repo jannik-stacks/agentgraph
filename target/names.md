@@ -160,6 +160,46 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [input](#name-input) | field | changes |
 | [instances.changed](#name-instances-changed) | hook | changes |
 | [instances.read](#name-instances-read) | request | removed |
+| [checkout.chooseBase](#name-checkout-base) | name option | open |
+| [checkout.readCredential](#name-checkout-token) | name option | open |
+| [counts.countRuns](#name-counts-read) | name option | open |
+| [credential.resolveReference](#name-credential-read) | name option | open |
+| [github.setProjectField](#name-github-setfield) | name option | open |
+| [harness.prepareSession](#name-session-prepare) | name option | open |
+| [harness.readSessionOutcome](#name-session-finish) | name option | open |
+| [instance.discoverWork](#name-instances-changed) | name option | open |
+| [instance.listRuns](#name-run-list) | name option | open |
+| [on.runChanged](#name-run-change-hook) | name option | open |
+| [pull.exportPatch](#name-pull-export) | name option | open |
+| [pull.submitReview](#name-pull-review) | name option | open |
+| [release.askApproval](steps.md#step-contract) | name option | open |
+| [run.appendTrace](#name-trace-write) | name option | open |
+| [run.changed](#name-run-change-hook) | name option | open |
+| [run.checkResultSaved](#name-result-changed) | name option | open |
+| [run.interruptAttempt](#name-session-end) | name option | open |
+| [run.moveStep](#name-run-move) | name option | open |
+| [run.queueChecks](#name-run-check) | name option | open |
+| [run.readHistory](#name-run-history) | name option | open |
+| [run.setArchived](#name-run-archive) | name option | open |
+| [run.statusChanged](#name-run-change-hook) | name option | open |
+| [runner.execute](#name-command-run) | name option | open |
+| [sandbox.closeWorkspace](#name-workspace-close) | name option | open |
+| [sandbox.exec](#name-command-run) | name option | open |
+| [sandbox.openWorkspace](#name-workspace-open) | name option | open |
+| [sandbox.readProcessOutput](#name-command-replay) | name option | open |
+| [sandbox.runProcess](#name-command-run) | name option | open |
+| [session.checkAdmission](#name-session-checked) | name option | open |
+| [step.runAgent](steps.md#step-contract) | name option | open |
+| [step.runScript](steps.md#step-contract) | name option | open |
+| [step.waitForAnswer](steps.md#step-contract) | name option | open |
+| [studio.checkLogin](#name-login-check) | name option | open |
+| [tracker.findWriteReceipt](#name-subject-findwrite) | name option | open |
+| [tracker.readItemStatus](#name-subject-status) | name option | open |
+| [tracker.readSetupNotes](#name-tracker-notes) | name option | open |
+| [tracker.setItemHeader](#name-subject-setheader) | name option | open |
+| [tracker.setItemStatus](#name-subject-setstatus) | name option | open |
+| [workspace.readFile](#name-file-read) | name option | open |
+| [workspace.writeFile](#name-file-write) | name option | open |
 | [Retry ID](#name-retry-id) | name option | open |
 | [Work item](#name-work-item) | name option | open |
 | [StepAttempt](#name-step-attempt) | name option | open |
@@ -286,7 +326,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [command inputs](#name-command-inputs) | type | changes |
 | [command.env](#name-command-env) | field | same |
 | [command.replay](#name-command-replay) | request | new |
-| [command.run](#name-command-run) | request | changes |
+| [command.run (sandbox: execute one process)](#name-command-run) | request | changes |
 | [command.tools](#name-command-tools) | field | changes |
 | [comment](#name-comment) | field | changes |
 | [container](#name-container) | field | changes |
@@ -362,7 +402,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [sandbox runner](#name-sandbox-runner) | plugin role | open |
 | [runner](#name-runner) | request group | changes |
 | [runner.close](#name-runner-close) | request | changes |
-| [runner.exec](#name-runner-exec) | request | changes |
+| [runner.exec (sandbox: execute one process)](#name-runner-exec) | request | changes |
 | [runner.open](#name-runner-open) | request | changes |
 | [runner.read](#name-runner-read) | request | new |
 | [runner.replay](#name-runner-replay) | request | new |
@@ -3933,7 +3973,7 @@ Closest current operation [src/runner.ts:20](../src/runner.ts#L20). Target **new
 
 ### command.run
 
-Starts a command and streams ordered output and an exit record. The engine calls the runner that opened the directory.
+The engine asks the sandbox runner that opened the workspace to execute one process. The runner streams its output and exit record.
 
 ```ts
 (input: Rpc.Payload<typeof runner.exec>) => AsyncIterable<typeof chunk.Type>
@@ -4985,7 +5025,7 @@ Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Targe
 
 ### runner.exec
 
-This is the TypeScript member for [command.run](#name-command-run). Starts a command and streams ordered output and an exit record. The engine calls the runner that opened the directory.
+This is the TypeScript member for [command.run](#name-command-run). The engine asks the sandbox runner that opened the workspace to execute one process. The runner streams its output and exit record.
 
 ```ts
 (input: Rpc.Payload<typeof runner.exec>) => AsyncIterable<typeof chunk.Type>

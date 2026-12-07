@@ -638,9 +638,9 @@ The owner picks the public name. Until then the declaration is [run.tell](names.
 
 ## D47. Word names
 
-The owner can pick each row separately. These are proposals (inferred).
+For each request or hook, name who acts, what they act on and what they do. Each row gives the request name and any TypeScript member used for it. Step registrations are exploratory. The owner can pick each row separately. These are proposals (inferred).
 
-| Word today | Meaning | Possible confusion | Recommendation and options |
+| Word or request name | Meaning | Possible confusion | Recommendation and options |
 | --- | --- | --- | --- |
 | Instance | One configured project supplies workflows and holds their runs. | Also used for a process or an object. | Use `project instance` when describing deployment. Keep `instance` in requests. |
 | Workflow | A named definition lists steps and how to move between them. | A reader may mistake the definition for a live run. | Keep `workflow`. Use `workflow definition` beside saved run data. |
@@ -653,7 +653,73 @@ The owner can pick each row separately. These are proposals (inferred).
 | Runner | A plugin opens workspaces and executes commands there. | Sounds like the engine driving the workflow. | Use `sandbox runner`. Its status as a plugin kind is open in U21. |
 | Subject | The plugin name and its local item ID identify where a run belongs. | The word hides ownership. A reply can also need a thread within that item. | First test whether the engine needs the pair (U23). If kept, prefer `workItem`. Other options are `item`, `owner`, `origin`, `replyTo` and `subject`. Today `origin` and `replyTo` already carry other data. |
 | Key | A caller keeps one ID for the first call and all its retries. | A fresh request ID on each try would repeat the action. Settings and secrets also use “key”. | Prefer `retryId`. Alternatives are `dedupeId`, `requestId`, `idempotencyKey` and `key`. |
-| [status.changed](names.md#name-status-changed) | The engine sends plugins the run and its current step. | Status could mean an issue label. A step can change while the run stays running. | Prefer `run.statusChanged`. Other options are `run.changed` and `on.runChanged`. |
+| [status.changed](names.md#name-status-changed) (`notices.changed`) | The engine sends plugins the run and its current step. | Status could mean an issue label. A step can change while the run stays running. | Prefer `run.statusChanged`. Other options are `run.changed` and `on.runChanged`. |
+| [run.start](names.md#name-run-start) (`engine.startRun`) | Starts a workflow once for a delivery key and returns the saved run. | Could mean launch a process. The run is a workflow. | Keep `run.start`. |
+| [run.tell](names.md#name-run-tell) (`engine.tellRun`) | The engine accepts text for a human wait or queues input for an ended run. | Could mean send text straight to the harness. | Prefer `run.answer`. Alternatives are `run.input` and `run.tell` (D46). |
+| [run.move](names.md#name-run-move) (`engine.moveRun`) | Asks the engine to pass a step or send the run back. | Sounds like moving a run to another project. | Prefer `run.moveStep`. |
+| [run.stop](names.md#name-run-stop) (`engine.stopRun`) | Ends the workflow and records why. | Could mean pause. This ends the run. | Keep `run.stop`. |
+| [session.end](names.md#name-session-end) (`engine.endSession`) | Interrupts the current execution attempt. | Sounds like closing a harness conversation. | Prefer `run.interruptAttempt`. |
+| [run.resume](names.md#name-run-resume) (`engine.resumeRun`) | Asks the engine to continue a parked run. | A parked run and a parked harness session can both resume. | Keep `run.resume`. |
+| [run.restart](names.md#name-run-restart) (`engine.restartRun`) | Restarts a run, optionally at a named step. | A restart can begin at a chosen step. | Keep `run.restart`. |
+| [run.archive](names.md#name-run-archive) (`engine.archiveRun`) | Sets whether a run is archived. | The same call can also restore listing visibility. | Prefer `run.setArchived`. |
+| [run.unarchive](names.md#name-run-unarchive) (`engine.unarchiveRun`) | Restores a run to the active listing through a separate command today. | A second action hides the shared archived flag. | Remove the public request. |
+| [run.check](names.md#name-run-check) (`engine.checkRun`) | Queues named workflow checks without another agent attempt. | Could mean read the run's health. | Prefer `run.queueChecks`. |
+| [run.read](names.md#name-run-read) (`engine.readRun`) | Returns the public record of a single run. | A reader might expect the full trace. | Keep `run.read`. |
+| [run.list](names.md#name-run-list) (`engine.listRuns`) | Lists the public records in one instance. | The scope of the listing is unclear. | Prefer `instance.listRuns`. |
+| [run.history](names.md#name-run-history) (`engine.readHistory`) | Reads saved check entries and trace events together. | A noun leaves the action unclear. | Prefer `run.readHistory`. |
+| [trace.write](names.md#name-trace-write) (`engine.writeTrace`) | Appends keyed evidence to a run's history. | Write could mean replace the trace. | Prefer `run.appendTrace`. |
+| [runs.restore](names.md#name-runs-restore) (`engine.restoreRuns`) | Offers saved checkpoints for restoring an instance. | A plugin supplying checkpoints looks like the owner of recovery. | Remove the public request. |
+| [call.list](names.md#name-call-list) | Lists commands recorded for a run. | Calls could mean plugin RPCs or queued engine verbs. | Remove the public request. |
+| [instances.read](names.md#name-instances-read) (`engine.readInstances`) | Lists the projects currently served by the engine, including idle ones. | Read could mean load project settings. | Remove the public request. |
+| [instances.changed](names.md#name-instances-changed) (`notices.sync`) | Tells the discovery plugin to look for work in one configured project. | Sounds like a settings notification. | Prefer `instance.discoverWork`. |
+| [result.changed](names.md#name-result-changed) (`notices.result`) | Delivers one saved workflow check entry to the result observer. | Result could mean the whole workflow's outcome. | Prefer `run.checkResultSaved`. |
+| [session.checked](names.md#name-session-checked) (`notices.checked`) | Asks the admission plugin whether work may proceed and which usage ceilings apply. | Sounds like a completed check. The reply can block the session. | Prefer `session.checkAdmission`. |
+| [drafts.freeze](names.md#name-drafts-freeze) | Collects and validates proposed writes before settlement. | Freeze hides who settles the proposed writes. | Keep draft settlement inside the owner. |
+| [workspace.open](names.md#name-workspace-open) (`runner.open`) | Acquires a working directory for one run. | Open could mean opening an editor. | Prefer `sandbox.openWorkspace`. |
+| [workspace.close](names.md#name-workspace-close) (`runner.close`) | Releases a directory through its original runner. | Close leaves the workspace owner unclear. | Prefer `sandbox.closeWorkspace`. |
+| [command.run (sandbox: execute one process)](names.md#name-command-run) (`runner.exec`) | The engine asks the sandbox runner to execute one process. | Command also means a CLI verb, a workflow script, a plugin verb or a saved engine instruction. | Prefer `sandbox.runProcess`. Alternatives are `sandbox.exec` and `runner.execute`. |
+| [command.replay](names.md#name-command-replay) (`runner.replay`) | Reads command output after a saved offset. | Replay sounds like executing the process again. | Prefer `sandbox.readProcessOutput`. |
+| [file.read](names.md#name-file-read) (`runner.read`) | Returns workspace file bytes encoded as base64 text. | The path could belong to the plugin or the host. | Prefer `workspace.readFile`. |
+| [file.write](names.md#name-file-write) (`runner.write`) | Writes base64-encoded bytes to a workspace path. | The path could belong to the plugin or the host. | Prefer `workspace.writeFile`. |
+| [credential.read](names.md#name-credential-read) (`readCredential`) | Resolves a credential reference to a redacted secret. | Read could mean list names or inspect metadata. | Prefer `credential.resolveReference`. |
+| [tool.call](names.md#name-tool-call) | Bridges a session tool invocation to its implementation. | The tool name in the payload selects its provider. | Keep `tool.call`. |
+| [session.prepare](names.md#name-session-prepare) (`harness.prepare`) | Builds the command, environment and credential references for an agent session. | Could mean provisioning a workspace. | Prefer `harness.prepareSession`. |
+| [session.finish](names.md#name-session-finish) (`harness.finish`) | Interprets a process exit and output as a result, a question or a rejection. | Finish sounds like killing an active process. | Prefer `harness.readSessionOutcome`. |
+| [login.check](names.md#name-login-check) (`checkLogin`) | Decides whether to admit a Studio visitor, display login or refuse access. | Could refer to an agent or tracker login. | Prefer `studio.checkLogin`. |
+| [OWNER.page.read](names.md#name-type-owner-page-read) (`readPage`) | Reads one plugin's page for the selected instance, with its registered name in place of OWNER. | The owner prefix identifies which plugin supplies the page. | Keep `OWNER.page.read`. |
+| [counts.page.read](names.md#name-counts-page-read) | Studio reads the counts page for one instance. | The counts prefix identifies the example page owner. | Keep `counts.page.read`. |
+| [OWNER.cli.run](names.md#name-type-owner-cli-run) (`runCli`) | Invokes a command supplied by the named plugin. | The owner and CLI prefixes identify a plugin verb. | Keep `OWNER.cli.run`. |
+| [counts.cli.run](names.md#name-counts-cli-run) | The CLI asks the counts plugin to run its verb. | The CLI prefix distinguishes the example verb from a sandbox process. | Keep `counts.cli.run`. |
+| [counts.read](names.md#name-counts-read) | Counts the runs in one instance for the example tool, command and page. | The name omits what gets counted. | Prefer `counts.countRuns`. |
+| [git.readHead](names.md#name-git-readhead) | The git plugin resolves a reference to its commit. | Head means a Git reference here. | Keep `git.readHead`. |
+| [github.setField](names.md#name-github-setfield) | Sets or clears a field on a project board. | Field could mean part of an issue or a project card. | Prefer `github.setProjectField`. |
+| [checkout.base](names.md#name-checkout-base) | Chooses a base and branch for a workflow checkout. | A noun hides the choice of branch and base. | Prefer `checkout.chooseBase`. |
+| [checkout.token](names.md#name-checkout-token) | Provides credentials needed to access a checkout. | Token could mean a usage count. | Prefer `checkout.readCredential`. |
+| [pull.export](names.md#name-pull-export) | Exports a patch from the tracker to a checkout. | The name omits what gets exported. | Prefer `pull.exportPatch`. |
+| [pull.merge](names.md#name-pull-merge) | Merges a pull request and returns its branch and commit references. | The pull request is the object being merged. | Keep `pull.merge`. |
+| [pull.read](names.md#name-pull-read) | Reads the number and diff of a matching pull request. | Read could mean fetching a branch. The reply describes a pull request. | Keep `pull.read`. |
+| [pull.review](names.md#name-pull-review) | Submits a review and an optional line position in its comment. | Review could mean reading earlier reviews. | Prefer `pull.submitReview`. |
+| [call.place](names.md#name-call-place) | Finds the issue and run to receive a command. | Place could mean dispatch an engine verb immediately. | Remove the public request. |
+| [subject.close](names.md#name-subject-close) | Closes associated work items and returns their numbers. | Subject hides the tracker item being closed. | Remove the public request. |
+| [subject.context](names.md#name-subject-context) | Builds prompt context from the issue, discussion and current run. | Context could mean engine or plugin context. | Remove the public request. |
+| [subject.findWrite](names.md#name-subject-findwrite) | Finds the existing receipt for a proposed write. | Finding a draft differs from finding proof it was applied. | Prefer `tracker.findWriteReceipt`. |
+| [subject.read](names.md#name-subject-read) | Reads one bound work item, including its title, body and events. | Subject could mean the run or its tracker item. | Remove the public request. |
+| [subject.say](names.md#name-subject-say) | Posts text to the bound work item. | Say leaves the destination unclear. | Remove the public request. |
+| [subject.setHeader](names.md#name-subject-setheader) | Updates the summary at the top of a work item. | Header could mean an HTTP header. | Prefer `tracker.setItemHeader`. |
+| [subject.setStatus](names.md#name-subject-setstatus) | Publishes an external status with optional label names. | Tracker status and engine run status differ. | Prefer `tracker.setItemStatus`. |
+| [subject.settle](names.md#name-subject-settle) | Applies a batch of writes with their operation identities. | Settle hides which plugin applies the writes. | Remove the public request. |
+| [subject.start](names.md#name-subject-start) | Selects a workflow from tracker events and configured triggers. | Sounds like starting a run. The reply chooses a workflow. | Remove the public request. |
+| [subject.status](names.md#name-subject-status) | Computes the external issue status for a run. | Could mean the run's saved status. | Prefer `tracker.readItemStatus`. |
+| [subject.view](names.md#name-subject-view) | Builds issue views for a set of runs. | The name hides a read across several tracker items. | Remove the public request. |
+| [subject.write](names.md#name-subject-write) | Applies one proposed external write and returns its receipt. | Write could mean updating a run record. | Remove the public request. |
+| [subjects.events](names.md#name-subjects-events) | Reads tracker activity from a cursor. | The name omits the cursor read. | Remove the public request. |
+| [subjects.find](names.md#name-subjects-find) | Searches the tracker's work items using filters. | Subjects hides the tracker search scope. | Remove the public request. |
+| [tracker.notes](names.md#name-tracker-notes) | Returns the tracker's setup notes. | Notes could mean work item comments. | Prefer `tracker.readSetupNotes`. |
+| [tracker.read](names.md#name-tracker-read) | Describes the repository origin and optional local mirror and push destination. | Read hides the repository connection details. | Remove the public request. |
+| [step.agent](steps.md#step-contract) | The handler runs an agent and returns its outcome. | A kind name hides the handler action. | Prefer `step.runAgent`. |
+| [step.command](steps.md#step-contract) | The handler runs a workflow script in the sandbox. | Command could mean an engine verb. | Prefer `step.runScript`. |
+| [step.humanWait](steps.md#step-contract) | The handler waits for an answer and passes it forward. | Wait leaves the expected reply unclear. | Prefer `step.waitForAnswer`. |
+| [release.confirm](steps.md#step-contract) | The example plugin asks for approval and reads the answer on resume. | Confirm sounds like approval has already been given. | Prefer `release.askApproval`. |
 
 ### Key meanings
 

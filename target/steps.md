@@ -21,7 +21,7 @@ This exploratory design pairs a request name with a schema for the step input (i
 | Default registration (inferred) | Input | Handler |
 | --- | --- | --- |
 | `step.agent` | `{ agent: string; skill?: string }` | Prepare the harness session, collect its report and return an outcome. |
-| `step.command` | `{ run: readonly string[] }` | Ask the sandbox runner to execute the command. Map the exit and output to an outcome. |
+| `step.command` | `{ run: readonly string[] }` | Ask the sandbox runner to execute one process. Map the exit and output to an outcome. |
 | `step.humanWait` | `{ ask: string }` | Return a wait with the question. On resume, pass the answer forward. |
 
 Each handler registers once with `setup(handle)`. For example, the three default handlers could use these registrations (inferred).
