@@ -476,12 +476,13 @@ export const appendBenchResults = (
   checks: (Omit<CheckResult, 'ms'> & Partial<Pick<CheckResult, 'ms'>>)[],
   version: string,
   usd = 0
-) =>
-  Effect.runPromise(
+) => {
+  const at = new Date().toISOString();
+  return Effect.runPromise(
     appendJsonlRows(
       getRecordPath(found.data, found.run.id, 'checks'),
       checks.map((check, i) => ({
-        at: new Date().toISOString(),
+        at,
         step: 'bench',
         check: { ms: 0, ...check },
         version,
@@ -490,6 +491,7 @@ export const appendBenchResults = (
       })) satisfies CheckEntry[]
     )
   );
+};
 
 const setLimit = (yaml: string, key: string, value: number) =>
   new RegExp(`^ {2}${key}:`, 'm').test(yaml)
