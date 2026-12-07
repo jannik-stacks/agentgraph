@@ -248,6 +248,8 @@ export const engineHandles = {
   }),
   ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, host) => {
     const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    if (watch.when.measure.op === 'published' && watch.action.kind === 'request')
+      throw new Refused({ reason: 'published measure notifications are not supported; use a policy-wait action' });
     if (id === undefined && (watch.when.measure.op !== 'published' || watch.action.kind !== 'command'))
       throw new Refused({ reason: 'instance watches require a published measure and policy-wait action' });
     const store = readStore(i);

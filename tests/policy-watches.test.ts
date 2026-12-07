@@ -854,3 +854,16 @@ it('renews identical policy publications without poking an idle scheduler', asyn
   await publish(test, 2);
   expect(pokes).toBe(1);
 });
+
+it('refuses unsupported published-measure notifications explicitly', async () => {
+  const test = await observe();
+  await expect(
+    test.host.call(engine.setWatch, {
+      instance: test.instance,
+      id: 'run-7',
+      key: 'published-note',
+      when: { measure: { op: 'published', plugin: 'observer', key: 'daily' }, comparison: 'atLeast', value: 1 },
+      action: makeWatchAction(MatchedBudget, { cap: 1 }),
+    })
+  ).rejects.toThrow('published measure notifications are not supported');
+});
