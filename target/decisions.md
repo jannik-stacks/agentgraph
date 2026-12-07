@@ -54,10 +54,11 @@ The usual behaviour for a plain comment:
 
 | The run is | Example | The GitHub plugin calls | What happens |
 | --- | --- | --- | --- |
-| Waiting for a person (a question or a review) | "Use v2 of the API." | [run.tell](names.md#name-run-tell) with the text | The agent wakes up with the text as its answer. |
-| Working, with an agent session open | "Also handle the empty case." | the request that adds a message to the open session | The working agent gets the message and can change course. Today the agent only picks up new comments as news between tries; sending into an open session is part of the session work in the plan. |
-| Running a check step (tests, a judge) | "Looks fine to me." | nothing yet | The comment waits for the next step where a person is asked, so it never restarts a check. |
+| Waiting for a person (a question or a review) | "Use v2 of the API." | [run.input](#d46) | The plugin supplies input; the workflow may consume it as an answer. Today this uses `run.tell`. |
+| Working, with an agent session open | "Also handle the empty case." | [run.input](#d46) | The plugin chooses live steering or queueing. Today new comments are picked up between tries; live delivery is not implemented. |
+| Running a check step (tests, a judge) | "Looks fine to me." | [run.input](#d46) | The plugin may queue it for a later session; delivery policy and outcome are still open. |
 | Waiting for review, and the workflow says `changes_requested: back` | A review "Please add a test." | [run.move](names.md#name-run-move) with `back` | The run returns to the step that wrote the code, with the review as the reason. |
+| Stopped run | Any text | no automatic restart | Input does not start a stopped run again. |
 | Any state, from a bot or an untrusted author | Any text | nothing | Ignored. |
 
 A different tracker can register different keys and map its events to the same engine requests in its own way. The CLI calls the same requests directly, for example `agi stop 7`, and gets the same checks.
@@ -94,7 +95,7 @@ const policy = w.on.comment as Move | undefined;
 - In the target, `defaults` goes away. The GitHub plugin registers `issues`, `pull_request`, `issue_comment` and `comment`, because that is where those events come from. The folder tracker registers its own keys. `dispatch` and `conflict` describe engine features (one run starting another, and conflict repair), so the engine declares them itself.
 - The engine drops the comment logic in `getCallOutcome`, which is about 10 lines. The GitHub plugin gains the table above.
 
-**Left to build.** Move the keys into the GitHub plugin, move the comment logic there, and make "comment during a check step waits for the next person step" an explicit rule in the plugin. That rule is a target behaviour I have not checked against today's code yet.
+**Left to build.** Move comment keys and routing into the tracker plugin. Define input delivery during checks, active sessions and waits, including durable acceptance and delivery outcomes (D46, D9).
 
 ---
 
@@ -406,82 +407,13 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 ### D8. How does a plugin pause a run and let it go again?
 
-**Status.** Direction approved by you: plugins register comparisons, the engine evaluates measurements, and only matches call a handler or apply a small engine action. The first implementation is in progress; these seams are not built yet. Exact API spellings and action names remain open, and [D56](#d56) is an independent choice. A policy wait preserves the step, feedback and retry count.
+**Status.** Direction approved: plugins own policy; the engine evaluates measurements and applies a matched gate.
 
-**Today.** The runtime already has numeric measures, live watches and combined admission replies. It does not have the registration, replacement, match delivery or session-specific policy-wait interface below. The target's `run.stop` ends a run, while `session.end` interrupts and asks how to continue; neither is a policy wait. `session.stop` is not an accepted export here. [measures and watches](../src/result.ts#L47), [live watching](../src/run/live.ts), [target commands](requests.ts)
+**Built.** The first gate packet is integrated at `8e67aaf2`; 53 focused tests cover it.
 
-**Decision.** Reuse named numeric measures and six comparisons: `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`. `atLeast` matches at equality, as required by [D20](#d20). These names are illustrative; do not add arbitrary expressions or a general rule language.
+**In progress.** Handler debounce and delivery-replay work is underway, not built. D21's budget plugin and shared cross-run observation seams are also in progress.
 
-The first runtime vertical reuses the existing measure selector (`op`, `of` and `where`) for run-local values. Owner-qualified named scalars for cross-run budgets are a later D21 seam, not a built registry. The following type and request names illustrate the wider direction, not SDK declarations:
-
-```ts
-type MeasureWatch<R extends PluginRequest> = {
-  scope: { instance: string; run?: string };
-  key: string;
-  when: { measure: string; atLeast: number };
-  action:
-    | { request: R['_tag']; input: Rpc.Payload<R>; debounce?: { waitMs: number; maxWaitMs: number } }
-    | { command: 'session.wait'; why: string };
-};
-```
-
-A handler action carries a request tag and schema-checked input, like an ordinary RPC. It never serializes a JavaScript function or an RPC implementation. The SDK can check the typed pair locally; the receiving process validates the registered request and input again. Delivery also supplies match identity, registration revision, first crossing and latest snapshot, plus the triggering run and session when applicable. An instance-wide notification has no arbitrarily chosen session.
-
-The small command variant earns its place for hard limits: the engine must latch the blocker and interrupt current work without waiting for a plugin round trip. `session.wait` is a proposed missing operation, meaning a saved policy wait rather than a terminal stop or human question. It targets the sessions in the watch's scope and preserves workflow progress. Keep arbitrary engine commands out of this first variant. Handlers can still call authorized requests for reporting or other policy work.
-
-**Ownership and replacement.** A registration is identified by its instance, optional run, authenticated calling plugin and plugin-local key. `setWatch` atomically replaces that one registration and returns an opaque revision. An identical retry returns the same revision; a changed registration gets a new one. `removeWatch` takes that identity and revision, so a delayed removal cannot erase its replacement. Owners cannot replace another plugin's registration or publish another owner's measure. Native usage measures cannot be overwritten.
-
-The last accepted update wins only for that same owned key. There is no global priority system. Independent dollar, time, daily and weekly gates remain separate, even when they belong to the same plugin. Clearing or removing one gate never clears another. The plugin orders and authorizes its own configuration changes before registering them.
-
-**Changed labels.** Run 31 spent $23. GitHub interprets a trusted label change from $20 to $40, validates its ceiling and conflicts, then asks the limits plugin to replace its `usd` registration. The engine receives a number, not label syntax. The reporting handler below is optional; the direct gate already supplies a reason.
-
-```ts
-const scope = { instance: 'demo', run: '31' };
-const when = { measure: 'usage.usd', atLeast: 40 };
-await call(setWatch, {
-  scope, key: 'usd', when,
-  action: { command: 'session.wait', why: 'Run budget reached' },
-});
-await call(setWatch, {
-  scope, key: 'budget-note', when,
-  action: {
-    request: budgetReached._tag, input: { cap: 40 }, debounce: { waitMs: 100, maxWaitMs: 500 },
-  },
-});
-```
-
-**Matching and admission.** Installation and replacement evaluate the current value immediately, including an already-matched threshold. After that, a handler is notified on an unmatched-to-matched transition, rather than on every sample. A hard gate remains held while its comparison matches. A nonmatching value clears only that gate and rearms its next transition. Replacing a registration reevaluates it as a new revision; an identical retry does not create another match.
-
-Before every chargeable session, including an aside, the engine evaluates all required gates against current measurements and checks required policy readiness. Admission and registration changes are serialized: a session cannot start using an older permitted snapshot after a replacement blocks it. Every blocker is retained. A registration update or resume request schedules this complete recheck; it grants no permission by itself. Existing human waits and other admission failures still apply.
-
-For live work, latch the matched gate and stop the exact active session once. Repeated matches are harmless. A match from an older revision or an old session cannot stop its replacement. Any handler-driven action intended for the triggering session needs the same revision and session check at application time; the existing target commands do not yet carry that fence. Plugin callbacks run outside the run lock.
-
-**Optional debounce.** Handler notifications may use trailing debounce with `waitMs` and `maxWaitMs`, where `maxWaitMs >= waitMs >= 0`. Delivery is due at the earlier of the last event plus `waitMs` and the first pending event plus `maxWaitMs`. Continuous updates cannot postpone delivery beyond that bound; the maximum can shorten the quiet period. Evaluation, admission and direct engine actions are immediate. Preserve a brief crossing even if the value clears before delivery, and give the handler both the first evidence and the latest value. Replacement or removal cancels queued delivery for the old revision. Exact API spelling remains open.
-
-A failed handler delivery retains the same match identity for retry; handlers must tolerate repeated delivery. A handler-only notification is not a safety gate. Required limits use the immediate engine action, so a slow reporting handler cannot keep spending alive.
-
-**Daily and weekly budgets.** Keep [D21](#d21)'s aggregation in the budget plugin. It replays timestamped usage, deduplicates samples and saves its totals with its cursor. A narrow proposed `setMeasure` publishes an owner-qualified scalar and the usage boundary it covers; the engine compares it without learning calendar rules.
-
-```ts
-const daily = await rebuildDailyUsage(savedUsage, settings.timezone);
-const scope = { instance: 'demo' };
-await call(setMeasure, {
-  scope, key: 'dailyUsd', value: daily.usd, through: daily.cursor,
-});
-await call(setWatch, {
-  scope, key: 'daily',
-  when: { measure: 'budgets.dailyUsd', atLeast: 100 },
-  action: { command: 'session.wait', why: 'Daily budget reached' },
-});
-```
-
-The plugin owns the timezone, rollover timer, weekly aggregate, price policy and sampling cadence. Tomorrow it publishes the new daily total; a still-exhausted weekly gate continues to block. An aggregate must cover the required replay boundary before admission. Do not treat a stale aggregate as current, or a missing measurement as zero. Zero is valid only for a known empty ledger or a plugin-confirmed empty window. Unknown required values or unavailable required monitoring hold admission; lost required monitoring also interrupts live work with a reason. Delayed observations can still overshoot, and no shared spend reservation is proposed.
-
-**Ordering and restart.** Load the fixed process configuration, rebuild required ledgers, register policies, evaluate their initial values, then admit sessions. Every configured plugin completes initialization and registers its policies before work begins; a plugin with no gates explicitly completes with an empty set. A failed initialization leaves required policy readiness closed. Registrations can be rebuilt from plugin state on restart; revisions must distinguish process generations. Saved waits and match delivery obligations survive, and recovered work is rechecked after policies reinstall. Reconnection does not silently authorize an old session to keep running.
-
-For the label example: save the trusted policy update, replace the owned registration, evaluate $23 against $40, then recheck every gate before scheduling a session. For a live crossing: save the match and blocker, interrupt the current session, then deliver any reporting notification. For a daily rollover: replay through the required boundary, save and publish the new aggregate, then recheck daily and weekly gates. These are required orderings, not runtime guarantees already proved by these sketches.
-
-**Implementation.** Start with owned replacement and removal, immediate evaluation, admission and a live policy wait. Follow with bounded trailing handler debounce, delivery replay and restart. The first vertical uses the existing run-local measure selector. Named scalar publication and cross-run aggregation belong to the separate D21 stage. The registration names, session-wait command and debounce spelling remain proposed. Each stage needs its stated proofs before it is called built; D56 remains a separate choice about declaring request handlers.
+**Still open.** Exact public names and the full combined runtime proof. Delivery replay and D21 aggregation must not be described as built. [D56](#d56) remains a separate handler-declaration choice.
 
 ---
 
@@ -634,46 +566,11 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 ### D14. Where do uploaded files live after delivery?
 
-**Status.** Decided by you: the runner owns its workspace files, receiving plugins choose their own retention, and the engine releases temporary transfer data after delivery. Existing archived uploads stay under [D55](#d55).
+**Status.** Decided: the runner owns its workspace files; the receiving plugin chooses retention; the engine releases temporary transfer data after receipt. Existing archives remain under [D55](#d55).
 
-**Today.** An agent uploads image bytes to the tool server. It keeps a one-use session reference and also writes a permanent copy under the engine data directory's `files/<hash>`. Reading the reference consumes the session copy; closing the session clears unused references. The trace records transfer metadata. This duplicates bytes beyond their delivery lifetime. [session uploads](../src/tools.ts#L73), [engine copy](../src/store.ts#L247)
+**Built.** Served-byte delivery, temporary retention and receiver receipts are integrated at `f91ae9b9`. The focused suites report 88 delivery tests and 43 receipt checks.
 
-**Where the data belongs.**
-
-| Data | Owner and lifetime |
-| --- | --- |
-| Original screenshot or other workspace file | The runner owns its disk and recycling policy. A plugin can request cleanup under its normal lifecycle; the engine does not prescribe retention until merge or close. |
-| Bytes temporarily passing through the engine | Only for routing to the receiver. Release them when receipt succeeds, or when the bounded transfer is abandoned. No new permanent engine copy. |
-| A copy received by GitHub or another plugin | That plugin chooses where to put it, whether to retain it and how to retry its own later publication. |
-| Run trace and check records | Durable engine data, separate from runner files. Transfer metadata in a trace does not promise that the original file bytes remain available. |
-
-Still needed: send file contents from the runner to a plugin running in another process. Release temporary engine copies after delivery or when the transfer is abandoned. Existing archives stay untouched.
-
-**Transport options for review.** These three sketches are alternatives, not selected SDK requests. The receiver chooses whether its receipt promises delivery into memory or a durable saved copy. An RPC response alone does not establish durable storage. Release temporary routing bytes only after that agreed receipt, or after bounded retries are abandoned with an explicit failure. Runner originals and existing archives remain untouched.
-
-**A. Bounded bytes relay (recommended).** Send a size-limited byte payload through the existing transport. This is the smallest useful option for screenshots and small attachments; reject oversized input clearly.
-
-```ts
-const file = await readRunnerFile({ workspace, path, maxBytes });
-const receipt = await deliverBytes({ transfer, receiver: 'github', base64: file.base64 });
-await releaseTransfer({ transfer, receipt });
-```
-
-**B. Streaming relay.** Relay bounded chunks with backpressure when larger files justify the added protocol. A completed stream still needs the receiver's receipt.
-
-```ts
-const stream = await openRunnerFile({ workspace, path });
-const receipt = await relayToPlugin({ transfer, receiver: 'github', stream });
-await releaseTransfer({ transfer, receipt });
-```
-
-**C. Direct short-lived runner URL.** The plugin fetches from the runner, then acknowledges receipt. This avoids engine byte relay but adds authenticated reachability, URL expiry and retry handling.
-
-```ts
-const download = await createDownload({ workspace, path, expiresInMs });
-const receipt = await pluginFetch({ transfer, receiver: 'github', download });
-await closeDownload({ transfer, receipt });
-```
+**Remaining.** Combined runtime validation is running at `54c5cf79` and is not green. Keep the receiver's retained copy and the runner's original separate from the engine's temporary transfer bytes.
 
 ---
 
@@ -711,7 +608,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the approved [D8 admission and interrupt direction](#d8) remains to be implemented.
+**Status.** Decided: the budget plugin aggregates usage across runs. Its plugin and shared observation seams are in progress, not built; D8 admission is partially integrated and its delivery worker remains in progress.
 
 **Today.** Saved usage measures and live watches operate per run. The target offers `run.list`, `run.history` and admission usage, but no replayable live usage observation across runs. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
@@ -755,7 +652,7 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 **Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
 
-**Left to build.** Specify the smallest usage read/observation contract with stable identity and replay position, then prove two concurrent runs, a repeated sample, a missed update, a day boundary and restart. Keep the aggregate in plugin state, not the engine's run schema. No runtime change has been made.
+**In progress.** Specify the smallest usage read/observation contract with stable identity and replay position, then prove two concurrent runs, a repeated sample, a missed update, a day boundary and restart. Keep the aggregate in plugin state, not the engine's run schema.
 
 ---
 
@@ -851,7 +748,7 @@ steps:
     container: { readonly: true }
 ```
 
-The runner interprets this shape, transfers or mounts the named workspace, and refuses constraints it cannot enforce. A read-only command still sees changes written by other commands to a shared writable workspace. Current command requests already carry runner limits; Docker and remote-runner behavior is not yet verified across all fields. [src/requests.ts:305-310](../src/requests.ts#L305), [src/plugins/runners/remote.ts:19-24](../src/plugins/runners/remote.ts#L19)
+The runner interprets this shape, transfers or mounts the named workspace, and refuses constraints it cannot enforce. See the [workspace handoff design](workspace-providers.md) for cross-runtime identity, transfer receipts and recovery. A read-only command still sees changes written by other commands to a shared writable workspace. Current command requests already carry runner limits; Docker and remote-runner behavior is not yet verified across all fields. [src/requests.ts:305-310](../src/requests.ts#L305), [src/plugins/runners/remote.ts:19-24](../src/plugins/runners/remote.ts#L19)
 
 ---
 
@@ -1103,36 +1000,13 @@ const id = /(?:#discussion_r|#issuecomment-|#r|^)(\d+)$/.exec(gh)?.[1];
 
 ### D46. What is the request that sends text to a run called?
 
-**Status.** Your call.
+**Status.** Decided: call it `run.input`. It accepts text for an active or waiting run; it is not limited to answering a human question.
 
-**The situation.** A plugin sends text to a run when a person answers it, for example when someone on GitHub replies to the run's question. Today this request is called `run.tell`. You asked whether "tell" means the text goes to the running agent or to the engine. It goes to the engine. The engine hands it to the next agent step as the answer. It is never typed into a live agent session (that would be the separate message request from D2).
+**Today.** The legacy `run.tell` treats text as an answer, refuses a busy run, and can reopen an ended run with a human-wait step. This is existing behavior, not the target contract. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
 
-**Today.** What the engine does with the text depends on the run. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
+**Target.** A plugin may steer an active session or queue input for a later session. A stopped run is not automatically restarted. D2 leaves that delivery choice with the plugin.
 
-| The run is | What happens to the text |
-| --- | --- |
-| Waiting for a person | It becomes the answer, and the run continues. |
-| Working, or waiting on the engine | Refused: "run 31 is busy". |
-| Ended, and its workflow has a step that asks a person | Saved, and the run opens again to answer it. |
-| Ended, with no such step | Refused: "nothing can answer run 31". |
-
-```ts
-if (run.status === 'waiting' && run.waiting && 'on' in run.waiting && run.waiting.on !== 'engine' && !human)
-  return yield* refuse(`run ${run.id} is busy`, true);
-if (!isRunDone(run)) return undefined;
-if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
-  return yield* refuse(`nothing can answer run ${run.id}`);
-```
-
-**Options.**
-
-- **A. `run.answer`.** It says what the text is for: answering a run that waits for a person.
-- **B. `run.input`.** It says what is sent, but not when it is accepted.
-- **C. Keep `run.tell`.**
-
-**Recommendation.** A. Every case where the text is accepted is an answer to a question from the run.
-
-**Your call.** `run.answer` (A), `run.input` (B), or keep `run.tell` (C)?
+**Still open.** The request shape, how acceptance differs from delivery, delivery failure outcomes, and durable input acceptance remain to be designed and proved. D9 covers the crash boundary. No runtime API change is made by this decision.
 
 ---
 
@@ -1142,7 +1016,7 @@ if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
 
 ### D47. Which names change?
 
-**Status.** Your call, row by row.
+**Status.** Partly decided. D46 uses `run.input`; the work-item and caller-key rows below are clarified. The session type name remains open.
 
 **The situation.** Plugin authors learn what the engine does from its names. Some names hide what they act on. For example, `session.end` stops the current try of a step, even when the step runs a shell script and no agent session exists.
 
@@ -1154,9 +1028,7 @@ stopRun: changeRun('run.stop', Why),
 moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
 ```
 
-**How to answer.** The table below has one row per word or request: what it means today, how it confuses people, and the name I recommend. Mark only the rows you disagree with. Every row you leave unmarked takes the recommended name. D46 is the `run.tell` row, decided on its own.
-
-**Your call.** Which rows do you want different from the recommendation?
+**How to read this table.** Approved rows are stated directly. `AgentSession` and `HarnessSession` remain alternatives; other recommendations remain open unless marked decided. D46's request name is settled separately.
 
 ---
 
@@ -1177,9 +1049,9 @@ One row per word or request. "Keep" means no change. "Remove" means the request 
 | run | One pass of one workflow, such as run 31 on issue 7. | "Run" is also a verb, as in "run a command". | Keep `run`. |
 | step | One named part of a workflow, such as `build`. | A second try of a step can sound like a second step. | Keep `step`. |
 | attempt | One try of a step. Run 31 may be on attempt 2 of `build`. | Can mean a retried request, or a whole run. | `StepAttempt` as the type name. |
-| session | One agent conversation, opened by the harness. | Studio logins and command streams also have session IDs. | `AgentSession` as the type name. |
-| subject | The plugin plus its item ID that a run belongs to, such as GitHub issue 7 (D54). | The word does not say it is the item in a tracker. | `workItem`. |
-| key | The ID a caller sends so a repeated call does not do the work twice (D1). | "Key" also means a setting name, an API key, or a YAML key. | `retryId`. See below. |
+| session | One harness conversation. | Studio logins and command streams also have session IDs. | Open: `AgentSession` or `HarnessSession`. |
+| subject | An opaque plugin-owned work reference, such as `{ plugin, id }` (D54). | The reference is distinct from its scalar ID. | `WorkItemRef` for the pair; `WorkItemId` for the scalar ID. |
+| key | A caller-supplied reconciliation or idempotency identity (D1). | Other uses of “key” have different meanings. | Keep `key` for this use, like a React key; do not rename every caller key to `retryId`. |
 
 ---
 
@@ -1188,7 +1060,7 @@ One row per word or request. "Keep" means no change. "Remove" means the request 
 | Today | What it does | Recommended | Why |
 | --- | --- | --- | --- |
 | [run.start](names.md#name-run-start) | Starts a workflow once per key and returns the run. | Keep. | Clear already. |
-| [run.tell](names.md#name-run-tell) | Gives a person's text to a run that waits for it. | Your pick in D46. | |
+| [run.input](#d46) | Accepts text for an active or waiting run. | Decided in D46; delivery policy and outcome remain open. | |
 | [run.move](names.md#name-run-move) | Passes the current step, or sends the run back. | `run.moveStep` | "Move a run" sounds like moving it to another project. |
 | [run.stop](names.md#name-run-stop) | Ends the run for good and saves why. | Keep. | |
 | [session.end](names.md#name-session-end) | Stops the current attempt, even for a step with no agent. | `run.interruptAttempt` | There may be no session to end. |
@@ -1235,7 +1107,7 @@ Most of these become the tracker's own business after Move 1, so they stop being
 | Today | What it does | Recommended | Why |
 | --- | --- | --- | --- |
 | [subject.read](names.md#name-subject-read), [subjects.find](names.md#name-subjects-find), [subjects.events](names.md#name-subjects-events), [subject.view](names.md#name-subject-view), [subject.context](names.md#name-subject-context) | Read issues, search them, read new activity, and build prompt text from them. | Remove. | Only the tracker reads its items (Move 1). |
-| [subject.start](names.md#name-subject-start), [call.place](names.md#name-call-place) | Pick the workflow for an event, or the run for a comment. | Remove. | The tracker calls `run.start` or `run.tell` itself (D2). |
+| [subject.start](names.md#name-subject-start), [call.place](names.md#name-call-place) | Pick the workflow for an event, or the run for a comment. | Remove. | The tracker calls `run.start` or `run.input` itself (D2). |
 | [subject.write](names.md#name-subject-write), [subject.settle](names.md#name-subject-settle), [subject.say](names.md#name-subject-say), [subject.close](names.md#name-subject-close) | Post comments, apply a batch of writes, close issues. | Remove. | The tracker posts its own writes (D3). |
 | [subject.findWrite](names.md#name-subject-findwrite) | Finds the proof that a write was already posted. | `tracker.findWriteReceipt` | Says what it finds. |
 | [subject.setHeader](names.md#name-subject-setheader) | Updates the summary at the top of an issue. | `tracker.setItemHeader` | "Header" can mean an HTTP header. |
@@ -1272,11 +1144,11 @@ These matter only if D53 lets plugins add step kinds.
 
 ### What "key" means today
 
-The word "key" means eight different things in the code, which makes D1 hard to read. With the recommended names, each use gets its own word.
+Keep `key` for caller-supplied reconciliation and idempotency, much like a React key. Name other key-like values by their role; do not replace this use with a blanket `retryId`.
 
 | Where "key" is used today | Example | Recommended word |
 | --- | --- | --- |
-| The ID a caller repeats so a start or change happens once | `github:7:ready` on `run.start` | retry ID |
+| Caller-supplied reconciliation or idempotency identity | `github:7:ready` on `run.start` | key |
 | A tracker's ID for one incoming comment or label | GitHub comment 42 | delivery ID |
 | The ID of one notice the engine sends, or one write a plugin posts | the notice "run 31 finished" | notice ID, write ID |
 | The YAML keys a plugin registers | `issue_comment:` under `on:` | setting |
