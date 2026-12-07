@@ -501,18 +501,14 @@ For the label example: save the trusted policy update, replace the owned registr
   <run-id>/checks.jsonl
 ```
 
-Saved `pendingChecks` and `checkRequest` let accepted manual checks resume after restart. Recovery compares saved results before clearing completed pending names. This covers that path only; it does not establish a general acceptance protocol for every engine operation. <!-- code: src/record.ts#RunFields src/run/check.ts#runPendingChecks -->
+Saved `pendingChecks` and `checkRequest` let accepted manual checks resume after restart. Recovery matches saved results to the current check version before clearing completed pending work. This covers that path only; it does not establish a general acceptance protocol for every engine operation. <!-- code: src/record.ts#RunFields src/run/check.ts#runPendingChecks -->
+
+Illustrative recovery sketch, not a runtime API:
 
 ```ts
-const completed = new Set(
-  request ? (yield* store.readChecks(accepted.id)).slice(request.after)
-    .filter(entry => entry.item === undefined && entry.later &&
-      entry.version === (saved.checks[entry.check.check]?.version ?? ''))
-    .map(entry => entry.check.check) : []
-);
+if (savedResult.matches(work)) markComplete('tests');
+else runCheck('tests', work);
 ```
-
-The proposed handoff starts with plugin-owned policy and a saved receipt; these names illustrate the flow, not current exports:
 
 **Ownership.** The plugin saves its event cursor, work identity (such as pull request, base and head), branch policy, pending handoff key and receipts for its external effects. It decides whether to update a branch and which engine request to retry. The engine saves accepted operation input, progress and results, bound to the work they describe. The runner or effect owner saves workspace/process identity or its own receipt when needed to reconnect or determine whether repeating an effect is safe. The engine does not inspect pull requests or choose a base branch.
 
@@ -779,11 +775,9 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 ### D36. What must stay true when an agent's tool call writes somewhere?
 
-**Status.** Decided: refusals stay visible, and no write happens twice.
+**Status.** Decided: every runner connects agent tools directly. A refusal reaches the agent and fails the step; replaying calls after a session is retired.
 
-**The situation.** An agent calls plugin tools that write outside, for example "post this comment on pull request 12". The plugin can refuse, for example when the comment would land in the wrong place. That refusal must reach the agent and fail the step, so nobody thinks the comment was posted.
-
-**Today.** Most runners give the agent a direct connection to the tools. The box runner cannot, so it uses the workaround from the runner section. The agent writes its calls into its reply, and the engine makes them after the session ends. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288)
+**Today.** The box runner still replays tool calls after the session ends. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288)
 
 ```ts
 const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
@@ -791,11 +785,7 @@ const { refused, reply } =
   replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
 ```
 
-**Example.** The agent on issue 7 calls the comment tool with "Added the test in `tests/empty.test.ts`". The GitHub plugin finds no saved thread for it and refuses (see D3). The step fails with "reply target is missing", the next try sees that reason, and nothing is posted twice.
-
-**Decision.** Every runner gives the agent a direct connection to its tools. A refused write fails the step with the plugin's reason. The workaround that replays calls after the session goes away.
-
-**Left to build.** Direct tool connections for the box runner, and a test of a refused write through a remote runner.
+**Acceptance.** Refused writes fail with the plugin's reason, and nothing is applied twice. The remote runner gets a direct tool connection and a refusal-path test before replay is removed.
 
 ---
 
@@ -803,24 +793,9 @@ const { refused, reply } =
 
 ### D37. What happens to old workflow fields?
 
-**Status.** Decided: no compatibility code. A field is either read or rejected.
+**Status.** Decided: keep fields with readers; remove only fields whose input and reader search is complete.
 
-**The situation.** Workflow files collect fields over time. When a field stops doing anything, an old workflow file might still contain it.
-
-**Today.** Some fields that look unused are still read. For example, `needs` on a step is turned into the list of reports that step reads, so removing it would change what the review step sees. [src/workflow.ts:169-171](../src/workflow.ts#L169)
-
-```ts
-...(s.needs !== undefined && { reads: s.needs }),
-...(beside.length > 0 && { beside }),
-```
-
-**Example.** A repair workflow has a `review` step with `needs: [build]`. If `needs` were dropped without checking, the review agent would no longer see the build report.
-
-**Decision.** Go through the fields one by one. A field the engine still reads stays. A field nothing reads is removed, and a workflow that still uses it fails to load with a message naming the field and what to use instead. There is no code that quietly keeps old fields working. Existing workflow files are updated by hand.
-
-**Why.** Compatibility code is not wanted yet. A clear load error is simpler than a reader for old fields.
-
-**Left to build.** The field-by-field check. These need one each: issue branches, feedback restarts, milestone and auth settings, `agent` on a workflow, `returns` and `reads` on a step, and `session` on an agent.
+Before removing a field, record its reader, replacement and load error in [field retirement](field-retirement.md). Unknown fields must fail with their path; document a replacement when one exists, then update existing files by hand. The inventory is checked against runtime `fe20d7a6`; uncertain external or plugin use stays marked unproven.
 
 ---
 
@@ -828,25 +803,7 @@ const { refused, reply } =
 
 ### D38. When does a plugin need a new kind of engine request?
 
-**Status.** Decided: build features from existing requests first, and add a new one only when an example shows something is missing.
-
-**The situation.** Plugin authors ask for more than the engine offers today: a run that starts a child run and waits for its result, work without a checkout, actions by a Studio visitor, or a tool that keeps running between sessions.
-
-**Today.** All agent work goes through a workspace that the engine opens and is sure to close. [src/sandbox.ts:57-61](../src/sandbox.ts#L57)
-
-```ts
-const work = yield* Effect.acquireRelease(
-  send(OpenWorkspace, { ...at, owner: startHeartbeat() }),
-  work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
-  { interruptible: true }
-);
-```
-
-**Example.** The json-files plugin wants item 7 to start a child run that reads `input.txt` and reports "Tests passed". That already works with existing requests: `run.start` with the parent, then the child's report reaches the parent as text. A typed result that must survive a restart would need a new request, but only once an example shows plain text is not enough.
-
-**Decision.** Each new request needs an example plugin that cannot be built without it.
-
-**Why.** Every request is a promise to plugin authors. The fewer, the simpler.
+**Status.** Decided: compose plugins from existing requests first. Add an engine request only when a runnable example shows a missing capability.
 
 ---
 
@@ -854,7 +811,7 @@ const work = yield* Effect.acquireRelease(
 
 ### D39. Where does a tracker keep comments it is holding back?
 
-**Status.** Decided: in the tracker's own files, as today.
+**Status.** Decided: the plugin owns waiting, retry timing and receipts in its private files; accepted work is then recovered by the engine under D9.
 
 **The situation.** People often post a few comments in a row. The folder tracker waits until they stop, then hands the whole burst over at once. After a restart, it must still have the held comments and must not deliver one twice.
 
@@ -869,7 +826,7 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 **Example.** Issue 7 gets "Use v2" and, two seconds later, "Also test empty input". The tracker holds both. It restarts during the wait, reads `held.json`, and delivers both comments together, once.
 
-**Decision.** Waiting and retrying are the tracker's business, so it keeps them in its own files. The engine's run records hold none of it.
+**Decision.** The plugin keeps held events, retry state and delivery receipts in private files. Once the engine accepts a handoff, the engine owns recovery of that operation; the plugin advances its cursor from the saved outcome.
 
 **Left to build.** A test for a crash after a post but before the receipt is saved.
 
@@ -879,26 +836,22 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 ### D40. Who makes sure a command really runs without network or read-only?
 
-**Status.** Decided: the runner enforces what the command asks for, or refuses it.
+**Status.** Proposed; syntax not selected. A runner must apply requested limits or refuse with a reason. The engine stays runner-neutral.
 
-**The situation.** A step can ask for limits: no network, a read-only workspace, memory and time limits. Those only mean something if the runner (Docker, the box runner, Modal) actually applies them.
+Use one workflow default container for harnesses, checks and commands, with optional stricter per-command constraints. Make workspace sharing explicit: a shared mount exposes the same files, and writable shared files are not isolation. No common files are copied implicitly.
 
-**Today.** Each command request carries these limits. [src/requests.ts:305-310](../src/requests.ts#L305) The box runner refuses a custom image and memory or CPU limits, and passes network and read-only through. [src/plugins/runners/remote.ts:19-24](../src/plugins/runners/remote.ts#L19) No test checks that each runner applies each field.
+Proposed shape only:
 
-```ts
-profile: Schema.Struct({
-  network: Schema.Literals(['none', 'proxy', 'open']),
-  readonly: Schema.optionalKey(Schema.Literal(true)),
-  limits: Schema.optionalKey(CommandLimits),
-  tools: Schema.optionalKey(Schema.Struct({ url: Schema.String, host: Schema.String })),
-}),
+```yaml
+runtime:
+  container: { image: acme/agent:stable, network: none }
+  workspace: { mount: shared }
+steps:
+  review:
+    container: { readonly: true }
 ```
 
-**Example.** A review step on issue 7 runs with `network: none` and `readonly: true`, so it can read the patch but change nothing and send nothing out. The Docker runner applies both. A runner that cannot cut the network refuses the command with a reason, the same way `workspace.open` refuses (see the runner section).
-
-**Decision.** Keep these fields on the command request. A runner applies each one or refuses the command. It never quietly ignores one.
-
-**Left to build.** A test per runner that each limit is applied.
+The runner interprets this shape, transfers or mounts the named workspace, and refuses constraints it cannot enforce. A read-only command still sees changes written by other commands to a shared writable workspace. Current command requests already carry runner limits; Docker and remote-runner behavior is not yet verified across all fields. [src/requests.ts:305-310](../src/requests.ts#L305), [src/plugins/runners/remote.ts:19-24](../src/plugins/runners/remote.ts#L19)
 
 ---
 
