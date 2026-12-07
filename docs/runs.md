@@ -72,6 +72,8 @@ Tracker checkpoints restore run identity and position. They do not contain workf
 
 Plugins can call `engine.setRunMetadata` to replace their own display facts on a run. The engine chooses the namespace from the caller. Each fact has a short single-line label and value and an optional HTTP or HTTPS URL; a plugin may send up to 32 facts and 16 KiB at once. The request refuses a busy run. Studio displays these facts on the run page. They do not determine run ownership or behavior. Plugins keep private receipts and retry data in their own files folder. Old `meta` fields on disk are ignored. <!-- code: src/record.ts#RunRecord src/requests.ts#engine src/engine.ts#engineHandles src/plugin.ts#makePluginFiles -->
 
+`engine.inputRun` queues text under a caller-scoped key. Retrying that key and text returns the same call; reusing the key with other text is refused. Queued input waits for a human wait and does not interrupt an active step. Live steering is not supported. Input still queued when a run ends stays in its call history; the engine does not restart the run to deliver it. <!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/verbs.ts#getCallOutcome -->
+
 ## Run labels
 
 `agi label` appends a key and value to `labels.jsonl` under a lock. A null value removes the label. Keys start with a lowercase letter, allow lowercase letters, digits and hyphens, and have at most 32 characters. Values have 1 to 128 characters on one line. Result groups can use explicit labels or derive `engine`, `image`, `config` and `harnesses` from the run versions. Explicit values win. <!-- code: src/labels.ts#writeRunLabels src/labels.ts#makeVersionLabels src/store.ts#appendJsonlRows bin/results.ts#readRunResults -->
@@ -87,7 +89,7 @@ Plugins can call `engine.setRunMetadata` to replace their own display facts on a
 | `tried`, `handled`                  | Failed aside attempts and completed handling or refusals.                                                                                          |
 | `plugin`, `data`                    | A line a plugin wrote with `writeTrace`. `data` is the plugin's own JSON.                                                                          |
 
-The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/record.ts#Trace src/schemas.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/start.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
+The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/record.ts#Trace src/schemas.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/events.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
 
 ## Totals
 

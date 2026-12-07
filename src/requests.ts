@@ -300,6 +300,16 @@ export const engine = {
     text: Schema.NonEmptyString,
     comment: Schema.optionalKey(CommentId),
   }),
+  inputRun: Rpc.make('run.input', {
+    payload: {
+      ...RunId,
+      text: Schema.NonEmptyString,
+      key: Schema.NonEmptyString,
+      mode: Schema.optionalKey(Schema.Literals(['queue', 'steer'])),
+    },
+    success: Schema.Struct({ id: Schema.String, status: Schema.Literal('queued') }),
+    error: Refused,
+  }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),

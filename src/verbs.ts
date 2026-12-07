@@ -147,6 +147,10 @@ export function pickVerbTarget(
 
 export function getCallOutcome(w: Workflow, run: Run, call: VerbCall): Outcome | undefined {
   if (!call.source.trusted) return undefined;
+  if (call.verb === 'input') {
+    const human = w.steps.some(s => s.name === run.step && isHumanWaitStep(s));
+    return run.status === 'waiting' && human ? { kind: 'answer', text: call.input.text ?? '' } : undefined;
+  }
   const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
   if (handler && 'apply' in handler) return handler.apply(run, call.input as never, { origin: 'engine' }, w);
   const step = w.steps.find(s => s.name === run.step);

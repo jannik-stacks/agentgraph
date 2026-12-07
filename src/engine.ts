@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { getSha } from './hash.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { readUsageSamples } from './run/usage.ts';
 import { makeHandler } from './define.ts';
 import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
-import { findRouter, readRunSpend, writeReceivedEvents } from './run/events.ts';
+import { findRouter, queueVerbCall, readRunSpend, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
 import { type Instruction, isRunOn, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
@@ -295,6 +296,38 @@ export const engineHandles = {
     );
   }),
   ...change(engine.tellRun, 'answer'),
+  ...makeHandler(engine.inputRun, async ({ id, instance, text, key, mode }, { caller }) => {
+    if (mode === 'steer') throw new Refused({ reason: 'live steering is not supported' });
+    const { i } = await findRun({ id, instance });
+    const store = readStore(i);
+    const callId = getSha(JSON.stringify([caller, id, key]));
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        if (!(yield* Effect.isSuccess(store.lock(id, 'calls'))))
+          return yield* new Refused({ reason: `run ${id} input is busy`, busy: true });
+        const run = yield* store.get(id);
+        if (!run) return yield* new Refused({ reason: `no run ${id}` });
+        const prior = (yield* Stream.runCollect(store.read(id))).find(t => 'call' in t && t.call.id === callId);
+        if (prior && 'call' in prior) {
+          if (prior.call.input.text !== text)
+            return yield* new Refused({ reason: 'input key already used with different text' });
+        } else {
+          if (isRunDone(run) || run.archived || run.pendingStart)
+            return yield* new Refused({ reason: `run ${id} cannot accept input while ${run.status}` });
+          yield* queueVerbCall(run, {
+            id: callId,
+            at: new Date().toISOString(),
+            verb: 'input',
+            run: id,
+            issue: Number(run.subject.id),
+            input: { text },
+            source: { origin: caller, actor: caller, trusted: true },
+          }).pipe(Effect.provideService(Store, store));
+        }
+        return { id: callId, status: 'queued' as const };
+      }).pipe(Effect.scoped)
+    );
+  }),
   ...change(engine.endSession, 'cancel'),
   ...change(engine.stopRun, 'stop'),
   ...change(engine.moveRun, 'move'),

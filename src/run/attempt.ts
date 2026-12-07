@@ -27,6 +27,7 @@ import {
   readQueuedOutcome,
   writeReceivedEvents,
   writeHandled,
+  queueVerbCall,
   waitForCall,
   isDeliveredTo,
 } from './events.ts';
@@ -34,7 +35,7 @@ import { readTotal } from './totals.ts';
 import { runDraftHooks } from './live.ts';
 import type { FreezeDrafts } from '../requests.ts';
 import type { Rpc } from 'effect/rpc';
-import { findUndispatchable, pickCallRun, queueVerbCall, readOwner, startParts, startWorkflowRun } from './start.ts';
+import { findUndispatchable, pickCallRun, readOwner, startParts, startWorkflowRun } from './start.ts';
 import { type Services, makeAgentSessionSpec, findReplay, startRunTools, runShell, runSession } from './execute.ts';
 import { writeTraces, makeScriptEnv, tracesPrompt, runStepChecks, getFrozenPath, readFrozen } from './check.ts';
 import { readCheckoutDiff, findFanOutItems, defaultEachMax } from './checkout.ts';

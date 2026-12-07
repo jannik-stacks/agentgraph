@@ -33,10 +33,11 @@ import {
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
+  queueVerbCall,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, startPendingRun, queueVerbCall, startWorkflowRun } from './start.ts';
+import { findResumedStart, startPendingRun, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { PickStart } from '../plugins/start/requests.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';

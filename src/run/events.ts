@@ -33,6 +33,14 @@ const callWaiters = new Map<string, Set<() => void>>();
 
 export const runCallWaiters = (runDir: string) => callWaiters.get(runDir)?.forEach(wake => wake());
 
+export const queueVerbCall = (run: Run, call: VerbCall) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const trace = yield* Stream.runCollect(store.read(run.id));
+    if (!trace.some(t => 'call' in t && t.call.id === call.id))
+      yield* store.trace(run.id, { at: call.at, step: run.step, call });
+  });
+
 export const waitForCall = (runDir: string) =>
   Effect.callback<void>(resume => {
     const waiters = callWaiters.get(runDir) ?? new Set();

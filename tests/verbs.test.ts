@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { queueVerbCall } from '../src/run/start.ts';
+import { queueVerbCall } from '../src/run/events.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { begin } from '../src/workflow.ts';
 import type { Subjects } from '../src/subjects.ts';
