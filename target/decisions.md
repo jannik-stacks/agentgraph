@@ -205,13 +205,17 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 - One plugin per request name. A duplicate fails at load.
 - To use two sources, such as GitHub issues and a folder, you write one small plugin that asks both and answers once.
-- Each source plugin reads its own instance files and reports when it is ready.
+- Each source plugin reads its own instance files and tells the engine when it next has work due.
 - "The tracker" stops being a special plugin. Every write goes to the plugin that owns the run's work item.
 - A write is refused when the run belongs to a different plugin.
 
 **Built.** The duplicate check and the refused writes.
 
-**Left to build.** An example plugin that combines two sources, the per-plugin instance files and readiness report (the plan task defines exactly what readiness means), and making "the tracker" an ordinary plugin.
+**Left to build.**
+
+- Make "the tracker" an ordinary plugin: no code picks one plugin as the tracker any more, and each tracker reads its own instance files.
+- Each tracker tells the engine when it next has work due, for example "the folder tracker holds two comments until 14:05". The engine waits for the earliest of these before it exits or checks again.
+- Lower priority: a tiny example plugin that combines two sources and answers once.
 
 <a id="c1-should-local-admission-policies-form-a-chain"></a>
 <a id="c1"></a>

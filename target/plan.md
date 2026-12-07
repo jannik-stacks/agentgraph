@@ -77,6 +77,8 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | Task | Change | Comes from | Size | Check |
 | --- | --- | --- | --- | --- |
 | S1 | Add a top-level `groups` key. A plugin's `group` names one of them, and `container` on a grouped plugin is refused. | [D4](decisions.md#d4) | S | Two plugins in one group share one container. An unknown group name and a `container` on a grouped plugin each fail the load with a message naming the plugin. |
+| S2 | No code picks one plugin as "the tracker". Each tracker reads its own instance files and reports when it next has work due. | [D5](decisions.md#d5), [Move 2](decisions.md#move-2) | M | Load GitHub and the folder tracker together. A comment held by the folder tracker until 14:05 keeps the engine waiting until then, and each tracker only sees its own items. |
+| S3 | Lower priority: a tiny example plugin that combines two sources and answers once. | [D5](decisions.md#d5) | S | The example lists items from both sources and its test passes in-process and served (D7). |
 
 <a id="later"></a>
 
