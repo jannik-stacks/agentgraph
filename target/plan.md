@@ -1,6 +1,16 @@
 # Migration plan
 
-Review each wave before approving implementation. Tasks in the same wave can run in parallel after their listed prerequisites. A pick is an owner decision that blocks that task. Sizes and verification steps are estimates (inferred). All tasks are proposed.
+Tasks in the same wave can run in parallel after their listed prerequisites. A pick is an owner decision that blocks that task. Sizes and verification steps are estimates (inferred). The D8 direction is approved and its first vertical is in progress; the remaining tasks are proposed.
+
+## Policy implementation
+
+The approved [D8](decisions.md#d8) direction enters the pipeline now. Exact API spellings remain open; the separate [D56](decisions.md#d56) declaration choice does not block the first vertical. None of these stages is yet built.
+
+1. In progress: owner-scoped replacement and removal using existing run-local measure selectors, immediate comparison and admission, and a live policy wait. Prove equality, independent blockers, trusted raises, stale revisions and stale sessions.
+2. Queue bounded trailing handler debounce, retry, replay and restart. Prove short crossings survive, continuous samples do not postpone delivery, and callbacks cannot act on replacement sessions.
+3. Implement [D21](decisions.md#d21) cross-run daily and weekly aggregation separately after replayable usage and policy admission exist. Prove deduplication, rollover and concurrent runs.
+
+---
 
 ## Wave 1, contracts and evidence
 
@@ -41,7 +51,7 @@ The file-input trial is example-only. Each plugin chooses its own trigger, so th
 
 | ID | Goal | Seams and types | Depends on | Size | Owner pick | Verification |
 | --- | --- | --- | --- | --- | --- | --- |
-| T12 | Route admission through policies and publish harness failures normally. | [session.finish](names.md#name-session-finish), [session.checked](names.md#name-session-checked), [credential.read](names.md#name-credential-read), [wait](names.md#name-wait), [maximum](names.md#name-maximum) | T5, T7, T11 | M | [D13](decisions.md#d13), [C1](decisions.md#c1-should-local-admission-policies-form-a-chain) | Reject before chargeable sessions, including asides. Reject model access, preserve a useful safe reason and publish both a comment and persistent status without a login recovery loop. For D8, raise a trusted label limit, retain a second blocker and ignore interrupts for an old session. |
+| T12 | Route admission through policies and publish harness failures normally. | [session.finish](names.md#name-session-finish), [session.checked](names.md#name-session-checked), [credential.read](names.md#name-credential-read), [wait](names.md#name-wait), [maximum](names.md#name-maximum) | T5, T7, T11 | M | None | Reject before chargeable sessions, including asides. Reject model access, preserve a useful safe reason and publish both a comment and persistent status without a login recovery loop. For D8, raise a trusted label limit, retain a second blocker and ignore interrupts for an old session. |
 | T13 | Move CLI commands and page callbacks to typed requests: a CLI command names the request it calls, and the CLI decodes arguments with that request's schema. Keep the current Studio login working while its scope is open. | [OWNER.page.read](names.md#name-type-owner-page-read), [login.check](names.md#name-login-check), [RequestContext.signal](names.md#name-type-requestcontext-signal) | T4, T5, T11 | M | [D6](decisions.md#d6) | Exercise a prepared batch, nonzero exit and cancellation. Open two instances and break one page without hiding the other. |
 | T14 | Prove temporary file delivery and tool writes across plugin processes. | [upload](names.md#name-upload), [readFile](names.md#name-readfile), [tool.call](names.md#name-tool-call), [subject.settle](names.md#name-subject-settle) | T4, T7, T11 | M | [D14](decisions.md#d14-does-a-session-upload-need-a-permanent-copy), [D36](decisions.md#d36) | Deliver image bytes to a served plugin, release the temporary transfer after receipt or failure, preserve trace metadata and old archives, and settle remote tool writes only after checks pass. |
 | T15 | Move git follow-up, child recovery and external replies behind their owners. | [git-owned requests](names.md#name-git-owned-requests), [run.check](names.md#name-run-check), [origin](names.md#name-origin), [parent](names.md#name-parent), [thread](names.md#name-thread) | T6, T7, T9, T10, T11 | L | [D9](decisions.md#d9), [D45](decisions.md#d45) and [R19](rulings.md#sessions-and-effects) | Move a stacked base, resolve a conflict, retry a refused push and deliver one child outcome. Test an ended-run comment. |

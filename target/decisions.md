@@ -234,9 +234,7 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 ### C1. Several plugins can hold a run back. Who stops the run?
 
-**Status.** Your call, together with [D8](#d8). That section contains the current registration proposal for review.
-
-The choice covers both admission and live enforcement: A keeps returned limits and engine watches; B returns only an admission reason and lets plugins interrupt (recommended); C uses no-result hooks and plugin commands before and during a session. Every option preserves a budget wait and checks all policies again before resuming. Raising a GitHub limit cannot clear an unrelated blocker.
+**Status.** Decided with [D8](#d8): each plugin owns its registrations, and independent gates all apply. Raising one limit cannot clear another blocker. The first implementation is in progress.
 
 ---
 
@@ -408,13 +406,13 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 ### D8. How does a plugin pause a run and let it go again?
 
-**Status.** New proposal for review: plugins register comparisons, the engine evaluates measurements, and only matches call a handler or apply a small engine action. The exact syntax and action names are not selected. A policy wait still preserves the step, feedback and retry count. This replaces the earlier A/B/C comparison for review; it implements none of these seams and does not settle [D56](#d56).
+**Status.** Direction approved by you: plugins register comparisons, the engine evaluates measurements, and only matches call a handler or apply a small engine action. The first implementation is in progress; these seams are not built yet. Exact API spellings and action names remain open, and [D56](#d56) is an independent choice. A policy wait preserves the step, feedback and retry count.
 
 **Today.** The runtime already has numeric measures, live watches and combined admission replies. It does not have the registration, replacement, match delivery or session-specific policy-wait interface below. The target's `run.stop` ends a run, while `session.end` interrupts and asks how to continue; neither is a policy wait. `session.stop` is not an accepted export here. [measures and watches](../src/result.ts#L47), [live watching](../src/run/live.ts), [target commands](requests.ts)
 
-**Recommended shape.** Reuse named numeric measures and begin with one comparison, `atLeast`. It matches at equality, as required by [D20](#d20). Do not add arbitrary expressions, a TypeScript enum or a general rule language.
+**Decision.** Reuse named numeric measures and six comparisons: `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`. `atLeast` matches at equality, as required by [D20](#d20). These names are illustrative; do not add arbitrary expressions or a general rule language.
 
-The following type and request names illustrate a proposal, not SDK declarations:
+The first runtime vertical reuses the existing measure selector (`op`, `of` and `where`) for run-local values. Owner-qualified named scalars for cross-run budgets are a later D21 seam, not a built registry. The following type and request names illustrate the wider direction, not SDK declarations:
 
 ```ts
 type MeasureWatch<R extends PluginRequest> = {
@@ -422,7 +420,7 @@ type MeasureWatch<R extends PluginRequest> = {
   key: string;
   when: { measure: string; atLeast: number };
   action:
-    | { request: R['_tag']; input: Rpc.Payload<R>; debounceMs?: number }
+    | { request: R['_tag']; input: Rpc.Payload<R>; debounce?: { waitMs: number; maxWaitMs: number } }
     | { command: 'session.wait'; why: string };
 };
 ```
@@ -447,7 +445,7 @@ await call(setWatch, {
 await call(setWatch, {
   scope, key: 'budget-note', when,
   action: {
-    request: budgetReached._tag, input: { cap: 40 }, debounceMs: 100,
+    request: budgetReached._tag, input: { cap: 40 }, debounce: { waitMs: 100, maxWaitMs: 500 },
   },
 });
 ```
@@ -458,7 +456,7 @@ Before every chargeable session, including an aside, the engine evaluates all re
 
 For live work, latch the matched gate and stop the exact active session once. Repeated matches are harmless. A match from an older revision or an old session cannot stop its replacement. Any handler-driven action intended for the triggering session needs the same revision and session check at application time; the existing target commands do not yet carry that fence. Plugin callbacks run outside the run lock.
 
-**Optional debounce.** `debounceMs` applies only to handler notifications and defaults to zero. Evaluation, admission and direct engine actions are immediate. The proposed meaning is bounded coalescing: the first crossing fixes the delivery deadline; later samples update the latest snapshot without moving that deadline. A brief crossing is retained even if the value clears before delivery. The handler receives both the first evidence and the latest value, so it can distinguish them. This avoids indefinite delay under continuous updates. Replacement or removal cancels queued delivery for the old revision. Exact naming remains open because ordinary trailing debounce would mean something different.
+**Optional debounce.** Handler notifications may use trailing debounce with `waitMs` and `maxWaitMs`, where `maxWaitMs >= waitMs >= 0`. Delivery is due at the earlier of the last event plus `waitMs` and the first pending event plus `maxWaitMs`. Continuous updates cannot postpone delivery beyond that bound; the maximum can shorten the quiet period. Evaluation, admission and direct engine actions are immediate. Preserve a brief crossing even if the value clears before delivery, and give the handler both the first evidence and the latest value. Replacement or removal cancels queued delivery for the old revision. Exact API spelling remains open.
 
 A failed handler delivery retains the same match identity for retry; handlers must tolerate repeated delivery. A handler-only notification is not a safety gate. Required limits use the immediate engine action, so a slow reporting handler cannot keep spending alive.
 
@@ -483,7 +481,7 @@ The plugin owns the timezone, rollover timer, weekly aggregate, price policy and
 
 For the label example: save the trusted policy update, replace the owned registration, evaluate $23 against $40, then recheck every gate before scheduling a session. For a live crossing: save the match and blocker, interrupt the current session, then deliver any reporting notification. For a daily rollover: replay through the required boundary, save and publish the new aggregate, then recheck daily and weekly gates. These are required orderings, not runtime guarantees already proved by these sketches.
 
-**Review points.** Recommend owned atomic replacement, independent gates and the two bounded action variants, with no priorities. The registration names, session-wait command and debounce spelling remain proposed. Implementation still needs restart/replay, stale-revision, short-crossing, callback-failure and concurrent-admission proofs. D56 remains a separate choice about declaring request handlers.
+**Implementation.** Start with owned replacement and removal, immediate evaluation, admission and a live policy wait. Follow with bounded trailing handler debounce, delivery replay and restart. The first vertical uses the existing run-local measure selector. Named scalar publication and cross-run aggregation belong to the separate D21 stage. The registration names, session-wait command and debounce spelling remain proposed. Each stage needs its stated proofs before it is called built; D56 remains a separate choice about declaring request handlers.
 
 ---
 
@@ -703,7 +701,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 **Built.** The limits plugin applies the equality guard at admission. Focused tests cover below, equal and above, a trusted budget increase and asides. Generic result-schema `maximum` remains inclusive. [limits](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugins/limits.ts)
 
-**Remaining.** Combined runtime validation is in progress. This adds no exact live-billing guarantee; the proposed registration mechanism remains under [D8](#d8).
+**Remaining.** Combined runtime validation is in progress. This adds no exact live-billing guarantee; the approved registration direction remains to be implemented under [D8](#d8).
 
 ---
 
@@ -711,7 +709,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the admission and interrupt mechanism remains the [D8 proposal](#d8).
+**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the approved [D8 admission and interrupt direction](#d8) remains to be implemented.
 
 **Today.** Saved usage measures and live watches operate per run. The target offers `run.list`, `run.history` and admission usage, but no replayable live usage observation across runs. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
