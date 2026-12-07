@@ -625,13 +625,16 @@ it('delivers an uploaded image to a served tool before recording its receipt', a
     }),
   }).catch(() => undefined);
   await entered.promise;
+  expect(trace.filter(event => event.name === 'file_read')).toHaveLength(1);
   controller.abort();
-  rejectReceipt = true;
   release.resolve();
   await cancelled;
   endpoints.splice(endpoints.indexOf(endpoint), 1);
   await endpoint.close();
-  expect(trace.filter(event => event.name === 'file_read')).toHaveLength(1);
+  expect(trace.filter(event => event.name === 'file_read').map(event => event.input)).toEqual([
+    expect.objectContaining({ ref }),
+    expect.objectContaining({ ref: cancelledRef }),
+  ]);
 });
 
 it('counts binary chunks before a lying Content-Length finishes', async () => {

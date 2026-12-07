@@ -73,7 +73,6 @@ const makeFiles = (
         received: async () => {
           ensureOpen(signal, 'session closed');
           await note('read', { ref, bytes: file.bytes.length, type: file.type, hash: file.hash });
-          ensureOpen(signal, 'session closed');
           discard();
         },
       };
@@ -87,6 +86,7 @@ const makeFiles = (
       const file = await prepare(ref, signal);
       try {
         await file.received();
+        ensureOpen(signal, 'session closed');
         return { bytes: file.bytes, type: file.type };
       } catch (error) {
         file.discard();
