@@ -25,7 +25,7 @@ import { makeDrivePool } from '../src/run/pool.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
 import type { PluginRequest } from '../src/requests.ts';
-import { ReadTrackerNotes } from '../src/plugins/subjects.ts';
+import { ReadTrackerNotes } from '../src/plugins/subjects/catalog.ts';
 import { Subjects } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
 import {

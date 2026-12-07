@@ -1260,7 +1260,7 @@ export default { ...config, plugins: [...config.plugins, folder()] };`
     const checked = cli({ AGENTGRAPH_CONFIG: config }, 'check', '--dir', sandboxGraph, '--provider', 'litellm');
     expect([checked.code, checked.err]).toEqual([
       1,
-      expect.stringMatching(/^tracker: the plugin list has the trackers github and folder; list one$/m),
+      expect.stringMatching(/^subject.read takes one handler, but plugin github and plugin folder both handle it$/m),
     ]);
   });
 

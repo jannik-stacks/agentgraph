@@ -265,7 +265,7 @@ it('refuses a plugin list with two trackers', async () => {
   const shown = w.runWithEnv({ AGENTGRAPH_CONFIG: writeBothTrackers(w), ...app }, 'show');
   expect([shown.status, shown.stderr.trim()]).toEqual([
     1,
-    'the plugin list has the trackers github and folder; list one',
+    'subject.read takes one handler, but plugin github and plugin folder both handle it',
   ]);
 });
 

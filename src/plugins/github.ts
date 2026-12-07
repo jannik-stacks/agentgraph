@@ -1,3 +1,4 @@
+import type { FindWrite } from './subjects/catalog.ts';
 import { readCheckoutWait } from './checkout.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
@@ -59,7 +60,6 @@ import {
 } from './status.ts';
 import { takeOutcomeDrafts, makeOutcomeTools, readTrackerKey, TrackerKey } from './outcomes.ts';
 import {
-  type FindWrite,
   formatWithheldNote,
   isBotLogin,
   makeIssueFilter,

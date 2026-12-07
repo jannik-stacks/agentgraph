@@ -42,7 +42,7 @@ import {
   fresh,
 } from './world.ts';
 import { readEngineVersion } from '../src/git.ts';
-import { readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { board, github, limits } from '../src/plugins/index.ts';
 import { writeRun } from '../src/run/settle.ts';
 import { type Run } from '../src/record.ts';
@@ -306,7 +306,11 @@ describe('drive', () => {
     const { run, specs } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
     const fields: unknown[] = [];
     const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
-    const registry = await readPlugins([folder(), board(), github()], settings);
+    const bridge = definePlugin({
+      name: 'github',
+      handlers: { 'github.setField': github().handles!['github.setField']! },
+    });
+    const registry = await readPlugins([folder(), board(), bridge], settings);
     await run(
       Effect.flatMap(Subjects, s =>
         driveStored(w, fresh(), { ...graph, registry }).pipe(

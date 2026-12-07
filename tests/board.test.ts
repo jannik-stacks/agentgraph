@@ -16,7 +16,7 @@ const settings = {
   fields: { Status: { 'needs-review': 'In Review' }, Needs: { 'needs-answer': 'Stuck' } },
 };
 
-const binding = { caller: 'engine', subject: { plugin: 'tracker', id: '7' }, operation: 'status' };
+const binding = { caller: 'engine', operation: 'status' };
 
 let shown: string | undefined;
 const tracker = definePlugin({
@@ -33,12 +33,29 @@ const fake = async (given = true, value: unknown = settings, plugins: unknown[] 
     const { ok } = state;
     return { proposal: args[1], ok, ...(!ok && { reason: 'the folder tracker has no project boards' }) };
   };
-  const registry = await readPlugins([...plugins, tracker], { board: value });
+  const registry = await readPlugins(
+    [
+      ...plugins.map(plugin => {
+        const p = plugin as ReturnType<typeof github>;
+        return {
+          ...p,
+          handles: Object.fromEntries(Object.entries(p.handles ?? {}).filter(([tag]) => tag !== ReadStatus._tag)),
+        };
+      }),
+      tracker,
+    ],
+    { board: value }
+  );
   const host = makeDispatch(registry, plugin => ({
     ...makeTestHookContext(value, write),
     ...registry.contexts[plugin]?.({ data: tmp('board'), env: {} }),
   }));
-  return { calls, registry, state, context: host('board', binding) };
+  return {
+    calls,
+    registry,
+    state,
+    context: host('board', { ...binding, subject: { plugin: registry.handlers.get('subject.read')!.plugin, id: '7' } }),
+  };
 };
 
 const change = (to: string, status = 'waiting') => {

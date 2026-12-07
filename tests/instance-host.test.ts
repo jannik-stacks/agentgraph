@@ -180,6 +180,7 @@ it('refuses say on a tracker that is not local, as agi say', async () => {
   const { data, issue } = await makeInstance();
   const posted: unknown[] = [];
   const handles = makeSubjectHandlers({
+    read: (_, { subject }) => Effect.succeed(readOpenSubject(subject)),
     tracker: () => Effect.succeed({ origin: 'https://example.com/acme/mono.git', links: true as const }),
     write: ({ proposal }) => Effect.sync(() => (posted.push(proposal), { proposal, ok: true })),
   });

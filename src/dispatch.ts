@@ -1,20 +1,19 @@
+import { engineRequests } from './plugins/engine.ts';
 import { Predicate, Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
+import { trackerTags } from './plugins/subjects/catalog.ts';
 import { getSha } from './hash.ts';
 import { ReadSubject, SettleSubject, WriteSubject } from './subjects.ts';
 import { type Binding, type PluginRequest, readDigest, Refused, RunCommand, runRequest } from './requests.ts';
 
 type Handles = Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
 type RequestHandler = { plugin: string } & Handles[string];
-type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler> };
 
-let engineHandles: Handles = {};
-
-export const defineEngine = (handles: Handles) => void (engineHandles = handles);
-
-export const makeHandlers = (plugins: readonly { name: string; handles: Handles }[]): HandlerTable => {
+export const makeHandlers = (
+  plugins: readonly { name: string; handles: Handles }[]
+): { handlers: ReadonlyMap<string, RequestHandler> } => {
   const handlers = new Map<string, RequestHandler>();
-  for (const { name, handles } of [{ name: 'engine', handles: engineHandles }, ...plugins])
+  for (const { name, handles } of [{ name: 'engine', handles: engineRequests }, ...plugins])
     for (const [request, { digest, hook }] of Record.toEntries(handles)) {
       const known = handlers.get(request);
       if (known)
@@ -25,7 +24,7 @@ export const makeHandlers = (plugins: readonly { name: string; handles: Handles 
 };
 
 export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof Binding>>(
-  { handlers }: HandlerTable,
+  { handlers }: ReturnType<typeof makeHandlers>,
   open: (plugin: string, binding: Binding) => O
 ) => {
   const tracker = handlers.get(ReadSubject._tag)?.plugin;
@@ -43,8 +42,8 @@ export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof
             ? ', which no plugin handles'
             : handler.digest !== digest
               ? ` with another schema than plugin ${handler.plugin} handles`
-              : subject && handler.plugin === tracker && subject.plugin !== tracker
-                ? ` for subject owned by plugin ${subject.plugin}, which plugin ${handler.plugin} does not own`
+              : subject && subject.plugin !== tracker && (handler.plugin === tracker || trackerTags.has(tag))
+                ? ` for subject owned by plugin ${subject.plugin}, which plugin ${tracker} does not own`
                 : undefined;
       if (!handler || why) return Promise.reject(new Refused({ reason: `plugin ${plugin} calls ${tag}${why}` }));
       return runRequest(

@@ -21,7 +21,8 @@ import {
   TrackerError,
 } from '../src/subjects.ts';
 import { findIssueStatus, readIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
-import { FindWrite, type SubjectBinding } from '../src/plugins/subjects.ts';
+import { FindWrite } from '../src/plugins/subjects/catalog.ts';
+import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, makeTrackerSetup, readConfiguredPlugins, settings } from '../src/services.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';

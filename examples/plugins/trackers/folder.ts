@@ -1,3 +1,4 @@
+import type { FindWrite } from '../../../src/plugins/subjects/catalog.ts';
 import { readCheckoutWait } from '../../../src/plugins/checkout.ts';
 import { existsSync, watch as watchFolder } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -60,7 +61,6 @@ import {
   type PullReview,
 } from '../../../src/plugins/pulls.ts';
 import {
-  type FindWrite,
   formatWithheldNote,
   isBotLogin,
   makeIssueFilter,

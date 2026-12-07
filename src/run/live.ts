@@ -13,7 +13,7 @@ import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
 import { isRunDone } from '../workflow.ts';
 import { findRunInstance } from './served.ts';
-import { makeRunView } from './watch.ts';
+import { makeRunView } from '../engine.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
   Effect.gen(function* () {

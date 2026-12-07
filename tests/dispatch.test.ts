@@ -1,9 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { describe, expect, it, vi } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
-import '../src/run/watch.ts';
 import { ReadSubject, SaySubject, WriteSubject } from '../src/subjects.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import overrun from './fixtures/remote/overrun.ts';
@@ -143,6 +143,24 @@ describe('calls across plugins', () => {
     }
   );
 
+  it('rejects engine collisions before watch is imported', () => {
+    const output = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      const { definePlugin, engine, readPlugins } = await import('./src/plugin.ts');
+      const plugin = definePlugin({ name: 'rival', handles: [engine.listRuns], hooks: { 'run.list': async () => [] } });
+      try { await readPlugins([plugin]); console.log('accepted'); }
+      catch (error) { console.log(error.message); }
+    `,
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(output.trim()).toBe('run.list takes one handler, but plugin engine and plugin rival both handle it');
+  });
+
   it('still refuses a missing subject handler at call time', async () => {
     const registry = await readPlugins([]);
     await expect(registry.openRequests('engine', { data, env: {} }).call(ReadSubject, undefined)).rejects.toMatchObject(
@@ -160,14 +178,14 @@ describe('calls across plugins', () => {
     const registry = await readPlugins([
       definePlugin({
         name: 'current',
-        handles: [ReadSubject, request],
+        handles: [ReadSubject],
         hooks: {
           'subject.read': async () => {
             throw new Error('unused');
           },
-          [request._tag]: write,
         },
       }),
+      definePlugin({ name: 'writer', handles: [request], hooks: { [request._tag]: write } }),
     ]);
     const open = (plugin: string) =>
       registry.openRequests('engine', { data, env: {}, tracker: { plugin: 'current' } }, undefined, {

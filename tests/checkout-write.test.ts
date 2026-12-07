@@ -31,7 +31,11 @@ const makeWork = (dir = seen): Checkout => ({
 const proposal: Proposal = { kind: 'comment', body: 'hi' };
 
 const makeTracker = (write: Write, more: Handlers = {}) => {
-  const handles = makeSubjectHandlers({ write, ...more });
+  const handles = makeSubjectHandlers({
+    read: () => Effect.die('unused read'),
+    write,
+    ...more,
+  });
   const table = makeHandlers([{ name: 'memo', handles }]);
   const tracker = { plugin: 'memo' };
   return makeSubjectsLayer(

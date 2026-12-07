@@ -1,34 +1,26 @@
+import { scoped, open, type FindWrite } from './subjects/catalog.ts';
 import { existsSync } from 'node:fs';
 import { Effect, Record, Result, Schema } from 'effect';
-import { Rpc } from 'effect/rpc';
+import { type Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
-import { Applied, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
+import { type Applied, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
 import { type Issue, isAddable } from './events.ts';
 import { getSha } from '../hash.ts';
 import { IssueProposal, Proposal, Refuse } from './proposal.ts';
 import {
-  FindSubjects,
   makeTrackerError,
-  ReadBase,
-  ReadCheckoutToken,
-  ReadContext,
-  ReadSubject,
-  ReadTracker,
-  SaySubject,
-  SettleSubject,
-  SubjectClose,
+  type ReadBase,
+  type ReadContext,
+  type SaySubject,
+  type SettleSubject,
   type SubjectFilter,
-  WriteSubject,
+  type WriteSubject,
   TrackerError,
 } from '../subjects.ts';
-import { findNewestBranch, PullExport, PullMerge, type PullRead, PullReview } from './pulls.ts';
-import { ReadStatus, SetHeader, SetStatus } from './status.ts';
+import { findNewestBranch, type PullRead } from './pulls.ts';
 import type { Binding } from '../requests.ts';
-import { ReadEvents } from './requests.ts';
-import { ReadSubjectView } from './subjects/requests.ts';
-import { PlaceCall } from './place/requests.ts';
+import { type ReadSubjectView } from './subjects/requests.ts';
 import { pickCallOwner } from './place/owner.ts';
-import { PickStart } from './start/requests.ts';
 import { pickStart } from './start/label.ts';
 import { readReplyTarget } from './replies.ts';
 import type { PushReceipt } from '../record.ts';
@@ -36,44 +28,7 @@ import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
 import { pickCheckout } from './checkout.ts';
 
-export const ReadTrackerNotes = Rpc.make('tracker.notes', {
-  success: Schema.Array(Schema.String),
-  error: TrackerError,
-});
-
-export const FindWrite = Rpc.make('subject.findWrite', {
-  payload: { proposal: Proposal },
-  success: Schema.UndefinedOr(Applied),
-  error: TrackerError,
-});
-
 export type SubjectBinding = Pick<Binding, 'operation'> & { subject: Subject };
-
-const scoped = {
-  read: ReadSubject,
-  context: ReadContext,
-  write: WriteSubject,
-  settle: SettleSubject,
-  say: SaySubject,
-  setStatus: SetStatus,
-  setHeader: SetHeader,
-  status: ReadStatus,
-  view: ReadSubjectView,
-  reviewPull: PullReview,
-  mergePull: PullMerge,
-  exportPull: PullExport,
-  close: SubjectClose,
-  base: ReadBase,
-  place: PlaceCall,
-  start: PickStart,
-};
-const open = {
-  find: FindSubjects,
-  events: ReadEvents,
-  token: ReadCheckoutToken,
-  tracker: ReadTracker,
-  notes: ReadTrackerNotes,
-};
 
 type Handlers<T, H> = {
   [K in keyof T]?: T[K] extends infer R extends Rpc.AnyWithProps

@@ -70,8 +70,6 @@ export const loadShippedGraph = (
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
-await import('../src/run/watch.ts');
-
 export const builtinTriggers = (await readPlugins(settings.plugins)).triggers;
 
 const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {

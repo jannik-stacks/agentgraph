@@ -1,3 +1,4 @@
+import { engineRequests } from '../src/plugins/engine.ts';
 import { makeSubject } from '../src/event.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { Effect, Layer, type Schema, type Scope } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
-import { makeDispatch, makeHandlers, defineEngine } from '../src/dispatch.ts';
+import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
 import { type PluginContext, readPlugins } from '../src/plugin.ts';
 import { makeSharedRunner, runRunnerCommand } from '../src/plugins/runners/serve.ts';
@@ -28,8 +29,12 @@ export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> =
 
 type FakeEngine = Partial<Record<keyof typeof engine, (input: never) => unknown>>;
 
+const defaultEngineRequests = { ...engineRequests };
+
 export const defineFakeEngine = (handlers: FakeEngine) =>
-  defineEngine(
+  Object.assign(
+    engineRequests,
+    defaultEngineRequests,
     Object.assign(
       {},
       ...Object.entries(handlers).map(([name, run]) =>
