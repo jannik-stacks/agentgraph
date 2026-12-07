@@ -61,7 +61,7 @@ The loader rejects unknown fields. <!-- code: src/settings.ts#InstanceFile src/i
 
 The engine locks a run for its first save. A start writes its setup to `start.json` in the run folder, saves the run with `pendingStart`, then writes the files, inputs, status hooks and call line, clears it and removes `start.json`. A missing or unreadable `start.json` fails the setup and keeps the run pending. Catch-up leaves a pending run alone, and a workflow tell to it is refused as busy. Run lists, plugin views and the trace never carry the setup. The store checks record schemas on read and write. Run lists report invalid records as skips. JSONL readers report an incomplete final row with its file and line. <!-- code: src/record.ts#Run src/schemas.ts#GraphDefinition src/run/definition.ts#readRunGraph src/store.ts#startRun src/store.ts#fileStore src/read.ts#parseJsonlRows src/run/steps.ts#runSteps src/git.ts#readEngineVersions -->
 
-Tracker checkpoints restore run identity and position. They do not contain workflow source. After losing the full run data, restore the original saved definition or migrate the run before resuming it; the current workflow is never substituted. <!-- code: src/record.ts#Checkpoint src/engine.ts#engineHandles src/run/definition.ts#readRunGraph -->
+Tracker checkpoints restore run identity and position. They do not contain workflow source. After losing the full run data, restore the original saved definition or migrate the run before resuming it; the current workflow is never substituted. Default intake logs permanent follow-up refusals. <!-- code: src/record.ts#Checkpoint src/engine.ts#engineHandles src/run/definition.ts#readRunGraph src/plugins/starts.ts#tellOwner -->
 
 ## Imported runs
 

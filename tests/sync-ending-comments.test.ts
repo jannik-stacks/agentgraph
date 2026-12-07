@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Store } from '../src/store.ts';
 import { findSubjects, readSubject } from '../src/subjects.ts';
 import { reply, start } from './fixtures.ts';
@@ -131,8 +131,10 @@ describe('a plain comment on the pull request of a run', () => {
     expect(await readOutcome(run)).toEqual({ status: 'done', replies: [], filed: [] });
   });
 
-  it('starts a fresh session when no run record exists', async () => {
+  it('reports a lost saved definition without starting a follow-up session', async () => {
     const { where, specs, run } = setup();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
     await run(waiting(where));
     land(where, '2026-10-16T00:00:25.000Z');
     await syncWithStarts(where, run, heard, { issue: 7, marked: true });
@@ -140,6 +142,8 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, comment(8, 'morgan', true, asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, heard, { issue: 8, marked: true });
     await syncWithStarts(where, run, heard, { issue: 7, marked: true });
-    expect(specs.some(s => s.prompt.includes(asked))).toBe(true);
+    expect(logged.mock.calls.flat()).toContainEqual(expect.stringContaining('saved workflow definition is missing'));
+    expect(specs.some(s => s.prompt.includes(asked))).toBe(false);
+    expect((await run(Effect.flatMap(Store, store => store.get('run-7'))))?.definition).toBeUndefined();
   });
 });

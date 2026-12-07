@@ -140,6 +140,7 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     const text = `${c.path === undefined ? c.body : `${formatPlace(c)}: ${c.body}`}\n\n${unmarkedNote}`;
     const sent = await call(engine.tellRun, { ...id, text, comment: c.id }).catch((e: unknown) => {
       if (!(e instanceof Refused)) throw e;
+      if (!e.busy) log(`${i.name} #${m.issue}: ${e.reason}`);
       return e.busy && 'busy';
     });
     if (sent === 'busy') return false;
