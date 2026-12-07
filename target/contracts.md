@@ -1,6 +1,6 @@
 # Contract closure
 
-These declarations describe the target, not shipped runtime behavior. The committed `setup(handle)` syntax remains a temporary baseline; [D56](decisions.md#d56) is open. [D8](decisions.md#d8) remains open too: admission must finish before every chargeable session, preserve all blockers and the current step, and reject at equality. No live interrupt mechanism is selected here. The workflow extensibility choice in [D53](decisions.md#d53) is still open.
+These declarations describe the target, not shipped runtime behavior. The accepted-work and usage packet is a proposal, not a frozen runtime contract. The committed `setup(handle)` syntax remains a temporary baseline; [D56](decisions.md#d56) is open. [D8](decisions.md#d8) remains open too: admission must finish before every chargeable session, preserve all blockers and the current step, and reject at equality. No live interrupt mechanism is selected here. The workflow extensibility choice in [D53](decisions.md#d53) is still open.
 
 ## Run identity
 
@@ -30,10 +30,12 @@ The `runFolderChecks` showcase in [identity-examples.ts](identity-examples.ts) s
 
 ## Measured usage
 
-`UsageSample` identifies a cumulative measurement for one run and session with a stable sample ID and an RFC 3339 UTC timestamp. Its counters describe that session through that timestamp, not a delta to add repeatedly. Measurements are nonnegative and may only advance for a session. Prices, time windows and aggregate storage belong to the budget plugin.
+`UsageSample` identifies a cumulative measurement for one run and session with a stable sample ID and an RFC 3339 UTC timestamp. The RFC 3339 format is a semantic requirement; the current `at` schema checks only that the string is nonempty. Its counters describe that session through that timestamp, not a delta to add repeatedly. Measurements are nonnegative and may only advance for a session. Prices, time windows and aggregate storage belong to the budget plugin.
 
-The engine saves `UsageEntry` records with their runs before exposing a cursor. Reads and observation project this authoritative data; they do not own a second event store. Cursors define one stable commit order within the instance across process restarts.
+The engine saves `UsageEntry` records with their runs before exposing a cursor. Reads and observation project this authoritative data; they do not own a second event store. Cursors must preserve a complete read boundary across process restarts. How that ordering works over independently committed run records remains unresolved; these declarations do not prove it or choose a storage or locking mechanism.
+
+The implementation must prove that a write delayed past a returned watermark cannot be skipped. The required regression delays one run's write, commits another run's sample and reads a watermark, then completes the delayed write and restarts. Reading and observing from that watermark must still deliver the delayed sample.
 
 `usage.read` returns committed samples after an opaque instance cursor and a cursor identifying its complete read boundary, including an empty page. `usage.observe` starts after that boundary and replays any samples committed before its live subscription. Observation may repeat samples after reconnect; consumers deduplicate by sample ID and save their aggregate with the cursor. Sample IDs are unique within an instance. A session's final measurement is recorded even if the command fails. A cursor that can no longer be replayed is refused rather than silently skipping history.
 
-`readBudgetUsage` shows history followed by gapless observation through the same cursor. This supplies the replay and observation boundary in [D21](decisions.md#d21); it does not choose a [D8](decisions.md#d8) live interruption mechanism. Cross-run aggregation and admission behavior remain runtime/plugin work.
+`readBudgetUsage` illustrates the intended history-to-observation call sequence through the same cursor. Its gapless behavior remains subject to the ordering proof above. These proposed requests describe the replay and observation boundary in [D21](decisions.md#d21); it does not choose a [D8](decisions.md#d8) live interruption mechanism. Cross-run aggregation and admission behavior remain runtime/plugin work.
