@@ -489,45 +489,51 @@ For the label example: save the trusted policy update, replace the owned registr
 
 ### D9. What must survive a crash after the engine accepts work?
 
-**Status.** Decided by you: recovery is a general engine responsibility from the point it accepts a handoff. Pull requests and base-branch policy belong to plugins. This replaces the narrower plan for a pull-request-specific "checks only" note.
+**Status.** Decided by you: once accepted, an operation's recovery is the engine's responsibility. Plugins own pull-request policy, branch updates and their receipts.
 
-**The situation.** A plugin asks the engine to start a run, run checks or perform a workflow action. The process can crash after accepting that request, during execution or after the work finishes but before the caller gets its reply. The engine must know what it accepted and how far it got. A lock alone remembers none of that.
+**Today.** In an instance data directory, each run lives in `<data>/<run-id>/`: `run.json` holds the current record, `trace.jsonl` holds state changes and events, and `checks.jsonl` holds check results. The store writes `run.json` through a flushed temporary file and rename. Trace and check rows append separately. The run lock is `<data>/.locks/<run-id>.lock`, acquired as a lockfile; it detects and recovers stale owners. Workers acquire it, then reread the run. It is not a journal and does not make the three files one transaction. <!-- code: src/store.ts#getRecordPath src/store.ts#writeFileAtomic src/owner.ts#createLock src/run/steps.ts#runSteps -->
 
-**Today.** The pieces exist, but the complete guarantee does not. The file store writes a temporary file, flushes it and renames it over the saved run. Locks exclude another worker; the driver rereads the run after acquiring its lock. Saved `pendingChecks` already let final workflow checks continue after restart. However, the current branch catch-up path does not save a complete accepted check operation before executing it, and saving trace, results and run state is not one transaction. [file writes](../src/store.ts#L65), [run locking](../src/run/steps.ts), [remaining end checks](../src/run/settle.ts#L35), [branch follow-up](../src/run/pull/follow.ts)
-
-**Who saves what?**
-
-| Owner | Saved state | What it decides after restart |
-| --- | --- | --- |
-| GitHub or git plugin | External event cursor, issue and pull-request identity, base and head observations, branch-update policy, outstanding handoff key and any external-write receipt. | Whether a branch needs updating, whether an external effect already happened, and which common engine request to send or retry. |
-| Engine | Accepted request key and input, workflow and step, work identity needed by the operation, progress, saved results, attempt counts and pending notifications. | Which accepted operation remains, what completed, and whether to reconnect, resume or safely retry it. |
-| Runner or external-effect owner | Workspace/process identity, reconnect information or a receipt for its own effect, where supported. | Whether work still runs, whether an effect already happened, and whether repetition is safe. |
-
-A plugin's files do not become engine policy. The engine does not inspect a pull request, select a base branch or decide that a branch should be rebased.
-
-**Example.** A plugin notices that `main` moved. Its own policy updates the working branch and records the resulting work identity. It then asks the engine to run the workflow's tests, using a stable request key. Once accepted, that check operation belongs to the engine. A crash during tests must recover that operation, without opening a new build-agent attempt. A later branch change must not reuse a result from different work.
-
-```ts
-const work = await updateBranchAccordingToPolicy();
-const key = await saveHandoff({ work, checks: ['tests'] });
-await call(engine.checkRun, { instance, id, key, checks: ['tests'] });
+```text
+<data>/
+  .locks/<run-id>.lock
+  <run-id>/run.json
+  <run-id>/trace.jsonl
+  <run-id>/checks.jsonl
 ```
 
-This uses the existing target request name, not a new pull-request command. The engine must also bind the accepted operation to the work being checked. The current target sketch has no explicit work-identity field; that part still needs designing. A caller key prevents duplicate requests; it does not by itself prove what code was tested.
+Saved `pendingChecks` and `checkRequest` let accepted manual checks resume after restart. Recovery compares saved results before clearing completed pending names. This covers that path only; it does not establish a general acceptance protocol for every engine operation. <!-- code: src/record.ts#RunFields src/run/check.ts#runPendingChecks -->
 
-**The target flow.**
+```ts
+const completed = new Set(
+  request ? (yield* store.readChecks(accepted.id)).slice(request.after)
+    .filter(entry => entry.item === undefined && entry.later &&
+      entry.version === (saved.checks[entry.check.check]?.version ?? ''))
+    .map(entry => entry.check.check) : []
+);
+```
 
-1. The plugin saves its pending handoff and stable key. If it loses the reply, it can retry the same request rather than invent a new one.
-2. The engine validates the request and serializes acceptance with the relevant run state. It durably records the accepted input and the identity of the work before starting effects or acknowledging acceptance. The same key and same input identify the same operation; changed input conflicts.
-3. The worker claims the saved operation, rereads its current state and runs the next unfinished part. It saves results, progress and whether each result has changed the run, so recovery can reuse completed work without applying its transition twice. A saved result is associated with its work identity.
-4. After a crash, a new worker reacquires ownership and reads that state. It reconnects where supported, otherwise retries only work whose repetition is safe. If an external effect's outcome cannot be established, it waits with a reason rather than blindly repeating it.
-5. Completion and its run transition are committed consistently, preferably in one authoritative record. A caller can read the saved result again. If notification delivery is required, pending deliveries are saved too. Delivery may repeat after a lost reply; the receiver uses the saved notification key to recognize it. The plugin records the completed handoff and advances its cursor.
+The proposed handoff starts with plugin-owned policy and a saved receipt; these names illustrate the flow, not current exports:
 
-**Where the lock fits.** Your point is that intent must survive independently of the worker and its lock. That does not require writing shared run state without a lock. A lean file-backed design can acquire the run lock, reread and validate, save the accepted operation, then execute from that saved intent. An intake journal could instead save the request before a worker claims it. The invariant is durable acceptance before execution or acknowledgement; the exact locking and storage transaction remain implementation choices. Recovery claims the same recorded operation, not a newly invented task. The plugin releases its own state lock before awaiting engine work; engine callbacks that can call back into it must not wait on a lock their caller holds.
+**Ownership.** The plugin saves its event cursor, work identity (such as pull request, base and head), branch policy, pending handoff key and receipts for its external effects. It decides whether to update a branch and which engine request to retry. The engine saves accepted operation input, progress and results, bound to the work they describe. The runner or effect owner saves workspace/process identity or its own receipt when needed to reconnect or determine whether repeating an effect is safe. The engine does not inspect pull requests or choose a base branch.
 
-Atomic replacement prevents a partly written file from appearing as a complete checkpoint. Mutual exclusion prevents concurrent owners from changing the same state. Durable intent and progress make recovery possible. A check may run again if it finished just before its result was saved. None alone makes an external action happen exactly once; the owner also needs a receipt, an idempotency key or a way to inspect the outcome.
+**Target flow, not implemented.** The plugin first saves its handoff. The engine then locks and rereads the run, validates the request key and input, and durably saves accepted intent and work identity before execution or acknowledgement. A worker resumes that saved operation, recording progress and results so a restart can reuse completed work. Completion and the run transition need a defined commit boundary. Any pending notification must also be saved; delivery can repeat, so the receiver needs a stable key or receipt. The plugin advances its cursor only after recording the outcome.
 
-**Left to build.** Generalize saved operation recovery beyond final checks. Specify the accepted-operation record, work binding, progress and notification commit boundary, then test crashes before acceptance, after acceptance, during execution, after saving a result and before delivering the reply. The target's `continuation: string[]` is still an incomplete sketch, not this storage contract. Accepted manual checks now recover from saved pending work and result checkpoints, with subject-owner checks and retryable completion publication. External effects before a saved checkpoint remain at least once and must be safe to repeat. General operation recovery remains unbuilt; combined runtime validation is in progress.
+The plugin snippet shows its proposed handoff; the engine record below it is also proposed and is not an implemented API:
+
+```ts
+const work = await updateBranch();
+await saveHandoff({ work, key: 'checks-18' });
+await call(engine.checkRun, { id, key: 'checks-18', checks: ['tests'] });
+
+const accepted = { key: 'checks-18', work, checks: ['tests'], pending: ['tests'] };
+await saveAcceptedOperation(accepted);
+```
+
+The second part of the snippet names a proposed record, not current code. A key alone does not bind results to the tested work. The exact record and commit boundary remain open. Plugins own their PR/base decisions and private receipts; the engine owns replay of accepted work. A plugin must release its state lock before awaiting the engine if callbacks can enter that plugin.
+
+**Crash ordering.** Save the plugin handoff before calling the engine. The engine saves accepted intent before effects or acknowledgement. Save each result before clearing its pending marker. Save completion before replying or advancing the plugin cursor. If a crash falls between an external effect and its receipt, the effect may repeat; the owner needs idempotency or a way to inspect the outcome. A lock only prevents concurrent owners while held; it does not preserve intent or guarantee exactly-once effects.
+
+**Left to build.** General operation acceptance, accepted-key/input conflict checks, binding to work identity, durable progress and the completion/notification commit boundary are not implemented. Manual-check recovery exists; arbitrary operation recovery does not. Prove crashes before and after acceptance, during execution, after result saving and before reply delivery. The target's `continuation: string[]` remains a sketch, not this contract.
 
 ---
 
