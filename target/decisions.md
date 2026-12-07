@@ -36,41 +36,57 @@ if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : kn
 
 ### D2. Who decides what a plain comment does?
 
-**Status.** Your call.
+**Status.** Decided by you: the plugin that receives the comment decides.
 
-**The situation.** People talk to a run by writing comments. A comment can answer a question the run asked, approve its work, send it back with a change request, or stop it. Something has to read the comment and decide which of those it means.
+**The situation.** People talk to a run by writing comments on GitHub. A comment can answer a question the run asked, steer an agent that is working, approve a review, send the work back, or stop the run. Something has to read the comment and pick one of those.
 
-These are the cases today:
+**Decision.** The GitHub plugin decides. It registers the YAML keys a workflow uses to say what comments do. It reads the comment and the workflow's settings, then calls a different engine request depending on what it decided. The engine only offers those requests and checks them. It never reads the comment settings and does not know they exist.
 
-| Who writes | Where | Example | What happens |
+The usual behaviour for a plain comment:
+
+| The run is | Example | The GitHub plugin calls | What happens |
 | --- | --- | --- | --- |
-| A contributor | On issue 7, while the run waits on a question | "Use v2 of the API." | The text answers the question and the run continues. |
-| A contributor | On issue 7, while the run is working | "Also handle the empty case." | The run gets it as news on its next step. |
-| A reviewer | On pull request 12, while the run waits for review | "Looks good." | With `comment: pass`, the review step counts as approved and the run moves on. |
-| A reviewer | On pull request 12, while the run waits for review | "Please add a test." | With `comment: back`, the run goes back to the step that wrote the code, with the comment as the reason. |
-| Anyone | On the issue | "Thanks!" | With `comment: none`, nothing happens to the run. |
-| A bot or an untrusted user | Anywhere | Any text | Ignored. |
-| The operator | The command line | `agi stop 7` | Not a comment. The CLI sends an explicit command to the engine. |
+| Waiting for a person (a question or a review) | "Use v2 of the API." | [run.tell](names.md#name-run-tell) with the text | The agent wakes up with the text as its answer. |
+| Working, with an agent session open | "Also handle the empty case." | the request that adds a message to the open session | The working agent gets the message and can change course. Today the agent only picks up new comments as news between tries; sending into an open session is part of the session work in the plan. |
+| Running a check step (tests, a judge) | "Looks fine to me." | nothing yet | The comment waits for the next step where a person is asked, so it never restarts a check. |
+| Waiting for review, and the workflow says `changes_requested: back` | A review "Please add a test." | [run.move](names.md#name-run-move) with `back` | The run returns to the step that wrote the code, with the review as the reason. |
+| Any state, from a bot or an untrusted author | Any text | nothing | Ignored. |
 
-**Today.** A workflow says in YAML what a comment does, for example `on: { issues: { label: ready }, comment: answer, changes_requested: back }`. The allowed values are `answer`, `pass`, `back`, `stop` and `none`. Plugins register these YAML keys: the `defaults` plugin registers `comment`, and the GitHub and folder trackers register `approved`, `changes_requested` and `merged`. [src/plugins/defaults.ts:15](../src/plugins/defaults.ts#L15)
+A different tracker can register different keys and map its events to the same engine requests in its own way. The CLI calls the same requests directly, for example `agi stop 7`, and gets the same checks.
 
-The tracker reads the comment from GitHub or the folder and hands it to the engine. Then the engine itself looks up `comment` in the workflow and decides what the comment does. [src/verbs.ts:149-159](../src/verbs.ts#L149) That is the leak: the meaning of a comment is split between the tracker and the engine, so changing it means changing both.
+**How a plugin registers a YAML key.** A plugin lists keys in its declaration, with a schema. When the engine loads a workflow, it checks each key under `on:` against the schema of the plugin that registered it, and keeps the value with the workflow. The registering plugin then reads its own key from the workflow it gets with each event.
 
 ```ts
-// engine code, reading a YAML key that a plugin registered
-const policy = w.on.comment as Move | undefined;
-const move = (policy === 'pass' || policy === 'back') && !human ? 'answer' : (policy ?? 'answer');
-if (move === 'none' || isRunDone(run)) return undefined;
+// the GitHub plugin, target
+definePlugin({
+  name: 'github',
+  keys: {
+    issues: { at: ['on'], schema: IssueTrigger },
+    comment: { at: ['on'], schema: Schema.Literals(['answer', 'none']) },
+    changes_requested: { at: ['on'], schema: Move },
+  },
+});
 ```
 
-**Options.**
+```yaml
+# a workflow
+on: { issues: { label: ready }, comment: answer, changes_requested: back }
+```
 
-- **A. The tracker decides.** The tracker plugin owns the `comment` key and its values, reads the comment, and sends the engine an explicit request: answer, pass, back or stop. The engine never reads `comment`. It still checks that the author is trusted, that the run is free to change, and that pass and back only happen while the run waits for a person.
-- **B. The engine decides.** The engine keeps reading `comment` from the workflow and turns comments into actions itself. Every tracker then has to use the same comment rules, even a tracker where comments mean something else.
+**Today, and what changes.**
 
-**Recommendation.** A. Only the tracker knows what a comment, a label or a review thread means where it lives. The engine keeps the checks, so a command from the CLI goes through the same checks as one from a comment.
+- Today the `comment` key is registered by a built-in plugin called `defaults`. It has no behaviour of its own. It is a list of six `on:` keys (`issues`, `pull_request`, `issue_comment`, `comment`, `dispatch`, `conflict`) that is always loaded. [src/plugins/defaults.ts:28-38](../src/plugins/defaults.ts#L28)
+- The engine then reads `comment` by its name, in its own code. That only works because the engine author knows the `defaults` plugin registers that name. Registering the key is just a formality here: the engine depends on it anyway. [src/verbs.ts:154](../src/verbs.ts#L154)
 
-**Your call.** Should the tracker decide what a comment does (A), or the engine (B)?
+```ts
+// engine code today: a hard-coded name for a key some plugin registered
+const policy = w.on.comment as Move | undefined;
+```
+
+- In the target, `defaults` goes away. The GitHub plugin registers `issues`, `pull_request`, `issue_comment` and `comment`, because that is where those events come from. The folder tracker registers its own keys. `dispatch` and `conflict` describe engine features (one run starting another, and conflict repair), so the engine declares them itself.
+- The engine drops the comment logic in `getCallOutcome`, which is about 10 lines. The GitHub plugin gains the table above.
+
+**Left to build.** Move the keys into the GitHub plugin, move the comment logic there, and make "comment during a check step waits for the next person step" an explicit rule in the plugin. That rule is a target behaviour I have not checked against today's code yet.
 
 <a id="d3-where-does-a-reply-destination-survive-a-restart"></a>
 
