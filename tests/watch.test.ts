@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { makePluginFiles, type Event } from '../src/plugin.ts';
 import { pickReadyEvents, pollEach, pollEvery } from '../src/plugins/poll.ts';
 import { findPathUnder, readFileUnder } from '../src/read.ts';
+import { getServed } from '../src/run/served.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { makeTestEvent } from './world.ts';
 
@@ -236,6 +237,34 @@ describe('watch', () => {
       [['teller: instances.changed failed: busy']],
     ]);
     errors.mockRestore();
+  });
+
+  it('keeps an instance available until plugins finish using the announced instance list', async () => {
+    const reading = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const watching = makeWatchHost();
+    const seen: string[] = [];
+    const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {
+      if (instances.length !== 2) return;
+      reading.resolve();
+      await resume.promise;
+      seen.push(...instances.filter(i => getServed().some(served => served.name === i.name)).map(i => i.name));
+    };
+    const serve = (name: string) =>
+      watching.serve({ ...makeServed('folder', name), instancesChanged: { teller: tell } });
+    try {
+      const first = await serve('first');
+      const second = serve('second');
+      await reading.promise;
+      const leaving = first();
+      resume.resolve();
+      await Promise.all([leaving, second]);
+      expect(seen).toEqual(['first', 'second']);
+      expect(getServed().some(i => i.name === 'first')).toBe(false);
+    } finally {
+      resume.resolve();
+      await watching.stop();
+    }
   });
 
   it('lists every served instance with its data folder', async () => {

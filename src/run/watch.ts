@@ -29,8 +29,13 @@ export const makeWatchHost = () => {
         return sent;
       })
     );
-  const tellLogged = () => tellInstances().catch((e: Error) => console.error(e.message));
-  const unserve = (i: ServedInstance) => (serving.get(i.name) === i && serving.delete(i.name), mine.delete(i));
+  const unserve = async (one?: ServedInstance) => {
+    const removed = one ? [one] : [...mine];
+    for (const i of removed) mine.delete(i);
+    if (one) await Promise.all(Array.from(listeners.values(), t => t.last));
+    for (const i of removed) if (serving.get(i.name) === i) serving.delete(i.name);
+    await tellInstances().catch((e: Error) => console.error(e.message));
+  };
   return {
     serve: async (i: ServedInstance) => {
       serving.set(i.name, i);
@@ -40,16 +45,12 @@ export const makeWatchHost = () => {
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
         if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
       await tellInstances().catch(async (e: unknown) => {
-        unserve(i);
-        await tellLogged();
+        await unserve(i);
         throw e;
       });
       delete i.unready;
-      return () => (unserve(i), tellLogged());
+      return () => unserve(i);
     },
-    stop: () => {
-      for (const i of mine) unserve(i);
-      return Promise.race([tellLogged(), sleep(10_000)]);
-    },
+    stop: () => Promise.race([unserve(), sleep(10_000)]),
   };
 };
