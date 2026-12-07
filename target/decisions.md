@@ -2,29 +2,17 @@
 
 Read the current behaviour against `ff52b895`. Each option shows the part of a TypeScript contract that would change. Option signatures are sketches (inferred), including alternatives absent from the target declarations. Recommendations are proposals unless the decision says it has landed. S22 means replacing separate plugin hosts with one public request API. S21b means moving pull catch-up out of the engine while preserving check and child-run recovery.
 
-## D1. What happens when a start arrives twice?
+### D1. What happens when a start arrives twice?
 
-**Blocks.** Acceptance of keyed starts and crash recovery.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [run.start](names.md#name-run-start), [key](names.md#name-key), [RunView](names.md#name-type-runview), [pendingStart](names.md#name-pendingstart), [startKey](names.md#name-startkey).
+**Today.** A pending start compares its saved input. After initialization a matching key returns the saved run without comparing input. [src/run/start.ts:116-121](../src/run/start.ts#L116)
 
-The engine uses the incoming command ID as its start key and saves the input before finishing initialization. If the matching run is pending, it reads the saved input and rejects different files or text. For an already initialized run this branch returns the known run without that comparison. The target asks for a conflict check on every replay. [src/run/start.ts:116-121](../src/run/start.ts#L116).
+**Decision.** Every [run.start](names.md#name-run-start) has a [key](names.md#name-key). The engine returns the same run for the same key and input, and refuses different input for that key. One rule covers both a lost reply and a duplicate tracker delivery.
 
-```ts
-const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
-const wanted = ({ files, call }: typeof setup) => ({ files, input: call?.input });
-const before = known?.pendingStart && (yield* readStartSetup(store.getRunDir(known.id)));
-if (before && !isDeepStrictEqual(wanted(before), wanted(setup)))
-  return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
-if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
-```
+### D2. Who interprets a plain comment?
 
-- **Require a key**. `{ key: string; text: string }`. Redelivery can return the same run.
-- **Allow unkeyed starts**. `{ key?: string; text: string }`. The caller cannot identify a replay after losing its reply.
-
-**Recommendation.** Keep the call ID as the start key and reject conflicting input. Test a retry both before and after initialization, since both paths must preserve the original run.
-
-## D2. Who interprets a plain comment?
+**Status.** Open, your pick
 
 **Blocks.** Removing tracker policy from command delivery.
 
@@ -41,7 +29,9 @@ const policy = w.on.comment as Move | undefined;
 
 **Recommendation.** Have the tracker select the run and send an explicit command. Keep command validation, permissions and locking at the engine so CLI callers receive the same checks.
 
-## D3. Where does a reply destination survive a restart?
+### D3. Where does a reply destination survive a restart?
+
+**Status.** Open, your pick
 
 **Blocks.** Tracker reply placement and replay of external writes. The ownership change has landed.
 
@@ -58,220 +48,85 @@ const target = await readReplyTarget(dirname(dir), issue, c.id);
 
 **Recommendation.** Retain the tracker-owned destination and refuse a missing target. Replay the delivery key when a crash separates the engine call from the tracker receipt.
 
-## D4. Where does one plugin declaration execute?
+### D4. Where does one plugin declaration execute?
 
-**Blocks.** Plugin loading and the remaining separation of discovery from recovery.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [definePlugin](names.md#name-defineplugin), [setup](names.md#name-setup), [instances.changed](names.md#name-instances-changed), [run.start](names.md#name-run-start).
+**Today.** The loader imports modules or starts plugin groups. [src/plugin.ts:159-164](../src/plugin.ts#L159)
 
-Built-in plugins and runners already use one declaration function. The loader can import modules locally or start a process or container for a group. The discovery hook still receives tracker-shaped instance data, and the engine still scans for work as well as driving saved runs. [src/plugin.ts:159-164](../src/plugin.ts#L159).
+**Decision.** A plugin uses the same declaration in a process or container because its requests have the same meaning in both.
 
-```ts
-? (
-    await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch, plugin =>
-      openRequests(plugin, { ...Effect.runSync(Effect.orDie(readPluginHost(env))), data })
-    )
-  )[index]
-: module && (await import(pathToFileURL(module).href)).default;
-```
+### D5. How many plugins may answer one request?
 
-- **Serve every declaration**. `(plugin: ReturnType<typeof definePlugin>) => Promise<void>`. Every supported operation must cross a process boundary.
-- **Also allow local loading**. `(plugin: ReturnType<typeof definePlugin>, mode: 'local' | 'served') => Promise<void>`. The same behaviour needs coverage in both modes.
+**Status.** Decided by the simpler-option rule
 
-**Recommendation.** Use the served path once auth, tools, pages, commands and runners work through it. Move work discovery to sources and leave recovery of stored runs with the engine.
+**Today.** The dispatcher selects a tracker by provider for routed calls. [src/dispatch.ts:35-38](../src/dispatch.ts#L35)
 
-## D5. How many plugins may answer one request?
+**Decision.** The engine accepts one handler per request name and rejects duplicates at load. One owner can combine two sources without letting their order choose a write destination.
 
-**Blocks.** Registration, explicit provider selection and safe migration of existing work items.
+<a id="c1-should-local-admission-policies-form-a-chain"></a>
 
-**Names.** [subject.read](names.md#name-subject-read), [Subject](names.md#name-type-subject), [definePlugin](names.md#name-defineplugin), [setup](names.md#name-setup), [handle](names.md#name-handle), [RequestContext.call](names.md#name-type-requestcontext-call), [Refused](names.md#name-type-refused), [files](names.md#name-files), [ready](names.md#name-ready), [provider](names.md#name-provider), [tag](names.md#name-tag), [digest](names.md#name-digest), [PluginRequest](names.md#name-type-pluginrequest).
+**Admission policies (C1).** Decided by the simpler-option rule. One handler combines wait reasons and takes the tightest ceiling. Each policy can run without a cross-process chain.
 
-A subject is a provider name and a work-item ID. To read issue 7 the engine binds that subject and calls [subject.read](names.md#name-subject-read) with no payload. The tracker returns the issue title, body and events. The dispatcher looks up the reader under the subject's provider name, falling back to the configured tracker. For other, unqualified requests the registry already rejects duplicate handlers. [src/dispatch.ts:35-38](../src/dispatch.ts#L35).
+### D6. What must a page or command preserve when its host is removed?
 
-```ts
-const own = engineHandles[tag];
-const handler = own
-  ? { plugin: 'engine', ...own }
-  : handlers.get(isRouted(tag) ? `${subject?.plugin ?? self.tracker?.plugin}/${tag}` : tag);
-```
+**Status.** Decided by the simpler-option rule
 
-- **Keep provider routing**. `Map<string, Map<string, (input: unknown) => Promise<unknown>>>`. The engine continues to distinguish tracker calls.
-- **Broadcast**. `(input: unknown) => Promise<unknown[]>`. Two providers may both post before the caller notices.
-- **First registered**. `Map<string, (input: unknown) => Promise<unknown>>`. Plugin order can silently change the write destination.
-- **Reject duplicates at load**. `(tag: string, handler: (input: unknown) => Promise<unknown>) => void`. A second owner fails even for an unused request.
-- **Explicit owner selection**. `(owner: string, request: PluginRequest) => Promise<unknown>`. Every caller that chooses a provider must identify it.
+**Today.** A folder review command prepares work when a reviewer requests changes. [examples/plugins/trackers/folder-cli.ts:139-143](../examples/plugins/trackers/folder-cli.ts#L139)
 
-**Recommendation.** Reject duplicate tags at load, with an explicit composition plugin for multiple sources, and define where each provider reads its instance files and reports readiness. Remove the singleton tracker selector in the same change and refuse a write when the saved subject belongs to another provider.
+**Decision.** Commands preserve preparation, batch results, output, exit codes, cancellation and cleanup. Pages read the selected instance so switching hosts preserves what the user sees.
 
-## C1. Should local admission policies form a chain?
+### D7. What proves the public plugin API is complete?
 
-**Blocks.** How multiple admission policies compose in the login-recovery design.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [session.checked](names.md#name-session-checked), [RequestContext](names.md#name-type-requestcontext), [wait](names.md#name-wait), [maximum](names.md#name-maximum), [next](names.md#name-next), [costNote](names.md#name-costnote).
+**Today.** The sandbox opens a runner directly. [src/sandbox.ts:63-66](../src/sandbox.ts#L63)
 
-The engine invokes each applicable session hook. It collects wait reasons, keeps the tightest minutes limit and records watches by plugin. A hook failure becomes a wait naming the plugin. Returning the first wait would change which later hooks observe the session. In the chain option, next invokes the remaining policies in configuration order and a second or late call fails. [src/run/events.ts:240-244](../src/run/events.ts#L240).
+**Decision.** A plugin uses the published SDK for sign-in, pages, commands, tools and workspace access because one checked interface covers local and remote calls.
 
-```ts
-if (patch?.minutes !== undefined) current.minutes = Math.min(patch.minutes, current.minutes ?? Infinity);
-if (patch?.costNote !== undefined) current.costNote = patch.costNote;
-if (patch?.wait !== undefined) waits.push(patch.wait);
-if (patch?.call) call = patch.call;
-if (patch?.watch) watches[hook.plugin] = patch.watch;
-```
+### D8. How does a plugin pause and release a run?
 
-- **One admission owner**. `(usage: typeof usage.Type) => Promise<{ wait?: string; maximum?: Partial<typeof usage.Type> }>`. The plugin sets policy order, preserves wait reasons and takes the tightest ceiling per measure.
-- **Local chain**. `(ctx: RequestContext, next: () => Promise<{ wait?: string }>) => Promise<{ wait?: string }>`. A blocker can stop later checks and their side effects.
-- **Keep fan-out**. `(() => Promise<{ wait?: string }>)[]`. The engine remains responsible for combining replies.
+**Status.** Decided
 
-**Recommendation.** The chain study recommends limiting chains to local admission, while the target declares a single owner. Prefer composing policies inside that owner (inferred), since a chain across served processes needs an additional protocol and cannot establish write ownership.
+**Today.** A failed policy call becomes a visible wait. [src/run/events.ts:233-238](../src/run/events.ts#L233)
 
-## D6. What must a page or command preserve when its host is removed?
+**Decision.** The engine checks admission under the run lock and saves the reason for a wait. Clearing the reason continues the same step with its feedback and retry counts.
 
-**Blocks.** Retiring shared command callbacks in the public plugin API migration, called S22 in the notes.
+### D9. What must survive a restart when only checks need to run again?
 
-**Names.** [OWNER.page.read](names.md#name-type-owner-page-read), [OWNER.cli.run](names.md#name-type-owner-cli-run), [CliHost](names.md#name-type-clihost), [RequestContext.signal](names.md#name-type-requestcontext-signal), [views](names.md#name-views), [args](names.md#name-args), [flags](names.md#name-flags), [exit](names.md#name-exit), [text](names.md#name-text), [prepare](names.md#name-prepare).
+**Status.** Decided by the simpler-option rule
 
-A command receives parsed arguments, flags and a host that can prepare work, drive runs and report results. In the example review command, requesting changes triggers preparation, while approving skips it. A plugin page currently reads through a host with run and history readers. The target passes the selected instance on every page and command request and returns printable text and an exit code for a command. The target CLI reply can carry a printed batch summary, but defines no structured per-item results. [Command host](../src/define.ts#L35) and [current run-count page](../examples/plugins/run-count.ts#L8). [examples/plugins/trackers/folder-cli.ts:139-143](../examples/plugins/trackers/folder-cli.ts#L139).
+**Today.** The engine applies the outcome of checks after a branch update. [src/run/sync.ts:405-407](../src/run/sync.ts#L405)
 
-```ts
-const n = readNumber('review', args, host);
-const issue = await send(host, findPullIssue(host.instance.data, n));
-if (verdict === 'changes_requested') await host.prepare('Nothing was posted.');
-else await host.sync();
-const body = args.slice(2).join(' ').trim();
-```
+**Decision.** The engine saves the check request and its key before execution. A restart can finish the checks once without spending another agent try. The git plugin owns the branch update and its conflicts.
 
-- **Preserve input-dependent preparation**. `(args: string[], flags: Record<string,string[]>, signal: AbortSignal) => Promise<{ text: string; exit: number }>`. A handler validates inputs, prepares only when needed and cleans up on cancellation.
-- **Fixed preparation switch**. `{ prepare: boolean }`. A single setting for review cannot distinguish approval from requesting changes.
-- **Reduce page or batch support**. `(instance: string) => Promise<{ text: string }>`. Rich tables, actions or per-item reporting need an explicitly accepted loss.
+### D10. Which workspace facts belong in the engine?
 
-**Recommendation.** Keep input-dependent preparation, batch results, output, exit codes, cancellation and cleanup. Before retiring the hosts, test a multi-item command, cancellation after preparation, a page opened in two instances with different data, and a broken page alongside a working page.
+**Status.** Decided by the simpler-option rule
 
-## D7. What proves the public plugin API is complete?
+**Today.** A checkout includes its directory and git revisions. [src/types.ts:5-11](../src/types.ts#L5)
 
-**Blocks.** Acceptance of the final public API migration.
+**Decision.** The engine keeps the workspace owner, directory, mounts, environment and lifetime. The git plugin keeps branch and revision data so a plain directory also works.
 
-**Names.** [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [RunView](names.md#name-type-runview), [Refused](names.md#name-type-refused), [definePlugin](names.md#name-defineplugin), [command.run](names.md#name-command-run), [command.replay](names.md#name-command-replay), [workspace.close](names.md#name-workspace-close), [file.read](names.md#name-file-read), [file.write](names.md#name-file-write), [PluginContext](names.md#name-type-plugincontext), [RunnerHost](names.md#name-type-runnerhost), [CliHost](names.md#name-type-clihost), [AuthRequest](names.md#name-type-authrequest), [AuthResult](names.md#name-type-authresult), [HookContext](names.md#name-type-hookcontext), [SessionHook](names.md#name-type-sessionhook).
+### D11. How do plugins learn which instances changed or stopped?
 
-Requests already declare input, success and error schemas. The dispatch path checks the schema digest and the runner streams command lines and exit information. The sandbox also opens a runner directly, and issue synchronization still interprets pull requests. The proposed [SDK](README.md#sdk) leaves private execution and tracker policy to their owners. [src/sandbox.ts:63-66](../src/sandbox.ts#L63).
+**Status.** Decided by the simpler-option rule
 
-```ts
-  yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
-  opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
-  return Object.assign(work, found);
-});
-```
+**Today.** The change hook receives configured instances and a shutdown notification. [src/run/watch.ts:189-193](../src/run/watch.ts#L189)
 
-- **Accept declarations alone**. `typeof definePlugin`. Local examples establish type compatibility only.
-- **Require working transports**. `(r: PluginRequest, input: unknown, signal: AbortSignal) => Promise<unknown>`. Served plugins must demonstrate the same outcomes and cleanup as local implementations.
+**Decision.** Plugins receive ordered changes and shutdown, can list idle instances and can return a deadline. The foreground command needs that deadline to finish pending work.
 
-**Recommendation.** Require auth, pages, CLI, tools, explicit provider choice and workspace transfer through schema-checked calls with redacted secrets. Exercise streaming, reconnect, cancellation and cleanup on local, Docker and remote execution, audit public imports and domain fields, report line growth and pass the full check.
+### D12. Where does experiment metadata live?
 
-## D8. How does a plugin pause and release a run?
+**Status.** Decided
 
-**Blocks.** Admission before opening a workspace, including secondary sessions. The locked recheck has landed.
+**Today.** Bench saves the case and arm beside the run. [bench/runs.ts:96](../bench/runs.ts#L96)
 
-**Names.** [session.checked](names.md#name-session-checked), [wait](names.md#name-wait), [maximum](names.md#name-maximum), [RunRecord.state](names.md#name-type-runrecord-state), [tries](names.md#name-tries), [rounds](names.md#name-rounds).
+**Decision.** Bench and tune store their own case and variant files beside the run because experiment formats can change independently of the checkpoint.
 
-A policy can supply a reason to wait and a ceiling. The engine converts a failed policy call into a visible wait and checks admission again under the run lock before starting work. A live limit breach interrupts the session. A workflow question and completion of a child already have distinct paths. [src/run/events.ts:233-238](../src/run/events.ts#L233).
+### D13. Who detects a rejected model login and resumes the run?
 
-```ts
-const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
-  Effect.catch(e =>
-    Effect.succeed<typeof SessionResult.Type>({
-      wait: `the ${hook.plugin} plugin failed: ${formatCause(e)}`,
-    })
-  )
-```
-
-- **Recheck admission**. `() => Promise<{ wait?: string }>`. Clearing a limit lets the same step continue without consuming a try.
-- **Explicit wake command**. `(id: string, why: string) => Promise<void>`. A separate caller must know when the blocking condition clears.
-
-**Recommendation.** Keep the locked admission check and preserve feedback, tries and rounds. Keeping a reason separate from a question lets the engine resume without inventing a human answer.
-
-## D9. What must survive a restart when only checks need to run again?
-
-**Blocks.** Moving base-branch catch-up into a plugin without spending another agent try.
-
-**Names.** [run.check](names.md#name-run-check), [continuation](names.md#name-continuation), [session.checked](names.md#name-session-checked), [CheckResult](names.md#name-type-checkresult), [result.changed](names.md#name-result-changed), [transition](names.md#name-transition), [pendingChecks](names.md#name-pendingchecks), [outcome](names.md#name-outcome), [Workflow](names.md#name-type-workflow), [Issue](names.md#name-type-issue), [Run](names.md#name-type-run), [Graph](names.md#name-type-graph).
-
-When a pull's base changes, the engine opens the checkout and merges or rebases the work. It saves the moved revision and can start a conflict-resolution child. Failed checks can send the run back with the failure and the new base context. Existing pending checks are final workflow checks. Before running the tests, the engine asks [session.checked](names.md#name-session-checked) whether the session may proceed. The workflow verdict comes from the checks. A passing run can stay ready for merge, while a failing run can go back to the builder. [Current catch-up checks](../src/run/pull/follow.ts#L240) and [final checks](../src/workflow.ts#L245). [src/run/sync.ts:405-407](../src/run/sync.ts#L405).
-
-```ts
-const next = caught?.outcome && transition(w, caught.run, caught.outcome);
-if (caught?.outcome && next) yield* s.record(caught.run, caught.outcome, next);
-else if (caught) yield* writeRun(graph, caught.run);
-```
-
-- **Keep catch-up in core**. `(workflow: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) => unknown`. Recovery continues to depend on git facts.
-- **Save check names**. `{ continuation?: readonly string[] }`. A restart can select tests without repeating the agent, but names alone identify neither the checked revision nor an already consumed outcome.
-- **Also identify the operation**. `{ key: string; checks: readonly string[] }`. A replay can be correlated with the plugin's saved workspace version (inferred).
-
-**Recommendation.** Have the plugin own the update, conflicts and retries, and save the checks-only work in the engine before execution. Prove recovery on both sides of recording the check result so exactly one workflow outcome reaches the transition, with admission checked separately.
-
-## D10. Which workspace facts belong in the engine?
-
-**Blocks.** Removing git from workspace creation and checks.
-
-**Names.** [Checkout](names.md#name-type-checkout), [workspace.open](names.md#name-workspace-open), [workspace.close](names.md#name-workspace-close), [dir](names.md#name-dir), [command.run](names.md#name-command-run), [CheckResult](names.md#name-type-checkresult), [saved](names.md#name-saved).
-
-A checkout currently includes a directory, base, head and git environment. The sandbox forwards git operations and also attaches the selected runner to a checkout. Catch-up reads the branch and commits while preparing inputs for checks. [src/types.ts:5-11](../src/types.ts#L5).
-
-```ts
-export const Checkout = Schema.Struct({
-  dir: Schema.String,
-  base: Schema.mutableKey(Schema.String),
-  head: Schema.mutableKey(OptionalText),
-  published: Schema.mutableKey(OptionalText),
-  git: Schema.Struct({ GIT_DIR: Schema.String, GIT_WORK_TREE: Schema.String, GIT_INDEX_FILE: OptionalText }),
-  input: Schema.String,
-```
-
-- **Engine snapshots**. `{ dir: string; saved?: string }`. Core must define the lifetime of version handles.
-- **Plugin-owned versions**. `{ dir: string }`. A command can run outside git while its opener handles transfer and cleanup.
-
-**Recommendation.** Keep identity, directory, mounts, environment, cancellation, cleanup, lifecycle timing, check order and results, and durable waits in core. Test a directory without git through both runners before moving saved versions and check inputs into plugins.
-
-## D11. How do plugins learn which instances changed or stopped?
-
-**Blocks.** Instance lifecycle, idle discovery and foreground draining.
-
-**Names.** [instances.changed](names.md#name-instances-changed), [instances.read](names.md#name-instances-read), [due](names.md#name-due), [run.list](names.md#name-run-list).
-
-The engine currently serves an instance list on request. The change hook also pushes an ordered list on configuration changes, including projects with no runs, and sends an empty list on shutdown. A returned deadline lets the foreground command wait for pending work. The target's per-instance payload does not yet describe removal or shutdown. [src/run/watch.ts:189-193](../src/run/watch.ts#L189).
-
-```ts
-const sent = t.last.then(tell).catch((e: Error) => {
-  throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
-});
-t.last = sent.catch(() => {});
-return sent;
-```
-
-- **Keep list notification and query**. `(instances: readonly string[]) => Promise<{ due?: number }>`. A listener sees removal and idle projects.
-- **Per-instance discovery**. `(instance: string) => Promise<{ due?: number }>`. Shutdown needs a separate signal.
-- **Poll the list**. `() => Promise<readonly string[]>`. Polling alone can miss ordered changes.
-
-**Recommendation.** Retain ordered changes and shutdown plus on-demand listing until the replacement proves equivalent. Remove the deadline only after a foreground invocation can wait for and drain pending events exactly once.
-
-## D12. Where does experiment metadata live?
-
-**Blocks.** Run-record ownership. The migration to owner files has landed.
-
-**Names.** [RunRecord](names.md#name-type-runrecord), [RunView](names.md#name-type-runview), [files](names.md#name-files), [trace.write](names.md#name-trace-write), [meta](names.md#name-meta).
-
-The public start input has no arbitrary metadata field. Bench writes a case and arm association beside the run and tune writes a variant association there. Plugins have a private state directory and can append evidence to the engine trace. [bench/runs.ts:96](../bench/runs.ts#L96).
-
-```ts
-writeFileAtomic(join(data, id, 'bench.json'), pinned);
-```
-
-- **Owner files**. `{ run: string; dir: string }`. Experiment readers must open their association file.
-- **Caller metadata**. `{ meta?: Record<string,unknown> }`. The engine would persist arbitrary caller data again.
-
-**Recommendation.** Keep the migrated owner files and explicit engine fields. This lets experiment formats change without changing the engine checkpoint.
-
-## D13. Who detects a rejected model login and resumes the run?
+**Status.** Open, your pick
 
 **Blocks.** Harness recovery and the signal that triggers a fresh admission check.
 
@@ -289,7 +144,9 @@ if (e._tag === 'SessionStop' && e.reason === 'login')
 
 **Recommendation.** Design the harness end fact and a cheap probe for the same credential and execution environment first. Resume the same step through normal admission when the probe succeeds.
 
-## D14. Does a session upload need a permanent copy?
+### D14. Does a session upload need a permanent copy?
+
+**Status.** Open, your pick
 
 **Blocks.** Lifetime of bytes passed from an agent to a tool.
 
@@ -311,7 +168,9 @@ return { type: file.type, bytes: new Uint8Array(file.bytes) };
 
 **Recommendation.** Prove a tool can consume the upload once before removing future disk saves. Treat deletion of existing copies as a separate choice.
 
-## D18. Which workflow version drives a saved run?
+### D18. Which workflow version drives a saved run?
+
+**Status.** Open, your pick
 
 **Blocks.** Workflow loading, migration and restart semantics.
 
@@ -330,171 +189,73 @@ export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
 
 **Recommendation.** Pin the starting files by default and let the operator allow live updates per workflow. Define how a restart selects its version and how to read older runs before changing the loader.
 
-## D21. Who groups spending across runs?
+### D21. Who groups spending across runs?
 
-**Blocks.** Daily or per-bot budgets and any additional engine read contract.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [run.history](names.md#name-run-history), [status.changed](names.md#name-status-changed), [files](names.md#name-files), [usage](names.md#name-usage), [usd](names.md#name-usd), [RunView](names.md#name-type-runview).
+**Today.** The totals reader saves accumulated usage and its position for one run. [src/run/totals.ts:9-14](../src/run/totals.ts#L9)
 
-The current totals reader stores its position in check and trace history and the accumulated measurements for one run. The limits plugin also maintains its own state. The target gives a plugin access to per-run history and status notifications, but does not define an aggregate query. [src/run/totals.ts:9-14](../src/run/totals.ts#L9).
+**Decision.** The budget plugin totals saved usage across runs because those records already identify the work being counted.
 
-```ts
-export const Total = Schema.Struct({
-  scope: Schema.Struct({ run: Schema.String }),
-  read: Schema.Struct({ trace: Schema.Finite, checks: Schema.Finite }),
-  measures: Schema.Record(Schema.String, Measure),
-  value: Schema.Record(Schema.String, Schema.Unknown),
-});
-```
+### D25. Who starts and stops plugin services?
 
-- **Engine grouping**. `(group: string) => Promise<number>`. Core must understand grouping and the period boundary.
-- **Plugin grouping**. `(run: RunView, key: string) => Promise<void>`. The budget owner persists its group totals and delivery cursor.
+**Status.** Decided by the simpler-option rule
 
-**Recommendation.** Prove a daily budget using plugin files and saved run history. Add an engine field only if the proof identifies a fact the plugin cannot read.
+**Today.** The loader starts a process or container for a plugin group. [src/plugin.ts:140-144](../src/plugin.ts#L140)
 
-## D25. Who starts and stops plugin services?
+**Decision.** The engine starts and stops its plugin groups because this gives each child one owner for cleanup. Studio launch is a separate choice.
 
-**Blocks.** Ownership of the plugin host life cycle.
+### D36. Which tool behaviours must survive the API change?
 
-**Names.** [definePlugin](names.md#name-defineplugin), [setup](names.md#name-setup), [RequestContext.signal](names.md#name-type-requestcontext-signal), [group](names.md#name-group), [container](names.md#name-container).
+**Status.** Decided by the simpler-option rule
 
-The loader recognizes groups of configured plugins. It selects a process launcher or container launcher for a group and starts the host. It also has a module-loading path. An externally managed service URL would require a new ownership contract. [src/plugin.ts:140-144](../src/plugin.ts#L140).
+**Today.** Remote runners can collect tool calls from agent output. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288)
 
-```ts
-if (!isRecord(value) || (value.container === undefined && value.group === undefined)) return { key, module, name };
-const container =
-  value.container === undefined
-    ? undefined
-    : (parseSettings(ContainerSettings, value.container, `${key}.container`) as typeof ContainerSettings.Type);
-```
+**Decision.** The runner supplies a reachable tool endpoint. Direct calls preserve permission checks, refusal and settlement on pass without a second path that interprets process output.
 
-- **Managed host**. `{ group: string; container?: object }`. The engine controls the host lifetime.
-- **External host**. `{ url: string }`. An operator must provide service availability and shutdown.
+### D37. Which old configuration fields still have readers?
 
-**Recommendation.** Keep managed hosts until a concrete deployment needs external ownership. Both host models should expose the same plugin declaration and request contracts.
+**Status.** Decided by the simpler-option rule
 
-## D36. Which tool behaviours must survive the API change?
+**Today.** The compiler reads step dependencies when building the workflow. [src/workflow.ts:170](../src/workflow.ts#L170)
 
-**Blocks.** Acceptance of the tool invocation and settlement contracts.
+**Decision.** A configuration field stays until its parser, readers and migration are known because deleting a field can change an existing workflow.
 
-**Names.** [definePlugin.tools](names.md#name-defineplugin-tools), [tool.call](names.md#name-tool-call), [subject.settle](names.md#name-subject-settle), [command.run](names.md#name-command-run), [Refused](names.md#name-type-refused), [PluginRequest](names.md#name-type-pluginrequest).
+### D38. Which execution features need another public interface?
 
-Agents declare tools by name and bare names must resolve to one loaded provider. Shell steps can invoke tools through the CLI bridge. Remote execution can replay tool calls from the command output. Writes are settled on step pass, and refused writes can fail the step. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288).
+**Status.** Decided by the simpler-option rule
 
-```ts
-const env = makeScriptEnv(work, run.subject);
-const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
-const { refused, reply } =
-  replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
-return { out, refused, reply };
-```
+**Today.** The sandbox acquires a checkout for execution. [src/sandbox.ts:57-63](../src/sandbox.ts#L57)
 
-- **Preserve settlement**. `(writes: Rpc.Payload<typeof SettleSubject>) => Promise<Rpc.Success<typeof SettleSubject>>`. A refused write remains observable as a failed step.
-- **Change delivery to direct calls**. `(request: PluginRequest, input: unknown) => Promise<unknown>`. Remote callers need a working direct tool connection before retiring replay.
+**Decision.** An execution feature uses existing requests until a working example needs another input or result. This keeps unused interfaces out of the SDK.
 
-**Recommendation.** Keep the existing tool behaviour and verify it through a real served tool and remote runner. Remove replay only after direct calls preserve settlement and refusal behaviour.
+### D39. Where does retry and debounce state belong?
 
-## D37. Which old configuration fields still have readers?
+**Status.** Decided by the simpler-option rule
 
-**Blocks.** Removing fields from workflow, agent and instance input schemas.
+**Today.** Tracker code consumes offered events and looks up their runs. [src/plugins/starts.ts:168](../src/plugins/starts.ts#L168)
 
-**Names.** [Workflow](names.md#name-type-workflow), [agent](names.md#name-agent), [does](names.md#name-does), [needs](names.md#name-needs).
+**Decision.** Each plugin saves its own delivery receipts and delay timers because it knows which external action it performed. The engine serializes run changes.
 
-The step parser still accepts agent, skill, limits and dependency fields. Compilation turns dependencies into report reads. The older cleanup list also mentions issue branches, feedback restarts, milestone and auth settings, workflow agent, step returns and reads, and agent session. That list does not establish which keys the current parsers accept. In the sketches, LegacyStepInput denotes the older file format and CurrentStepInput denotes the format accepted after migration. [src/workflow.ts:170](../src/workflow.ts#L170).
+### D40. Which configuration and container boundaries need a contract?
 
-```ts
-...(s.needs !== undefined && { reads: s.needs }),
-```
+**Status.** Decided by the simpler-option rule
 
-- **Remove unused keys**. `type StepInput = Omit<LegacyStepInput, 'reads' | 'returns'>`. This candidate needs proof that old workflow files can still load or receive a migration error.
-- **Keep a compatibility reader**. `type StepInput = CurrentStepInput & { reads?: string[] }`. The loader must define how an older reads field maps to report inputs.
+**Today.** Command profiles carry network and read-only settings. [src/requests.ts:304-309](../src/requests.ts#L304)
 
-**Recommendation.** Inventory the parser, consumer and migration for each candidate before proposing a deletion. Decide each field individually so old configuration receives an explicit outcome.
+**Decision.** The target keeps existing settings locations and execution controls because no demonstrated deployment requires a new socket runner or combined settings file.
 
-## D38. Which execution features need another public interface?
+### D41. Which plugin API types should stay public?
 
-**Blocks.** Child input and results, checkout-free execution, visitor posting and persistent host tools.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [run.start](names.md#name-run-start), [run.read](names.md#name-run-read), [run.tell](names.md#name-run-tell), [workspace.open](names.md#name-workspace-open), [tool.call](names.md#name-tool-call), [login.check](names.md#name-login-check), [RunView](names.md#name-type-runview), [RequestContext](names.md#name-type-requestcontext).
+**Today.** The plugin entry exports host types, tracker helpers and page types. [src/plugin.ts:51-55](../src/plugin.ts#L51)
 
-The engine exposes start, read and text delivery. The sandbox acquires a checkout for execution. The target runner opens a directory and the harness returns text, a question or rejection. Neither target contract specifies how a persistent computer or visitor identity is carried into a tool. [src/sandbox.ts:57-63](../src/sandbox.ts#L57).
+**Decision.** The SDK exports types used by external plugins because each public type commits the engine to supporting a caller.
 
-```ts
-const work = yield* Effect.acquireRelease(
-  send(OpenWorkspace, { ...at, owner: startHeartbeat() }),
-  work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
-  { interruptible: true }
-);
-const { lines: _, tools, replay, ...found } = yield* o.runner.open(work, graph);
-yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
-```
+### D42. What is the destination of a subjectless reply?
 
-- **Compose existing calls**. `(ctx: RequestContext, input: string) => Promise<RunView>`. A child can receive text and report back through existing commands.
-- **Add a missing contract**. `{ child: string; result: unknown }`. A typed child result needs a schema and durable delivery (inferred).
-
-**Recommendation.** Prove a flow for each proposed feature with existing requests first. Add only the missing input, identity, lifetime or result established by that flow.
-
-## D39. Where does retry and debounce state belong?
-
-**Blocks.** Cross-restart delivery receipts, tracker delays and enforcement of execution limits.
-
-**Names.** [key](names.md#name-key), [operation](names.md#name-operation), [files](names.md#name-files), [session.checked](names.md#name-session-checked), [trace.write](names.md#name-trace-write).
-
-The tracker consumes offered events and looks up runs for their issues. The limits plugin reads usage and plugin-owned files during admission. The engine already controls when work can enter execution. The proposed tracker delay and handling of duplicate replies after a crash still need a replay test. [src/plugins/starts.ts:168](../src/plugins/starts.ts#L168).
-
-```ts
-const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
-```
-
-- **Plugin bookkeeping**. `{ key: string; due?: number }`. Tracker files can persist the delivery and its next eligible time.
-- **Engine bookkeeping**. `{ id: string; due?: number; maximum?: number }`. Tracker timing and aggregate policy become checkpoint fields.
-
-**Recommendation.** Keep retry receipts, debounce timing and policy limits in the owning plugin. Give the engine only the concurrency enforcement needed to serialize execution, then test a crash between posting and saving a receipt.
-
-## D40. Which configuration and container boundaries need a contract?
-
-**Blocks.** Runner, loader and service ownership in a deployed engine.
-
-**Names.** [definePlugin](names.md#name-defineplugin), [workspace.open](names.md#name-workspace-open), [readonly](names.md#name-readonly), [network](names.md#name-network), [command.run](names.md#name-command-run), [runner.exec](names.md#name-runner-exec).
-
-The loader reads group and container configuration when assembling plugin hosts. The command profile already represents network access and a read-only setting. The notes propose container-only config evaluation, one settings file, host-owned network enforcement and a socket runner. The inputs do not establish which install-script traffic the current deployment permits. [src/requests.ts:304-309](../src/requests.ts#L304).
-
-```ts
-profile: Schema.Struct({
-  network: Schema.Literals(['none', 'proxy', 'open']),
-  readonly: Schema.optionalKey(Schema.Literal(true)),
-  limits: Schema.optionalKey(CommandLimits),
-  tools: Schema.optionalKey(Schema.Struct({ url: Schema.String, host: Schema.String })),
-}),
-```
-
-- **Retain present boundaries**. `{ network: 'none' | 'proxy' | 'open'; readonly?: true }`. Current callers can keep describing execution constraints.
-- **Move enforcement to a runner service**. `(input: Rpc.Payload<typeof runner.exec>) => AsyncIterable<typeof chunk.Type>`. A host must apply the constraints and own the connection (inferred).
-
-**Recommendation.** Prove restart of a deployed engine and audit configuration evaluation and network access first. Decide settings consolidation, read-only workspaces, host network rules and a socket-backed runner individually.
-
-## D41. Which plugin API types should stay public?
-
-**Blocks.** Package exports and migration away from engine implementation imports.
-
-**Names.** [PluginRequest](names.md#name-type-pluginrequest), [RequestContext](names.md#name-type-requestcontext), [RunView](names.md#name-type-runview), [Refused](names.md#name-type-refused), [Workflow](names.md#name-type-workflow), [CheckResult](names.md#name-type-checkresult), [definePlugin](names.md#name-defineplugin).
-
-The plugin entry point exports host types, tracker helpers, events and page types. Plugin authors can therefore depend on several separate engine concepts. The proposed [SDK](README.md#sdk) exposes requests, context, run views, refusals, workflow input and check output. [src/plugin.ts:51-55](../src/plugin.ts#L51).
-
-```ts
-export { PositiveInt } from './event.ts';
-export type { PluginContext, PluginFiles, RunnerHost, CliHost, CliVerb } from './define.ts';
-export { type RequestContext, type RequestHost, definePlugin, makeHandler } from './define.ts';
-export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
-export { ReadEvents } from './plugins/requests.ts';
-```
-
-- **Retain current exports**. `typeof import('../src/plugin.ts')`. Existing consumers continue importing tracker and host helpers.
-- **Publish a supported subset**. `export type { PluginRequest, RequestContext, RunView, Refused, Workflow, CheckResult }`. Authors derive request-specific payloads and migrate private imports.
-
-**Recommendation.** Derive the supported list from actual external plugin imports and enforce the resulting boundary. Keep the existing merge permission rule until its separate policy decision.
-
-## D42. What is the destination of a subjectless reply?
+**Status.** Open, your pick
 
 **Blocks.** Run subject and CLI input contracts.
 
@@ -511,25 +272,17 @@ export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalK
 
 **Recommendation.** Specify the destination and visible refusal for a subjectless external post first. Prototype the proposed patch comparison flag (`--against`, the revision to compare with), and recover the original output and open-kind proposals before renaming the loop command.
 
-## D43. Who restores tracker-owned facts?
+### D43. Who restores tracker-owned facts?
 
-**Blocks.** Optional restoration in discovery and startup.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [instances.changed](names.md#name-instances-changed), [runs.restore](names.md#name-runs-restore), [status.changed](names.md#name-status-changed), [key](names.md#name-key), [RunView](names.md#name-type-runview).
+**Today.** A tracker can submit checkpoints when the engine requests restoration. [src/plugins/starts.ts:284-285](../src/plugins/starts.ts#L284)
 
-Tracker startup asks the engine whether restore data is needed. It reads checkpoints and submits them on a second call when requested. A tracker also translates labels and reviews to engine operations. The target removes the restore request while assigning saved-run recovery to the engine. [src/plugins/starts.ts:284-285](../src/plugins/starts.ts#L284).
+**Decision.** The engine recovers saved runs. Trackers restore their own pending deliveries because each can recover the files it owns.
 
-```ts
-if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
-  await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
-```
+### D44. How should parallel steps declare their report inputs?
 
-- **Always supply checkpoints**. `(instance: string) => Promise<RunView[]>`. Every source has to implement restoration.
-- **Optional tracker recovery**. `(instance: string) => Promise<{ due?: number }>`. A source can reconcile its private delivery state independently of saved engine runs.
-
-**Recommendation.** Keep tracker restoration optional and recover engine-owned runs from the engine store. Verify restart without new deliveries and a tracker with pending deliveries before removing the existing restore path.
-
-## D44. How should parallel steps declare their report inputs?
+**Status.** Open, your pick
 
 **Blocks.** The workflow type and migration of parallel steps.
 
@@ -552,24 +305,13 @@ if (beside.length > 0 && extra.length > 0)
 
 **Recommendation.** Prefer the multiple-agent form with explicit report reads, subject to compiler and migration review. Demonstrate a parallel group and its downstream consumer before changing the target workflow type.
 
-## D45. Must a plugin identify a parent when starting a child?
+### D45. Must a plugin identify a parent when starting a child?
 
-**Blocks.** Child runs for triage and conflict resolution.
+**Status.** Decided by the simpler-option rule
 
-**Names.** [run.start](names.md#name-run-start), [key](names.md#name-key), [parent](names.md#name-parent), [child](names.md#name-child), [RunRecord.state](names.md#name-type-runrecord-state), [RunView](names.md#name-type-runview), [RequestContext](names.md#name-type-requestcontext).
+**Today.** The conflict resolver starts a child with the blocked run as parent. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207)
 
-An internal start takes the originating run from the command and uses the command ID as the start key. The conflict resolver explicitly seeds a child with the blocked run as parent. The public start request lacks a parent field. The waiting parent consumes the child outcome through engine synchronization. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207).
-
-```ts
-const resolved = { ...seed, parent: run.id, ...(run.checkout && { checkout: run.checkout }) };
-if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
-  return { run: current };
-```
-
-- **Use origin**. `(ctx: RequestContext, text: string) => Promise<RunView>`. A plugin can reuse existing calls if the engine preserves their origin.
-- **Validate an explicit parent**. `{ instance: string; workflow: string; key: string; text: string; parent?: string }`. The engine must check the link and restore the parent's durable wait.
-
-**Recommendation.** Test triage starting implementation and conflict resolution reporting to a blocked run with the existing start key first. Add a validated parent only if the link gets lost, and prove that retrying a moved push consumes no extra try.
+**Decision.** A child start reuses its stable start key and recorded origin because that identifies a retry without a second public parent field.
 
 ## Engine and plugin split
 
@@ -624,7 +366,9 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 <!-- code: src/event.ts src/run/scan.ts src/run/pull/follow.ts src/run/start.ts src/status.ts -->
 
-## D46. Input request name
+### D46. Input request name
+
+**Status.** Open, your pick
 
 At stack tip `ddc72fde`, a plugin or operator sends text to the engine with `run.tell`. The engine handles it as `answer`. At a human wait, the text answers the step. If the run is busy with an agent or plugin, the engine refuses with `busy`. For an ended run that can take an answer, the engine queues the call, sets `pendingCalls` and reopens the run to handle it. If no step can answer, the engine refuses. A harness sees the text only as input to the next agent step. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
 
@@ -636,7 +380,9 @@ At stack tip `ddc72fde`, a plugin or operator sends text to the engine with `run
 
 The owner picks the public name. Until then the declaration is [run.tell](names.md#name-run-tell).
 
-## D47. Word names
+### D47. Word names
+
+**Status.** Open, your pick
 
 For each request or hook, name who acts, what they act on and what they do. Each row gives the request name and any TypeScript member used for it. Step registrations are exploratory. The owner can pick each row separately. These are proposals (inferred).
 
@@ -650,7 +396,7 @@ For each request or hook, name who acts, what they act on and what they do. Each
 | Session | The harness can open or resume an agent conversation. | Studio login and a command stream also use session IDs. | Prefer `HarnessSession` to `agentSession` for the agent conversation. Review the interrupt separately in U17. |
 | Plugin | A named extension registers calls or hooks. | The word alone leaves its job open. | Keep `plugin`. Name the job when relevant. |
 | Source | A plugin chooses when to send work to the engine. | Could mean a repository or an event's origin. | Use `starting plugin` when discussing who called `run.start`. |
-| Runner | A plugin opens workspaces and executes commands there. | Sounds like the engine driving the workflow. | Use `sandbox runner`. Its status as a plugin kind is open in U21. |
+| Runner | A plugin opens workspaces and executes commands there. | Sounds like the engine driving the workflow. | Use `sandbox runner`. U21 uses ordinary plugin requests. |
 | Subject | The plugin name and its local item ID identify where a run belongs. | The word hides ownership. A reply can also need a thread within that item. | First test whether the engine needs the pair (U23). If kept, prefer `workItem`. Other options are `item`, `owner`, `origin`, `replyTo` and `subject`. Today `origin` and `replyTo` already carry other data. |
 | Key | A caller keeps one ID for the first call and all its retries. | A fresh request ID on each try would repeat the action. Settings and secrets also use “key”. | Prefer `retryId`. Alternatives are `dedupeId`, `requestId`, `idempotencyKey` and `key`. |
 | [status.changed](names.md#name-status-changed) (`notices.changed`) | The engine sends plugins the run and its current step. | Status could mean an issue label. A step can change while the run stays running. | Prefer `run.statusChanged`. Other options are `run.changed` and `on.runChanged`. |

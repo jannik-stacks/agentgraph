@@ -26,7 +26,7 @@ Review each wave before approving implementation. Tasks in the same wave can run
 
 | ID | Goal | Seams and types | Depends on | Size | Owner pick | Verification |
 | --- | --- | --- | --- | --- | --- | --- |
-| T9 | Move discovery, comment interpretation and reply replay to the source. | [instances.changed](names.md#name-instances-changed), [on.comment](names.md#name-on-comment), [run.tell](names.md#name-run-tell), [thread](names.md#name-thread), [receipt](names.md#name-receipt) | T2, T5 | L | [D2](decisions.md#d2-who-interprets-a-plain-comment) | Replay a delivery across the engine call and tracker receipt. Refuse missing placement and drain one foreground event. |
+| T9 | Move discovery, comment interpretation and reply retries to the source. | [instances.changed](names.md#name-instances-changed), [on.comment](names.md#name-on-comment), [run.tell](names.md#name-run-tell), [thread](names.md#name-thread), [receipt](names.md#name-receipt) | T2, T5 | L | [D2](decisions.md#d2-who-interprets-a-plain-comment) | Replay a delivery across the engine call and tracker receipt. Refuse missing placement and drain one foreground event. |
 | T10 | Select a base-change wake-up and narrow the issue sweep. | [git.readHead](names.md#name-git-readhead), [run.check](names.md#name-run-check), [due](names.md#name-due), [run.list](names.md#name-run-list) | T3, T5, T6 | L | Blocked on [R1](rulings.md#work-intake-and-recovery) and [U1](unsures.md#issue-sweep) | Pass all 280 prototype cases, preserve cleanup and retries, and wake one finished run on a base-only change after restart. |
 
 ## Wave 4, source ownership
