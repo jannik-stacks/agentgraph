@@ -6,7 +6,7 @@ import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
-import { Watch } from './result.ts';
+import { PolicyWatch, Watch } from './result.ts';
 import { Checkpoint, Frozen, Run, Write } from './record.ts';
 import { Checkout } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
@@ -234,6 +234,16 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   });
 
 export const engine = {
+  setWatch: Rpc.make('watch.set', {
+    payload: { ...RunId, key: Schema.NonEmptyString, ...PolicyWatch.fields },
+    success: Schema.Struct({ revision: Schema.NonEmptyString }),
+    error: Refused,
+  }),
+  removeWatch: Rpc.make('watch.remove', {
+    payload: { ...RunId, key: Schema.NonEmptyString, revision: Schema.NonEmptyString },
+    success: Schema.Struct({ removed: Schema.Boolean }),
+    error: Refused,
+  }),
   readInstances: Rpc.make('instances.read', { success: ServedInstances, error: Refused }),
   startRun: Rpc.make('run.start', {
     payload: {

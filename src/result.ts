@@ -55,6 +55,15 @@ export type Measure = typeof Measure.Type;
 export const Watch = Schema.Struct({ measures: Schema.Record(Schema.String, Measure), pass: ResultType });
 export type Watch = typeof Watch.Type;
 
+export const PolicyWatch = Schema.Struct({
+  when: Schema.Struct({
+    measure: Measure,
+    comparison: Schema.Literals(['above', 'atLeast', 'below', 'atMost', 'equal', 'notEqual']),
+    value: Schema.Finite,
+  }),
+  action: Schema.Struct({ command: Schema.Literal('session.wait'), why: Schema.NonEmptyString }),
+});
+
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
   unpriced: { op: 'last', of: ['sessionEvent.unpriced', 'unpriced'] },
