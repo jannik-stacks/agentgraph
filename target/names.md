@@ -240,6 +240,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [settings](#name-settings) | field | changes |
 | [setup](#name-setup) | function | new |
 | [signal](#name-signal) | field | same |
+| [Run change hook names](#name-run-change-hook) | name options | open |
 | [status.changed](#name-status-changed) | hook | changes |
 | [stream](#name-stream) | field | same |
 | [strings](#name-strings) | schema | changes |
@@ -2515,7 +2516,7 @@ Today [src/requests.ts:366](../src/requests.ts#L366). Target **changes**.
 
 ### notices.changed
 
-This is the TypeScript member for [status.changed](#name-status-changed). Tells the status observer that a run's public state was saved. The engine calls the registered plugin.
+This is the TypeScript member for [status.changed](#name-status-changed). Today the engine sends the current run and optional previous status and step. In the target sketch one observer receives the saved run with a notification ID (inferred).
 
 ```ts
 (input: { run: RunView; key: string }) => Promise<void>
@@ -3391,11 +3392,17 @@ Canceling the builder interrupts the Docker command.
 
 Today [src/requests.ts:390](../src/requests.ts#L390). Target **same**.
 
+<a id="name-run-change-hook"></a>
+
+### Run change hook names
+
+`run.statusChanged`, `run.changed` and `on.runChanged` are options for the engine hook that reports a run's status and step. See the [naming decision](decisions.md#d47-word-names).
+
 <a id="name-status-changed"></a>
 
 ### status.changed
 
-Tells the status observer that a run's public state was saved. The engine calls the registered plugin.
+Today the engine sends the current run and optional previous status and step. In the target sketch one observer receives the saved run with a notification ID (inferred).
 
 ```ts
 (input: { run: RunView; key: string }) => Promise<void>
@@ -3639,7 +3646,7 @@ Lists notifications that should refresh a page. The plugin declares the field fo
 { watch: readonly string[] | undefined }
 ```
 
-The counts page watches saved status changes.
+The counts page watches saved status changes. Today the reply to a run status hook also uses `watch`. There it gives the engine measures and a pass condition. The engine calls that plugin again when the condition changes between passing and failing.
 
 Today [src/define.ts:182](../src/define.ts#L182). Target **same**.
 

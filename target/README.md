@@ -76,18 +76,15 @@ These arrows show who calls whom in the target design (inferred).
 
 ```text
 [tracker] --run.start, run.tell--> [engine] <--run.read, run.list-- [Studio]
-                                      |
-              +-----------------------+-----------------------+
-              |                       |                       |
-        status.changed          session.prepare         workspace.open
-              |                 session.finish           command.run
-              v                       v                       v
-          [tracker]                [harness]               [sandbox runner]
-
+[engine] --status.changed: run running -> waiting, with current step--> [tracker]
+[engine] --session.prepare, session.finish--> [harness]
+[engine] --workspace.open, command.run--> [sandbox runner]
 [engine] --git.readHead--> [git plugin]
 ```
 
 Tracker calls use [run.start](names.md#name-run-start), [run.tell](names.md#name-run-tell) and [status.changed](names.md#name-status-changed). Studio reads through [run.read](names.md#name-run-read) and [run.list](names.md#name-run-list). Agent work uses [tool.call](names.md#name-tool-call), [session.prepare](names.md#name-session-prepare), [session.finish](names.md#name-session-finish), [workspace.open](names.md#name-workspace-open) and [command.run](names.md#name-command-run). Git owns [git.readHead](names.md#name-git-readhead).
+
+Today the engine sends [status.changed](names.md#name-status-changed) when a run starts or its status or step changes. Run status is `running`, `waiting`, `done` or `stopped`. The plugin gets the current `RunView` and, when available, the previous `{ status, step }` in `from`. GitHub updates the issue status and header. The board plugin sets the card's status field. A plugin can reply with a [watch](names.md#name-watch) to hear again when a condition on measured totals starts or stops passing. The engine logs failed deliveries and retries them on a later scan. <!-- code: src/record.ts src/requests.ts src/run/settle.ts src/run/live.ts src/plugins/github.ts src/plugins/board.ts -->
 
 <!-- code: src/run/start.ts src/run/scan.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/plugins/git/requests.ts -->
 
