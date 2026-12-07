@@ -446,61 +446,157 @@ export const Total = Schema.Struct({
 
 **Why.** Budget periods and grouping are policy, and policy lives in plugins (same as D2).
 
-### D25. Who starts and stops plugin services?
+### D25. Who starts and stops plugins that run in their own process?
 
-**Status.** Decided by the simpler-option rule
+**Status.** Decided: the engine, as today.
 
-**Today.** The loader starts a process or container for a plugin group. [src/plugin.ts:140-144](../src/plugin.ts#L140)
+**The situation.** A plugin can run in its own process or container (see D4). Something has to start it when the engine starts and stop it when the engine stops.
 
-**Decision.** The engine starts and stops its plugin groups because this gives each child one owner for cleanup. Studio launch is a separate choice.
+**Today.** The engine reads the plugin settings and starts each process or container itself, then talks to it through requests. It stops them when it exits. [src/plugin.ts:162-167](../src/plugin.ts#L162)
 
-### D36. Which tool behaviours must survive the API change?
+```ts
+? (
+    await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch, plugin =>
+      openRequests(plugin, { ...Effect.runSync(Effect.orDie(readPluginHost(env))), data })
+    )
+  )[index]
+: module && (await import(pathToFileURL(module).href)).default;
+```
 
-**Status.** Decided by the simpler-option rule
+**Example.** The operator puts the notify and heartbeat plugins in a shared group `web` with a container setting. `agi loop` starts that one container, and Ctrl-C stops it again.
 
-**Today.** Remote runners can collect tool calls from agent output. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288)
+**Decision.** The engine starts and stops plugin processes from the settings. An operator does not run them by hand.
 
-**Decision.** The runner supplies a reachable tool endpoint. Direct calls preserve permission checks, refusal and settlement on pass without a second path that interprets process output.
+**Why.** It already works. Running them by hand would add a second way to start plugins and leave the operator in charge of shutdown.
 
-### D37. Which old configuration fields still have readers?
+**Left to build.** A test that stops the engine while a plugin container hangs, to show the container is still removed.
 
-**Status.** Decided by the simpler-option rule
+### D36. What must stay true when an agent's tool call writes somewhere?
 
-**Today.** The compiler reads step dependencies when building the workflow. [src/workflow.ts:170](../src/workflow.ts#L170)
+**Status.** Decided: refusals stay visible, and no write happens twice.
 
-**Decision.** A configuration field stays until its parser, readers and migration are known because deleting a field can change an existing workflow.
+**The situation.** An agent calls plugin tools that write outside, for example "post this comment on pull request 12". The plugin can refuse, for example when the comment would land in the wrong place. That refusal must reach the agent and fail the step, so nobody thinks the comment was posted.
 
-### D38. Which execution features need another public interface?
+**Today.** Most runners give the agent a direct connection to the tools. The box runner cannot, so it uses the workaround from the runner section. The agent writes its calls into its reply, and the engine makes them after the session ends. [src/run/attempt.ts:288-292](../src/run/attempt.ts#L288)
 
-**Status.** Decided by the simpler-option rule
+```ts
+const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
+const { refused, reply } =
+  replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
+```
 
-**Today.** The sandbox acquires a checkout for execution. [src/sandbox.ts:57-63](../src/sandbox.ts#L57)
+**Example.** The agent on issue 7 calls the comment tool with "Added the test in `tests/empty.test.ts`". The GitHub plugin finds no saved thread for it and refuses (see D3). The step fails with "reply target is missing", the next try sees that reason, and nothing is posted twice.
 
-**Decision.** An execution feature uses existing requests until a working example needs another input or result. This keeps unused interfaces out of the SDK.
+**Decision.** Every runner gives the agent a direct connection to its tools. A refused write fails the step with the plugin's reason. The workaround that replays calls after the session goes away.
 
-### D39. Where does retry and debounce state belong?
+**Left to build.** Direct tool connections for the box runner, and a test of a refused write through a remote runner.
 
-**Status.** Decided by the simpler-option rule
+### D37. What happens to old workflow fields?
 
-**Today.** Tracker code consumes offered events and looks up their runs. [src/plugins/starts.ts:168](../src/plugins/starts.ts#L168)
+**Status.** Decided: no compatibility code. A field is either read or rejected.
 
-**Decision.** Each plugin saves its own delivery receipts and delay timers because it knows which external action it performed. The engine serializes run changes.
+**The situation.** Workflow files collect fields over time. When a field stops doing anything, an old workflow file might still contain it.
 
-### D40. Which configuration and container boundaries need a contract?
+**Today.** Some fields that look unused are still read. For example, `needs` on a step is turned into the list of reports that step reads, so removing it would change what the review step sees. [src/workflow.ts:169-171](../src/workflow.ts#L169)
 
-**Status.** Decided by the simpler-option rule
+```ts
+...(s.needs !== undefined && { reads: s.needs }),
+...(beside.length > 0 && { beside }),
+```
 
-**Today.** Command profiles carry network and read-only settings. [src/requests.ts:304-309](../src/requests.ts#L304)
+**Example.** A repair workflow has a `review` step with `needs: [build]`. If `needs` were dropped without checking, the review agent would no longer see the build report.
 
-**Decision.** The target keeps existing settings locations and execution controls because no demonstrated deployment requires a new socket runner or combined settings file.
+**Decision.** Go through the fields one by one. A field the engine still reads stays. A field nothing reads is removed, and a workflow that still uses it fails to load with a message naming the field and what to use instead. There is no code that quietly keeps old fields working. Existing workflow files are updated by hand.
 
-### D41. Which plugin API types should stay public?
+**Why.** Compatibility code is not wanted yet. A clear load error is simpler than a reader for old fields.
 
-**Status.** Decided by the simpler-option rule
+**Left to build.** The field-by-field check. These need one each: issue branches, feedback restarts, milestone and auth settings, `agent` on a workflow, `returns` and `reads` on a step, and `session` on an agent.
 
-**Today.** The plugin entry exports host types, tracker helpers and page types. [src/plugin.ts:51-55](../src/plugin.ts#L51)
+### D38. When does a plugin need a new kind of engine request?
 
-**Decision.** The SDK exports types used by external plugins because each public type commits the engine to supporting a caller.
+**Status.** Decided: build features from existing requests first, and add a new one only when an example shows something is missing.
+
+**The situation.** Plugin authors ask for more than the engine offers today: a run that starts a child run and waits for its result, work without a checkout, actions by a Studio visitor, or a tool that keeps running between sessions.
+
+**Today.** All agent work goes through a workspace that the engine opens and is sure to close. [src/sandbox.ts:57-61](../src/sandbox.ts#L57)
+
+```ts
+const work = yield* Effect.acquireRelease(
+  send(OpenWorkspace, { ...at, owner: startHeartbeat() }),
+  work => Effect.orDie(send(CloseWorkspace, { work: work.dir })),
+  { interruptible: true }
+);
+```
+
+**Example.** The json-files plugin wants item 7 to start a child run that reads `input.txt` and reports "Tests passed". That already works with existing requests: `run.start` with the parent, then the child's report reaches the parent as text. A typed result that must survive a restart would need a new request, but only once an example shows plain text is not enough.
+
+**Decision.** Each new request needs an example plugin that cannot be built without it.
+
+**Why.** Every request is a promise to plugin authors. The fewer, the simpler.
+
+### D39. Where does a tracker keep comments it is holding back?
+
+**Status.** Decided: in the tracker's own files, as today.
+
+**The situation.** People often post a few comments in a row. The folder tracker waits until they stop, then hands the whole burst over at once. After a restart, it must still have the held comments and must not deliver one twice.
+
+**Today.** The tracker saves held comments and their due time in `held.json`, and the deliveries it has handled in `taken.json`. [src/plugins/poll.ts:79-83](../src/plugins/poll.ts#L79)
+
+```ts
+ready.push(...burst.slice(0, start));
+held.events.push(...burst.slice(start));
+if (start < burst.length) held.due = Math.min(held.due ?? Infinity, quiet);
+await writeFileUnder(dir, heldPath, JSON.stringify(held));
+```
+
+**Example.** Issue 7 gets "Use v2" and, two seconds later, "Also test empty input". The tracker holds both. It restarts during the wait, reads `held.json`, and delivers both comments together, once.
+
+**Decision.** Waiting and retrying are the tracker's business, so it keeps them in its own files. The engine's run records hold none of it.
+
+**Left to build.** A test for a crash after a post but before the receipt is saved.
+
+### D40. Who makes sure a command really runs without network or read-only?
+
+**Status.** Decided: the runner enforces what the command asks for, or refuses it.
+
+**The situation.** A step can ask for limits: no network, a read-only workspace, memory and time limits. Those only mean something if the runner (Docker, the box runner, Modal) actually applies them.
+
+**Today.** Each command request carries these limits. [src/requests.ts:305-310](../src/requests.ts#L305) Nothing checks that every runner applies them all.
+
+```ts
+profile: Schema.Struct({
+  network: Schema.Literals(['none', 'proxy', 'open']),
+  readonly: Schema.optionalKey(Schema.Literal(true)),
+  limits: Schema.optionalKey(CommandLimits),
+  tools: Schema.optionalKey(Schema.Struct({ url: Schema.String, host: Schema.String })),
+}),
+```
+
+**Example.** A review step on issue 7 runs with `network: none` and `readonly: true`, so it can read the patch but change nothing and send nothing out. The Docker runner applies both. A runner that cannot cut the network refuses the command with a reason, the same way `workspace.open` refuses (see the runner section).
+
+**Decision.** Keep these fields on the command request. A runner applies each one or refuses the command. It never quietly ignores one.
+
+**Left to build.** A test per runner that each limit is applied.
+
+### D41. Which types can plugin authors import?
+
+**Status.** Decided by you: a small SDK, built from what real plugins import.
+
+**The situation.** Plugin authors import types and helpers from the agi package. Whatever they can import, we have to keep working.
+
+**Today.** The plugins entry exports a mix: request types, `definePlugin`, but also host types such as `CliHost` that D6 removes, and tracker helpers. [src/plugin.ts:54-58](../src/plugin.ts#L54)
+
+```ts
+export type { PluginContext, PluginFiles, RunnerHost, CliHost, CliVerb } from './define.ts';
+export { type RequestContext, type RequestHost, definePlugin, makeHandler } from './define.ts';
+export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
+```
+
+**Example.** The run-count example imports `definePlugin` and `PageData`. Both belong in the SDK. `CliHost` does not, because commands become requests (D6).
+
+**Decision.** The SDK exports what the example plugins and known outside plugins really import, and nothing else. A check fails the build when an example imports something outside the SDK. The [SDK section](README.md#sdk) has the list.
+
+**Left to build.** The import scan over the examples and known outside plugins, and the check. Outside plugins could not be scanned yet.
 
 <a id="d42-what-is-the-destination-of-a-subjectless-reply"></a>
 
