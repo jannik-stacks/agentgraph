@@ -34,7 +34,7 @@ if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : kn
 
 **Why.** One rule with no exceptions. An optional key would need a second path for starts without one, and that path could not tell a retry from a new request.
 
-**What changes.** The comparison also runs after setup, and a start without a key is refused.
+**What changes.** The comparison also runs after setup, and a start without a key is refused. Two engine-internal starts pass no key today, the conflict helper and a step that starts a child run, so they get one too. [src/run/pull/follow.ts:209](../src/run/pull/follow.ts#L209), [src/run/attempt.ts:231](../src/run/attempt.ts#L231)
 
 <a id="d2"></a>
 
@@ -220,25 +220,42 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 <a id="c1-should-local-admission-policies-form-a-chain"></a>
 <a id="c1"></a>
 
-### C1. Several plugins can hold a run back. How are their answers combined?
+### C1. Several plugins can hold a run back. Who stops the run?
 
-**Status.** Decided, simpler option: keep today's behaviour. The engine asks every plugin, keeps every reason, and takes the smallest limit.
+**Status.** Your call. I recommend your model: each plugin stops the run itself.
 
-**The situation.** An operator loads two plugins that can hold runs back (see D8): `limits` caps time, and `spend-cap` caps tokens. For one run they may both object, or set different limits. The operator should see both reasons, and the stricter limit should win.
+**The situation.** Limits are ordinary plugins. The operator lists them in `settings.yaml`, for example the shipped `limits` plugin (dollars and minutes per run) and a custom `spend-cap` plugin (tokens). Each one has its own rule. When two of them apply to the same run, someone has to make sure the strictest rule wins and every reason stays visible.
 
-**Today.** Before a session, the engine asks each of these plugins in turn. It collects every reason to wait and keeps the smallest time limit. [src/run/events.ts:241-243](../src/run/events.ts#L241)
+**Today.** The plugin decides, but the engine does the stopping. It works in three parts.
+
+1. Before every agent session, the engine calls each plugin's `session.checked` hook. The hook gets the run, its labels, its spending so far and the workflow's time limit. [src/requests.ts:177-185](../src/requests.ts#L177)
+2. The hook answers with data, not actions: a reason to wait, a time limit in minutes, and a `watch` rule such as "dollars at most 20". [src/requests.ts:159-172](../src/requests.ts#L159) The `limits` plugin builds that answer in about 40 lines. [src/plugins/limits.ts:76-112](../src/plugins/limits.ts#L76)
+3. The engine combines the answers: every reason is kept, the smallest time limit wins. [src/run/events.ts:241-243](../src/run/events.ts#L241) During the session it follows the run's trace, and when a plugin's `watch` rule flips from passing to failing, it asks that plugin again, which then answers with a reason to wait, and the session stops. [src/run/live.ts:140-160](../src/run/live.ts#L140)
 
 ```ts
+// engine: combine every plugin's answer
 if (patch?.minutes !== undefined) current.minutes = Math.min(patch.minutes, current.minutes ?? Infinity);
-if (patch?.costNote !== undefined) current.costNote = patch.costNote;
 if (patch?.wait !== undefined) waits.push(patch.wait);
+if (patch?.watch) watches[hook.plugin] = patch.watch;
 ```
 
-**Example.** Run 31 asks to start its next session. `spend-cap` answers "used 900k of 1M tokens, wait", and `limits` sets 30 minutes while the workflow allows 60. Studio shows run 31 waiting with the `spend-cap` reason. When it may go on, it runs with a 30 minute limit.
+So the engine knows what a time limit is, how to combine two of them, and how to evaluate a `watch` rule over spending. That is about 150 lines of engine code for something only limit plugins care about.
 
-**Decision.** Every plugin is asked, every reason is kept, and the smallest limit wins. No plugin can stop the others from being asked.
+**Example.** Run 31 starts its build session. `limits` allows $20 and 30 minutes. `spend-cap` allows 1M tokens. After 12 minutes the session reaches 1M tokens.
 
-**Why.** It is built and short. A chain where one plugin can skip the rest would hide reasons, and a separate combining plugin would add a layer that does the same thing.
+- **Today:** the engine sees `spend-cap`'s watch rule flip, asks `spend-cap` again, gets "used 1M of 1M tokens", and stops the session. Run 31 waits with that reason.
+- **Your model:** `spend-cap` sees the usage itself and calls the engine to interrupt run 31 with "used 1M of 1M tokens". Run 31 waits with that reason. At minute 30, `limits` would have interrupted it too, but the session is already stopped, so that call does nothing.
+
+**Options.**
+
+- **A. Keep today.** Plugins answer with data, and the engine combines limits and watches spending.
+- **B. Each plugin stops the run itself.** Before a session the engine still asks every plugin "may run 31 start?", and any one reason to wait holds it (as in D8). During the session, the engine sends plugins a usage notice. A plugin whose rule breaks calls the interrupt request with its reason, or uses its own timer for minutes. Whoever is first stops the run. A second interrupt of the same session does nothing. The engine no longer combines limits or evaluates `watch` rules.
+
+**Recommendation.** B. It is the same rule as D2: the plugin decides and acts through ordinary engine requests, and the engine knows nothing about dollars, tokens or minutes. The strictest limit wins by itself, because it fires first. The cost: plugins get a notice for each usage update, so a busy session sends many notices. A plugin can ignore most of them.
+
+**What B needs.** A usage notice to plugins during a session. An interrupt request that leaves the run waiting with the caller's reason and does not use up one of the step's tries (D8 already does this for the check before a session). A second interrupt of an already stopped session does nothing.
+
+**Your call.** Keep the engine combining limits (A), or let each plugin stop the run itself (B)?
 
 <a id="d6"></a>
 
@@ -296,7 +313,7 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 **The situation.** Some plugins need to hold a run back. The limits plugin, for example, stops a run from starting another agent session once it has spent its budget. The operator needs to see why the run waits, and the run should continue by itself once the reason is gone.
 
-**Today.** Before each session, the engine asks plugins whether the run may go on. A plugin answers with a reason to wait, such as "spent $23 of $20". The engine saves that reason and shows the run as waiting. It asks again later, and when no plugin objects any more, it continues the same step. The wait does not use up one of the step's tries, and the feedback from earlier tries is kept. If a plugin fails to answer, that also becomes a reason to wait, naming the plugin. [src/run/settle.ts:79-84](../src/run/settle.ts#L79)
+**Today.** Before each session, the engine asks plugins whether the run may go on. A plugin answers with a reason to wait, such as "spent $23 of $20". The engine saves that reason and shows the run as waiting. It asks again later, and when no plugin objects any more, it continues the same step. The wait does not use up one of the step's tries, and the feedback from earlier tries is kept. If a plugin fails to answer, that also becomes a reason to wait, naming the plugin. [src/run/settle.ts:79-84](../src/run/settle.ts#L79), [src/run/events.ts:235-238](../src/run/events.ts#L235)
 
 ```ts
 if (checked.wait !== undefined && !isRunDone(next) && !(next.status === 'waiting' && isHeld))
@@ -479,7 +496,7 @@ return ref;
 
 **The situation.** Runs can wait for days for a review. Meanwhile, someone edits the workflow, for example to change where a requested change sends the run.
 
-**Today.** When a run first starts work, it saves a copy of the workflow files. [src/run/steps.ts:106-119](../src/run/steps.ts#L106) But when the engine picks the run's next step, it uses the workflow as it is loaded now, not that copy. [src/folder.ts:413](../src/folder.ts#L413)
+**Today.** When a run first starts work, it saves a copy of the workflow files. [src/run/steps.ts:106-119](../src/run/steps.ts#L106) But nothing ever reads that copy back: when the engine picks the run's next step, it uses the workflow as it is loaded now. [src/folder.ts:413](../src/folder.ts#L413)
 
 ```ts
 export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
@@ -665,7 +682,7 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 **The situation.** A step can ask for limits: no network, a read-only workspace, memory and time limits. Those only mean something if the runner (Docker, the box runner, Modal) actually applies them.
 
-**Today.** Each command request carries these limits. [src/requests.ts:305-310](../src/requests.ts#L305) Nothing checks that every runner applies them all.
+**Today.** Each command request carries these limits. [src/requests.ts:305-310](../src/requests.ts#L305) The box runner refuses a custom image and memory or CPU limits, and passes network and read-only through. [src/plugins/runners/remote.ts:19-24](../src/plugins/runners/remote.ts#L19) No test checks that each runner applies each field.
 
 ```ts
 profile: Schema.Struct({
@@ -714,7 +731,7 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **The situation.** Most runs belong to an issue, so their answer is posted there. Some runs have no issue: a nightly run started by a timer, for example. Its answer has nowhere to be posted.
 
-**Today.** A saved run may lack an issue, but `run.start` still requires an issue number, so runs without an issue do not happen yet. [src/record.ts:122](../src/record.ts#L122), [src/requests.ts:242](../src/requests.ts#L242)
+**Today.** A saved run may lack an issue, but `run.start` still requires a subject number, so runs without an issue do not happen yet. [src/record.ts:122](../src/record.ts#L122), [src/requests.ts:242](../src/requests.ts#L242)
 
 ```ts
 export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalKey(Subject) });

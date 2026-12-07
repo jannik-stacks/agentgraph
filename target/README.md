@@ -290,7 +290,7 @@ An engine-managed Studio could use the existing process or container transport a
 | --- | --- | --- |
 | Decided ([D5](decisions.md#d5)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
 | Decided ([D5](decisions.md#d5)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
-| Decided ([D8](decisions.md#d8)) | Permission to start work | The engine asks every plugin that can hold a run back, keeps every reason and takes the smallest limit ([C1](decisions.md#c1)). The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
+| Decided ([D8](decisions.md#d8)) | Permission to start work | Before a session, every plugin that can hold a run back is asked, and any one reason holds it. Who stops a session that breaks a limit is open ([C1](decisions.md#c1)). The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
 | Decided ([D12](decisions.md#d12)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
 | Decided ([D3](decisions.md#d3)) | Reply thread | The tracker saves each thread in its own files and passes the thread IDs to the agent. When a step ends or the run stops, it posts the agent's replies and a short note of its own in every thread the agent skipped. |
 
@@ -330,3 +330,4 @@ These are the decisions still open. Each line asks one question and gives my rec
 - [D47](decisions.md#d47) Which names change? Mark only the rows of the word table you disagree with. Unmarked rows take the recommended name.
 - [D48](decisions.md#d48) Someone comments after the work is done. A. the original run answers / B. a new run answers / C. nobody. I recommend A.
 - [D53](decisions.md#d53) Can a plugin add a new kind of workflow step? A. no, three kinds only / B. yes. I recommend B.
+- [C1](decisions.md#c1) A session breaks a limit. A. the engine combines limits and stops it / B. the plugin whose limit broke stops it itself, first one wins. I recommend B.

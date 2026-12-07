@@ -70,7 +70,7 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | T21 | Carry visitor access across the server boundary. | T17, [U19](unsures.md#visitor-access) | M | Exercise a read, a refused write and a live connection. Check which user the action receives. |
 | T22 | Package Studio's server, routes, docs and assets. | T18, T19 | M | Start from the package outside a checkout. Open a run, a graph, the docs and a plugin page. |
 | T23 | Start Studio as an engine-managed process or container and publish its port. | T20, T21, T22 | M | Reach Studio on the configured port in both modes. Stop the engine and verify the child exits. |
-| T24 | Support independent attachment if the owner chooses it. | T21, T22, [U20](unsures.md#studio-process) | L | Start Studio against a headless engine. Restart the engine and reconnect to the same instance. Refuse an invalid credential. |
+| ~~T24~~ | Dropped: [D52](decisions.md#d52) has the engine start Studio. ~~Support independent attachment if the owner chooses it.~~ | T21, T22, [U20](unsures.md#studio-process) | L | Start Studio against a headless engine. Restart the engine and reconnect to the same instance. Refuse an invalid credential. |
 
 ## Small tasks from the decisions
 
@@ -79,6 +79,25 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | S1 | Add a top-level `groups` key. A plugin's `group` names one of them, and `container` on a grouped plugin is refused. | [D4](decisions.md#d4) | S | Two plugins in one group share one container. An unknown group name and a `container` on a grouped plugin each fail the load with a message naming the plugin. |
 | S2 | No code picks one plugin as "the tracker". Each tracker reads its own instance files and reports when it next has work due. | [D5](decisions.md#d5), [Move 2](decisions.md#move-2) | M | Load GitHub and the folder tracker together. A comment held by the folder tracker until 14:05 keeps the engine waiting until then, and each tracker only sees its own items. |
 | S3 | Lower priority: a tiny example plugin that combines two sources and answers once. | [D5](decisions.md#d5) | S | The example lists items from both sources and its test passes in-process and served (D7). |
+| S4 | Post a short plugin note in every thread the agent skipped, also when the run stops or fails. | [D3](decisions.md#d3) | M | Two threads, the agent answers one. The other gets a note with the commit. A failed run notes the reason in both. |
+| S5 | A run waits when spending reaches the limit, not only above it. | [D20](decisions.md#d20) | S | $20 of $20 starts no new session. Other checks that use `maximum` keep their meaning. |
+| S6 | Test that a hung plugin container is still removed when the engine stops. | [D25](decisions.md#d25) | S | A container that ignores stdin close is gone after the engine exits. |
+| S7 | Go through the workflow fields one by one. Remove what nothing reads, and make the loader reject unknown fields with a message that names the field. | [D37](decisions.md#d37) | M | An old workflow with a removed field fails to load and says what to use instead. |
+| S8 | Restart tests for the folder tracker's held and handled comments, and a crash after a post but before its receipt. | [D39](decisions.md#d39) | S | Comments held across a restart arrive once. A post is never made twice. |
+| S9 | Number each output line and let a client read the lines after a number. | [D49](decisions.md#d49) | M | Drop the connection at line 20, reconnect at 300, get 21 to 500 once, then one exit. |
+| S10 | Every chart on a plugin page also shows its numbers as a table, with a keyboard and screen reader check. | [D50](decisions.md#d50) | S | The Bench page reads correctly without seeing the chart. |
+| S11 | `run.list` filters by plugin and item ID, and callers pass both. | [D54](decisions.md#d54) | S | GitHub 7 and folder 7 each list only their own runs. |
+| S12 | Remove `runs.restore` once runs live only in the engine's own files. | [D43](decisions.md#d43) | S | A tracker restart with nothing pending does nothing, and runs still recover. |
+
+### Moves out of the engine
+
+| Move | Covered by | Gap the task must name |
+| --- | --- | --- |
+| [Move 1](decisions.md#move-1) | T9 | The engine's event type loses issue numbers and activity kinds (src/event.ts, src/run/events.ts, instruction.ts, sync.ts). |
+| [Move 2](decisions.md#move-2) | T10, S2 | `scanIssuesAndRunningRuns` stops reading issues; the engine drives saved runs by ID (src/run/scan.ts, src/main.ts:160). |
+| [Move 3](decisions.md#move-3) | T15, T7 | Branch updates and conflict helpers leave src/run/pull/follow.ts for the git plugin. |
+| [Move 4](decisions.md#move-4) | T2, T5, S11 | The start lock and gates use plugin plus item ID, not the issue number (src/run/start.ts:111, src/run/scan.ts:15). |
+| [Move 5](decisions.md#move-5) | T13, T18 | GitHub link parsing leaves Studio (studio/src/runs/locate.ts, rows.tsx), App setup leaves the engine CLI (bin/setup-app.ts). |
 
 <a id="later"></a>
 
@@ -88,6 +107,7 @@ Ideas that are wanted but not needed by any decision yet. Each starts once a rea
 
 | Idea | Why it waits | Comes from |
 | --- | --- | --- |
+| A daily budget plugin that adds up spending across runs, keeping its own counts. | No one has asked for a daily budget yet (D21 decides only who owns it). | [D21](decisions.md#d21) |
 | Plugins read or search a run's trace, for example from the end to find the last reply in a thread. | Today every reply goes through the tracker as a tool call, so the tracker already knows (D3). | [D3](decisions.md#d3) |
 
 <!-- code: src/dispatch.ts src/run/start.ts src/run/scan.ts src/run/sync.ts src/define.ts src/workflow.ts -->
