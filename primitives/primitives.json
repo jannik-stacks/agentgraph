@@ -4,7 +4,9 @@
       "name": "bench runs",
       "what": "Records case and arm associations in bench.json beside each run.",
       "under": "bench and tune scripts",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 1129,
@@ -35,7 +37,9 @@
       "name": "command line",
       "what": "The agentgraph command people type to start, inspect and resume runs.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "engine",
         "instance"
@@ -76,7 +80,9 @@
       "name": "command line reports",
       "what": "Commands that show instances, status, results and markdown output, and resume stopped runs.",
       "under": "command line",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "runs"
       ],
@@ -111,7 +117,9 @@
       "name": "app setup",
       "what": "A script that registers the GitHub app for a tracker.",
       "under": "command line",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "trackers"
       ],
@@ -137,7 +145,9 @@
       "name": "bench and tune scripts",
       "what": "Scripts that replay work, compare variants and tune a graph, with their usage and trace helpers.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "runs",
         "graph folder"
@@ -174,7 +184,9 @@
       "name": "repo checks",
       "what": "Scripts and hooks that keep this repository tidy, such as style, links, pins, ratchets and commit messages.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 0,
       "lines": 1177,
@@ -208,7 +220,9 @@
       "name": "code probes",
       "what": "Scripts that inspect the code itself, such as a language server client and a leak probe.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 0,
       "lines": 429,
@@ -224,7 +238,9 @@
       "name": "harnesses",
       "what": "The agent programs the engine can run inside a sandbox, each with its own adapter.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "sandbox"
       ],
@@ -239,7 +255,9 @@
       "name": "claude harness",
       "what": "Adapter that runs the Claude command line agent and reads its stream.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 205,
@@ -259,7 +277,9 @@
       "name": "codex harness",
       "what": "Adapter that runs the Codex agent and reads its stream.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 140,
@@ -279,7 +299,9 @@
       "name": "opencode harness",
       "what": "Adapter that runs the opencode agent and reads its stream.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 199,
@@ -299,7 +321,9 @@
       "name": "pi harness",
       "what": "Adapter that runs the pi agent and reads its stream.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 157,
@@ -319,7 +343,9 @@
       "name": "harness helpers",
       "what": "Shared parsing of agent output lines, tool names and cache counts.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 41,
@@ -334,7 +360,9 @@
       "name": "providers",
       "what": "Model providers and their keys that harnesses talk to.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 182,
@@ -355,7 +383,9 @@
       "name": "built-in plugins",
       "what": "The plugins that ship with the engine and the one place that exports them.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 5861,
@@ -374,7 +404,9 @@
       "name": "github tracker",
       "what": "Reads and writes GitHub issues, tokens and repository access, and finds the subjects a run works on.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers"
       ],
@@ -431,7 +463,9 @@
       "name": "pull requests",
       "what": "Reads, reviews, merges and exports pull requests and finds the pull behind a branch.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "trackers"
       ],
@@ -454,7 +488,9 @@
       "name": "posts",
       "what": "Turns proposals into comments, labels and pushed trees on the tracker.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "proposals"
@@ -480,7 +516,9 @@
       "name": "webhook and polling",
       "what": "Delivers GitHub events by webhook or by polling on an interval.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "events"
@@ -514,7 +552,9 @@
       "name": "default triggers",
       "what": "Maps labels, columns, closes and review events to the moves that start or advance a run, and starts the runs.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 2,
       "lines": 461,
@@ -560,7 +600,9 @@
       "name": "board plugin",
       "what": "Sets project board fields when a run changes status.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "what a plugin can add: hooks",
         "run states"
@@ -583,7 +625,9 @@
       "name": "issue status",
       "what": "Sets the status header and label on an issue from the state of its runs.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "run states"
@@ -616,7 +660,9 @@
       "name": "outcome tools",
       "what": "The tools an agent calls to draft a pull request, comment, label, reaction, field, issue or merge, and the posting of what a step must leave behind.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "proposals",
@@ -657,7 +703,9 @@
       "name": "git plugin",
       "what": "Answers requests for branches, workspaces, pushed trees, diffs and merges of the repo's git mirror.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "sandbox"
       ],
@@ -691,7 +739,9 @@
       "name": "limits plugin",
       "what": "Returns a wait reason or live limits when checking session admission.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "what a plugin can add: hooks"
       ],
@@ -713,7 +763,9 @@
       "name": "schedule plugin",
       "what": "Starts a run for an issue every so often or on a cron time.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "runs"
       ],
@@ -735,7 +787,9 @@
       "name": "auth choices",
       "what": "The ready-made ways to sign in, which are none, a token or a password.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 2,
       "lines": 36,
@@ -750,7 +804,9 @@
       "name": "runner plugins",
       "what": "The local and box plugins that offer a sandbox runner.",
       "under": "built-in plugins",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "what a plugin can add: runners",
         "sandbox"
@@ -773,7 +829,9 @@
       "name": "plugin host",
       "what": "Starts a plugin as its own process and talks to it over a socket.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 140,
@@ -795,7 +853,9 @@
       "name": "reply targets",
       "what": "Keeps the destination of a tracker reply in plugin files and refuses a missing target.",
       "under": "github tracker",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 3,
       "lines": 35,
@@ -815,7 +875,9 @@
       "name": "built-in runners",
       "what": "The ways the engine opens a sandbox workspace for a checkout.",
       "under": "sandbox",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "what a plugin can add: runners"
       ],
@@ -830,7 +892,9 @@
       "name": "docker runner",
       "what": "Runs each checkout in a Docker container.",
       "under": "built-in runners",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 2,
       "lines": 708,
@@ -864,7 +928,9 @@
       "name": "remote runner",
       "what": "Runs checkouts on a remote box over its URL.",
       "under": "built-in runners",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 2,
       "lines": 371,
@@ -888,7 +954,9 @@
       "name": "sandbox environment",
       "what": "Builds the environment, secrets, toolchain setup and package caches a sandbox starts with.",
       "under": "built-in runners",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 2,
       "lines": 697,
@@ -912,7 +980,9 @@
       "name": "disk cache",
       "what": "Tracks, pins and cleans the cached build and dependency folders on disk.",
       "under": "built-in runners",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 2,
       "lines": 441,
@@ -934,7 +1004,9 @@
       "name": "shared runner plugin",
       "what": "Wraps any runner so it can be served as a plugin.",
       "under": "built-in runners",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "what a plugin can add: runners"
       ],
@@ -959,7 +1031,9 @@
       "name": "engine",
       "what": "The long running process that serves actions, drives runs and talks to plugins.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "graph folder",
         "plugin system",
@@ -1011,7 +1085,9 @@
       "name": "instance",
       "what": "One configured setup of a repo, graph folder and data directory, kept in an instance file.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "graph folder"
       ],
@@ -1047,7 +1123,9 @@
       "name": "graph folder",
       "what": "The folder in a repo that holds workflows, steps, agents, checks and skills as plain files.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 0,
       "lines": 1301,
@@ -1090,7 +1168,9 @@
       "name": "workflows",
       "what": "Files that list the steps a run walks through and how it moves between them.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 410,
@@ -1127,7 +1207,9 @@
       "name": "steps",
       "what": "One unit of work inside a workflow, such as an agent turn, a check or a wait for a person.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "workflows"
       ],
@@ -1142,7 +1224,9 @@
       "name": "agents",
       "what": "A named prompt plus harness and model choice that a step can run.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "harnesses"
       ],
@@ -1165,7 +1249,9 @@
       "name": "checks",
       "what": "Rules that look at a finished step and pass, warn, block or stop the run.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 208,
@@ -1195,7 +1281,9 @@
       "name": "skills",
       "what": "Reusable instruction files that agents can load while they work.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 0,
@@ -1208,7 +1296,9 @@
       "name": "folder settings",
       "what": "Limits and options the graph folder sets for itself and for its workflows.",
       "under": "graph folder",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "workflows"
       ],
@@ -1223,7 +1313,9 @@
       "name": "plugin system",
       "what": "Code outside the engine that adds tools, hooks, keys, requests, pages and runners through definePlugin. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 0,
       "lines": 8093,
@@ -1254,7 +1346,9 @@
       "name": "what a plugin can add: tools",
       "what": "Functions an agent can call during a step.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "agents"
       ],
@@ -1277,7 +1371,9 @@
       "name": "what a plugin can add: hooks",
       "what": "Functions the engine calls on events, status changes, deliveries and sessions.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 612,
@@ -1322,7 +1418,9 @@
       "name": "what a plugin can add: pages",
       "what": "Pages that read data and show it in the studio.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "studio"
       ],
@@ -1344,7 +1442,9 @@
       "name": "what a plugin can add: runners",
       "what": "Scoped sandbox factories registered with the runner field of definePlugin.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "sandbox"
       ],
@@ -1368,7 +1468,9 @@
       "name": "what a plugin can add: keys",
       "what": "Extra keys a plugin claims in settings, workflows, steps, agents or checks.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "graph folder"
       ],
@@ -1394,7 +1496,9 @@
       "name": "what a plugin can add: requests",
       "what": "Calls a plugin answers for others, such as reading subjects or checking a login.",
       "under": "plugin system",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 408,
@@ -1433,7 +1537,9 @@
       "name": "sandbox",
       "what": "The isolated workspace where an agent step runs commands on a checkout.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "harnesses"
       ],
@@ -1474,7 +1580,9 @@
       "name": "trackers",
       "what": "The place where work comes from and results go back, usually an issue tracker with pull requests.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "events"
       ],
@@ -1504,7 +1612,9 @@
       "name": "verbs",
       "what": "The short commands people write in comments to steer a run.",
       "under": "trackers",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "runs"
       ],
@@ -1535,9 +1645,11 @@
     },
     {
       "name": "runs",
-      "what": "One walk of a workflow with an optional subject, with its steps, state and results.",
+      "what": "One walk of a workflow with its steps, state and results. Its saved record can omit the subject.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "workflows",
         "sandbox"
@@ -1553,7 +1665,9 @@
       "name": "run store",
       "what": "The files on disk that hold every run, its trace and its labels.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 426,
@@ -1586,7 +1700,9 @@
       "name": "run states",
       "what": "The statuses a run moves through and the ones that wait on people.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 284,
@@ -1623,7 +1739,9 @@
       "name": "proposals",
       "what": "Changes an agent suggests, such as comments or edits, that a person can accept.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 42,
@@ -1642,7 +1760,9 @@
       "name": "events",
       "what": "Things that happened in a tracker, such as a comment or a label, that can start or steer a run.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 149,
@@ -1669,7 +1789,9 @@
       "name": "traces",
       "what": "The recorded timeline of a run with spend, timing and tool calls.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 162,
@@ -1694,7 +1816,9 @@
       "name": "results",
       "what": "Structured answers from checks and agents, summed up per run.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "checks"
       ],
@@ -1715,7 +1839,9 @@
       "name": "shared helpers",
       "what": "Small pieces used everywhere, such as hashing, JSON types, file reads and retired words.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 0,
       "lines": 203,
@@ -1744,7 +1870,9 @@
       "name": "harness interface",
       "what": "The shape every agent harness fills in so the engine can start it and read its output.",
       "under": "harnesses",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [],
       "level": 1,
       "lines": 416,
@@ -1778,7 +1906,9 @@
       "name": "run lock",
       "what": "Grants one owner at a time the right to update a run.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 166,
@@ -1800,10 +1930,87 @@
       ]
     },
     {
+      "name": "run history request",
+      "what": "A proposed run.history request returns checks and traces together.",
+      "under": "run store",
+      "labels": [
+        "target:new"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "workspace file transfer",
+      "what": "Proposed file.read and file.write requests transfer bytes under the acquired directory.",
+      "under": "sandbox",
+      "labels": [
+        "target:new"
+      ],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "draft collection",
+      "what": "Collects drafts from plugin hooks when an attempt finishes.",
+      "under": "proposals",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "tracker requests",
+      "what": "The engine asks the tracker for issues, events and context.",
+      "under": "trackers",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "tracker writes",
+      "what": "The engine asks the tracker to apply a settled change to a subject.",
+      "under": "trackers",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 1,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
       "name": "run scheduler",
       "what": "Finds work in trackers and the inbox, then starts runs and rechecks plugin wait reasons under the run lock.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "run lock"
@@ -1847,7 +2054,9 @@
       "name": "event delivery",
       "what": "Writes received events to a run, routes them to the step that waits for them and runs the plugin hooks.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "events",
         "trackers"
@@ -1887,7 +2096,9 @@
       "name": "starting runs",
       "what": "Creates a run for an issue, files the issues a run proposes, and starts runs again from the archive.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "run store",
         "workflows"
@@ -1927,7 +2138,9 @@
       "name": "step driver",
       "what": "Walks a run through its workflow one step at a time and picks the next step and status.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "run states",
         "workflows",
@@ -1973,7 +2186,9 @@
       "name": "step execution",
       "what": "Runs the agent session or shell command of a step and limits how many run at once.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "agents",
         "harnesses",
@@ -2009,7 +2224,9 @@
       "name": "attempts",
       "what": "Runs one try of a step, reads the proposals it made and picks the outcome.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "proposals",
         "agents"
@@ -2040,7 +2257,9 @@
       "name": "run checks",
       "what": "Runs the checks after a step or at the end of a run and writes the traces they read.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "checks"
       ],
@@ -2076,7 +2295,9 @@
       "name": "settling runs",
       "what": "Applies allowed proposals, writes the final status and makes sure each write happens once.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "proposals",
         "run states",
@@ -2110,7 +2331,9 @@
       "name": "run checkouts",
       "what": "Prepares the working copy for a run, runs setup, reads the diff and fans work out per item.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "sandbox"
       ],
@@ -2134,7 +2357,9 @@
       "name": "live watching",
       "what": "Streams a running session and serves live instances to watchers.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "events"
       ],
@@ -2176,7 +2401,9 @@
       "name": "pull request follow-up",
       "what": "Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "trackers",
         "run lock"
@@ -2202,7 +2429,9 @@
       "name": "run totals",
       "what": "Reads and writes the token and cost totals of a run.",
       "under": "runs",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "run store"
       ],
@@ -2223,10 +2452,102 @@
       ]
     },
     {
+      "name": "archive reversal",
+      "what": "Restores an archived run through the separate run.unarchive request.",
+      "under": "starting runs",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "instance sweep",
+      "what": "Lists instances and restores run checkpoints through engine requests.",
+      "under": "run scheduler",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "call routing",
+      "what": "Places tracker calls against issues and runs and lists pending calls.",
+      "under": "event delivery",
+      "labels": [
+        "target:removed"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "check result notice",
+      "what": "A proposed result.changed hook delivers one saved check entry.",
+      "under": "run checks",
+      "labels": [
+        "target:new"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "checks-only request",
+      "what": "A proposed run.check request repeats named checks without an agent attempt.",
+      "under": "run checks",
+      "labels": [
+        "target:new"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
+      "name": "command replay",
+      "what": "A proposed command.replay request resumes output after a saved offset.",
+      "under": "live watching",
+      "labels": [
+        "target:new"
+      ],
+      "relies": [],
+      "level": 2,
+      "lines": 0,
+      "files": [],
+      "docs": [],
+      "testLines": 0,
+      "symbols": []
+    },
+    {
       "name": "studio",
       "what": "The web app for watching and exploring runs, graphs, results and docs.",
       "under": null,
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "runs",
         "graph folder"
@@ -2242,7 +2563,9 @@
       "name": "app shell",
       "what": "Starts the app, routes between pages and keeps shared page state.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 455,
@@ -2265,7 +2588,9 @@
       "name": "graph view",
       "what": "Draws a workflow as a graph and shows the details of each step, agent and check.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "workflows",
         "steps",
@@ -2295,7 +2620,9 @@
       "name": "runs view",
       "what": "Lists runs and shows one run's trace, tool calls and links.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "runs",
         "events"
@@ -2324,7 +2651,9 @@
       "name": "bench view",
       "what": "Plots benchmark points and compares runs on scatter and forest charts.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 1085,
@@ -2347,7 +2676,9 @@
       "name": "results view",
       "what": "Shows the values checks recorded per run, as a table and a chart.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "checks"
       ],
@@ -2372,7 +2703,9 @@
       "name": "docs view",
       "what": "Shows the documentation inside the app.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 82,
@@ -2387,7 +2720,9 @@
       "name": "source view",
       "what": "Shows source files with syntax highlighting.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 88,
@@ -2403,7 +2738,9 @@
       "name": "data pages from plugins",
       "what": "Shows pages and data that plugins add, and serves them from the plugin side.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:changes"
+      ],
       "relies": [
         "what a plugin can add: pages"
       ],
@@ -2437,7 +2774,9 @@
       "name": "dev server and auth",
       "what": "Serves the app in development, loads sample data and applies sign-in.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [
         "plugin system"
       ],
@@ -2474,7 +2813,9 @@
       "name": "shared interface parts",
       "what": "Common widgets, icons, markdown, problem lists and the stylesheet.",
       "under": "studio",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 1222,
@@ -2498,7 +2839,9 @@
       "name": "tune runs",
       "what": "Records each variant in variant.json beside its run.",
       "under": "bench and tune scripts",
-      "labels": [],
+      "labels": [
+        "target:same"
+      ],
       "relies": [],
       "level": 1,
       "lines": 1161,

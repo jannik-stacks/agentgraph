@@ -1,76 +1,92 @@
 - name: built-in plugins
+  labels: [target:same]
   what: The plugins that ship with the engine and the one place that exports them.
   under: plugin system
   files: [index.ts]
 - name: github tracker
+  labels: [target:changes]
   what: Reads and writes GitHub issues, tokens and repository access, and finds the subjects a run works on.
   under: built-in plugins
   files: [github.ts, subjects.ts, requests.ts, github/requests.ts, subjects/requests.ts, context.ts, checkout.ts]
   relies: [trackers]
 - name: pull requests
+  labels: [target:same]
   what: Reads, reviews, merges and exports pull requests and finds the pull behind a branch.
   under: built-in plugins
   files: [pulls.ts]
   relies: [trackers]
 - name: posts
+  labels: [target:changes]
   what: Turns proposals into comments, labels and pushed trees on the tracker.
   under: built-in plugins
   files: [posts.ts]
   relies: [trackers, proposals]
 - name: webhook and polling
+  labels: [target:changes]
   what: Delivers GitHub events by webhook or by polling on an interval.
   under: built-in plugins
   files: [webhook.ts, poll.ts]
   relies: [trackers, events]
 - name: default triggers
+  labels: [target:changes]
   what: Maps labels, columns, closes and review events to the moves that start or advance a run, and starts the runs.
   under: built-in plugins
   files: [defaults.ts, starts.ts, closed.ts, start/*.ts, place/*.ts]
 - name: board plugin
+  labels: [target:changes]
   what: Sets project board fields when a run changes status.
   under: built-in plugins
   files: [board.ts]
   relies: ['what a plugin can add: hooks', run states]
 - name: issue status
+  labels: [target:changes]
   what: Sets the status header and label on an issue from the state of its runs.
   under: built-in plugins
   files: [status.ts]
   relies: [trackers, run states]
 - name: outcome tools
+  labels: [target:changes]
   what: The tools an agent calls to draft a pull request, comment, label, reaction, field, issue or merge, and the posting of what a step must leave behind.
   under: built-in plugins
   files: [outcomes.ts, drafts.ts, proposal.ts, workflow.ts]
   relies: [trackers, proposals, 'what a plugin can add: tools']
 - name: git plugin
+  labels: [target:changes]
   what: Answers requests for branches, workspaces, pushed trees, diffs and merges of the repo's git mirror.
   under: built-in plugins
   files: [git.ts, git/*.ts]
   relies: [sandbox]
 - name: limits plugin
+  labels: [target:changes]
   what: Returns a wait reason or live limits when checking session admission.
   under: built-in plugins
   files: [limits.ts]
   relies: ['what a plugin can add: hooks']
 - name: schedule plugin
+  labels: [target:same]
   what: Starts a run for an issue every so often or on a cron time.
   under: built-in plugins
   files: [schedule.ts]
   relies: [runs]
 - name: auth choices
+  labels: [target:changes]
   what: The ready-made ways to sign in, which are none, a token or a password.
   under: built-in plugins
   files: [auths.ts]
 - name: runner plugins
+  labels: [target:changes]
   what: The local and box plugins that offer a sandbox runner.
   under: built-in plugins
   files: [runners.ts]
   relies: ['what a plugin can add: runners', sandbox]
 - name: plugin host
+  labels: [target:changes]
   what: Starts a plugin as its own process and talks to it over a socket.
   under: plugin system
   files: [host.ts]
 
 - name: reply targets
+  labels: [target:same]
   what: Keeps the destination of a tracker reply in plugin files and refuses a missing target.
   under: github tracker
   files: [replies.ts]

@@ -1,4 +1,5 @@
 - name: bench runs
+  labels: [target:same]
   what: Records case and arm associations in bench.json beside each run.
   under: bench and tune scripts
   files: ['*.ts']

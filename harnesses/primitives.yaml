@@ -1,33 +1,40 @@
 - name: harnesses
+  labels: [target:changes]
   what: The agent programs the engine can run inside a sandbox, each with its own adapter.
   relies: [sandbox]
 
 - name: claude harness
+  labels: [target:same]
   what: Adapter that runs the Claude command line agent and reads its stream.
   under: harnesses
   files: [claude.ts]
 
 - name: codex harness
+  labels: [target:same]
   what: Adapter that runs the Codex agent and reads its stream.
   under: harnesses
   files: [codex.ts]
 
 - name: opencode harness
+  labels: [target:same]
   what: Adapter that runs the opencode agent and reads its stream.
   under: harnesses
   files: [opencode.ts]
 
 - name: pi harness
+  labels: [target:same]
   what: Adapter that runs the pi agent and reads its stream.
   under: harnesses
   files: [pi.ts]
 
 - name: harness helpers
+  labels: [target:same]
   what: Shared parsing of agent output lines, tool names and cache counts.
   under: harnesses
   files: [helpers.ts]
 
 - name: providers
+  labels: [target:changes]
   what: Model providers and their keys that harnesses talk to.
   under: harnesses
   files: [providers.ts]

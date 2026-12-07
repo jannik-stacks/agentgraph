@@ -1,48 +1,59 @@
 - name: studio
+  labels: [target:same]
   what: The web app for watching and exploring runs, graphs, results and docs.
   relies: [runs, graph folder]
 - name: app shell
+  labels: [target:same]
   what: Starts the app, routes between pages and keeps shared page state.
   under: studio
   files: [src/App.tsx, src/main.tsx, src/state.ts, src/NotFound.tsx, src/virtual.d.ts]
 - name: graph view
+  labels: [target:same]
   what: Draws a workflow as a graph and shows the details of each step, agent and check.
   under: studio
   files: [src/graph/*]
   relies: [workflows, steps, agents, checks]
 - name: runs view
+  labels: [target:same]
   what: Lists runs and shows one run's trace, tool calls and links.
   under: studio
   files: [src/runs/*]
   relies: [runs, events]
 - name: bench view
+  labels: [target:same]
   what: Plots benchmark points and compares runs on scatter and forest charts.
   under: studio
   files: [src/bench/*]
 - name: results view
+  labels: [target:same]
   what: Shows the values checks recorded per run, as a table and a chart.
   under: studio
   files: [src/results/*]
   relies: [checks]
 - name: docs view
+  labels: [target:same]
   what: Shows the documentation inside the app.
   under: studio
   files: [src/docs/*]
 - name: source view
+  labels: [target:same]
   what: Shows source files with syntax highlighting.
   under: studio
   files: [src/source/*]
 - name: data pages from plugins
+  labels: [target:changes]
   what: Shows pages and data that plugins add, and serves them from the plugin side.
   under: studio
   files: [src/DataPage.tsx, src/plugins.ts, plugins.ts]
   relies: ['what a plugin can add: pages']
 - name: dev server and auth
+  labels: [target:same]
   what: Serves the app in development, loads sample data and applies sign-in.
   under: studio
   files: [auth.ts, dev.ts, fixtures.ts, served.ts, vite.config.ts, watch.ts]
   relies: [plugin system]
 - name: shared interface parts
+  labels: [target:same]
   what: Common widgets, icons, markdown, problem lists and the stylesheet.
   under: studio
   files: [src/ui.tsx, src/icons.tsx, src/Markdown.tsx, src/Problems.tsx, src/styles.css]

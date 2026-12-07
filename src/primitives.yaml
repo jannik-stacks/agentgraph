@@ -1,146 +1,200 @@
 - name: engine
+  labels: [target:changes]
   what: The long running process that serves actions, drives runs and talks to plugins.
   files: [main.ts, engine.ts, actions.ts, services.ts]
   relies: [graph folder, plugin system, runs]
 
 - name: instance
+  labels: [target:same]
   what: One configured setup of a repo, graph folder and data directory, kept in an instance file.
   files: [instance.ts, settings.ts]
   relies: [graph folder]
 
 - name: graph folder
+  labels: [target:changes]
   what: The folder in a repo that holds workflows, steps, agents, checks and skills as plain files.
   files: [folder.ts, schemas.ts]
 
 - name: workflows
+  labels: [target:changes]
   what: Files that list the steps a run walks through and how it moves between them.
   under: graph folder
   files: [workflow.ts]
 
 - name: steps
+  labels: [target:changes]
   what: One unit of work inside a workflow, such as an agent turn, a check or a wait for a person.
   under: graph folder
   relies: [workflows]
 
 - name: agents
+  labels: [target:same]
   what: A named prompt plus harness and model choice that a step can run.
   under: graph folder
   files: [context.ts]
   relies: [harnesses]
 
 - name: checks
+  labels: [target:changes]
   what: Rules that look at a finished step and pass, warn, block or stop the run.
   under: graph folder
   files: [result.ts]
 
 - name: skills
+  labels: [target:same]
   what: Reusable instruction files that agents can load while they work.
   under: graph folder
 
 - name: folder settings
+  labels: [target:changes]
   what: Limits and options the graph folder sets for itself and for its workflows.
   under: graph folder
   relies: [workflows]
 
 - name: plugin system
+  labels: [target:changes]
   what: Code outside the engine that adds tools, hooks, keys, requests, pages and runners through definePlugin. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.
   files: [serve.ts, dispatch.ts]
 
 - name: 'what a plugin can add: tools'
+  labels: [target:changes]
   what: Functions an agent can call during a step.
   under: plugin system
   files: [tools.ts]
   relies: [agents]
 
 - name: 'what a plugin can add: hooks'
+  labels: [target:changes]
   what: Functions the engine calls on events, status changes, deliveries and sessions.
   under: plugin system
   files: [define.ts, plugin.ts]
 
 - name: 'what a plugin can add: pages'
+  labels: [target:changes]
   what: Pages that read data and show it in the studio.
   under: plugin system
   files: [page.ts]
   relies: [studio]
 
 - name: 'what a plugin can add: runners'
+  labels: [target:changes]
   what: Scoped sandbox factories registered with the runner field of definePlugin.
   under: plugin system
   files: [runners.ts, runner.ts]
   relies: [sandbox]
 
 - name: 'what a plugin can add: keys'
+  labels: [target:changes]
   what: Extra keys a plugin claims in settings, workflows, steps, agents or checks.
   under: plugin system
   files: [keys.ts]
   relies: [graph folder]
 
 - name: 'what a plugin can add: requests'
+  labels: [target:changes]
   what: Calls a plugin answers for others, such as reading subjects or checking a login.
   under: plugin system
   files: [requests.ts]
 
 - name: sandbox
+  labels: [target:changes]
   what: The isolated workspace where an agent step runs commands on a checkout.
   files: [sandbox.ts, exec.ts, command.ts, git.ts, session.ts]
   relies: [harnesses]
 
 - name: trackers
+  labels: [target:changes]
   what: The place where work comes from and results go back, usually an issue tracker with pull requests.
   files: [trackers.ts, subjects.ts]
   relies: [events]
 
 - name: verbs
+  labels: [target:changes]
   what: The short commands people write in comments to steer a run.
   under: trackers
   files: [verbs.ts]
   relies: [runs]
 
 - name: runs
-  what: One walk of a workflow with an optional subject, with its steps, state and results.
+  labels: [target:changes]
+  what: One walk of a workflow with its steps, state and results. Its saved record can omit the subject.
   relies: [workflows, sandbox]
 
 - name: run store
+  labels: [target:same]
   what: The files on disk that hold every run, its trace and its labels.
   under: runs
   files: [store.ts, labels.ts]
 
 - name: run states
+  labels: [target:changes]
   what: The statuses a run moves through and the ones that wait on people.
   under: runs
   files: [status.ts, types.ts, record.ts]
 
 - name: proposals
+  labels: [target:changes]
   what: Changes an agent suggests, such as comments or edits, that a person can accept.
   under: runs
   files: [proposal.ts]
 
 - name: events
+  labels: [target:changes]
   what: Things that happened in a tracker, such as a comment or a label, that can start or steer a run.
   under: runs
   files: [event.ts]
 
 - name: traces
+  labels: [target:changes]
   what: The recorded timeline of a run with spend, timing and tool calls.
   under: runs
   files: [trace.ts, stats.ts, prices.ts]
 
 - name: results
+  labels: [target:changes]
   what: Structured answers from checks and agents, summed up per run.
   under: runs
   files: [results.ts]
   relies: [checks]
 
 - name: shared helpers
+  labels: [target:same]
   what: Small pieces used everywhere, such as hashing, JSON types, file reads and retired words.
   files: [hash.ts, meta.ts, retired.ts, read.ts]
 
 - name: harness interface
+  labels: [target:changes]
   what: The shape every agent harness fills in so the engine can start it and read its output.
   under: harnesses
   files: [harnesses.ts]
 
 - name: run lock
+  labels: [target:same]
   what: Grants one owner at a time the right to update a run.
   under: runs
   files: [owner.ts]
+
+- name: run history request
+  labels: [target:new]
+  what: A proposed run.history request returns checks and traces together.
+  under: run store
+
+- name: workspace file transfer
+  labels: [target:new]
+  what: Proposed file.read and file.write requests transfer bytes under the acquired directory.
+  under: sandbox
+
+- name: draft collection
+  labels: [target:removed]
+  what: Collects drafts from plugin hooks when an attempt finishes.
+  under: proposals
+
+- name: tracker requests
+  labels: [target:removed]
+  what: The engine asks the tracker for issues, events and context.
+  under: trackers
+
+- name: tracker writes
+  labels: [target:removed]
+  what: The engine asks the tracker to apply a settled change to a subject.
+  under: trackers

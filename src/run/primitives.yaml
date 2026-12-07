@@ -1,60 +1,102 @@
 - name: run scheduler
+  labels: [target:changes]
   what: Finds work in trackers and the inbox, then starts runs and rechecks plugin wait reasons under the run lock.
   under: runs
   files: [scan.ts, pool.ts, sync.ts]
   relies: [trackers, run lock]
 - name: event delivery
+  labels: [target:changes]
   what: Writes received events to a run, routes them to the step that waits for them and runs the plugin hooks.
   under: runs
   files: [events.ts]
   relies: [events, trackers]
 - name: starting runs
+  labels: [target:changes]
   what: Creates a run for an issue, files the issues a run proposes, and starts runs again from the archive.
   under: runs
   files: [start.ts, archive.ts]
   relies: [run store, workflows]
 - name: step driver
+  labels: [target:changes]
   what: Walks a run through its workflow one step at a time and picks the next step and status.
   under: runs
   files: [steps.ts, instruction.ts, aside.ts]
   relies: [run states, workflows, steps]
 - name: step execution
+  labels: [target:changes]
   what: Runs the agent session or shell command of a step and limits how many run at once.
   under: runs
   files: [execute.ts]
   relies: [agents, harnesses, sandbox]
 - name: attempts
+  labels: [target:same]
   what: Runs one try of a step, reads the proposals it made and picks the outcome.
   under: runs
   files: [attempt.ts]
   relies: [proposals, agents]
 - name: run checks
+  labels: [target:same]
   what: Runs the checks after a step or at the end of a run and writes the traces they read.
   under: runs
   files: [check.ts]
   relies: [checks]
 - name: settling runs
+  labels: [target:changes]
   what: Applies allowed proposals, writes the final status and makes sure each write happens once.
   under: runs
   files: [settle.ts]
   relies: [proposals, run states, trackers]
 - name: run checkouts
+  labels: [target:changes]
   what: Prepares the working copy for a run, runs setup, reads the diff and fans work out per item.
   under: runs
   files: [checkout.ts]
   relies: [sandbox]
 - name: live watching
+  labels: [target:changes]
   what: Streams a running session and serves live instances to watchers.
   under: runs
   files: [live.ts, watch.ts, served.ts]
   relies: [events]
 - name: pull request follow-up
+  labels: [target:changes]
   what: Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.
   under: runs
   files: [pull/*.ts]
   relies: [trackers, run lock]
 - name: run totals
+  labels: [target:same]
   what: Reads and writes the token and cost totals of a run.
   under: runs
   files: [totals.ts]
   relies: [run store]
+
+- name: archive reversal
+  labels: [target:removed]
+  what: Restores an archived run through the separate run.unarchive request.
+  under: starting runs
+
+- name: instance sweep
+  labels: [target:removed]
+  what: Lists instances and restores run checkpoints through engine requests.
+  under: run scheduler
+
+- name: call routing
+  labels: [target:removed]
+  what: Places tracker calls against issues and runs and lists pending calls.
+  under: event delivery
+
+- name: check result notice
+  labels: [target:new]
+  what: A proposed result.changed hook delivers one saved check entry.
+  under: run checks
+
+- name: checks-only request
+  labels: [target:new]
+  what: A proposed run.check request repeats named checks without an agent attempt.
+  under: run checks
+
+- name: command replay
+  labels: [target:new]
+  what: A proposed command.replay request resumes output after a saved offset.
+  under: live watching
