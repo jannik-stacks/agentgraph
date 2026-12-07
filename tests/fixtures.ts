@@ -70,6 +70,8 @@ export const loadShippedGraph = (
 
 export const graphs = ['agentgraph', 'clarinet', 'kit', 'graph', 'loop'];
 
+await import('../src/run/watch.ts');
+
 export const builtinTriggers = (await readPlugins(settings.plugins)).triggers;
 
 const compileWithTriggers = (...args: Parameters<typeof compileWorkflows>) => {
@@ -171,7 +173,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     limits: { minutes: 1, parallel: 2, sessions: 2 },
     keys: [],
     registry: {
-      handlers: new Map(),
+      handlers: shared.handlers,
       contexts: shared.contexts,
       tools: shared.tools,
       pages: {},
