@@ -2553,7 +2553,7 @@
         "graph folder"
       ],
       "level": 0,
-      "lines": 8948,
+      "lines": 8964,
       "files": [],
       "docs": [],
       "testLines": 3577,
@@ -2708,7 +2708,7 @@
       ],
       "relies": [],
       "level": 1,
-      "lines": 82,
+      "lines": 98,
       "files": [
         "studio/src/docs/DocsPage.tsx"
       ],

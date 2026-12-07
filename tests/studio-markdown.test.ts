@@ -65,6 +65,23 @@ describe('Markdown in the studio', () => {
     expect(html).not.toContain('&lt;!-- untested --&gt;');
   });
 
+  it('links target pages to their own names reference in development', async () => {
+    const { DocsPage } = await studioModule<{ DocsPage: Element }>('docs/DocsPage.tsx');
+    const { locationAtom } = await studioModule<{ locationAtom: object }>('state.ts');
+    const { createStore, Provider } = await load<{
+      createStore: () => { set: (atom: object, value: unknown) => void };
+      Provider: unknown;
+    }>('jotai');
+    const store = createStore();
+    store.set(locationAtom, { path: '/docs/target-decisions', query: new URLSearchParams() });
+    const html = renderToStaticMarkup(React.createElement(Provider, { store }, React.createElement(DocsPage)));
+    expect(html).toContain('Target (dev only)');
+    expect(html).toContain('href="/docs/target-names#name-run-start"');
+    store.set(locationAtom, { path: '/docs/target-names', query: new URLSearchParams() });
+    const names = renderToStaticMarkup(React.createElement(Provider, { store }, React.createElement(DocsPage)));
+    expect(names).toContain('<h3 id="name-run-start">run.start</h3>');
+  });
+
   it('renders inline code plainly and opens links in a new tab', () => {
     const html = render({ text: 'Run `agentgraph serve` before the [docs](https://example.com).' });
     expect(html).toMatch(/^<div class="agi-md">/);

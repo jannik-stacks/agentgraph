@@ -33,6 +33,18 @@ const sections = (() => {
       .filter(n => !listed.has(n))
       .sort(),
   });
+  if (import.meta.env.DEV) {
+    const targets = import.meta.glob<string>('../../../target/*.md', { query: '?raw', import: 'default', eager: true });
+    const names = [];
+    for (const [path, markdown] of Object.entries(targets)) {
+      const name = 'target-' + path.split('/').at(-1)!.slice(0, -3);
+      names.push(name);
+      pages[name] = markdown
+        .replace(/\]\(([\w-]+)\.md(?=[)#])/g, '](target-$1.md')
+        .replace(/^<a id="([\w-]+)"><\/a>\n\n(### .+)$/gm, '$2 [#$1]');
+    }
+    out.push({ label: 'Target (dev only)', names });
+  }
   return out.filter(s => s.names.length > 0);
 })();
 
@@ -74,7 +86,11 @@ export const DocsPage = () => {
         {name && !text ? (
           <Muted>No docs page named {name}.</Muted>
         ) : (
-          <Markdown text={text ?? pages.index ?? ''} className="max-w-3xl" base={onGitHub} />
+          <Markdown
+            text={text ?? pages.index ?? ''}
+            className="max-w-3xl"
+            base={name?.startsWith('target-') ? onGitHub.replace(/docs\/$/, 'target/') : onGitHub}
+          />
         )}
       </div>
     </div>
