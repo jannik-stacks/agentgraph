@@ -5,6 +5,7 @@ import { Effect, Result } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { startWorkflowRun } from '../src/run/start.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
@@ -485,6 +486,107 @@ describe('end checks', () => {
     expect(started).toBeUndefined();
     await run(runEndChecks(h, 'run-7'));
     expect(results(where.data)).toEqual([expect.objectContaining({ check: 'measured', value: { n: 3 }, later: true })]);
+  });
+
+  it.each(['sync', 'scan'])('keeps accepted checks within their source owner during %s', async mode => {
+    const where = world();
+    const h = ending({ measured: measure('echo 3') });
+    const { run } = services(where, []);
+    const own = {
+      ...fresh(),
+      status: 'done' as const,
+      startCommit: keep(where),
+      pendingChecks: ['measured'],
+      checkRequest: { after: 0 },
+    };
+    await run(
+      Effect.flatMap(Store, store =>
+        Effect.all([store.put(own), store.put({ ...own, id: 'foreign-7', subject: { plugin: 'github', id: '7' } })])
+      )
+    );
+    const foreign = await run(Effect.flatMap(Store, store => store.getRecord('foreign-7')));
+    await run(mode === 'sync' ? syncIssue(h, { issue: 7, marked: true }) : scanIssuesAndRunningRuns(h));
+    const after = await run(Effect.flatMap(Store, store => store.getRecord('foreign-7')));
+    expect(after).toEqual(foreign);
+    expect(readChecks(where.data, 'foreign-7')).toEqual([]);
+    expect(results(where.data)).toEqual([expect.objectContaining({ check: 'measured', value: { n: 3 }, later: true })]);
+  });
+
+  it('publishes completed accepted checks after interruption before status delivery', async () => {
+    const where = world();
+    const seen: string[] = [];
+    const h = addTestHook(ending({ measured: measure('echo 3') }), {
+      name: 'completion',
+      on: {
+        status: ({ run }: { run: Run }) => {
+          if (!run.pendingChecks) seen.push(run.id);
+        },
+      },
+    });
+    const initial = services(where, []);
+    await initial.run(
+      Effect.flatMap(Store, store => store.put({ ...fresh(), status: 'done', startCommit: keep(where) }))
+    );
+    await initial.run(
+      runLaterChecks(h, 'run-7', ['measured']).pipe(
+        Effect.updateService(Store, store => ({
+          ...store,
+          put: saved =>
+            Effect.andThen(
+              store.put(saved),
+              saved.checkRequest && !saved.pendingChecks ? Effect.interrupt : Effect.void
+            ),
+        })),
+        Effect.exit
+      )
+    );
+    const interrupted = await initial.run(Effect.flatMap(Store, store => store.getRecord('run-7')));
+    expect(interrupted?.checkRequest).toBeDefined();
+    expect(interrupted?.pendingChecks).toBeUndefined();
+    expect(seen).toEqual([]);
+    const recovered = services(where, []);
+    await recovered.run(scanIssuesAndRunningRuns(h));
+    await recovered.run(scanIssuesAndRunningRuns(h));
+    const completed = await recovered.run(Effect.flatMap(Store, store => store.getRecord('run-7')));
+    expect(completed?.checkRequest).toBeUndefined();
+    expect(seen).toEqual(['run-7']);
+    expect(results(where.data)).toHaveLength(1);
+    expect(recovered.commands).toEqual([]);
+    expect(recovered.specs).toEqual([]);
+  });
+
+  it('retains completed checks until their source acknowledges status', async () => {
+    const where = world();
+    let accepting = false;
+    const seen: string[] = [];
+    const h = addTestHook(ending({ first: measure('echo 3'), next: measure('echo 4') }), {
+      name: 'completion',
+      on: {
+        status: ({ run }: { run: Run }) => {
+          if (run.pendingChecks) return;
+          seen.push(run.id);
+          if (!accepting) throw new Error('status unavailable');
+        },
+      },
+    });
+    const initial = services(where, []);
+    await initial.run(
+      Effect.flatMap(Store, store => store.put({ ...fresh(), status: 'done', startCommit: keep(where) }))
+    );
+    await initial.run(runLaterChecks(h, 'run-7', ['first']));
+    const pending = await initial.run(Effect.flatMap(Store, store => store.getRecord('run-7')));
+    expect(pending?.checkRequest).toBeDefined();
+    expect(pending?.pendingChecks).toBeUndefined();
+    await expect(initial.run(runLaterChecks(h, 'run-7', ['next']))).rejects.toThrow('waiting for status publication');
+    accepting = true;
+    const recovered = services(where, []);
+    await recovered.run(scanIssuesAndRunningRuns(h));
+    await recovered.run(scanIssuesAndRunningRuns(h));
+    const completed = await recovered.run(Effect.flatMap(Store, store => store.getRecord('run-7')));
+    expect(completed?.checkRequest).toBeUndefined();
+    expect(seen).toEqual(['run-7', 'run-7', 'run-7']);
+    expect(results(where.data).map(result => result.check)).toEqual(['first']);
+    expect(recovered.commands).toEqual([]);
   });
 
   it('give a check gone from the graph an empty result naming why, and one on a run that kept no change n/a', async () => {

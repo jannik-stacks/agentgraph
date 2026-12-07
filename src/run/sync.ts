@@ -80,8 +80,9 @@ const readSync = (
   Effect.gen(function* () {
     const { issue: only, marked = false, fork, calls = [], listing } = options;
     const store = yield* Store;
-    const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
-    const all = yield* store.list();
+    const owner = (yield* Subjects).tracker.plugin;
+    const mine = (r: Pick<Run, 'subject'>) => r.subject.plugin === owner && isRunOn(r, only);
+    const all = (yield* store.list()).filter(run => run.subject.plugin === owner);
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';

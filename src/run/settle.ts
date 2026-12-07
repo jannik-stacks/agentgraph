@@ -37,9 +37,11 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     const ended = yield* store.getRecord(id);
-    if (!ended?.pendingChecks?.length) return ended && isOnSubject(ended) ? ended : undefined;
+    if (!ended || (!ended.pendingChecks?.length && !ended.checkRequest))
+      return ended && isOnSubject(ended) ? ended : undefined;
     const { run, graph: saved } = yield* runPendingChecks(graph, ended);
     if (!isOnSubject(run)) return;
+    if (ended.checkRequest) return run;
     return saved.workflows[run.workflow] ? yield* writeRun(saved, run, true) : run;
   }).pipe(Effect.scoped);
 
