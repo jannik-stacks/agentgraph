@@ -1,7 +1,7 @@
 import { Option, Schema } from 'effect';
 import { labelPrefix } from '../event.ts';
 import { type Event } from './events.ts';
-import { findMismatch, spendMeasures } from '../result.ts';
+import { spendMeasures } from '../result.ts';
 import { definePlugin, engine } from '../plugin.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 import { formatSpend } from '../trace.ts';
@@ -99,7 +99,7 @@ export default definePlugin({
       const watch = { measures: spendMeasures, pass: { properties: { usd: { maximum: next.usdPerRun.value } } } };
       const wait = timeout
         ? `A command ran past the ${next.minutes.value}-minute limit, ${formatRaise(ceiling, next, 'minutes')}`
-        : findMismatch(watch.pass, spend)
+        : spend.usd >= next.usdPerRun.value
           ? `Spent ${formatSpend(spend)} of the $${next.usdPerRun.value} usd-per-run limit, ${formatRaise(ceiling, next, 'usd-per-run')}`
           : undefined;
       await writeFileUnder(files.dir, file, JSON.stringify(next));
