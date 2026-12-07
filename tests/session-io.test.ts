@@ -177,6 +177,7 @@ describe('session input and output', () => {
       return Effect.flatMap(Store, s =>
         s.put({
           ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), at), id }),
+          definition: graph.definition!,
           status: 'stopped',
           startKey,
           pendingStart: true,
@@ -303,6 +304,7 @@ describe('session input and output', () => {
     const { run } = services(where, []);
     const late = {
       ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), '2026-11-04T10:00:00.000Z'), id: 'issue-7-late' }),
+      definition: graph.definition!,
     };
     const answer = makeCliCall('answer', { issue: 7, input: { text: 'Use hello.txt.' } });
     let placed = 0;
