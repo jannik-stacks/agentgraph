@@ -101,7 +101,7 @@ Tracker calls use [run.start](names.md#name-run-start), [run.tell](names.md#name
 
 <!-- code: bin/run.ts src/run/pool.ts src/run/scan.ts src/run/sync.ts src/run/steps.ts src/run/execute.ts src/schemas.ts src/engine.ts src/plugins/github.ts -->
 
-The target [scheduler](names.md#name-scheduler) keeps locks, capacity, saved waits and recovery in the engine. A plugin finds external work, chooses when to call the engine and keeps its delivery cursor (inferred).
+The target [scheduler](names.md#name-scheduler) keeps locks, capacity, saved waits and recovery in the engine. A plugin finds external work, chooses when to call the engine and keeps its delivery cursor (inferred). Instance configuration stays fixed until restart ([D11](decisions.md#d11)); a restarted plugin initializes with that same configuration.
 
 ```text
 [engine timer] --instances.changed(instance)--> [plugin checks its source]
@@ -115,7 +115,7 @@ The target [scheduler](names.md#name-scheduler) keeps locks, capacity, saved wai
                                           [drive ready work]
 ```
 
-The proposed [instances.changed](names.md#name-instances-changed) handler has the shape `(input: { instance: string }) => Promise<{ due?: number }>`. The plugin can return the next time it needs attention. [R1](rulings.md#work-intake-and-recovery) keeps a narrowed timer for the [base-change check](unsures.md#issue-sweep). A base can move after a run finishes without generating an intake event. Removing the sweep depends on proving that one check is scheduled across a restart and that cleanup still runs.
+The proposed [instances.changed](names.md#name-instances-changed) handler has the shape `(input: { instance: string }) => Promise<{ due?: number }>`. This tag currently names a discovery tick, not configuration reload, and still needs a clearer name ([D11](decisions.md#d11)). The plugin can return the next time it needs attention. [R1](rulings.md#work-intake-and-recovery) keeps a narrowed timer for the [base-change check](unsures.md#issue-sweep). A base can move after a run finishes without generating an intake event. Removing the sweep depends on proving that one check is scheduled across a restart and that cleanup still runs.
 
 ## Engine seams
 
@@ -291,7 +291,8 @@ An engine-managed Studio could use the existing process or container transport a
 | Decided ([D5](decisions.md#d5)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
 | Decided ([D5](decisions.md#d5)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
 | Open mechanism ([D8](decisions.md#d8), [C1](decisions.md#c1)) | Permission to start work | Check before each chargeable session and interrupt live breaches into a saved wait. The vote is A: engine watches returned limits, B: admission reasons and plugin interrupts, or C: no-result hooks and plugin commands. A cleared policy wait keeps its step, feedback and retry counts; every policy checks again before resuming. |
-| Decided ([D12](decisions.md#d12)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
+| Decided ([D12](decisions.md#d12)) | Plugin metadata | The engine stores generic run state. Bench and Tune are plugins and choose their own metadata formats and storage. Private [files.dir](names.md#name-files-dir) is available; files beside a run are an implementation choice. |
+| Decided ([D13](decisions.md#d13)) | Model rejection | Save a clear failure through normal engine state. GitHub publishes its safe reason in a comment and persistent issue and pull-request status. No login probing or automatic recovery protocol. |
 | Decided ([D3](decisions.md#d3)) | Reply thread | The tracker saves each thread in its own files and passes the thread IDs to the agent. When a step ends or the run stops, it posts the agent's replies and a short note of its own in every thread the agent skipped. |
 
 ## Recovery
@@ -324,7 +325,6 @@ The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-i
 These are the decisions still open. Each line asks one question and gives my recommendation. The [decision page](decisions.md) has the situation, today's code and an example for each. Everything else on that page is decided.
 
 - [D56](decisions.md#d56) How does a plugin pair each request with its function? A. a `setup` function that calls `handle` once per request / B. one list of `handle(request, fn)` pairs / C. functions keyed by request name. I recommend B.
-- [D13](decisions.md#d13) A model login is rejected mid-run. A. the harness retries and continues the run by itself / B. the run waits until the operator runs `agi resume`. I recommend B.
 - [D14](decisions.md#d14) How long does an uploaded file stay? A. forever, as today / B. only during the session / C. only during the session, unless a storage plugin keeps it. I recommend C.
 - [D44](decisions.md#d44) How does a workflow run two reviews side by side? A. keep today's rule (same `needs`) / B. also add `reads` to pick which reports a step sees. I recommend A.
 - [D46](decisions.md#d46) What is the request that sends a person's text to a run called? A. `run.answer` / B. `run.input` / C. keep `run.tell`. I recommend A.

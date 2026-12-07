@@ -576,79 +576,49 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 <a id="d11"></a>
 
-### D11. How do plugins learn that instances were added or removed?
+### D11. What happens when instance configuration changes?
 
-**Status.** Decided: keep today's behaviour.
+**Status.** Decided by you: restart the engine. Instances are fixed for the lifetime of that process; adding or removing one does not need hot reload.
 
-**The situation.** An instance is one project the engine works on, such as `stacks-kit` or `demo`. The operator can add or remove instances while the loop runs. Plugins such as the folder tracker need to know, so they can start or stop watching that project. The CLI also needs to know whether work is still due soon before it exits.
+**Today.** The runtime sends ordered full-list changes, keeps a query and replays the list when a served plugin restarts. The same path is also used to discover external work and drain delayed replies. These are separate concerns. [instance watching](../src/run/watch.ts), [plugin restart](../src/serve.ts), [foreground draining](../bin/foreground.ts)
 
-**Today.** The engine sends every plugin the full list of instances whenever it changes, always in order, including idle ones and removals. Plugins can also ask for the list at any time. The CLI reads when the next delayed work is due before it exits. [src/run/watch.ts:25-29](../src/run/watch.ts#L25), [bin/foreground.ts:28](../bin/foreground.ts#L28)
+**Decision.** Plugins initialize from the relevant fixed configuration. Configuration changes take effect after shutdown and restart. A served plugin that crashes initializes again from the same configuration. Keep ordinary shutdown cleanup: stop watchers and polling, cancel active work and await the cleanup that owns its resources.
 
-```ts
-const sent = t.last.then(tell).catch((e: Error) => {
-  throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
-});
-t.last = sent.catch(() => {});
-```
+**Example.** To add `demo`, edit configuration and restart. Existing saved runs and pending plugin work recover normally. There is no live-list reconciliation or ordered add/remove history to replay.
 
-**Example.** The operator removes the `demo` instance while a reply to issue 7 is due in two seconds. The folder tracker gets the new list without `demo` and stops watching its folder. The CLI waits the two seconds for the reply before it exits.
+External work can still arrive while the engine runs. Source polling, due times, debounced replies and a foreground command's finite drain remain. The target request currently called `instances.changed({ instance }) -> { due? }` is a discovery tick, not configuration reload; its name still needs to reflect that distinction. This decision removes dynamic configuration machinery, not work discovery or recovery.
 
-**Decision.** Keep sending the full list, in order, and keep the query.
-
-**Why.** It already works. Sending one notice per instance would need an extra "shutting down" signal, and polling could miss changes that happen in a row.
+**Left to build.** Replace the runtime hot-change path with fixed startup configuration and verify restart, plugin reinitialization and cleanup. No runtime change has been made.
 
 ---
 
 <a id="d12"></a>
 
-### D12. Where do benchmark and tuning tools keep their notes about a run?
+### D12. Where do benchmark and tuning plugins keep their metadata?
 
-**Status.** Decided, and built.
+**Status.** Decided by you: Bench and Tune are plugins and own their metadata and storage. The engine does not know those formats.
 
-**The situation.** The bench and tune tools start runs to compare variants, such as two prompts. They need to remember which variant each run belongs to. The engine should not have to know their formats.
+**Today.** Bench writes `bench.json` beside a run, and Tune writes `variant.json`. Those locations are existing implementation choices, not an engine contract. [benchmark storage](../bench/runs.ts#L94)
 
-**Today.** Bench writes its own `bench.json` next to the run, and tune writes `variant.json`. The engine's run files hold nothing from them. [bench/runs.ts:94-96](../bench/runs.ts#L94)
+**Example.** Bench associates run 31 with variant A and case `empty-login`. Its plugin saves that association and its page reads it. It can use its private files or another store; the engine supplies the generic run ID and lifecycle facts.
 
-```ts
-const id = await writeImportedRun({ checkout, tracker, data }, change, more);
-await Effect.runPromise(writeRunLabels(data, id, labels));
-writeFileAtomic(join(data, id, 'bench.json'), pinned);
-```
-
-**Example.** Bench compares variants A and B on the case `empty-login`. Run 31 belongs to A, so `runs/31/bench.json` says so. Studio's Bench page reads that file. The engine never reads it.
-
-**Decision.** Each tool keeps its own file next to the run. The engine does not store extra data for callers.
+**Decision.** Each plugin chooses how and where to keep its own metadata. Do not add benchmark, tuning or other caller-specific fields to the engine's run record. Callable tools remain one way a plugin exposes actions; they are not the name for Bench or Tune themselves.
 
 ---
 
 <a id="d13"></a>
 
-### D13. What happens when the model provider rejects a login?
+### D13. What happens when a model login is rejected?
 
-**Status.** Your call.
+**Status.** Decided by you: fail clearly and publish the failure through the normal plugin path. No login probing or automatic recovery protocol.
 
-**The situation.** An agent step runs with a model login, such as an API key or a ChatGPT subscription. Sometimes the provider rejects it mid-run because the key expired or the subscription ran out. The operator fixes the login and wants the interrupted work to go on where it stopped.
+**Today.** A rejected login stops the run and saves a generic reason. The detailed trace and original progress remain in the saved run. Normal status delivery updates the issue and pull-request labels and sticky header. The sticky header does not include the stopped reason. A failure comment is not guaranteed: today's automatic question comment is for a waiting run. [login failure](../src/run/steps.ts), [saved status delivery](../src/run/settle.ts#L54), [tracker publication](../src/status.ts)
 
-**Today.** The engine stops the run for good and tells the operator to start a new one. The step's progress and its tries are lost. [src/run/steps.ts:31](../src/run/steps.ts#L31), [src/run/steps.ts:173-176](../src/run/steps.ts#L173)
+**Example.** Run 31 stops during build because the provider rejects its login. The engine saves a concise, safe reason. The GitHub plugin posts one explanatory comment and updates the issue and pull request's persistent status with the failure and next action. The operator fixes the login and uses the ordinary start or restart commands when ready.
 
-```ts
-const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
-// ...
-if (e._tag === 'SessionStop' && e.reason === 'login')
-  return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
-```
+**Decision.** The harness supplies the failure; the engine records it and sends its ordinary status or result notification. GitHub owns comment formatting, sticky issue and pull-request updates, and delivery receipts. Preserve enough detail for a person to act without dumping raw credentials or provider output. A failed post is retried through the plugin's normal delivery mechanism.
 
-**Example.** Run 31 is on its second build try when the OpenAI login expires. Today it ends with "the model provider rejected the key or login", and the operator has to start a new run on issue 7 from the first step.
-
-**Options.** In both options, the run waits with the reason "login rejected" instead of stopping.
-
-- **A. It continues by itself.** The harness plugin (the part that runs the agent) tries the login again from time to time, in the same environment. Once it works, it tells the engine to continue the run.
-- **B. The operator continues it.** After fixing the login, the operator runs `agi resume 31`, and the run continues the same step.
-
-**Recommendation.** B for now. It is simpler, and the operator is already at the keyboard fixing the login. A can be added later inside the harness plugin, with no engine change.
-
-**Your call.** Should the run continue by itself once the login works (A), or wait for `agi resume` (B)?
-
+The target already has `session.finish`'s rejected reason, stopped state with `why`, and `status.changed`; use those seams. Ensure the concise reason reaches both the comment and persistent status. Polishing the sticky presentation is deferred. This ruling adds no credential timer, health check or special resume state. No runtime change has been made.
 ---
 
 <a id="d14-does-a-session-upload-need-a-permanent-copy"></a>
@@ -1265,8 +1235,8 @@ One row per word or request. "Keep" means no change. "Remove" means the request 
 | [trace.write](names.md#name-trace-write) | Adds an entry to a run's trace. | `run.appendTrace` | It never replaces the trace. |
 | [runs.restore](names.md#name-runs-restore) | Lets a tracker hand saved runs to the engine after a restart. | Remove. | The engine recovers its own runs (D43). |
 | [call.list](names.md#name-call-list) | Lists the requests recorded for a run. | Remove. | Its data is in `run.readHistory`. |
-| [instances.read](names.md#name-instances-read) | Lists the instances the engine serves. | Remove. | Plugins get the list with `instances.changed` (D11). |
-| [instances.changed](names.md#name-instances-changed) | Sends plugins the new list of instances. | Keep. | It does what it says (D11). |
+| [instances.read](names.md#name-instances-read) | Lists the instances the engine serves. | Remove. | Plugins initialize from fixed configuration; changes require restart ([D11](#d11)). |
+| [instances.changed](names.md#name-instances-changed) | The target sketch uses this tag for a discovery tick with a due time. | Rename still needed. | Live configuration changes are removed in [D11](#d11); work discovery remains. |
 | [status.changed](names.md#name-status-changed) | Tells plugins a run or its step changed. | `run.statusChanged` | "Status" can mean a GitHub label. |
 | [result.changed](names.md#name-result-changed) | Tells a plugin a check result was saved. | `run.checkSaved` | "Result" can mean the run's final answer. |
 | [session.checked](names.md#name-session-checked) | Asks plugins whether a run may start its next session (D8, C1). | `session.askToStart` | The reply can hold the run back, so it is a question. |
@@ -1598,7 +1568,7 @@ D15 to D35 were numbered items in the review chat. They are not engine design qu
 - **D15.** Whether Studio must sit behind HTTPS is a deployment choice. Example: the operator puts Studio on port 5194 behind an HTTPS proxy. Studio's own login check (D51) does not depend on it.
 - **D16.** Who may load a plugin or give an agent more tools is the operator's security choice. The engine only refuses calls a plugin may not make. [src/dispatch.ts:43](../src/dispatch.ts#L43)
 - **D17.** Which outgoing text gets scanned for secrets is the publishing plugin's choice. Today the tool server replaces known secrets in tool output. [src/tools.ts:155](../src/tools.ts#L155)
-- **D19.** After an engine error, a run first asks a person what to do. On the next error it parks and waits. The operator resumes it with `agi resume` (the same command as D13 B). Whether a label can also resume it is the tracker's choice. [src/run/steps.ts:182](../src/run/steps.ts#L182)
+- **D19.** After an engine error, a run first asks a person what to do. On the next error it parks and waits. The operator resumes it with `agi resume`. Whether a label can also resume it is the tracker's choice. [src/run/steps.ts:182](../src/run/steps.ts#L182)
 - **D22.** When the engine was down for three hourly slots, the schedule plugin decides whether to start one catch-up run or three. Today it starts one. [src/plugins/schedule.ts:40](../src/plugins/schedule.ts#L40)
 - **D23.** When an untrusted person opens issue 7, the GitHub plugin hides its text from the agent. Which maintainer action shows it is the GitHub plugin's choice. [src/plugins/github.ts:639](../src/plugins/github.ts#L639)
 - **D24.** When comment 42 is edited from "Use v1" to "Use v2", the tracker decides whether the edit steers work. Today each version gets its own delivery. [src/plugins/starts.ts:25](../src/plugins/starts.ts#L25)
