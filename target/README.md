@@ -6,7 +6,7 @@ From this worktree, start the dev docs and open [the review index](http://127.0.
 AGI_HOST=127.0.0.1 AGI_PORT=5197 NODE_OPTIONS= node studio/dev.ts --auth none --data ~/agentgraph-work/session-notes/engine-domain-audit/studio-target-data
 ```
 
-The design starts at `ff52b895`. A source starts a workflow with an instance, workflow name, stable key and text. In the target, the engine is the sole writer of the run. The source keeps its delivery cursor and reply destination.
+The design starts at `ff52b895`. Any plugin can call the engine action [run.start](names.md#name-run-start) with an instance, workflow name, stable key and text. The plugin decides when and why to start. In the target, the engine is the sole writer of the run. The source keeps its delivery cursor and reply destination.
 
 [Types](types.ts) describe the public shapes. [Requests](requests.ts) define their payloads, successes, errors and streams. [Examples](examples.ts) and a [workflow](workflow.ts) type-check against those declarations with `NODE_OPTIONS= command npx tsc -p target --noEmit`.
 
@@ -56,7 +56,7 @@ Signatures below abbreviate schema fields. `run` is an instance and run ID. `cha
 | what a plugin can add: requests | [RequestContext.call](names.md#name-type-requestcontext-call) | [RPC, payload -> typed reply](types.ts#L17), including streams | changes |
 | what a plugin can add: keys | [definePlugin.settings](names.md#name-defineplugin-settings) | [locations, schema -> resolved settings](types.ts#L30) | changes |
 | what a plugin can add: tools ([tool.call](names.md#name-tool-call) bridge) | [definePlugin.tools](names.md#name-defineplugin-tools) | [tool name -> description, RPC](types.ts#L40) | changes |
-| starting runs: issue or folder input | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
+| starting runs: a plugin calls the engine | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
 | event delivery: comment or run input | [run.tell](names.md#name-run-tell) | [change, text -> RunView](requests.ts#L17) | changes |
 | step driver: pass or back | [run.move](names.md#name-run-move) | [reason, move -> RunView](requests.ts#L18) | changes |
 | step driver: stop the workflow | [run.stop](names.md#name-run-stop) | [reason -> RunView](requests.ts#L19) | changes |
@@ -80,7 +80,7 @@ Signatures below abbreviate schema fields. `run` is an instance and run ID. `cha
 
 | Today (map primitive)                                                                                                                         | Target seam                                                | Signature                                                                             | Status  |
 | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------- |
-| trackers: engine asks for issues and context | [instances.changed](names.md#name-instances-changed) / [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
+| GitHub tracker: chooses which issue events start work | [instances.changed](names.md#name-instances-changed) / [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16) | changes |
 | reply targets: tracker files identify the thread | [status.changed](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40), resolve placement in tracker | same |
 | call routing: [call.place](names.md#name-call-place), [call.list](names.md#name-call-list), [subject.start](names.md#name-subject-start) | interpret at source and send [run.tell](names.md#name-run-tell) or [run.start](names.md#name-run-start) | [change, text -> RunView](requests.ts#L17) | removed |
 | tracker requests: [subjects.events](names.md#name-subjects-events), [subjects.find](names.md#name-subjects-find), [subject.read](names.md#name-subject-read), [subject.context](names.md#name-subject-context), [subject.view](names.md#name-subject-view), [tracker.read](names.md#name-tracker-read) | [move lookup inside tracker](names.md#name-subject-read) | [instance -> due?](requests.ts#L36) | removed |
@@ -133,12 +133,12 @@ Signatures below abbreviate schema fields. `run` is an instance and run ID. `cha
 - **Admission (D8).** A plugin returns a wait reason. The engine saves it and rechecks under the run lock before opening a checkout or starting a session, including an aside. Failure to check blocks admission with a reason. A live breach interrupts the session and triggers a recheck. Once clear, continue the same step with its feedback, tries and rounds. Human answers carry text. Child completion carries a result. <!-- code: src/run/events.ts src/run/steps.ts src/run/sync.ts -->
 - **Owner files (D12).** The engine owns start.json, run.json, trace.jsonl, checks.jsonl and run inputs. A caller cannot add metadata to a run. Bench and tune write bench.json and variant.json beside their runs. Plugins keep their state under files.dir and can append evidence with engine.writeTrace. <!-- code: bench/runs.ts tune/runs.ts src/store.ts -->
 - **Reply placement (D3).** The tracker saves where to reply and looks up the destination on delivery. The current checkpoint can identify a comment. Its thread placement belongs to the tracker. If placement is missing, refuse the post visibly. A keyed start or answer can be replayed after a crash between the call and its receipt. Reusing the key with different input fails. <!-- code: src/plugins/replies.ts src/plugins/posts.ts src/record.ts -->
-- **Execution.** Bind the workspace to its opener for command, replay, file transfer and close. Resume after the last stored output offset and require one terminal exit. Close with a fresh cleanup signal after success, failure or cancellation. The harness interprets login failures. Git owns saved versions, branch selection and publication. A folder run only needs a directory.
+- **Execution.** Bind the workspace to its opener for command, replay, file transfer and close. Resume after the last stored output offset and require one terminal exit. Close with a fresh cleanup signal after success, failure or cancellation. The harness interprets login failures. Git owns saved versions, branch selection and publication.
 - **Recovery.** Save a checks-only continuation before rerunning checks after a base change. A restart can finish it without another agent attempt. Deliver durable status and check results with a stable key so the observer can checkpoint its own effects.
 
 ## Read the examples
 
-The folder and GitHub plugins are alternative owners of instances.changed. The folder uses immutable filenames as start keys. GitHub records a counted skip for an untrusted delivery. To enable both sources, put both reads behind one handler. The limits plugin owns session.checked. The Docker plugin implements six runner requests. The access plugin verifies a token. The counts plugin exposes the same count request through a tool, a page and a CLI.
+The GitHub plugin handles instances.changed. It records a counted skip for an untrusted delivery. The limits plugin owns session.checked. The Docker plugin implements six runner requests. The access plugin verifies a token. The counts plugin exposes the same count request through a tool, a page and a CLI.
 
 The repair workflow runs the builder and tests, waits for a human answer, then runs the writer, judge and final tests. The answer enters through engine.tellRun. A failed check can consume a second try.
 

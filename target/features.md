@@ -6,11 +6,11 @@ Use the global Claude skill `primitives-map` to generate, check and view the map
 
 ## Command line
 
-[Built-in verbs](../bin/cli.ts) and [folder verbs](../examples/plugins/trackers/folder-cli.ts). The map measures the shared CLI dispatcher. It does not give the folder verbs individual line counts.
+The [CLI](../bin/cli.ts) can start a workflow. In the target any plugin can call the same engine action.
 
 | Feature | What happens today | Current or target boundary | Mapped lines (owner) | Verdict |
 | --- | --- | --- | --- | --- |
-| start | Drive a named workflow on an existing issue until it waits or ends. | [run.start](names.md#name-run-start), [Workflow](names.md#name-type-workflow) | 262 (starting runs) | keep |
+| start | Drive a named workflow until it waits or ends. | [run.start](names.md#name-run-start), [Workflow](names.md#name-type-workflow) | 262 (starting runs) | keep |
 | answer | Deliver text to a live run or start a run when none is live. | [run.tell](names.md#name-run-tell), [run.start](names.md#name-run-start) | 265 (event delivery) | simplify |
 | stop | End the live workflow with a reason. | [run.stop](names.md#name-run-stop), [RunView](names.md#name-type-runview) | 2023 (command line) | keep |
 | cancel | Interrupt the active session and wait for an answer. | [session.end](names.md#name-session-end), [wait](names.md#name-wait) | 2023 (command line) | keep |
@@ -28,12 +28,6 @@ Use the global Claude skill `primitives-map` to generate, check and view the map
 | loop | Drive one or more instances continuously or for one pass, with a bound on parallel commands. | [instances.changed](names.md#name-instances-changed), [due](names.md#name-due) | 566 (run scheduler) | simplify |
 | loop stop | Stop the loop and wait for it to release its lock. | [instance](names.md#name-instance), [signal](names.md#name-signal) | 2023 (command line) | keep |
 | loop restart | Stop the loop and start it in the background. | [instance](names.md#name-instance), [signal](names.md#name-signal) | 2023 (command line) | keep |
-| open | Create a folder issue and drive it. | [folder](names.md#name-folder), [subject.start](names.md#name-subject-start) | 2023 (command line) | fold into a plugin |
-| say | Comment on a folder issue and drive it. | [folder](names.md#name-folder), [subject.say](names.md#name-subject-say) | 2023 (command line) | fold into a plugin |
-| review | Record a review on the local pull request. | [folder](names.md#name-folder), [pull.review](names.md#name-pull-review) | 2023 (command line) | fold into a plugin |
-| merge | Merge the local pull request and close the issue. | [folder](names.md#name-folder), [pull.merge](names.md#name-pull-merge) | 2023 (command line) | fold into a plugin |
-| export | Write the local issue branch back to the repository. | [folder](names.md#name-folder), [pull.export](names.md#name-pull-export) | 2023 (command line) | fold into a plugin |
-| close | Close the local issue. | [folder](names.md#name-folder), [subject.close](names.md#name-subject-close) | 2023 (command line) | fold into a plugin |
 | Help and version | Print available commands, their flags or the package version. | [cli](names.md#name-cli), [flags](names.md#name-flags) | 2023 (command line) | keep |
 | Instance and provider selection | Select the checkout, graph, runner and model. Save an explicit model choice. | [instance](names.md#name-instance), [provider](names.md#name-provider), [ready](names.md#name-ready) | 265 (instance) | keep |
 
@@ -61,7 +55,6 @@ Use the global Claude skill `primitives-map` to generate, check and view the map
 | Feature | What happens today | Current or target boundary | Mapped lines (owner) | Verdict |
 | --- | --- | --- | --- | --- |
 | Trigger plugins | Register a workflow start or move rule and reject unclaimed trigger keys at graph load. | [on](names.md#name-on), [Workflow](names.md#name-type-workflow) | 612 (what a plugin can add: hooks) | fold into a plugin |
-| Folder tracker | Keep issues and reviews locally and drive the same workflow from files. | [folder](names.md#name-folder), [Subject](names.md#name-type-subject), [run.start](names.md#name-run-start) | 487 (trackers) | fold into a plugin |
 | GitHub tracker | Read issues and pull requests, withhold untrusted text and deliver work. | [github](names.md#name-github), [trusted](names.md#name-trusted), [Subject](names.md#name-type-subject) | 2751 (github tracker) | fold into a plugin |
 | Trigger debounce | Coalesce bursts per issue and retry events the engine has not yet accepted. Keep the cursor across downtime. | [due](names.md#name-due), [key](names.md#name-key), [files.dir](names.md#name-files-dir) | 301 (webhook and polling) | fold into a plugin |
 | Plugin containers | Group services in a container with scoped environment, mounts and resource settings. | [group](names.md#name-group), [container](names.md#name-container), [env](names.md#name-env) | 8093 (plugin system) | keep |
@@ -137,11 +130,11 @@ Use the global Claude skill `primitives-map` to generate, check and view the map
 | Session limits | Apply time and spending limits and trusted overrides. Recheck a wait before execution. | [session.checked](names.md#name-session-checked), [maximum](names.md#name-maximum), [wait](names.md#name-wait) | 114 (limits plugin) | keep |
 | Schedule | Start the latest due interval or cron slot after a restart. | [due](names.md#name-due), [run.start](names.md#name-run-start), [key](names.md#name-key) | 58 (schedule plugin) | fold into a plugin |
 | Review authorization | Restrict command and workflow use to configured logins, including archive-triggered starts. | [user](names.md#name-user), [run.archive](names.md#name-run-archive), [run.start](names.md#name-run-start) | 177 (verbs) | keep |
-| Issue gestures | Start or stop on label changes and reopen events. | [on](names.md#name-on), [Event](names.md#name-type-event), [run.start](names.md#name-run-start) | 461 (default triggers) | fold into a plugin |
+| Issue gestures | The GitHub tracker can start or stop on label changes and reopen events. | [on](names.md#name-on), [Event](names.md#name-type-event), [run.start](names.md#name-run-start) | 461 (default triggers) | fold into a plugin |
 | Board triggers | Start when an eligible card enters a configured column. | [on](names.md#name-on), [trusted](names.md#name-trusted) | 461 (default triggers) | fold into a plugin |
 | Comment triggers | Interpret a trusted comment according to the workflow. | [on.comment](names.md#name-on-comment), [run.tell](names.md#name-run-tell) | 461 (default triggers) | fold into a plugin |
 | Review gestures | Pass or return from a human wait on review or merge. | [pull.review](names.md#name-pull-review), [run.move](names.md#name-run-move) | 107 (pull requests) | fold into a plugin |
-| Close triggers | Start configured workflows when a worked issue closes. | [subject.close](names.md#name-subject-close), [run.start](names.md#name-run-start) | 461 (default triggers) | fold into a plugin |
+| Close triggers | The GitHub tracker can start configured workflows when a worked issue closes. | [subject.close](names.md#name-subject-close), [run.start](names.md#name-run-start) | 461 (default triggers) | fold into a plugin |
 | Conflict recovery | Run a resolver or return to a step when following the base conflicts. | [saved](names.md#name-saved), [run.start](names.md#name-run-start), [back](names.md#name-back) | 266 (pull request follow-up) | fold into a plugin |
 | Base catch-up | Follow a changed base and rerun checks even after the run has finished. | [git-owned requests](names.md#name-git-owned-requests), [run.check](names.md#name-run-check) | 266 (pull request follow-up) | simplify |
 | Stacked changes | Wait for dependencies and retarget a child after the parent merges. | [parent](names.md#name-parent), [branch](names.md#name-branch), [base](names.md#name-base) | 1020 (git plugin) | fold into a plugin |

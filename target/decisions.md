@@ -131,7 +131,7 @@ if (patch?.watch) watches[hook.plugin] = patch.watch;
 
 **Names.** [OWNER.page.read](names.md#name-type-owner-page-read), [OWNER.cli.run](names.md#name-type-owner-cli-run), [CliHost](names.md#name-type-clihost), [RequestContext.signal](names.md#name-type-requestcontext-signal), [views](names.md#name-views), [args](names.md#name-args), [flags](names.md#name-flags), [exit](names.md#name-exit), [text](names.md#name-text), [prepare](names.md#name-prepare).
 
-A command receives parsed arguments, flags and a host that can prepare work, drive runs and report results. In the folder review command, requesting changes triggers preparation, while approving skips it. A plugin page currently reads through a host with run and history readers. The target passes the selected instance on every page and command request and returns printable text and an exit code for a command. The target CLI reply can carry a printed batch summary, but defines no structured per-item results. [Command host](../src/define.ts#L35) and [current run-count page](../examples/plugins/run-count.ts#L8). [examples/plugins/trackers/folder-cli.ts:139-143](../examples/plugins/trackers/folder-cli.ts#L139).
+A command receives parsed arguments, flags and a host that can prepare work, drive runs and report results. In the example review command, requesting changes triggers preparation, while approving skips it. A plugin page currently reads through a host with run and history readers. The target passes the selected instance on every page and command request and returns printable text and an exit code for a command. The target CLI reply can carry a printed batch summary, but defines no structured per-item results. [Command host](../src/define.ts#L35) and [current run-count page](../examples/plugins/run-count.ts#L8). [examples/plugins/trackers/folder-cli.ts:139-143](../examples/plugins/trackers/folder-cli.ts#L139).
 
 ```ts
 const n = readNumber('review', args, host);
@@ -228,9 +228,9 @@ export const Checkout = Schema.Struct({
 ```
 
 - **Engine snapshots**. `{ dir: string; saved?: string }`. Core must define the lifetime of version handles.
-- **Plugin-owned versions**. `{ dir: string }`. A folder can run without git while its opener handles transfer and cleanup.
+- **Plugin-owned versions**. `{ dir: string }`. A command can run outside git while its opener handles transfer and cleanup.
 
-**Recommendation.** Keep identity, directory, mounts, environment, cancellation, cleanup, lifecycle timing, check order and results, and durable waits in core. Prove a folder without git through both runners before moving saved versions and check inputs into plugins.
+**Recommendation.** Keep identity, directory, mounts, environment, cancellation, cleanup, lifecycle timing, check order and results, and durable waits in core. Test a directory without git through both runners before moving saved versions and check inputs into plugins.
 
 ## D11. How do plugins learn which instances changed or stopped?
 
@@ -527,7 +527,7 @@ if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
 - **Always supply checkpoints**. `(instance: string) => Promise<RunView[]>`. Every source has to implement restoration.
 - **Optional tracker recovery**. `(instance: string) => Promise<{ due?: number }>`. A source can reconcile its private delivery state independently of saved engine runs.
 
-**Recommendation.** Keep tracker restoration optional and recover engine-owned runs from the engine store. Verify restart with an idle folder and a tracker with pending deliveries before removing the existing restore path.
+**Recommendation.** Keep tracker restoration optional and recover engine-owned runs from the engine store. Verify restart without new deliveries and a tracker with pending deliveries before removing the existing restore path.
 
 ## D44. How should parallel steps declare their report inputs?
 
@@ -615,7 +615,7 @@ type After = (instance: string, subject: { plugin: string; id: string }) => stri
 
 ### 5. Forge-specific setup, links and imports
 
-Core formats an issue URL and the CLI checks the tracker name. GitHub App setup, URL parsing in Studio and forge-specific imports also belong with the integration. A tracker can supply display text and a link for its own work item, while a folder supplies a local description. [src/status.ts:27](../src/status.ts#L27), [bin/run.ts:544](../bin/run.ts#L544), [bin/setup-app.ts:58](../bin/setup-app.ts#L58), [studio/src/runs/locate.ts:7](../studio/src/runs/locate.ts#L7) and [src/sandbox.ts:7](../src/sandbox.ts#L7).
+Core formats an issue URL and the CLI checks the tracker name. GitHub App setup, URL parsing in Studio and forge-specific imports also belong with the integration. A tracker can supply display text and a link for its own work item. [src/status.ts:27](../src/status.ts#L27), [bin/run.ts:544](../bin/run.ts#L544), [bin/setup-app.ts:58](../bin/setup-app.ts#L58), [studio/src/runs/locate.ts:7](../studio/src/runs/locate.ts#L7) and [src/sandbox.ts:7](../src/sandbox.ts#L7).
 
 ```ts
 type Before = (github: string, issue: number) => string
@@ -626,7 +626,7 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 ## Two-source proof
 
-After D2, run one answer workflow against a folder and against GitHub with both sources configured. Explicitly choose the source. Its first step reads input.txt and asks a question. Restart while waiting, answer through [run.tell](names.md#name-run-tell), and have the final step write result.txt. Restart again and verify one start, one delivery and a preserved reply destination. The folder path must work without git. Exercise a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent. This is a proposed test.
+After D2, run one answer workflow from two plugins. Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. Restart while waiting, answer through [run.tell](names.md#name-run-tell), and have the final step write result.txt. Restart again and verify one start, one delivery and a preserved reply destination. Exercise a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent. This is a proposed test.
 
 ## Decisions kept in chat
 

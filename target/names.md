@@ -781,7 +781,7 @@ Names a workflow or a registered plugin. The workflow author supplies this field
 { name: string }
 ```
 
-The folder source selects the workflow named repair.
+The caller selects the workflow named repair.
 
 Today [src/workflow.ts:9](../src/workflow.ts#L9). Target **changes**.
 
@@ -1406,7 +1406,7 @@ Selects the graph that drives the run. The engine saves the field and projects i
 { workflow: string }
 ```
 
-A Markdown delivery starts the repair graph.
+A plugin starts the repair graph.
 
 Today [src/record.ts:42](../src/record.ts#L42). Target **same**.
 
@@ -1702,7 +1702,7 @@ The current command host supplies preparation, drive, report and failure callbac
 type Prepare = CliHost['prepare']
 ```
 
-The folder review command prepares work only when changes are requested.
+The example review command prepares work only when changes are requested.
 
 Today [src/define.ts:35](../src/define.ts#L35). Target **removed**.
 
@@ -1800,7 +1800,7 @@ Declares where settings may appear and how to validate them. The plugin and engi
 { at: readonly ('instance'|'workflow'|'step'|'agent'|'check')[]; schema: Schema.Top }
 ```
 
-The folder source requires an inbox path at instance scope.
+A plugin can require a path at instance scope.
 
 Today [src/define.ts:92](../src/define.ts#L92). Target **changes**. [Target declaration](types.ts#L30).
 
@@ -1912,7 +1912,7 @@ Groups commands the engine answers. The engine supplies the value to the handlin
 type Commands = keyof typeof engine
 ```
 
-The folder source uses the group's start command.
+A scheduling plugin uses the group's start command.
 
 Today [src/requests.ts:235](../src/requests.ts#L235). Target **changes**.
 
@@ -2066,7 +2066,7 @@ This is the TypeScript member for [run.start](#name-run-start). Starts a workflo
 (input: { instance: string; workflow: string; key: string; text: string }) => Promise<RunView>
 ```
 
-The folder source starts repair with the filename as the key and its contents as the input.
+A plugin chooses when to start repair and supplies the key and input text.
 
 Today [src/requests.ts:237](../src/requests.ts#L237). Target **changes**. [Target declaration](requests.ts#L16).
 
@@ -2178,7 +2178,7 @@ The directory belongs to the plugin whose handler is executing. The engine suppl
 { dir: string }
 ```
 
-The folder reader can store a delivery cursor here.
+A tracker can store a delivery cursor here.
 
 Today [src/requests.ts:387](../src/requests.ts#L387). Target **same**.
 
@@ -2248,7 +2248,7 @@ Tells the discovery plugin to look for work in one configured project. The engin
 (input: { instance: string }) => Promise<{ due?: number }>
 ```
 
-The folder source finds a Markdown file, starts repair and returns an empty reply when it has no timer.
+The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer.
 
 Today [src/requests.ts:211](../src/requests.ts#L211). Target **changes**. [Target declaration](requests.ts#L36).
 
@@ -2276,7 +2276,7 @@ Identifies a delivery or change across retries. The caller supplies the field an
 { key: string }
 ```
 
-The folder uses an immutable filename as its start key.
+A scheduling plugin can use the due time as its start key.
 
 Today [src/requests.ts:246](../src/requests.ts#L246). Target **changes**.
 
@@ -2472,7 +2472,7 @@ This is the TypeScript member for [instances.changed](#name-instances-changed). 
 (input: { instance: string }) => Promise<{ due?: number }>
 ```
 
-The folder source finds a Markdown file, starts repair and returns an empty reply when it has no timer.
+The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer.
 
 Today [src/requests.ts:211](../src/requests.ts#L211). Target **changes**. [Target declaration](requests.ts#L36).
 
@@ -2773,7 +2773,7 @@ type Context<S> = {
 }
 ```
 
-The folder source reads its configured inbox and calls the engine.
+A tracker checks its deliveries and calls the engine.
 
 Today [src/requests.ts:380](../src/requests.ts#L380). Target **changes**. [Target declaration](types.ts#L8).
 
@@ -2871,7 +2871,7 @@ The input type comes from the declaration of a particular request. The caller an
 type StartInput = Rpc.Payload<typeof engine.startRun>
 ```
 
-A folder start includes the instance, workflow, key and text.
+A start request includes the instance, workflow, key and text.
 
 Today [src/requests.ts:386](../src/requests.ts#L386). Target **same**.
 
@@ -3041,7 +3041,7 @@ Starts a workflow once for a delivery key and returns the saved run. A source, o
 (input: { instance: string; workflow: string; key: string; text: string }) => Promise<RunView>
 ```
 
-The folder source starts repair with the filename as the key and its contents as the input.
+A plugin chooses when to start repair and supplies the key and input text.
 
 Today [src/requests.ts:237](../src/requests.ts#L237). Target **changes**. [Target declaration](requests.ts#L16).
 
@@ -3125,7 +3125,7 @@ Validates settings and determines their TypeScript type. The plugin declares the
 { schema: Schema.Top }
 ```
 
-The folder registration requires a string inbox path.
+A plugin can require a path in its settings.
 
 Today [src/define.ts:92](../src/define.ts#L92). Target **changes**.
 
@@ -3139,7 +3139,7 @@ The Effect schema library describes values and validates them at runtime. The ca
 typeof Schema.String
 ```
 
-The loader validates that the folder's inbox is a string.
+The loader checks the type of each required setting.
 
 Today [src/requests.ts:2](../src/requests.ts#L2). Target **same**.
 
@@ -3238,7 +3238,7 @@ Carries the handler's validated configuration for the current scope. The engine 
 { settings: S }
 ```
 
-The folder source reads its inbox directory.
+A plugin reads its settings for the selected instance.
 
 Today [src/requests.ts:380](../src/requests.ts#L380). Target **changes**.
 
@@ -4311,13 +4311,11 @@ Today [src/define.ts:46](../src/define.ts#L46). Target **changes**.
 
 ### inbox
 
-Locates the folder example's incoming work files. The caller and the named plugin exchange this field.
+Names the directory for incoming files in the example. The caller and the named plugin exchange this field.
 
 ```ts
 { inbox: string }
 ```
-
-The folder source enumerates Markdown files in its configured directory.
 
 Closest current operation [src/define.ts:92](../src/define.ts#L92). Target **new**.
 
@@ -4583,7 +4581,7 @@ Exports a patch from the tracker to a checkout. A tracker command asks the pull 
 (input: Rpc.Payload<typeof PullExport>) => Promise<{ ref: string; base: string; stat: string } | { why: string } | undefined>
 ```
 
-A folder command writes a reviewed patch to a local checkout.
+A review command writes a reviewed patch to a local checkout.
 
 Today [src/plugins/pulls.ts:30](../src/plugins/pulls.ts#L30). Target **same**.
 
@@ -4625,7 +4623,7 @@ Submits a review and an optional line position in its comment. A tracker command
 (input: Rpc.Payload<typeof PullReview>) => Promise<void>
 ```
 
-A folder command requests changes to one line in a patch.
+A review command requests changes to one line in a patch.
 
 Today [src/plugins/pulls.ts:15](../src/plugins/pulls.ts#L15). Target **same**.
 
