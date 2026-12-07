@@ -342,6 +342,73 @@ The generic `OWNER.cli.run` request, which carried a command name and raw string
 
 ---
 
+<a id="d56"></a>
+
+### D56. How does a plugin say which requests it answers?
+
+**Status.** Your call.
+
+**The situation.** Every plugin answers some requests: a sync notice, its CLI commands, its tools. The plugin has to pair each request with the function that answers it. The engine needs that list to route requests, and the types should check each function against its request.
+
+**Today.** A plugin lists the requests it answers in `handles`, then puts the functions in `hooks`, keyed by the request name as a string. The engine checks that both lists match when the plugin loads. [examples/plugins/comments.ts:55-59](../examples/plugins/comments.ts#L55), [src/define.ts:200-240](../src/define.ts#L200)
+
+```ts
+definePlugin({
+  name: 'comments',
+  handles: [ReadComment],
+  hooks: {
+    'comments.readComment': async ({ instance, subject, body }, { call }) => { ... },
+  },
+});
+```
+
+**Example.** The folder plugin answers two requests: `notices.sync`, which reads its inbox, and `folder.review`, which `agi folder review 12 approve` calls. Each option below writes the same plugin.
+
+**Options.**
+
+- **A. A `setup` function that calls `handle` once per request.** This is the current target draft, used by [examples.ts](examples.ts) and the [steps page](steps.md). It looks like esbuild's `setup(build)`. The engine learns the list only by running `setup`, and a plugin can add a handler conditionally.
+
+  ```ts
+  definePlugin({
+    name: 'folder',
+    setup(handle) {
+      handle(notices.sync, async ({ instance }, { call }) => { ... });
+      handle(review, async ({ item, verdict }, { call }) => { ... });
+    },
+  });
+  ```
+
+- **B. One list of pairs.** No callback. Each `handle(request, fn)` pair is checked against its request, and the engine reads the list without running anything.
+
+  ```ts
+  definePlugin({
+    name: 'folder',
+    handles: [
+      handle(notices.sync, async ({ instance }, { call }) => { ... }),
+      handle(review, async ({ item, verdict }, { call }) => { ... }),
+    ],
+  });
+  ```
+
+- **C. Functions keyed by request name.** Today's `hooks`, without the separate list. Effect's own RPC groups take handlers this way (`RpcGroup.toLayer({ ... })`). The keys are strings, so the requests have to be declared as a group first for the types to catch a typo.
+
+  ```ts
+  const requests = group(notices.sync, review);
+  definePlugin({
+    name: 'folder',
+    handles: requests.of({
+      'notices.sync': async ({ instance }, { call }) => { ... },
+      'folder.review': async ({ item, verdict }, { call }) => { ... },
+    }),
+  });
+  ```
+
+**Recommendation.** B. It is one list, every pair is typed, and the plugin stays plain data like the rest of `definePlugin`.
+
+**Your call.** A `setup` function (A), a list of pairs (B), or functions keyed by name (C)?
+
+---
+
 <a id="d7"></a>
 
 ### D7. How do we know the new plugin interface covers everything?

@@ -322,6 +322,7 @@ The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-i
 
 These are the decisions still open. Each line asks one question and gives my recommendation. The [decision page](decisions.md) has the situation, today's code and an example for each. Everything else on that page is decided.
 
+- [D56](decisions.md#d56) How does a plugin pair each request with its function? A. a `setup` function that calls `handle` once per request / B. one list of `handle(request, fn)` pairs / C. functions keyed by request name. I recommend B.
 - [D10](decisions.md#d10) Must a workspace be a git checkout? A. no, the engine knows only folders and git is a plugin / B. yes, the engine keeps git. I recommend A.
 - [D13](decisions.md#d13) A model login is rejected mid-run. A. the harness retries and continues the run by itself / B. the run waits until the operator runs `agi resume`. I recommend B.
 - [D14](decisions.md#d14) How long does an uploaded file stay? A. forever, as today / B. only during the session / C. only during the session, unless a storage plugin keeps it. I recommend C.
