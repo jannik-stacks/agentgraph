@@ -1021,7 +1021,19 @@ export default { harnesses: [], plugins: root.plugins, providers: [
     expect(cli('export', '1', '--patch', patch).code).toBe(0);
     expect(readFileSync(patch, 'utf8')).toContain('+hello world');
 
-    const merged = cli('merge', '1', '--dir', sandboxGraph);
+    const exporter = join(w.root, 'exporter.mjs');
+    writeFileSync(
+      exporter,
+      `import config from ${JSON.stringify(folderConfig)};
+const tracker = config.plugins.find(p => p.name === 'folder');
+const { ['pull.export']: handler, ...handles } = tracker.handles;
+export default { ...config, plugins: [
+  ...config.plugins.map(p => p === tracker ? { ...p, handles } : p),
+  { name: 'exporter', handles: { 'pull.export': handler } }
+] };
+`
+    );
+    const merged = cli('merge', '1', '--dir', sandboxGraph, '--config', exporter);
     expect(merged.out).toMatch(/^main at [0-9a-f]{7} in agentgraph/);
     expect(merged.out).toContain('not written to your repo: agentgraph/1 in your repo moved');
     expect(merged.out).not.toContain('Next:');

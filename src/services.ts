@@ -204,7 +204,7 @@ export const makeTrackerSetup = async (
   const dir = s.trackerDir;
   const host = { data: s.data, env: s.pluginEnv, ...(signal && { signal }) };
   const binding = { plugin, ...(dir && { dir }) };
-  const handles = (request: PluginRequest) => registry.handlers.get(request._tag)?.plugin === plugin;
+  const handles = (request: PluginRequest) => registry.handlers.has(request._tag);
   const makeLayer = (studio: string, trust?: readonly string[], as?: string) => {
     const tracker = { ...binding, ...(trust && { trust }), ...(as && { as }), ...(studio && { studio }) };
     return makeSubjectsLayer(
