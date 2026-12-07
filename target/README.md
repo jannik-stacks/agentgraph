@@ -184,11 +184,16 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 
 #### Where commands run
 
-Today a plugin becomes a sandbox runner by supplying `runner` to `definePlugin`. Its factory receives the host and returns `open` and an optional `whyRefused`. The host connects the factory to `command.run`. The local plugin opens Docker workspaces. The box plugin opens remote ones. The runner modules also handle disk storage and replay. <!-- code: src/define.ts src/plugin.ts src/runner.ts src/plugins/runners.ts -->
+Today a plugin becomes a sandbox runner by supplying `runner` to `definePlugin`. Its factory receives the host and returns `open` and an optional `whyRefused`. The host connects the factory to `command.run`. The local plugin opens Docker workspaces. The box plugin opens remote ones. <!-- code: src/define.ts src/plugin.ts src/runner.ts src/plugins/runners.ts -->
 
 For each process the engine sends the argument list, workspace references, environment, credential references and timeout. The profile sets the network and can specify a read-only root, limits and a tool relay. The runner streams output lines, then the exit code and resource use. <!-- code: src/requests.ts src/plugin.ts -->
 
 In the target (inferred), the engine sends [workspace.open](names.md#name-workspace-open) the instance, run ID, read-only flag and optional image. The reply names a directory. For [command.run](names.md#name-command-run) the engine supplies that directory, session ID, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered output lines and a final exit code with usage. The opener handles [workspace.close](names.md#name-workspace-close).
+
+The runner plugin owns two parts of preparing a workspace (inferred).
+
+- A disk cache lets the runner reuse dependency copies between workspaces.
+- Environment setup gives each process its tools and resolves its credential references before launch.
 
 #### Request owners
 
@@ -276,7 +281,7 @@ The repair workflow runs the builder and tests, waits for a human answer, then r
 
 ## Design baseline
 
-The stack already uses definePlugin for built-ins. The sandbox factory proposed as defineSandbox landed as its scoped runner field. The target registers runner operations through setup(handle). The stack also has tracker-owned reply placement, owner files for experiments and locked admission rechecks. Its session hooks can still return several answers for the engine to combine. D5 moves that composition inside one plugin. <!-- code: src/define.ts src/dispatch.ts src/plugins/runners.ts src/run/events.ts -->
+Today built-in plugins use definePlugin. The stack has tracker-owned reply placement, owner files for experiments and locked admission rechecks. Its session hooks can still return several answers for the engine to combine. D5 moves that composition inside one plugin. <!-- code: src/define.ts src/dispatch.ts src/plugins/runners.ts src/run/events.ts -->
 
 Across the four package entry points, the stack exports 22 distinct named types (aliases, interfaces and classes). The main target contract exports six. The exploratory [step contract](steps.md) is a separate proposal. Request payloads and replies replace separate CLI, page, auth and runner host types. Plugin authors infer the settings and handler context at registration. Event, issue, move and comment routing stay with the source that understands them.
 
