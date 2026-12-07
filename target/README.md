@@ -34,6 +34,60 @@ Read the system hierarchy below, then read the [decisions](decisions.md). Look u
 
 ## System hierarchy
 
+An instance supplies the workflows its engine runs, and plugins work alongside the engine.
+
+```text
+[instance]
+    +--> [engine] <---- requests and hooks ----> [plugins]
+    +--> [workflows]
+              +--> [runs of a workflow]
+                       +--> [steps visited by a run]
+                                  +--> [attempts at a step]
+                                            +--> [harness sessions, if needed]
+```
+
+This target flow follows an agent step and shows where a caller can interrupt work or answer a wait (inferred).
+
+```text
+[plugin] --run.start--> [engine stores run]
+                                |
+                                v
+                    [scheduler picks ready run]
+                                |
+                                v
+                    [engine selects current step]
+                                |
+                                v
+                      [active attempt] <--cancel-- [engine] <--session.end
+                                |
+                                v
+                         [harness session] --tool.call--> [plugin]
+                                |
+                                v
+                            [outcome] --> [next step or end]
+
+[plugin] --run.tell--> [engine answers human wait] --> [next step input]
+```
+
+These arrows show who calls whom in the target design (inferred).
+
+```text
+[tracker] --run.start, run.tell--> [engine] <--run.read, run.list-- [Studio]
+                                      |
+              +-----------------------+-----------------------+
+              |                       |                       |
+        status.changed          session.prepare         workspace.open
+              |                 session.finish           command.run
+              v                       v                       v
+          [tracker]                [harness]               [sandbox]
+
+[engine] --git.readHead--> [git plugin]
+```
+
+Tracker calls use [run.start](names.md#name-run-start), [run.tell](names.md#name-run-tell) and [status.changed](names.md#name-status-changed). Studio reads through [run.read](names.md#name-run-read) and [run.list](names.md#name-run-list). Agent work uses [tool.call](names.md#name-tool-call), [session.prepare](names.md#name-session-prepare), [session.finish](names.md#name-session-finish), [workspace.open](names.md#name-workspace-open) and [command.run](names.md#name-command-run). Git owns [git.readHead](names.md#name-git-readhead).
+
+<!-- code: src/run/start.ts src/run/scan.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/plugins/git/requests.ts -->
+
 Open the [primitives map](../primitives/primitives.json) with the global Claude skill `primitives-map`. From the repo root, run `NODE_OPTIONS= command node ~/.claude/skills/primitives-map/viewer/vite.config.ts . --port 5199`. Choose a target label to find the corresponding owners and their files. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
 
 The core table compares storage responsibilities. The public run projection and the admission payload both change shape, as their name entries show.
