@@ -303,7 +303,7 @@ How each ability maps:
 | `host.fail('...')` checks input | `throw new Refused({ reason })`. The CLI prints the reason and exits 1. |
 | `host.prepare`, `host.sync`, `host.drive` for the work behind a review | The tracker writes its own files and calls `run.move` (recommended name `run.moveStep`, D47) on the run it finds with `run.list` by plugin and item (D54). |
 | Cleanup when the operator presses Ctrl-C | The context carries `signal`. The CLI cancels the request, and the handler stops at its next `await`. |
-| Results per item | The reply gains an optional `items: { id, ok, text }[]`, so `agi folder close 7 8 9` can report "8 failed: already closed". This field is new. |
+| Results per item | The reply gains an optional `items: { id, ok, text }[]`, so a command that closes items 7, 8 and 9 can report "8 failed: already closed". This field is new. |
 | Page tables with buttons | Unchanged: a page view `{ label, command, args }` is a button that runs a CLI command through the same request. |
 
 **Example.** An operator works with the folder tracker. They run `agi review 12 changes "add a test"`. The command checks the input, prepares a new round of work for pull request 12, and records the review. If the operator presses Ctrl-C halfway, the prepared work is cleaned up. `agi review 12 approve` skips the preparation.
