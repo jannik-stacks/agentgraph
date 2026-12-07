@@ -421,16 +421,16 @@ export default { harnesses: [opencode()], plugins: root.plugins, providers: [{ n
   expect(readFileSync(driven, 'utf8')).not.toBe(graph);
 });
 
-const PREFLIGHT = ['local', 'remote'] as const;
+const PREFLIGHT = ['local', 'remote', 'remote image'] as const;
 it.each(PREFLIGHT)('uses scoped provider and %s runner settings in CLI preflight', async sandbox => {
   const w = await makeInstance('preflight');
   const file = join(w.root, 'keys.env');
   writeFileSync(
     file,
-    `ANTHROPIC_API_KEY=only-in-file\n${sandbox === 'remote' ? 'AGENTGRAPH_RUNNER=box\nAGENTGRAPH_SANDBOX_URL=http://unused\n' : ''}`
+    `ANTHROPIC_API_KEY=only-in-file\n${sandbox !== 'local' ? 'AGENTGRAPH_RUNNER=box\nAGENTGRAPH_SANDBOX_URL=http://unused\n' : ''}`
   );
   w.save({ env: file, provider: 'anthropic' });
-  writeFileSync(join(w.graph, 'settings.yaml'), 'image: sandbox:scoped\n');
+  writeFileSync(join(w.graph, 'settings.yaml'), sandbox === 'remote' ? '{}\n' : 'image: sandbox:scoped\n');
   const bin = join(w.root, 'bin');
   const calls = join(w.root, 'docker-calls');
   mkdirSync(bin);
@@ -447,7 +447,11 @@ printf egress
     'loop',
     '--once'
   );
-  expect([result.status, result.stderr]).toEqual([0, expect.not.stringContaining('Error')]);
+  expect([result.status, result.stderr]).toEqual(
+    sandbox === 'remote image'
+      ? [1, expect.stringContaining('a box runs one image; the graph names sandbox:scoped')]
+      : [0, expect.not.stringContaining('Error')]
+  );
   const invoked = existsSync(calls) ? readFileSync(calls, 'utf8') : '';
   expect(invoked.includes('ps -q')).toBe(false);
   expect(invoked.includes('agentgraph-sandbox:local')).toBe(false);
@@ -764,14 +768,16 @@ it('keeps the last settings when the instance env vanishes between syncs, then s
   });
   try {
     await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 20_000 });
+    rmSync(ready);
     rmSync(env);
-    await vi.waitFor(() => expect(output).toContain('the settings did not refresh, the next sync keeps the last'), {
-      timeout: 20_000,
-    });
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 20_000 });
     expect(exited).toBeUndefined();
+    expect(output).not.toContain('the settings did not refresh');
     child.kill('SIGTERM');
     await vi.waitFor(() => expect(exited).toEqual([143, null]), { timeout: 5000 });
     await (await createLoopLock(w.instance.checkout)).release();
+    const replacement = w.run('loop', '--once');
+    expect([replacement.status, replacement.stderr]).toEqual([1, expect.stringContaining('model.env')]);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }
