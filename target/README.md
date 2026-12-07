@@ -331,12 +331,12 @@ Each line gives the choices in letter order and the recommendation. The [decisio
 - [D44](decisions.md#d44-how-should-parallel-steps-declare-their-report-inputs) How does a workflow declare parallel reviews? A. adjacent steps with matching dependencies / B. a group with explicit report inputs. Recommended B.
 - [D46](decisions.md#d46-input-request-name) What is the public name for sending text? A. `run.answer` / B. `run.input` / C. `run.tell`. Recommended A.
 - [D47](decisions.md#d47-word-names) Which public words should change? A. keep the present names / B. use the recommended names / C. pick exceptions by row. Recommended B.
-- [D48](unsures.md#run-identity-and-delivery) Where does a late review comment go? A. a side conversation on the finished run / B. a separate workflow / C. the tracker leaves it unanswered. Recommended B.
-- [D49](unsures.md#execution-and-storage) How much process output survives a disconnect? A. all output until close / B. a bounded window with an explicit gap. Recommended B.
-- [D50](unsures.md#execution-and-storage) What can a plugin page display? A. text and rows / B. also charts with text descriptions. Recommended B.
-- [D51](unsures.md#visitor-access) Who checks a browser visitor? A. Studio / B. shared checks in order / C. each plugin that serves a port. Recommended C.
-- [D52](unsures.md#studio-process) Who starts Studio? A. the engine / B. the operator independently. Recommended A.
-- [D53](unsures.md#execution-and-storage) Who can add a workflow step kind? A. only the engine / B. a plugin author too. Recommended A.
-- [D54](unsures.md#run-identity-and-delivery) Who indexes runs by external item? A. the engine stores the plugin and item ID / B. the starting plugin stores the mapping. Recommended B.
-- [D55](unsures.md#execution-and-storage) What happens to upload copies already on disk? A. keep them / B. offer explicit operator cleanup. Recommended A.
-- [D20](rulings.md#sessions-and-effects) Does a new session start at the spending limit? A. wait at the limit / B. wait only above the limit. Recommended A.
+- [D48](decisions.md#pick-d48) Where does a late review comment go? A. a side conversation on the finished run / B. a separate workflow / C. the tracker leaves it unanswered. Recommended B.
+- [D49](decisions.md#pick-d49) How much process output survives a disconnect? A. all output until close / B. a bounded window with an explicit gap. Recommended B.
+- [D50](decisions.md#pick-d50) What can a plugin page display? A. text and rows / B. also charts with text descriptions. Recommended B.
+- [D51](decisions.md#pick-d51) Who checks a browser visitor? A. Studio / B. shared checks in order / C. each plugin that serves a port. Recommended C.
+- [D52](decisions.md#pick-d52) Who starts Studio? A. the engine / B. the operator independently. Recommended A.
+- [D53](decisions.md#pick-d53) Who can add a workflow step kind? A. only the engine / B. a plugin author too. Recommended A.
+- [D54](decisions.md#pick-d54) Who indexes runs by external item? A. the engine stores the plugin and item ID / B. the starting plugin stores the mapping. Recommended B.
+- [D55](decisions.md#pick-d55) What happens to upload copies already on disk? A. keep them / B. offer explicit operator cleanup. Recommended A.
+- [D20](decisions.md#pick-d20) Does a new session start at the spending limit? A. wait at the limit / B. wait only above the limit. Recommended A.

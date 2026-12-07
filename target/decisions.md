@@ -1,6 +1,6 @@
 # Engine decisions
 
-Read the current behaviour against `ff52b895`. Each option shows the part of a TypeScript contract that would change. Option signatures are sketches (inferred), including alternatives absent from the target declarations. Recommendations are proposals unless the decision says it has landed. S22 means replacing separate plugin hosts with one public request API. S21b means moving pull catch-up out of the engine while preserving check and child-run recovery.
+This page records choices about the target engine. Each status tells you whether a rule is settled or needs your answer. Today describes the stack tip, and examples and proposed alternatives are design sketches (inferred).
 
 ### D1. What happens when a start arrives twice?
 
@@ -36,26 +36,25 @@ Read the current behaviour against `ff52b895`. Each option shows the part of a T
 
 **Recommendation.** A. The tracker understands its own files, labels and review threads. The engine checks trust, permission, the run lock and whether the step is waiting for a person before it accepts pass or back.
 
-**Your call.** Who interprets a plain comment, A or B?
+**Your call.** Which option do you want, A or B?
 
-### D3. Where does a reply destination survive a restart?
+<a id="d3-where-does-a-reply-destination-survive-a-restart"></a>
+
+### D3. Who remembers the reply thread?
 
 **Status.** Open, your pick
 
-**Blocks.** Tracker reply placement and replay of external writes. The ownership change has landed.
+**Today.** The tracker writes a [reply target](names.md#name-thread) in its files and looks it up by issue and comment ID. [src/plugins/replies.ts:15](../src/plugins/replies.ts#L15)
 
-**Names.** [thread](names.md#name-thread), [key](names.md#name-key), [run.tell](names.md#name-run-tell), [Refused](names.md#name-type-refused), [replyTo](names.md#name-replyto).
+**Problem.** A run can finish after its original review comment has left the incoming queue. A reply still needs the exact thread.
 
-The tracker saves the destination under its own files. A later posting operation looks it up and can visibly refuse a missing destination. An engine checkpoint can still carry a comment identity, so removing every review-related field is separate work. [src/plugins/starts.ts:248](../src/plugins/starts.ts#L248).
+**Example.** A reviewer asks for a test on line 8 of pull request 12. The tracker sends an answer with key `review-42`. The process stops before it saves its receipt. On restart it retries the same key and needs to post under comment 42.
 
-```ts
-const target = await readReplyTarget(dirname(dir), issue, c.id);
-```
+**Options.** A. The tracker saves the thread in its own files and reports a missing thread to the caller. B. The plugin gives the engine a token such as `replyTo: "42"` and gets it back when a reply is due.
 
-- **Tracker-owned placement**. `{ run: string; thread: string }`. The tracker can preserve a line reply across restart.
-- **Opaque token through the engine**. `{ replyTo?: string }`. Queued calls must preserve a tracker token.
+**Recommendation.** A. This keeps line and thread rules with the tracker that knows how to post there.
 
-**Recommendation.** Retain the tracker-owned destination and refuse a missing target. Replay the delivery key when a crash separates the engine call from the tracker receipt.
+**Your call.** Which option do you want, A or B?
 
 ### D4. Where does one plugin declaration execute?
 
@@ -133,70 +132,59 @@ const target = await readReplyTarget(dirname(dir), issue, c.id);
 
 **Decision.** Bench and tune store their own case and variant files beside the run because experiment formats can change independently of the checkpoint.
 
-### D13. Who detects a rejected model login and resumes the run?
+<a id="d13-who-detects-a-rejected-model-login-and-resumes-the-run"></a>
+
+### D13. Who wakes a run after its model login works again?
 
 **Status.** Open, your pick
 
-**Blocks.** Harness recovery and the signal that triggers a fresh admission check.
+**Today.** The step driver stops the workflow when a session reports a rejected login. [src/run/steps.ts:168](../src/run/steps.ts#L168)
 
-**Names.** [session.finish](names.md#name-session-finish), [rejected](names.md#name-rejected), [session.checked](names.md#name-session-checked), [wait](names.md#name-wait), [login.check](names.md#name-login-check), [ended](names.md#name-ended), [reference](names.md#name-reference).
+**Problem.** Replacing the credential leaves the operator with a stopped workflow.
 
-Session execution recognizes a login failure in provider output. The step driver then stops the workflow and asks for a new run. Studio authenticates visitors through a separate request. The target harness can report a rejected session, but its typed result does not specify a reusable credential probe. [src/run/steps.ts:168-169](../src/run/steps.ts#L168).
+**Example.** The model rejects credential `build` on the second try of the builder step. An operator replaces it while the run waits.
 
-```ts
-if (e._tag === 'SessionStop' && e.reason === 'login')
-  return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
-```
+**Options.** A. The harness tests the same credential in the same execution environment and asks the engine to resume when access works. B. The operator calls `run.resume` after replacing the credential.
 
-- **Engine detection**. `{ ended: 'login' }`. A provider text change can require a core patch.
-- **Harness detection and probe**. `{ rejected: string; reference: string }`. The owner can retry access and keep the original run waiting (inferred).
+**Recommendation.** A resumes the same step through normal admission and preserves its retry count.
 
-**Recommendation.** Design the harness end fact and a cheap probe for the same credential and execution environment first. Resume the same step through normal admission when the probe succeeds.
+**Your call.** Which option do you want, A or B?
 
-### D14. Does a session upload need a permanent copy?
+<a id="d14-does-a-session-upload-need-a-permanent-copy"></a>
+
+### D14. Who keeps new uploads after a session?
 
 **Status.** Open, your pick
 
-**Blocks.** Lifetime of bytes passed from an agent to a tool.
+**Today.** The upload handler saves image bytes by hash and gives a session tool a reference it can consume once. [src/tools.ts:97](../src/tools.ts#L97)
 
-**Names.** [upload](names.md#name-upload), [readFile](names.md#name-readfile), [file.read](names.md#name-file-read), [ref](names.md#name-ref), [hash](names.md#name-hash), [bytes](names.md#name-bytes).
+**Problem.** The saved copy outlives the tool call even when the caller only wants to attach an image once.
 
-An agent sends PNG or JPEG bytes to its protected session endpoint. The tool server holds the bytes under a one-use reference and saves another copy by content hash. Reading or closing clears the memory copy, while the disk copy has no expiry. Built-in tracker posting and Studio do not use that copy to attach the image. [src/tools.ts:64-68](../src/tools.ts#L64).
+**Example.** An agent sends a PNG to a posting tool. The tool consumes its reference and the session closes.
 
-```ts
-await note('read', { ref, bytes: file.bytes.length, type: file.type, hash: file.hash });
-ensureOpen(signal, 'session closed');
-if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
-total -= file.bytes.length;
-return { type: file.type, bytes: new Uint8Array(file.bytes) };
-```
+**Options.** A. The tool reads the upload during the session and no permanent copy is created. B. An optional storage plugin can keep a copy for later readers. C. The engine saves every upload so it remains available after the session.
 
-- **Keep both copies**. `(bytes: Uint8Array) => Promise<{ ref: string; hash: string }>`. Disk usage can keep growing.
-- **Session-only**. `(bytes: Uint8Array) => Promise<{ ref: string }>`. A tool must read before session close.
-- **Storage plugin**. `(bytes: Uint8Array) => Promise<{ reference: string }>`. A selected provider owns retention.
+**Recommendation.** A. This covers the one-use tool call without indefinite disk growth. D55 covers existing copies.
 
-**Recommendation.** Prove a tool can consume the upload once before removing future disk saves. Treat deletion of existing copies as a separate choice.
+**Your call.** Which option do you want, A, B or C?
 
-### D18. Which workflow version drives a saved run?
+<a id="d18-which-workflow-version-drives-a-saved-run"></a>
+
+### D18. Which workflow does a waiting run resume?
 
 **Status.** Open, your pick
 
-**Blocks.** Workflow loading, migration and restart semantics.
+**Today.** The driver uses the loaded graph and applies the saved run’s limits to it. [src/folder.ts:413](../src/folder.ts#L413)
 
-**Names.** [Workflow](names.md#name-type-workflow), [run.restart](names.md#name-run-restart), [RunRecord](names.md#name-type-runrecord), [version](names.md#name-version), [updates](names.md#name-updates).
+**Problem.** An edit made during a human wait can change where an existing run goes next.
 
-The step driver uses the loaded workflow. It adjusts the graph used for a run with run-specific limits. That adjustment does not reload the original workflow files, so edited definitions can affect later steps. [src/folder.ts:413-414](../src/folder.ts#L413).
+**Example.** Run 7 waits at review with `back: build`. The workflow author changes it to `back: draft` before the reviewer asks for changes.
 
-```ts
-export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
-  run.minutes === undefined ? graph : { ...graph, limits: { ...graph.limits, minutes: run.minutes } };
-```
+**Options.** A. The run resumes using its starting files and returns to build. B. The run uses the edited files and returns to draft. C. The run keeps its starting files unless the workflow author explicitly enables live updates.
 
-- **Pin the start version**. `{ workflow: string; version: string }`. Recovery needs the matching files and a rule for older runs.
-- **Use live definitions**. `{ workflow: string }`. A changed step or check can alter an existing run.
-- **Permit an operator override**. `{ workflow: string; version: string; updates: boolean }`. Each workflow can choose when edits take effect.
+**Recommendation.** C gives existing runs predictable behavior and lets an author opt into live edits.
 
-**Recommendation.** Pin the starting files by default and let the operator allow live updates per workflow. Define how a restart selects its version and how to read older runs before changing the loader.
+**Your call.** Which option do you want, A, B or C?
 
 ### D21. Who groups spending across runs?
 
@@ -262,24 +250,23 @@ export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
 
 **Decision.** The SDK exports types used by external plugins because each public type commits the engine to supporting a caller.
 
-### D42. What is the destination of a subjectless reply?
+<a id="d42-what-is-the-destination-of-a-subjectless-reply"></a>
+
+### D42. What happens to a public reply without a destination?
 
 **Status.** Open, your pick
 
-**Blocks.** Run subject and CLI input contracts.
+**Today.** Saved records allow an absent subject. The operational run schema expects an external item. [src/record.ts:121](../src/record.ts#L121)
 
-**Names.** [Subject](names.md#name-type-subject), [RunRecord](names.md#name-type-runrecord), [run.tell](names.md#name-run-tell), [thread](names.md#name-thread).
+**Problem.** A scheduled run can have a result to share without an issue or review thread to receive it.
 
-The saved run schema permits an absent subject. The operational run schema requires one, and commands still use subject numbers in several places. The target delivers text by run ID and instance. It leaves external posting destinations with the source. [src/record.ts:121](../src/record.ts#L121).
+**Example.** A timer starts repair with key `slot-7`. A plugin asks to publish “Tests passed” and has no saved thread.
 
-```ts
-export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalKey(Subject) });
-```
+**Options.** A. The engine keeps the run history and the tracker visibly refuses the external post. B. The caller receives the text as a run-local result and a reader can retrieve it from history.
 
-- **Explicit external destination**. `{ run: string; thread: string }`. A provider can post when a destination exists.
-- **Run-local text**. `{ id: string; instance: string; key: string; text: string }`. A subjectless run can accept input without an external thread.
+**Recommendation.** A tells the caller that nobody received a public reply.
 
-**Recommendation.** Specify the destination and visible refusal for a subjectless external post first. Prototype the proposed patch comparison flag (`--against`, the revision to compare with), and recover the original output and open-kind proposals before renaming the loop command.
+**Your call.** Which option do you want, A or B?
 
 ### D43. Who restores tracker-owned facts?
 
@@ -289,30 +276,23 @@ export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalK
 
 **Decision.** The engine recovers saved runs. Trackers restore their own pending deliveries because each can recover the files it owns.
 
-### D44. How should parallel steps declare their report inputs?
+<a id="d44-how-should-parallel-steps-declare-their-report-inputs"></a>
+
+### D44. How does a workflow declare parallel reviews?
 
 **Status.** Open, your pick
 
-**Blocks.** The workflow type and migration of parallel steps.
+**Today.** The compiler checks earlier step names and can group adjacent steps with the same dependencies. [src/workflow.ts:136](../src/workflow.ts#L136)
 
-**Names.** [Workflow.steps](names.md#name-type-workflow-steps), [does](names.md#name-does), [agent](names.md#name-agent), [needs](names.md#name-needs), [reads](names.md#name-reads).
+**Problem.** The same list describes when work can start and which reports it reads.
 
-The compiler checks that dependencies name earlier steps. It can place steps with matching dependencies beside one another and restricts what those steps may declare. It also uses dependency names as report reads. The target example has only one agent per step. [src/workflow.ts:140-145](../src/workflow.ts#L140).
+**Example.** Style and security both need build. A final step waits for both reviewers but reads only the security report.
 
-```ts
-if (s.needs && !(before && (s.needs.includes(before) || isSameNeeds(s.needs, files[before]!.needs))))
-  say(`${key}.needs`, `name ${before ?? 'an earlier step'}, or the same steps as it to run beside it`);
-const beside = order.filter(n => n !== stepName && isSameNeeds(s.needs, files[n]!.needs));
-const extra = Object.keys(s).filter(k => !['agent', 'skill', 'needs'].includes(k));
-if (beside.length > 0 && extra.length > 0)
-  say(key, `a step that runs beside others holds only agent, skill and needs, not ${extra.join(', ')}`);
-```
+**Options.** A. Workflow authors use adjacent steps with matching dependencies to run reviewers together. B. Authors declare a parallel group and list the reports a later step reads, such as `reads: [security]`.
 
-- **Multiple agents in one step**. `{ agent: readonly string[] }`. Parallel execution is explicit but report inputs remain implicit.
-- **Add explicit reads**. `{ agent: readonly string[]; reads: readonly string[] }`. A consumer can name which earlier reports enter its prompt.
-- **Dependencies imply reads**. `{ agent: string; needs: readonly string[] }`. One field controls both order and prompt content.
+**Recommendation.** B expresses the final reader’s intent independently of scheduling.
 
-**Recommendation.** Prefer the multiple-agent form with explicit report reads, subject to compiler and migration review. Demonstrate a parallel group and its downstream consumer before changing the target workflow type.
+**Your call.** Which option do you want, A or B?
 
 ### D45. Must a plugin identify a parent when starting a child?
 
@@ -328,7 +308,9 @@ These five proposed changes come from the domain audit. The proposed shapes are 
 
 ### 1. Work items and activity
 
-Today the engine defines [Issue](names.md#name-type-issue), [Comment](names.md#name-type-comment) and [Event](names.md#name-type-event), including review kinds, labels and trust. The tracker can interpret those private facts and send only a work identity and an event it understands. A ready label on issue 7 then becomes a keyed start. [src/event.ts:21](../src/event.ts#L21) and [src/event.ts:60](../src/event.ts#L60).
+**Today.** The engine defines [Issue](names.md#name-type-issue), [Comment](names.md#name-type-comment) and [Event](names.md#name-type-event), including review kinds, labels and trust. [src/event.ts:21](../src/event.ts#L21)
+
+**Target (inferred).** The tracker can interpret those private facts and send only a work identity and an event it understands. A ready label on issue 7 then becomes a keyed start. [src/event.ts:21](../src/event.ts#L21) and [src/event.ts:60](../src/event.ts#L60).
 
 ```ts
 type Before = Pick<Event, 'issue' | 'kind' | 'comment' | 'review' | 'label'>
@@ -337,7 +319,9 @@ type After = { subject: Subject; key: string; kind: string; data: unknown }
 
 ### 2. Discovery and recovery
 
-The engine scans open issues and active runs. The current signature takes the loaded graph, an optional function for starting concurrent work, and numbered gates that serialize work per issue. The source can discover new work and send [run.start](names.md#name-run-start) or [run.tell](names.md#name-run-tell). The engine can drive stored run IDs directly, including pending starts, cleanup and final checks. D11 covers the deadline currently consumed by the foreground command. [src/run/scan.ts:49](../src/run/scan.ts#L49) and [bin/foreground.ts:28](../bin/foreground.ts#L28).
+**Today.** The engine scans open issues and active runs. The current signature takes the loaded graph, an optional function for starting concurrent work, and numbered gates that serialize work per issue. [src/run/scan.ts:49](../src/run/scan.ts#L49)
+
+**Target.** The source can discover new work and send [run.start](names.md#name-run-start) or [run.tell](names.md#name-run-tell). The engine can drive stored run IDs directly, including pending starts, cleanup and final checks. D11 covers the deadline currently consumed by the foreground command. [src/run/scan.ts:49](../src/run/scan.ts#L49) and [bin/foreground.ts:28](../bin/foreground.ts#L28).
 
 ```ts
 type Before = Parameters<typeof scanIssuesAndRunningRuns>
@@ -348,7 +332,9 @@ type DriveSaved = (run: Pick<RunView, 'instance' | 'id'>) => Promise<void>
 
 ### 3. Pull updates and conversations
 
-Catch-up reads branch history, tries to merge or rebase, counts failed writes and may start a resolver. Pull and comment handling in synchronization and side conversations move to the tracker or git owner. After updating the branch, that owner sends [run.check](names.md#name-run-check) and the engine records the ordinary check result. [src/run/pull/follow.ts:147](../src/run/pull/follow.ts#L147), [src/run/sync.ts:392](../src/run/sync.ts#L392) and [src/run/aside.ts:122](../src/run/aside.ts#L122).
+**Today.** Catch-up reads branch history, tries to merge or rebase, counts failed writes and may start a resolver. [src/run/pull/follow.ts:147](../src/run/pull/follow.ts#L147)
+
+**Target.** Pull and comment handling in synchronization and side conversations move to the tracker or git owner. After updating the branch, that owner sends [run.check](names.md#name-run-check) and the engine records the ordinary check result. [src/run/pull/follow.ts:147](../src/run/pull/follow.ts#L147), [src/run/sync.ts:392](../src/run/sync.ts#L392) and [src/run/aside.ts:122](../src/run/aside.ts#L122).
 
 ```ts
 type Before = (workflow: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) => unknown
@@ -357,7 +343,9 @@ type After = { instance: string; id: string; key: string; checks: [string, ...st
 
 ### 4. Identity for locks, writes and commands
 
-The start lock uses an issue number. The same issue number identifies the start gate, contributes to the key for an external write and appears in the CLI flag. In the audit proposal the complete [Subject](names.md#name-type-subject) includes the provider, so two sources can both own item 7. A CLI lookup would take `--subject` in place of `--issue`. Run commands in the target already address an instance and run ID. [src/run/start.ts:111](../src/run/start.ts#L111), [src/run/scan.ts:15](../src/run/scan.ts#L15), [src/run/settle.ts:104](../src/run/settle.ts#L104) and [bin/run.ts:395](../bin/run.ts#L395).
+**Today.** The start lock uses an issue number. The same issue number identifies the start gate, contributes to the key for an external write and appears in the CLI flag. [src/run/start.ts:111](../src/run/start.ts#L111)
+
+**Option A in D54 (inferred).** In the audit proposal the complete [Subject](names.md#name-type-subject) includes the provider, so two sources can both own item 7. A CLI lookup would take `--subject` in place of `--issue`. Run commands in the target already address an instance and run ID. [src/run/start.ts:111](../src/run/start.ts#L111), [src/run/scan.ts:15](../src/run/scan.ts#L15), [src/run/settle.ts:104](../src/run/settle.ts#L104) and [bin/run.ts:395](../bin/run.ts#L395).
 
 ```ts
 type Before = (issue: number) => string
@@ -366,7 +354,9 @@ type After = (instance: string, subject: { plugin: string; id: string }) => stri
 
 ### 5. Forge-specific setup, links and imports
 
-Core formats an issue URL and the CLI checks the tracker name. GitHub App setup, URL parsing in Studio and forge-specific imports also belong with the integration. A tracker can supply display text and a link for its own work item. [src/status.ts:27](../src/status.ts#L27), [bin/run.ts:544](../bin/run.ts#L544), [bin/setup-app.ts:58](../bin/setup-app.ts#L58), [studio/src/runs/locate.ts:7](../studio/src/runs/locate.ts#L7) and [src/sandbox.ts:7](../src/sandbox.ts#L7).
+**Today.** The engine formats an issue URL and the CLI checks the tracker name. [src/status.ts:27](../src/status.ts#L27)
+
+**Target.** GitHub App setup, URL parsing in Studio and forge-specific imports also belong with the integration. A tracker can supply display text and a link for its own work item. [src/status.ts:27](../src/status.ts#L27), [bin/run.ts:544](../bin/run.ts#L544), [bin/setup-app.ts:58](../bin/setup-app.ts#L58), [studio/src/runs/locate.ts:7](../studio/src/runs/locate.ts#L7) and [src/sandbox.ts:7](../src/sandbox.ts#L7).
 
 ```ts
 type Before = (github: string, issue: number) => string
@@ -375,25 +365,45 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 <!-- code: src/event.ts src/run/scan.ts src/run/pull/follow.ts src/run/start.ts src/status.ts -->
 
-### D46. Input request name
+<a id="d46-input-request-name"></a>
+
+### D46. What is the public name for sending text?
 
 **Status.** Open, your pick
 
-At stack tip `ddc72fde`, a plugin or operator sends text to the engine with `run.tell`. The engine handles it as `answer`. At a human wait, the text answers the step. If the run is busy with an agent or plugin, the engine refuses with `busy`. For an ended run that can take an answer, the engine queues the call, sets `pendingCalls` and reopens the run to handle it. If no step can answer, the engine refuses. A harness sees the text only as input to the next agent step. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
+**Today.** The engine maps text to an answer. A busy run can refuse it. An eligible ended run can queue it for processing. [src/run/instruction.ts:101](../src/run/instruction.ts#L101)
 
-| Name | What it tells the caller |
-| --- | --- |
-| `run.answer` | Matches the engine verb and names what the text does at a human wait. Recommended. |
-| `run.input` | Names the payload. The caller needs the state rules to know when the engine accepts it. |
-| `run.tell` | Keeps the existing request name. The name leaves the receiver and effect unclear. |
+**Problem.** The name does not tell a plugin author whether the engine or a running harness takes the text.
 
-The owner picks the public name. Until then the declaration is [run.tell](names.md#name-run-tell).
+**Example.** A reviewer sends `{ instance: "demo", id: "7", key: "comment-42", text: "v2" }` at a human wait. The next agent step receives the answer as input.
 
-### D47. Word names
+**Options.** A. Callers use `run.answer`, which names the action at a wait. B. Callers use `run.input`, which names the payload in every state. C. Callers keep `run.tell`, which preserves their existing spelling.
+
+**Recommendation.** A matches the engine verb and describes the common human-wait case.
+
+**Your call.** Which option do you want, A, B or C?
+
+<a id="d47-word-names"></a>
+
+### D47. Which public words should change?
 
 **Status.** Open, your pick
 
-For each request or hook, name who acts, what they act on and what they do. Each row gives the request name and any TypeScript member used for it. Step registrations are exploratory. The owner can pick each row separately. These are proposals (inferred).
+**Today.** The request registry uses names such as `session.end` for operations on a run. [src/requests.ts:262](../src/requests.ts#L262)
+
+**Problem.** Several names hide the object they act on. Renaming a public request affects every caller.
+
+**Example.** A CLI operator interrupts an attempt at a shell step. The request takes the run ID even when there is no agent conversation to end.
+
+**Options.** A. Plugin authors keep the current vocabulary. B. Plugin authors adopt the recommended spellings in the word table below. C. The owner selects individual exceptions from the table and plugin authors use the resulting names.
+
+**Recommendation.** B. This names the actor and action. D46 settles the text request separately.
+
+**Your call.** Which option do you want, A, B or C?
+
+## Word options
+
+The table gives the current spelling, its meaning and the proposed alternative (inferred).
 
 | Word or request name | Meaning | Possible confusion | Recommendation and options |
 | --- | --- | --- | --- |
@@ -489,11 +499,173 @@ For each request or hook, name who acts, what they act on and what they do. Each
 | Runner environment and credential dictionaries | Environment variable name or credential reference. |
 | GitHub App signing key and provider API key | App private key and API credential. |
 
-Current ownership checks compare the subject's plugin with the tracker selected for the write. Some listing and start paths still read the ID as an issue number. The item, a delivery for that item and the destination thread can all have different IDs. <!-- code: src/event.ts src/dispatch.ts src/run/start.ts src/requests.ts src/keys.ts src/plugins/runners/env.ts -->
+**Today.** In `src/dispatch.ts:35`, ownership checks compare the subject's plugin with the tracker selected for the write. Some listing and start paths still read the ID as an issue number. The item, a delivery for that item and the destination thread can all have different IDs. <!-- code: src/event.ts src/dispatch.ts src/run/start.ts src/requests.ts src/keys.ts src/plugins/runners/env.ts -->
+
+<a id="pick-d20"></a>
+
+### D20. Does a new session start at the spending limit?
+
+**Status.** Open, your pick
+
+**Today.** The limits plugin waits when spending exceeds the maximum. Spending exactly the maximum still passes. [src/plugins/limits.ts:99](../src/plugins/limits.ts#L99)
+
+**Problem.** At the exact limit another session can incur charges before its first usage report.
+
+**Example.** The budget is 5 units. A run has spent exactly 5 and asks to start the next session.
+
+**Options.** A. The run waits when its recorded spending reaches the limit. B. The run can start at the limit and waits when recorded spending exceeds it.
+
+**Recommendation.** A makes the ceiling meaningful when the next session asks for permission.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d48"></a>
+
+### D48. Where does a late review comment go?
+
+**Status.** Open, your pick
+
+**Today.** The engine can start a side conversation for a review on a finished run. [src/run/aside.ts:111](../src/run/aside.ts#L111)
+
+**Problem.** A follow-up question can consume another session after the original workflow has ended.
+
+**Example.** A reviewer asks “Why this check?” on pull request 12 after repair finishes. The tracker still owns thread 42.
+
+**Options.** A. A side conversation answers on the original run after an admission check. B. The tracker starts an answer workflow with its own start key and posts to the saved thread. C. The tracker leaves late comments unanswered after completion.
+
+**Recommendation.** B gives the follow-up its own history and spending record.
+
+**Your call.** Which option do you want, A, B or C?
+
+<a id="pick-d49"></a>
+
+### D49. How much process output survives a disconnect?
+
+**Status.** Open, your pick
+
+**Today.** The command request streams output and its terminal result. [src/requests.ts:320](../src/requests.ts#L320)
+
+**Problem.** After a disconnect, a client needs to know whether it has seen the complete output.
+
+**Example.** A runner produces 500 lines after Studio disconnects at offset 20. Studio asks for output after 20.
+
+**Options.** A. The runner keeps all chunks until workspace close so Studio can read every line. B. The runner keeps a bounded window and tells Studio when the requested offset has expired.
+
+**Recommendation.** B limits storage and makes lost output visible.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d50"></a>
+
+### D50. What can a plugin page display?
+
+**Status.** Open, your pick
+
+**Today.** Plugin pages return a list of typed views for Studio to render. [src/page.ts:7](../src/page.ts#L7)
+
+**Problem.** A table can carry measurements but cannot describe the plot a plugin author wants the visitor to see.
+
+**Example.** A Bench page compares the cost of arms A and B across ten cases. A keyboard user needs the values as well as the trend.
+
+**Options.** A. The plugin publishes text and rows that Studio can display directly. B. The plugin can also publish chart data and a text description that Studio displays accessibly.
+
+**Recommendation.** B supports comparisons while keeping the page data readable.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d51"></a>
+
+### D51. Who checks a browser visitor?
+
+**Status.** Open, your pick
+
+**Today.** Studio checks HTTP requests and live connections and can delegate login to the configured plugin. [studio/auth.ts:118](../studio/auth.ts#L118)
+
+**Problem.** A second plugin with a browser port needs a rule for admitting visitors. The engine’s service credential identifies a different caller.
+
+**Example.** A visitor with a valid Studio cookie opens a separate Bench port. A later label change needs the identity of the person who requested it.
+
+**Options.** A. Studio checks visitors to its routes and other ports get no shared login contract. B. Services run ordered checks that can admit, refuse or pass the visitor to the next check. C. Each plugin with a port controls its own login and passes the visitor identity when acting for that user.
+
+**Recommendation.** C allows different access rules for Studio and Bench without requiring an ordered chain.
+
+**Your call.** Which option do you want, A, B or C?
+
+<a id="pick-d52"></a>
+
+### D52. Who starts Studio?
+
+**Status.** Open, your pick
+
+**Today.** The CLI starts Studio with its own server and data directory. [studio/dev.ts:1](../studio/dev.ts#L1)
+
+**Problem.** An independently started Studio needs to find the running engine and reconnect after a restart.
+
+**Example.** An operator opens Studio on port 5194, then restarts the headless engine while reviewing run 7.
+
+**Options.** A. The engine launches Studio as a child and restarts it with the other services. B. The operator starts Studio separately and it reconnects to the engine.
+
+**Recommendation.** A uses the same service lifetime as other managed plugins.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d53"></a>
+
+### D53. Who can add a workflow step kind?
+
+**Status.** Open, your pick
+
+**Today.** The compiler accepts an agent, command or human wait as the operation for a step. [src/workflow.ts:112](../src/workflow.ts#L112)
+
+**Problem.** A plugin author who wants a different operation must express it through one of those three kinds.
+
+**Example.** A release plugin wants `{ kind: "release.confirm", input: { version: "v2" } }` to ask for approval and resume after restart.
+
+**Options.** A. The author builds the approval using a human wait and the three built-in kinds. B. The author registers a typed step handler that the engine calls on start and resume.
+
+**Recommendation.** A. This covers the approval with an existing wait and keeps validation and restart rules small.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d54"></a>
+
+### D54. Who indexes runs by external item?
+
+**Status.** Open, your pick
+
+**Today.** Tracker code selects runs whose subject ID matches the issue. [src/plugins/starts.ts:77](../src/plugins/starts.ts#L77)
+
+**Problem.** The same local ID can refer to a folder item and a GitHub issue. Multiple deliveries can start different runs for one item.
+
+**Example.** The folder tracker and GitHub both own item 7. The CLI asks for both repair runs on GitHub issue 7 after restart.
+
+**Options.** A. The engine saves the plugin name and item ID and offers a shared item lookup. B. The starting plugin saves its mapping from item and delivery to run and answers the lookup.
+
+**Recommendation.** B keeps external identities with their owner. The two-source test checks listing, reply routing and refusal of a foreign write.
+
+**Your call.** Which option do you want, A or B?
+
+<a id="pick-d55"></a>
+
+### D55. What happens to upload copies already on disk?
+
+**Status.** Open, your pick
+
+**Today.** The upload handler saves a copy by hash before handing its one-use reference to a tool. [src/tools.ts:97](../src/tools.ts#L97)
+
+**Problem.** Changing future retention leaves existing files on disk. Removing those files can affect readers outside the session.
+
+**Example.** An operator upgrades with an old screenshot already on disk. A plugin still has the hash.
+
+**Options.** A. Existing files remain readable and the upgrade leaves them in place. B. The operator can explicitly remove old copies after checking for readers.
+
+**Recommendation.** A preserves existing data while callers establish whether cleanup is needed.
+
+**Your call.** Which option do you want, A or B?
 
 ## Two-source proof
 
-After D2, run one answer workflow from two plugins. Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. Restart while waiting, answer through [run.tell](names.md#name-run-tell), and have the final step write result.txt. Restart again and verify one start, one delivery and a preserved reply destination. Exercise a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent. This is a proposed test.
+In this proposed test, two plugins start the same answer workflow (inferred). Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. The engine restarts while the run waits. A plugin answers through [run.tell](names.md#name-run-tell), and the final step writes result.txt. A second restart preserves one start, one delivery and the reply destination. The test also covers a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent.
 
 ## Decisions kept in chat
 
@@ -501,7 +673,6 @@ After D2, run one answer workflow from two plugins. Each chooses when to call th
 - **D16**. Who may expand tool access or load code is operator security policy.
 - **D17**. Scanning outgoing bytes for supplied credentials is publication policy.
 - **D19**. Which gesture retries a parked engine error is retry policy. The explicit resume command and parked state are described here.
-- **D20**. Whether equality blocks spending is limits policy.
 - **D22**. Which missed schedule slots to replay is scheduler policy.
 - **D23**. Which action authorizes withheld issue text is tracker trust policy.
 - **D24**. Whether older comment edits can steer work is tracker input policy.
