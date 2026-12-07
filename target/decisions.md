@@ -135,7 +135,7 @@ What is missing: a thread the agent did not answer gets nothing. The reviewer on
 
 ### D4. Where does a plugin run?
 
-**Status.** Decided, simpler option.
+**Status.** Decided by you: plugins run inside the engine or in their own process or container, and a shared group's settings are written once under `groups`.
 
 **The situation.** A plugin is written once, with [definePlugin](names.md#name-defineplugin). It can run inside the engine's own process, or in a separate process or container that talks to the engine through requests. A container is useful when a plugin needs other tools or should not see the engine's files.
 

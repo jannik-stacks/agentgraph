@@ -72,6 +72,12 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | T23 | Start Studio as an engine-managed process or container and publish its port. | T20, T21, T22 | M | Reach Studio on the configured port in both modes. Stop the engine and verify the child exits. |
 | T24 | Support independent attachment if the owner chooses it. | T21, T22, [U20](unsures.md#studio-process) | L | Start Studio against a headless engine. Restart the engine and reconnect to the same instance. Refuse an invalid credential. |
 
+## Small settings changes
+
+| Task | Change | Comes from | Size | Check |
+| --- | --- | --- | --- | --- |
+| S1 | Add a top-level `groups` key. A plugin's `group` names one of them, and `container` on a grouped plugin is refused. | [D4](decisions.md#d4) | S | Two plugins in one group share one container. An unknown group name and a `container` on a grouped plugin each fail the load with a message naming the plugin. |
+
 <a id="later"></a>
 
 ## Later
