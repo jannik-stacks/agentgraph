@@ -1,76 +1,110 @@
 # Engine decisions
 
-This page records choices about the target engine. Each status tells you whether a rule is settled or needs your answer. Today describes the stack tip, and examples and proposed alternatives are design sketches (inferred).
+This page lists the design choices for the target engine, one per section. Each section explains the situation in plain words, says what the code does today, and then gives the decision or the choice you still need to make.
 
-### D1. What happens when a start arrives twice?
+Every section starts with a status:
 
-**Status.** Decided by the simpler-option rule
+- **Decided by you.** You picked it. The section says what is already built and what is left to build.
+- **Decided, simpler option.** It does not change what the product is or does, so I picked the simpler option. Say so if you disagree.
+- **Your call.** It changes how the product behaves. The section ends with one question.
 
-**Today.** A pending start compares its saved input. After initialization a matching key returns the saved run without comparing input. [src/run/start.ts:116-121](../src/run/start.ts#L116)
+"Today" always means the code on the current stack tip. Everything else describes the target.
 
-**Decision.** Every [run.start](names.md#name-run-start) has a [key](names.md#name-key). The engine returns the same run for the same key and input, and refuses different input for that key. One rule covers both a lost reply and a duplicate tracker delivery.
+### D1. What happens when the same start arrives twice?
 
-### D2. Who interprets a plain comment?
+**Status.** Decided, simpler option. You confirmed it: a key is required.
 
-**Status.** Open, your pick
+**The situation.** A plugin starts a run with [run.start](names.md#name-run-start). Sometimes the same start arrives a second time. GitHub can deliver the same webhook twice. A tracker can also crash right after asking the engine to start a run, before it saved the answer, and then ask again after its restart. Without a guard, one request would make two runs that work on the same issue.
 
-**Today.** A person writes on a GitHub issue or pull request. A folder tracker can receive a file or label change instead. The workflow can map either source's events to a move. These examples show who acts and what each value means. [src/verbs.ts:149-159](../src/verbs.ts#L149), [src/plugins/starts.ts:74-100](../src/plugins/starts.ts#L74), [folder.ts:332](../examples/plugins/trackers/folder.ts#L332)
+**Today.** A start can carry a [key](names.md#name-key), the ID of the command that asked for it. [src/run/instruction.ts:84](../src/run/instruction.ts#L84) The engine saves the key with the run. When a start arrives with a key it already knows, the engine returns the existing run instead of making a new one. There is one gap. The engine only compares the text and files of the two starts while the run is still being set up. Once the run is set up, a second start with the same key but different text quietly gets the old run back. [src/run/start.ts:116-121](../src/run/start.ts#L116)
 
-| Who | Where | Example | What it controls |
+**Decision.** Every start must carry a key. The same key with the same text and files returns the existing run. The same key with different text or files is refused, at any point in the run's life.
+
+**Why.** One rule with no exceptions. An optional key would need a second path for starts without one, and that path could not tell a retry from a new request.
+
+**What changes.** The comparison also runs after setup, and a start without a key is refused.
+
+### D2. Who decides what a plain comment does?
+
+**Status.** Your call.
+
+**The situation.** People talk to a run by writing comments. A comment can answer a question the run asked, approve its work, send it back with a change request, or stop it. Something has to read the comment and decide which of those it means.
+
+These are the cases today:
+
+| Who writes | Where | Example | What happens |
 | --- | --- | --- | --- |
-| Contributor | Issue 7 | “Use v2.” | `answer` supplies the text at a human wait. A plain comment during work can supply news for the run. |
-| Reviewer | Pull request 12 | “Looks good.” | `pass` approves the waiting step and the run moves on. |
-| Reviewer | Pull request 12 | “Please add a test.” | `back` sends the waiting run to its configured return step with the text as the reason. |
-| Operator | Folder tracker | A file records that work was closed. | `stop` ends the run. An approved label can pass a wait. |
-| Bot | Review event | An approval arrives on pull request 12. | The tracker uses the default move for the event. A human review can use a configured move instead. |
-| Contributor | GitHub issue | “Thanks.” | With `comment: none`, the run stays put. The tracker may react. |
-| Operator | CLI | `agi stop` | An explicit command goes to the engine. The comment setting plays no part. |
+| A contributor | On issue 7, while the run waits on a question | "Use v2 of the API." | The text answers the question and the run continues. |
+| A contributor | On issue 7, while the run is working | "Also handle the empty case." | The run gets it as news on its next step. |
+| A reviewer | On pull request 12, while the run waits for review | "Looks good." | With `comment: pass`, the review step counts as approved and the run moves on. |
+| A reviewer | On pull request 12, while the run waits for review | "Please add a test." | With `comment: back`, the run goes back to the step that wrote the code, with the comment as the reason. |
+| Anyone | On the issue | "Thanks!" | With `comment: none`, nothing happens to the run. |
+| A bot or an untrusted user | Anywhere | Any text | Ignored. |
+| The operator | The command line | `agi stop 7` | Not a comment. The CLI sends an explicit command to the engine. |
 
-**Today.** The `defaults` plugin registers [comment](names.md#name-on-comment). The GitHub and folder trackers register `approved`, `changes_requested` and `merged`. A workflow can say `on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }`. Move values are `answer`, `back`, `pass`, `stop` and `none`. For a plain comment, the engine ignores an untrusted author. It treats `back` and `pass` as `answer` outside a human wait. The example comments plugin parses explicit text such as `/agent:restart` and calls the engine. [src/plugins/defaults.ts:15](../src/plugins/defaults.ts#L15), [src/plugins/defaults.ts:35](../src/plugins/defaults.ts#L35), [src/event.ts:18](../src/event.ts#L18), [src/verbs.ts:149](../src/verbs.ts#L149), [examples/plugins/comments.ts:61](../examples/plugins/comments.ts#L61)
+**Today.** A workflow says in YAML what a comment does, for example `on: { issues: { label: ready }, comment: answer, changes_requested: back }`. The allowed values are `answer`, `pass`, `back`, `stop` and `none`. Plugins register these YAML keys: the `defaults` plugin registers `comment`, and the GitHub and folder trackers register `approved`, `changes_requested` and `merged`. [src/plugins/defaults.ts:15](../src/plugins/defaults.ts#L15)
 
-**Problem.** The tracker understands the event, but the engine still reads `w.on.comment` to decide what it means. A tracker author cannot own the whole rule.
+The tracker reads the comment from GitHub or the folder and hands it to the engine. Then the engine itself looks up `comment` in the workflow and decides what the comment does. [src/verbs.ts:149-159](../src/verbs.ts#L149) That is the leak: the meaning of a comment is split between the tracker and the engine, so changing it means changing both.
 
-**Example.** A reviewer writes “Add a test” while run 7 waits for approval. With `comment: back`, the reviewer wants the builder to receive that text and get another turn.
+**Options.**
 
-**Options.** A. The tracker registers the YAML key and its values, interprets the event and sends an explicit answer, pass, back or stop request. B. The engine interprets plain comments, so plugin authors and workflow authors share one comment vocabulary across trackers.
+- **A. The tracker decides.** The tracker plugin owns the `comment` key and its values, reads the comment, and sends the engine an explicit request: answer, pass, back or stop. The engine never reads `comment`. It still checks that the author is trusted, that the run is free to change, and that pass and back only happen while the run waits for a person.
+- **B. The engine decides.** The engine keeps reading `comment` from the workflow and turns comments into actions itself. Every tracker then has to use the same comment rules, even a tracker where comments mean something else.
 
-**Recommendation.** A. The tracker understands its own files, labels and review threads. The engine checks trust, permission, the run lock and whether the step is waiting for a person before it accepts pass or back.
+**Recommendation.** A. Only the tracker knows what a comment, a label or a review thread means where it lives. The engine keeps the checks, so a command from the CLI goes through the same checks as one from a comment.
 
-**Your call.** Which option do you want, A or B?
+**Your call.** Should the tracker decide what a comment does (A), or the engine (B)?
 
 <a id="d3-where-does-a-reply-destination-survive-a-restart"></a>
 
-### D3. Who remembers the reply thread?
+### D3. Who remembers where to post a reply?
 
-**Status.** Open, your pick
+**Status.** Your call. My recommendation keeps today's behaviour.
 
-**Today.** The tracker writes a [reply target](names.md#name-thread) in its files and looks it up by issue and comment ID. [src/plugins/replies.ts:15](../src/plugins/replies.ts#L15)
+**The situation.** A reviewer writes on line 8 of pull request 12: "Please add a test for the empty case." That comment starts a thread on line 8. The run takes the comment and works on it for twenty minutes. When it is done, its answer ("Added the test in `tests/empty.test.ts`") belongs in that thread on line 8, not as a new comment at the bottom of the pull request. The loop may restart in those twenty minutes, so the thread has to be saved somewhere.
 
-**Problem.** A run can finish after its original review comment has left the incoming queue. A reply still needs the exact thread.
+**Today.** When a comment arrives, the tracker writes down where its thread is, in the tracker's own files. When the run's answer is ready, the tracker looks that up and posts in the thread. If the saved thread is missing, the tracker refuses to post and the run reports "reply target is missing", so the answer never lands in the wrong place. The run itself only stores which comments it is answering, not where their threads are. [src/plugins/replies.ts:15-30](../src/plugins/replies.ts#L15), [src/plugins/subjects.ts:371](../src/plugins/subjects.ts#L371)
 
-**Example.** A reviewer asks for a test on line 8 of pull request 12. The tracker sends an answer with key `review-42`. The process stops before it saves its receipt. On restart it retries the same key and needs to post under comment 42.
+**Options.**
 
-**Options.** A. The tracker saves the thread in its own files and reports a missing thread to the caller. B. The plugin gives the engine a token such as `replyTo: "42"` and gets it back when a reply is due.
+- **A. Keep it with the tracker.** The tracker keeps saving the thread in its own files and refuses to post when it is missing. Nothing changes.
+- **B. Store it in the run.** The tracker gives the engine a small note with the comment, such as `replyTo: "41"`, and the engine hands it back when the answer is ready. The tracker then needs no files of its own for this, but the engine stores something only the tracker understands.
 
-**Recommendation.** A. This keeps line and thread rules with the tracker that knows how to post there.
+**Recommendation.** A. It already works, and the thread rules (line comments, review threads, folder files) stay with the plugin that knows them.
 
-**Your call.** Which option do you want, A or B?
+**Your call.** Keep the thread with the tracker (A), or store it in the run (B)?
 
-### D4. Where does one plugin declaration execute?
+### D4. Where does a plugin run?
 
-**Status.** Decided by the simpler-option rule
+**Status.** Decided, simpler option.
 
-**Today.** The loader imports modules or starts plugin groups. [src/plugin.ts:159-164](../src/plugin.ts#L159)
+**The situation.** A plugin is written once, with [definePlugin](names.md#name-defineplugin). It can run inside the engine's own process, or in a separate process or container that talks to the engine through requests. A container is useful when a plugin needs other tools or should not see the engine's files.
 
-**Decision.** A plugin uses the same declaration in a process or container because its requests have the same meaning in both.
+**Today.** Both work, from the same plugin code. In the settings, a plugin with no `container` or `group` key loads inside the engine. A plugin with one of those keys runs in its own process or container, and several plugins can share one with the same `group`. [src/plugin.ts:140-165](../src/plugin.ts#L140)
 
-### D5. How many plugins may answer one request?
+**Decision.** Keep both. The same plugin code runs in either place, and the settings choose where.
 
-**Status.** Decided by the simpler-option rule
+**Why.** It is already built, and the choice belongs to whoever runs the engine, not to the plugin author. Allowing only separate processes would make every small plugin pay for a process boundary.
 
-**Today.** The dispatcher selects a tracker by provider for routed calls. [src/dispatch.ts:35-38](../src/dispatch.ts#L35)
+### D5. Can two plugins answer the same request?
 
-**Decision.** The engine accepts one handler per request name and rejects duplicates at load. One owner can combine two sources without letting their order choose a write destination.
+**Status.** Decided by you.
+
+**The situation.** Plugins answer named requests. For example, [subject.read](names.md#name-subject-read) asks the plugin that owns a work item for the issue's title, text and comments. If two plugins both answered it, say a GitHub tracker and a folder tracker, the engine would not know whose answer to use, or where a reply should go.
+
+**Today.** A second plugin that registers the same request fails when the engine loads, and the error names both plugins. Every run saves which plugin owns its work item. A write for that run, such as posting a comment, goes only to that plugin, and the engine refuses it otherwise. [src/dispatch.ts:25](../src/dispatch.ts#L25), [src/dispatch.ts:52](../src/dispatch.ts#L52) Settings still name one tracker, and the engine falls back to it when a run has no saved owner.
+
+**Decision.**
+
+- One plugin per request name. A duplicate fails at load.
+- To use two sources, such as GitHub issues and a folder, you write one small plugin that asks both and answers once.
+- Each source plugin reads its own instance files and reports when it is ready.
+- The single tracker setting goes away, together with the fallback to it.
+- A write is refused when the run belongs to a different plugin.
+
+**Built.** The duplicate check and the refused writes.
+
+**Left to build.** An example plugin that combines two sources, the per-plugin instance files and readiness report (the plan task defines exactly what readiness means), and removing the single tracker setting.
 
 <a id="c1-should-local-admission-policies-form-a-chain"></a>
 
