@@ -25,6 +25,7 @@ import { isOnSubject, type Run, type RunRecord } from '../record.ts';
 
 import { type DriveFork, syncIssue } from './sync.ts';
 import { getGate } from './scan.ts';
+import { readRunGraph } from './definition.ts';
 
 const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
   Effect.gen(function* () {
@@ -37,7 +38,7 @@ const resumeRun = (graph: Graph, id: string, call?: VerbCall) =>
     if (refused) return yield* new TrackerError({ message: refused });
     if (call && findCalls(yield* Stream.runCollect(store.read(id))).some(m => m.id === call.id)) return run;
     if (!outcome) return yield* new TrackerError({ message: `run ${id} is not parked by an engine error` });
-    const workflow = graph.workflows[run.workflow];
+    const workflow = (yield* readRunGraph(graph, run)).workflows[run.workflow];
     if (!workflow?.steps.some(s => s.name === run.step))
       return yield* new TrackerError({ message: `the graph has no step ${run.workflow}/${run.step}` });
     const next = pickMovedRun(run, transition(workflow, run, outcome));
@@ -92,7 +93,7 @@ const tellRun = (graph: Graph, call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const run = yield* store.get(call.run!);
-    const w = run && graph.workflows[run.workflow];
+    const w = run && (yield* readRunGraph(graph, run)).workflows[run.workflow];
     if (!run || !w || call.input.comment === undefined) return undefined;
     if (run.workflow === findRouter(graph)?.name) return yield* refuse(`the router run ${run.id} takes no answer`);
     const step = w.steps.find(s => s.name === run.step);
@@ -121,12 +122,17 @@ const findAcceptedRun = (call: VerbCall) =>
   });
 
 const dispatchInstruction = (
-  graph: Graph,
+  configured: Graph,
   call: Instruction,
   queue?: boolean,
   placed?: Run
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    const prior =
+      'verb' in call && call.verb === 'restart' && call.run
+        ? yield* Effect.flatMap(Store, store => store.get(call.run!))
+        : undefined;
+    const graph = prior ? yield* readRunGraph(configured, prior) : configured;
     if (!('verb' in call)) {
       const { checks, kind: _kind, issue, ...where } = call;
       const unknown = checks.filter(name => !(name in graph.checks));
@@ -161,7 +167,7 @@ const dispatchInstruction = (
     if (placed && !queued.run) return yield* refuse(`run ${placed.id} is busy`, true);
     const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
     const target = queued.run;
-    const w = target && graph.workflows[target.workflow];
+    const w = target && (yield* readRunGraph(graph, target)).workflows[target.workflow];
     if (target && w && handler && 'apply' in handler && !handler.apply(target, call.input as never, call.source, w))
       return yield* refuse(`${call.verb} does not apply to run ${target.id} while it is ${target.status}`);
     const named = target && call.verb !== 'stop' ? { ...call, run: target.id } : call;

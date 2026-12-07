@@ -4,7 +4,7 @@ import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagra
 import { readIssueNumber } from '../event.ts';
 import { type Event, type Issue } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import {
   findSubjects,
   ReadBase,
@@ -27,8 +27,9 @@ import { type Outcome, type Run } from '../record.ts';
 import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
+import { readRunGraph } from './definition.ts';
 
-export const runSteps = (
+const driveSteps = (
   w: Workflow,
   run: Run,
   graph: Graph,
@@ -222,3 +223,11 @@ export const runSteps = (
         : Effect.succeed(result)
     )
   );
+
+export const runSteps = (...[workflow, run, graph, list, catchUp]: Parameters<typeof driveSteps>) =>
+  Effect.flatMap(readRunGraph(graph, run), saved => {
+    const selected = saved.workflows[workflow.name];
+    return selected
+      ? driveSteps(selected, run, saved, list, catchUp)
+      : Effect.fail(new StoreError({ path: run.id, cause: new Error(`saved workflow ${workflow.name} is missing`) }));
+  });

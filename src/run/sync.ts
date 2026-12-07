@@ -42,6 +42,7 @@ import { PickStart } from '../plugins/start/requests.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
 import { runSteps } from './steps.ts';
 import { type Outcome, type Run, type Trace } from '../record.ts';
+import { readRunGraph } from './definition.ts';
 
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
@@ -203,12 +204,14 @@ const answerRuns = (s: SyncState) =>
         Effect.gen(function* () {
           if (!due(run) || (ended && !isRunDone(run))) return;
           const at = run.started;
-          const w = graph.workflows[run.workflow];
+          const saved = yield* readRunGraph(graph, run);
+          const w = saved.workflows[run.workflow];
           const trace = yield* Stream.runCollect(store.read(run.id));
           const queued = findUnansweredCalls(run, trace);
           const received = queued.filter(m => !events.some(e => e.source.origin === m.source.origin && e.id === m.id));
           if (!w) return;
-          if (isRunDone(run)) return yield* answerDoneRun(s, w, run, trace, received.filter(isAnswer));
+          if (isRunDone(run))
+            return yield* answerDoneRun({ ...s, graph: saved }, w, run, trace, received.filter(isAnswer));
           const step = w.steps.find(s => s.name === run.step);
           const human = step !== undefined && isHumanWaitStep(step);
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
@@ -237,7 +240,7 @@ const answerRuns = (s: SyncState) =>
             Effect.as(s.writeCallLine(run, m), makeRunWithFreshRound(w, { ...r, replyTo: s.findReplyThreads(given) }));
           const aside = asking && !(step.back && (!pr || m.source.origin === 'run'));
           const settled = aside
-            ? yield* runAsideOn(s, w, run, trace, took, pr, wake)
+            ? yield* runAsideOn({ ...s, graph: saved }, w, run, trace, took, pr, wake)
             : {
                 run: yield* wake(run, took),
                 ...(asking && { outcome: { kind: 'back', why: outcome.text } as const }),
@@ -270,7 +273,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
       yield* withLockedRun(before.id, parent =>
         Effect.gen(function* () {
           if (parent.status !== 'waiting') return;
-          const w = graph.workflows[parent.workflow];
+          const w = (yield* readRunGraph(graph, parent)).workflows[parent.workflow];
           const waited = parent.waiting && 'id' in parent.waiting && parent.waiting.id;
           const child = all.find(c => c.parent === parent.id && c.id === waited && c.status !== 'running');
           if (child?.waiting && 'why' in child.waiting) return;
@@ -310,7 +313,9 @@ const startTriggeredRuns = (s: SyncState) =>
     const { graph, runs, events, router } = s;
     const busy = runs.map(s.current).filter(r => !isRunDone(r));
     for (const m of events) {
-      const target = pickVerbTarget(graph, runs, m, router);
+      const prior = m.run && runs.find(run => run.id === m.run);
+      const saved = prior ? yield* readRunGraph(graph, prior) : graph;
+      const target = pickVerbTarget(saved, runs, m, router);
       if ('why' in target) continue;
       if (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)) continue;
       const restart = target.verb === 'restart' ? (target.input.step ?? '') : undefined;
@@ -324,7 +329,7 @@ const startTriggeredRuns = (s: SyncState) =>
         r => isRunOn(r, issue) && (restart === undefined ? isDeliveredTo(graph, r.workflow) : r.workflow === w.name)
       );
       if (held || old) continue;
-      const run = yield* startSyncRun(s, w, issue, m.at, m, restart);
+      const run = yield* startSyncRun({ ...s, graph: saved }, w, issue, m.at, m, restart);
       if (!run) continue;
       busy.push(run);
     }
@@ -346,9 +351,10 @@ const startUnmarkedRun = (s: SyncState) =>
 const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState) =>
   Effect.gen(function* () {
     for (const r of runs.map(current).filter(r => !isRunDone(r) && !r.pendingStart)) {
-      const w = graph.workflows[r.workflow];
+      const saved = yield* readRunGraph(graph, r);
+      const w = saved.workflows[r.workflow];
       if (!w) continue;
-      yield* runFollow(w, r, issues, makeRunGraph(graph, r)).pipe(
+      yield* runFollow(w, r, issues, makeRunGraph(saved, r)).pipe(
         Effect.catch(e =>
           Effect.gen(function* () {
             yield* Effect.logError(`follow run ${r.id}`, e);
@@ -359,15 +365,18 @@ const followMovedBases = ({ graph, runs, current, issues, traceAsk }: SyncState)
     }
   });
 
-const findCatchUp = ({ graph, all, touched, issues }: SyncState, r: Run) => {
-  if (r.status !== 'waiting' && r.status !== 'done') return;
-  if (r.onto || isParked(r) || r.pendingStart || (r.waiting && 'why' in r.waiting)) return;
-  if ([...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started)) return;
-  const w = graph.workflows[r.workflow];
-  if (!w?.steps.some(isHumanWaitStep) || all.some(c => c.parent === r.id && !isRunDone(c))) return;
-  const branch = findRunPull(w, r, issues)?.pull;
-  return branch && runCatchUp(w, r, makeRunGraph(graph, r), branch);
-};
+const findCatchUp = ({ graph, all, touched, issues }: SyncState, r: Run) =>
+  Effect.gen(function* () {
+    if (r.status !== 'waiting' && r.status !== 'done') return;
+    if (r.onto || isParked(r) || r.pendingStart || (r.waiting && 'why' in r.waiting)) return;
+    if ([...all, ...touched].some(o => isSameSubject(o, r) && o.workflow === r.workflow && o.started > r.started))
+      return;
+    const saved = yield* readRunGraph(graph, r);
+    const w = saved.workflows[r.workflow];
+    if (!w?.steps.some(isHumanWaitStep) || all.some(c => c.parent === r.id && !isRunDone(c))) return;
+    const branch = findRunPull(w, r, issues)?.pull;
+    return branch && runCatchUp(w, r, makeRunGraph(saved, r), branch);
+  });
 
 const runEach = (
   { fork, graph }: SyncState,
@@ -400,18 +409,20 @@ export const syncIssue = (
     yield* wakeParentRuns(s);
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
-    const catchUp = (run: Run) => findCatchUp(s, run);
     const listed = (yield* s.store.list()).filter(r => s.mine(r) && !r.pendingStart);
+    const caught = new Map(
+      yield* Effect.forEach(listed, r => Effect.map(findCatchUp(s, r), effect => [r.id, effect] as const))
+    );
+    const catchUp = (run: Run) => caught.get(run.id);
     const driven = yield* runEach(
       s,
       listed
-        .filter(
-          r =>
-            s.graph.workflows[r.workflow] && (r.status === 'running' || (r.waiting && 'why' in r.waiting) || catchUp(r))
-        )
+        .filter(r => r.status === 'running' || (r.waiting && 'why' in r.waiting) || catchUp(r))
         .toSorted((a, b) => a.started.localeCompare(b.started)),
       r =>
-        runSteps(s.graph.workflows[r.workflow]!, r, s.graph, s.listing, catchUp).pipe(
+        Effect.flatMap(readRunGraph(s.graph, r), saved =>
+          runSteps(saved.workflows[r.workflow]!, r, saved, s.listing, catchUp)
+        ).pipe(
           Effect.map(({ run, drove }) => (drove ? run : undefined)),
           Effect.catch(logged(r))
         )

@@ -3,7 +3,16 @@ import { Applied, NonNegativeInt, PositiveInt, ReplyPlace, VerbCall, Subject } f
 import { Event } from './plugins/events.ts';
 import { JsonValue } from './meta.ts';
 import { Control, Draft, OptionalText, Push } from './proposal.ts';
-import { Positive, SavedSession, SessionEnd, SessionEvent, SessionSpec, StopReason, Strings } from './schemas.ts';
+import {
+  GraphDefinition,
+  Positive,
+  SavedSession,
+  SessionEnd,
+  SessionEvent,
+  SessionSpec,
+  StopReason,
+  Strings,
+} from './schemas.ts';
 import { Flag, ResourceUsage } from './exec.ts';
 import { CheckResult } from './result.ts';
 
@@ -75,6 +84,7 @@ export const Checkpoint = Schema.Struct({
 });
 
 const RunFields = {
+  definition: Schema.optionalKey(GraphDefinition),
   ...Checkpoint.fields,
   title: OptionalText,
   body: OptionalText,
