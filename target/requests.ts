@@ -103,16 +103,10 @@ export const readPage = (owner: string) =>
         S.Union([
           S.Struct({ text: S.String }),
           S.Struct({ title: text, rows: S.Array(dict) }),
-          S.Struct({ label: text, command: text, args: strings }),
+          S.Struct({ label: text, request: text, input: S.Record(S.String, S.Unknown) }),
         ])
       ),
     }),
-    error: Refused,
-  });
-export const runCli = (owner: string) =>
-  Rpc.make(`${owner}.cli.run`, {
-    payload: { instance: run.instance, command: text, args: strings, flags: S.Record(S.String, strings) },
-    success: S.Struct({ exit: S.Int, text: S.String }),
     error: Refused,
   });
 

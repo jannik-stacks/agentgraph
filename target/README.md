@@ -232,12 +232,12 @@ The runner plugin owns two parts of preparing a workspace (inferred).
 | plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | live session output | new |
 | plugins > sandbox > files | [file.read](names.md#name-file-read) | [dir, path -> base64](requests.ts#L84) | checkout operations | new |
 | plugins > sandbox > files | [file.write](names.md#name-file-write) | [dir, path, base64 -> void](requests.ts#L85) | checkout operations | new |
-| plugins > harness > prepare | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L120) | command and environment | changes |
-| plugins > harness > finish | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L125) | parse output | changes |
+| plugins > harness > prepare | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L114) | command and environment | changes |
+| plugins > harness > finish | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L119) | parse output | changes |
 | plugins > credentials | [credential.read](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | credential lookup | changes |
 | plugins > Studio > login | [login.check](names.md#name-login-check) | [url, headers, form? -> user, login or refusal](requests.ts#L93) | Studio sign-in | changes |
 | plugins > pages | [OWNER.page.read](names.md#name-type-owner-page-read) | [instance -> views](requests.ts#L98) | pages | changes |
-| plugins > CLI | [OWNER.cli.run](names.md#name-type-owner-cli-run) | [instance, command, args, flags -> exit, text](requests.ts#L112) | plugin commands get a host | changes |
+| plugins > CLI | `cli: { name: { description, request, args } }` in [definePlugin](names.md#name-defineplugin) | [the command's own request](decisions.md#d6) | plugin commands get a host | changes |
 | plugins > bench | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), bench stores association | bench.json associates a case and arm | same |
 | plugins > tune | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), tune stores association | variant.json identifies the variant | same |
 

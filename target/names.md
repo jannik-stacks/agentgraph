@@ -332,7 +332,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [containers](#name-containers) | request group | new |
 | [countRuns](#name-countruns) | function | new |
 | [counts](#name-counts) | plugin example | new |
-| [counts.cli.run](#name-counts-cli-run) | request | changes |
+| ~~[counts.cli.run](#name-counts-cli-run)~~ | request | removed |
 | [counts.page.read](#name-counts-page-read) | request | changes |
 | [counts.read](#name-counts-read) | request | new |
 | [cpus](#name-cpus) | field | same |
@@ -377,7 +377,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [nextDelivery](#name-nextdelivery) | function | new |
 | [offset](#name-offset) | field | new |
 | [owner](#name-owner) | function | changes |
-| [OWNER.cli.run](#name-type-owner-cli-run) | request | changes |
+| ~~[OWNER.cli.run](#name-type-owner-cli-run)~~ | request | removed |
 | [OWNER.page.read](#name-type-owner-page-read) | request | changes |
 | [path](#name-path) | field | new |
 | [prepare](#name-prepare) | field | changes |
@@ -4080,15 +4080,9 @@ Closest current operation [examples/plugins/run-count.ts:3](../examples/plugins/
 
 ### counts.cli.run
 
-This is the example or declaration name for the request. Invokes a command supplied by the named plugin. The CLI asks the named command plugin.
+Removed. The counts example's `count` command calls [counts.read](#name-counts-read) directly, the same request its tool uses (D6).
 
-```ts
-(input: { instance: string; command: string; args: string[]; flags: Record<string,string[]> }) => Promise<{ exit: number; text: string }>
-```
-
-The counts command prints the number of runs and exits successfully.
-
-Today [src/define.ts:35](../src/define.ts#L35). Target **changes**.
+Today [src/define.ts:35](../src/define.ts#L35). Target **removed**.
 
 <a id="name-counts-page-read"></a>
 
@@ -4450,7 +4444,7 @@ This is the TypeScript member for [session.finish](#name-session-finish). Interp
 
 A harness turns a rejected credential into a reason the run cannot proceed.
 
-Today [src/run/execute.ts:378](../src/run/execute.ts#L378). Target **changes**. [Target declaration](requests.ts#L125).
+Today [src/run/execute.ts:378](../src/run/execute.ts#L378). Target **changes**. [Target declaration](requests.ts#L119).
 
 <a id="name-harness-prepare"></a>
 
@@ -4464,7 +4458,7 @@ This is the TypeScript member for [session.prepare](#name-session-prepare). Buil
 
 The builder's harness prepares its argument list before the runner launches it.
 
-Today [src/run/execute.ts:326](../src/run/execute.ts#L326). Target **changes**. [Target declaration](requests.ts#L120).
+Today [src/run/execute.ts:326](../src/run/execute.ts#L326). Target **changes**. [Target declaration](requests.ts#L114).
 
 <a id="name-head"></a>
 
@@ -4706,15 +4700,9 @@ Today [src/define.ts:177](../src/define.ts#L177). Target **changes**.
 
 ### OWNER.cli.run
 
-Invokes a command supplied by the named plugin. The CLI asks the named command plugin.
+Removed. A plugin's CLI command names the typed request it calls, `cli: { review: { description, request, args } }`, and the CLI decodes the command line with that request's schema ([D6](decisions.md#d6)).
 
-```ts
-(input: { instance: string; command: string; args: string[]; flags: Record<string,string[]> }) => Promise<{ exit: number; text: string }>
-```
-
-The counts command prints the number of runs and exits successfully.
-
-Today [src/define.ts:35](../src/define.ts#L35). Target **changes**. [Target declaration](requests.ts#L113).
+Today [src/define.ts:35](../src/define.ts#L35). Target **removed**.
 
 <a id="name-type-owner-page-read"></a>
 
@@ -5126,7 +5114,7 @@ Interprets a process exit and output as a result, a question or a rejection. The
 
 A harness turns a rejected credential into a reason the run cannot proceed.
 
-Today [src/harnesses.ts:34](../src/harnesses.ts#L34). Target **changes**. [Target declaration](requests.ts#L125).
+Today [src/harnesses.ts:34](../src/harnesses.ts#L34). Target **changes**. [Target declaration](requests.ts#L119).
 
 <a id="name-session-prepare"></a>
 
@@ -5140,7 +5128,7 @@ Builds the command, environment and credential references for an agent session. 
 
 The builder's harness prepares its argument list before the runner launches it.
 
-Today [src/harnesses.ts:30](../src/harnesses.ts#L30). Target **changes**. [Target declaration](requests.ts#L120).
+Today [src/harnesses.ts:30](../src/harnesses.ts#L30). Target **changes**. [Target declaration](requests.ts#L114).
 
 <a id="name-skipped"></a>
 

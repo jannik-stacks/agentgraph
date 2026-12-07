@@ -9,4 +9,4 @@ export {
   WorkspaceRequirements,
 } from './types.ts';
 export type { PluginRequest, RequestContext, StepSpec, Workflow } from './types.ts';
-export { checkLogin, engine, harness, notices, readCredential, readPage, runCli, runner } from './requests.ts';
+export { checkLogin, engine, harness, notices, readCredential, readPage, runner } from './requests.ts';

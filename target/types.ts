@@ -36,7 +36,7 @@ export declare function definePlugin<S extends Schema.Top = Schema.Undefined>(pl
     ) => void
   ) => void;
   page?: { title: string; watch?: readonly string[] };
-  cli?: Readonly<Record<string, { what: string; args?: string; flags?: readonly string[] }>>;
+  cli?: Readonly<Record<string, { description: string; request: PluginRequest; args?: readonly string[] }>>;
   tools?: Readonly<Record<string, { description: string; request: PluginRequest }>>;
 }): { readonly name: string; readonly [registered]: true };
 

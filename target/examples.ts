@@ -9,7 +9,6 @@ import {
   notices,
   readPage,
   Refused,
-  runCli,
   runner,
   Rpc,
   type RequestContext,
@@ -128,17 +127,13 @@ export const counts = definePlugin({
   settings: { at: ['instance'], schema: Schema.Struct({ label: Schema.String }) },
   env: [],
   page: { title: 'Run count', watch: ['status.changed'] },
-  cli: { count: { what: 'Count runs', args: '', flags: [] } },
+  cli: { count: { description: 'Count runs', request: countRuns } },
   tools: { count: { description: 'Count runs in this instance', request: countRuns } },
   setup(handle) {
     handle(countRuns, async (input, { call }) => (await call(engine.listRuns, input)).length);
     handle(readPage('counts'), async (input, { call, settings }) => ({
       views: [{ text: `${settings.label}: ${await call(countRuns, input)}` }],
     }));
-    handle(runCli('counts'), async ({ instance, command }, { call }) => {
-      if (command !== 'count') throw new Refused({ reason: `Unknown command ${command}` });
-      return { exit: 0, text: String(await call(countRuns, { instance })) };
-    });
   },
 });
 
