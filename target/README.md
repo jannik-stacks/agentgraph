@@ -40,6 +40,8 @@ The core table compares storage responsibilities. The public run projection and 
 
 Signatures below abbreviate schema fields. `run` is an instance and run ID. `change` adds a durable key. `reason` adds why. Unary calls return promises. Stream calls yield chunks in order.
 
+A plugin or operator sends text to the engine with `run.tell`. The engine handles it as `answer`. At a human wait, the text answers the step. If the run is busy with an agent or plugin, the engine refuses with `busy`. For an ended run that can take an answer, the engine queues the call, sets `pendingCalls` and reopens the run to handle it. If no step can answer, the engine refuses. A harness sees the text only as input to the next agent step. See the [input request name](decisions.md#d46-input-request-name). <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
+
 ### Engine core
 
 | Today (map primitive)         | Target seam     | Signature                                                        | Status  |

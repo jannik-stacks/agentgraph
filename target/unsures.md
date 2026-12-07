@@ -17,6 +17,7 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 | U4. Which workflow version resumes old work? | Pin the starting [version](names.md#name-version), allow explicit live [updates](names.md#name-updates), or keep following the configured graph. | Change a return step while waiting, then resume and restart. Compare reports, checks and old checkpoints. Owner picks the intended results. |
 | U5. Does a child need a durable parent field? | Recover through [origin](names.md#name-origin) and the start [key](names.md#name-key), or validate [parent](names.md#name-parent) on start. | Crash after the child starts and before the parent saves its wait. Recover both a triage child and a conflict resolver with one parent wake. |
 | U6. Who owns responses after completion? | Keep an aside under [session.checked](names.md#name-session-checked), or have a tracker start a separate workflow with [run.start](names.md#name-run-start) and a stored [thread](names.md#name-thread). | Replay one late review comment with the PR open and one after merge. Compare thread, spend, discarded edits and final state. Owner picks whether post-completion replies are required. |
+| U16. Which name tells callers who takes the text? | [run.answer](names.md#name-run-answer), [run.input](names.md#name-run-input) or [run.tell](names.md#name-run-tell). | The owner picks a name after reviewing the state rules in [D46](decisions.md#d46-input-request-name). |
 
 ## Execution and storage
 

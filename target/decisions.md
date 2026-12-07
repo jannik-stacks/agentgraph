@@ -624,6 +624,18 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 <!-- code: src/event.ts src/run/scan.ts src/run/pull/follow.ts src/run/start.ts src/status.ts -->
 
+## D46. Input request name
+
+At stack tip `ddc72fde`, a plugin or operator sends text to the engine with `run.tell`. The engine handles it as `answer`. At a human wait, the text answers the step. If the run is busy with an agent or plugin, the engine refuses with `busy`. For an ended run that can take an answer, the engine queues the call, sets `pendingCalls` and reopens the run to handle it. If no step can answer, the engine refuses. A harness sees the text only as input to the next agent step. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
+
+| Name | What it tells the caller |
+| --- | --- |
+| `run.answer` | Matches the engine verb and names what the text does at a human wait. Recommended. |
+| `run.input` | Names the payload. The caller needs the state rules to know when the engine accepts it. |
+| `run.tell` | Keeps the existing request name. The name leaves the receiver and effect unclear. |
+
+The owner picks the public name. Until then the declaration is [run.tell](names.md#name-run-tell).
+
 ## Two-source proof
 
 After D2, run one answer workflow from two plugins. Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. Restart while waiting, answer through [run.tell](names.md#name-run-tell), and have the final step write result.txt. Restart again and verify one start, one delivery and a preserved reply destination. Exercise a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent. This is a proposed test.

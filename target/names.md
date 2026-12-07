@@ -2,7 +2,7 @@
 
 Read a request as a conversation. The caller supplies the input in parentheses. The handler returns the type after the arrow. A promise gives one answer. An asynchronous iterable yields one chunk at a time. A hook is a request the engine initiates at a specific point in its life cycle. An instance is one configured project. A tracker owns external work items. A runner executes processes, and a harness translates between one agent and its process.
 
-Source locations refer to `ff52b895`. For a new name the location identifies its closest existing operation. Status compares the named contract with the target. An example illustrates a flow, including proposed flows for new contracts. Shapes show the relevant fields. In TypeScript, `?` marks an optional field, `Pick` selects fields and `typeof` refers to an existing declaration. Effect supplies runtime schemas. In generic signatures, R stands for the request declaration and S for the settings type or schema. A property followed by square brackets selects its value type. The RPC helpers extract the input (Payload), reply (Success) or stream item (SuccessChunk) from a declaration.
+Source locations refer to `ff52b895`. The run input and cancellation rules below follow stack tip `ddc72fde`. For a new name the location identifies its closest existing operation. Status compares the named contract with the target. An example illustrates a flow, including proposed flows for new contracts. Shapes show the relevant fields. In TypeScript, `?` marks an optional field, `Pick` selects fields and `typeof` refers to an existing declaration. Effect supplies runtime schemas. In generic signatures, R stands for the request declaration and S for the settings type or schema. A property followed by square brackets selects its value type. The RPC helpers extract the input (Payload), reply (Success) or stream item (SuccessChunk) from a declaration.
 
 [Engine core index](#engine-core-index) | [Requests and hooks index](#requests-and-hooks-index) | [Plugin kinds index](#plugin-kinds-index)
 
@@ -209,6 +209,11 @@ Source locations refer to `ff52b895`. For a new name the location identifies its
 | [run.resume](#name-run-resume) | request | changes |
 | [run.start](#name-run-start) | request | changes |
 | [run.stop](#name-run-stop) | request | changes |
+| [run.answer](#name-run-answer) | name option | open |
+| [run.input](#name-run-input) | name option | open |
+| [pendingCalls](#name-pendingcalls) | field | same |
+| [answer](#name-answer) | engine verb | same |
+| [cancel](#name-cancel) | engine verb | same |
 | [run.tell](#name-run-tell) | request | changes |
 | [run.unarchive](#name-run-unarchive) | request | removed |
 | [RunnerHost](#name-type-runnerhost) | type | removed |
@@ -2094,7 +2099,7 @@ This is the TypeScript member for [run.tell](#name-run-tell). Delivers text to a
 (input: { instance: string; id: string; key: string; text: string }) => Promise<RunView>
 ```
 
-A tracker forwards a person's release-note answer to the waiting review step.
+A plugin or operator sends text to the engine with `run.tell`. The engine handles it as `answer`. At a human wait, the text answers the step. If the run is busy with an agent or plugin, the engine refuses with `busy`. For an ended run that can take an answer, the engine queues the call, sets `pendingCalls` and reopens the run to handle it. If no step can answer, the engine refuses. A harness sees the text only as input to the next agent step. See the [input request name](decisions.md#d46-input-request-name). <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
 
 Today [src/requests.ts:257](../src/requests.ts#L257). Target **changes**. [Target declaration](requests.ts#L17).
 
@@ -3058,6 +3063,36 @@ Ends the workflow and records why. A source, operator or plugin calls the engine
 An operator stops a repair that is no longer needed.
 
 Today [src/requests.ts:262](../src/requests.ts#L262). Target **changes**. [Target declaration](requests.ts#L19).
+
+<a id="name-run-answer"></a>
+
+### run.answer
+
+Proposed name for [run.tell](#name-run-tell). It matches the engine verb. See the [input request name](decisions.md#d46-input-request-name).
+
+<a id="name-run-input"></a>
+
+### run.input
+
+Proposed name for [run.tell](#name-run-tell). It describes the text the caller supplies. See the [input request name](decisions.md#d46-input-request-name).
+
+<a id="name-pendingcalls"></a>
+
+### pendingCalls
+
+The engine saves `{ pendingCalls: true }` on an ended run with a queued call. The scheduler checks the run again. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
+
+<a id="name-answer"></a>
+
+### answer
+
+The engine handles [run.tell](#name-run-tell) with this verb. The text can answer a human wait. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
+
+<a id="name-cancel"></a>
+
+### cancel
+
+The engine handles [session.end](#name-session-end) with this verb. It interrupts the attempt and asks how to continue. <!-- code: src/engine.ts src/run/instruction.ts src/run/sync.ts -->
 
 <a id="name-run-tell"></a>
 
