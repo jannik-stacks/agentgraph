@@ -196,7 +196,7 @@ A sandbox runner is an ordinary plugin (U21). Its workspace lifecycle uses three
 
 **Today.** In `bin/run.ts:250`, the engine asks `whyRefused(graph)` before starting the loop. The local runner accepts the graph. A box refuses a graph that picks its own image or sets memory or CPU limits. Modal also refuses sessions without model network access, offline commands beside those sessions, or a gateway the box cannot reach over public HTTPS. <!-- code: bin/run.ts src/services.ts src/plugins/runners/remote.ts examples/plugins/modal/modal.ts -->
 
-**Target (U21).** The runner checks requirements when the engine calls `workspace.open`. It returns `{ dir, relay }` or refuses with the unsupported requirement.
+**Target (U21).** The runner checks requirements when the engine calls `workspace.open`. It returns `{ dir, relay }` or refuses with the unsupported requirement. Git is optional ([D10](decisions.md#d10)); preparation, saved input and outputs belong to the owning plugin. That decision still needs the preparation and recovery seams demonstrated in the plain-file, Git and other-VCS examples.
 
 **Today.** In `src/plugins/runners/remote.ts:295`, a remote box cannot reach the relay. The agent puts calls in a fenced tools block at the end of its reply. The engine executes those calls after the session.
 
@@ -276,7 +276,7 @@ An engine-managed Studio could use the existing process or container transport a
 | Type                | Owner and meaning                                                                                  |
 | ------------------- | -------------------------------------------------------------------------------------------------- |
 | [Workflow](names.md#name-type-workflow) | Graph input. A step is one entry in its steps record. An attempt is one try at a step. |
-| [RunView](names.md#name-type-runview) | Engine projection of a saved run. The checks-only continuation stays private. |
+| [RunView](names.md#name-type-runview) | Engine projection of a saved run. Saved operation recovery stays private; the current check-name array is an incomplete sketch ([D9](decisions.md#d9)). |
 | [CheckResult](names.md#name-type-checkresult) | A check passes, fails with text or skips with a reason. History and notices share its schema. |
 | [PluginRequest](names.md#name-type-pluginrequest) | An Effect RPC declares its tag, input, reply and failure. A streaming RPC declares the chunk type. |
 | [RequestContext](names.md#name-type-requestcontext) | Caller identity, settings, files, environment, session, cancellation and typed calls. |
@@ -290,7 +290,7 @@ An engine-managed Studio could use the existing process or container transport a
 | --- | --- | --- |
 | Decided ([D5](decisions.md#d5)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
 | Decided ([D5](decisions.md#d5)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
-| Decided ([D8](decisions.md#d8)) | Permission to start work | Before a session, every plugin that can hold a run back is asked, and any one reason holds it. Who stops a session that breaks a limit is open ([C1](decisions.md#c1)). The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
+| Open mechanism ([D8](decisions.md#d8), [C1](decisions.md#c1)) | Permission to start work | Check before each chargeable session and interrupt live breaches into a saved wait. The vote is A: engine watches returned limits, B: admission reasons and plugin interrupts, or C: no-result hooks and plugin commands. A cleared policy wait keeps its step, feedback and retry counts; every policy checks again before resuming. |
 | Decided ([D12](decisions.md#d12)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
 | Decided ([D3](decisions.md#d3)) | Reply thread | The tracker saves each thread in its own files and passes the thread IDs to the agent. When a step ends or the run stops, it posts the agent's replies and a short note of its own in every thread the agent skipped. |
 
@@ -300,7 +300,8 @@ An engine-managed Studio could use the existing process or container transport a
 | --- | --- | --- |
 | Decided ([D1](decisions.md#d1)) | Repeated start | After a lost reply, the source sends the same key and input. It gets the same run. Different input with that key fails. |
 | Decided ([U7](unsures.md#execution-and-storage)) | Workspace | The original runner handles commands, file access and close. A reader resumes output after its last saved position and receives one exit. Close uses a fresh cleanup signal after success, failure or cancellation. |
-| Decided ([D9](decisions.md#d9)) | Checks | The engine saves the checks before running them. After a restart it can finish without spending another agent try. Each status or result notification carries a key so the plugin can recognize repeated delivery. |
+| Decided ([D9](decisions.md#d9)) | Recovery after acceptance | Plugins choose external policy and save their handoff. The engine saves accepted input, work identity, progress and completed transitions before effects or acknowledgement. After a crash it resumes or safely retries that work. A checks-only request never becomes another agent attempt. |
+| Decided, verification pending ([D10](decisions.md#d10)) | Workspace without Git | The engine owns workspace lifecycle and execution. Plugins prepare and preserve their own inputs, outputs and version state. Plain files, Git and another VCS must prove recovery through the runner seams. |
 
 <a id="read-the-examples"></a>
 
@@ -323,7 +324,6 @@ The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-i
 These are the decisions still open. Each line asks one question and gives my recommendation. The [decision page](decisions.md) has the situation, today's code and an example for each. Everything else on that page is decided.
 
 - [D56](decisions.md#d56) How does a plugin pair each request with its function? A. a `setup` function that calls `handle` once per request / B. one list of `handle(request, fn)` pairs / C. functions keyed by request name. I recommend B.
-- [D10](decisions.md#d10) Must a workspace be a git checkout? A. no, the engine knows only folders and git is a plugin / B. yes, the engine keeps git. I recommend A.
 - [D13](decisions.md#d13) A model login is rejected mid-run. A. the harness retries and continues the run by itself / B. the run waits until the operator runs `agi resume`. I recommend B.
 - [D14](decisions.md#d14) How long does an uploaded file stay? A. forever, as today / B. only during the session / C. only during the session, unless a storage plugin keeps it. I recommend C.
 - [D44](decisions.md#d44) How does a workflow run two reviews side by side? A. keep today's rule (same `needs`) / B. also add `reads` to pick which reports a step sees. I recommend A.
@@ -331,4 +331,4 @@ These are the decisions still open. Each line asks one question and gives my rec
 - [D47](decisions.md#d47) Which names change? Mark only the rows of the word table you disagree with. Unmarked rows take the recommended name.
 - [D48](decisions.md#d48) Someone comments after the work is done. A. the original run answers / B. a new run answers / C. nobody. I recommend A.
 - [D53](decisions.md#d53) Can a plugin add a new kind of workflow step? A. no, three kinds only / B. yes. I recommend B.
-- [C1](decisions.md#c1) A session breaks a limit. A. the engine combines limits and stops it / B. the plugin whose limit broke stops it itself, first one wins. I recommend B.
+- [D8 and C1](decisions.md#d8) How do limits check, interrupt and resume a run? A. returned limits and engine watches / B. admission reasons and plugin interrupts / C. no-result hooks and plugin commands. I recommend B.

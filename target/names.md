@@ -658,13 +658,13 @@ Today [src/event.ts:40](../src/event.ts#L40). Target **removed**.
 
 ### continuation
 
-Privately lists the checks that still need to run after recovery. The engine saves the field and projects it for run readers.
+The current sketch privately lists remaining checks. [D9](decisions.md#d9) requires general accepted-operation recovery: request identity and input, work binding, progress and applied transitions. The check-name array below does not yet express that contract.
 
 ```ts
 { continuation: readonly string[] | undefined }
 ```
 
-After a base update the engine saves tests before executing them.
+A plugin can ask for checks on selected work; the engine saves the accepted operation before executing it. Source policy stays in the plugin.
 
 Closest current operation [src/record.ts:70](../src/record.ts#L70). Target **new**. [Target declaration](types.ts#L86).
 
@@ -1148,7 +1148,7 @@ Today [src/run/steps.ts:184](../src/run/steps.ts#L184). Target **changes**.
 
 ### RunRecord
 
-The private checkpoint holds the state needed to resume a run. The engine writes this value and supplies it to readers.
+The private checkpoint holds the state needed to resume a run. The engine writes it and supplies a projection to readers. The continuation shown below remains an incomplete sketch of the recovery contract in [D9](decisions.md#d9).
 
 ```ts
 type Saved = RunView & { continuation?: string[] }

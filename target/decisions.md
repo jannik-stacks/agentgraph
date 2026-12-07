@@ -234,41 +234,9 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 ### C1. Several plugins can hold a run back. Who stops the run?
 
-**Status.** Your call. I recommend your model: each plugin stops the run itself.
+**Status.** Your call, together with [D8](#d8). That section now contains the full example and three designs to vote on.
 
-**The situation.** Limits are ordinary plugins. The operator lists them in `settings.yaml`, for example the shipped `limits` plugin (dollars and minutes per run) and a custom `spend-cap` plugin (tokens). Each one has its own rule. When two of them apply to the same run, someone has to make sure the strictest rule wins and every reason stays visible.
-
-**Today.** The plugin decides, but the engine does the stopping. It works in three parts.
-
-1. Before every agent session, the engine calls each plugin's `session.checked` hook. The hook gets the run, its labels, its spending so far and the workflow's time limit. [src/requests.ts:177-185](../src/requests.ts#L177)
-2. The hook answers with data, not actions: a reason to wait, a time limit in minutes, and a `watch` rule such as "dollars at most 20". [src/requests.ts:159-172](../src/requests.ts#L159) The `limits` plugin builds that answer in about 40 lines. [src/plugins/limits.ts:76-112](../src/plugins/limits.ts#L76)
-3. The engine combines the answers: every reason is kept, the smallest time limit wins. [src/run/events.ts:241-243](../src/run/events.ts#L241) During the session it follows the run's trace, and when a plugin's `watch` rule flips from passing to failing, it asks that plugin again, which then answers with a reason to wait, and the session stops. [src/run/live.ts:140-160](../src/run/live.ts#L140)
-
-```ts
-// engine: combine every plugin's answer
-if (patch?.minutes !== undefined) current.minutes = Math.min(patch.minutes, current.minutes ?? Infinity);
-if (patch?.wait !== undefined) waits.push(patch.wait);
-if (patch?.watch) watches[hook.plugin] = patch.watch;
-```
-
-So the engine knows what a time limit is, how to combine two of them, and how to evaluate a `watch` rule over spending. That is about 150 lines of engine code for something only limit plugins care about.
-
-**Example.** Run 31 starts its build session. `limits` allows $20 and 30 minutes. `spend-cap` allows 1M tokens. After 12 minutes the session reaches 1M tokens.
-
-- **Today:** the engine sees `spend-cap`'s watch rule flip, asks `spend-cap` again, gets "used 1M of 1M tokens", and stops the session. Run 31 waits with that reason.
-- **Your model:** `spend-cap` sees the usage itself and calls the engine to interrupt run 31 with "used 1M of 1M tokens". Run 31 waits with that reason. At minute 30, `limits` would have interrupted it too, but the session is already stopped, so that call does nothing.
-
-**Options.**
-
-- **A. Keep today.** Plugins answer with data, and the engine combines limits and watches spending.
-- **B. Each plugin stops the run itself.** Before a session the engine still asks every plugin "may run 31 start?", and any one reason to wait holds it (as in D8). During the session, the engine sends plugins a usage notice. A plugin whose rule breaks calls the interrupt request with its reason, or uses its own timer for minutes. Whoever is first stops the run. A second interrupt of the same session does nothing. The engine no longer combines limits or evaluates `watch` rules.
-
-**Recommendation.** B. It is the same rule as D2: the plugin decides and acts through ordinary engine requests, and the engine knows nothing about dollars, tokens or minutes. The strictest limit wins by itself, because it fires first. The cost: plugins get a notice for each usage update, so a busy session sends many notices. A plugin can ignore most of them.
-
-**What B needs.** A usage notice to plugins during a session. An interrupt request that leaves the run waiting with the caller's reason and does not use up one of the step's tries (D8 already does this for the check before a session). A second interrupt of an already stopped session does nothing.
-
-**Your call.** Keep the engine combining limits (A), or let each plugin stop the run itself (B)?
-
+The choice covers both admission and live enforcement: A keeps returned limits and engine watches; B returns only an admission reason and lets plugins interrupt (recommended); C uses no-result hooks and plugin commands before and during a session. Every option preserves a budget wait and checks all policies again before resuming. Raising a GitHub limit cannot clear an unrelated blocker.
 ---
 
 <a id="d6"></a>
@@ -439,84 +407,171 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 ### D8. How does a plugin pause a run and let it go again?
 
-**Status.** Decided, and built.
+**Status.** Your call on the three designs below. The earlier decision still holds: a budget wait preserves the step, feedback and retry count, and can clear when the budget increases. This feedback reopens how plugins check, interrupt and resume work. A builds on the current mechanism; B and C are proposals. No new runtime change has been made.
 
-**The situation.** Some plugins need to hold a run back. The limits plugin, for example, stops a run from starting another agent session once it has spent its budget. The operator needs to see why the run waits, and the run should continue by itself once the reason is gone.
+**The situation.** A limit must work before the first session, during a session and after an operator changes it. Checking only live usage lets an already exhausted run start again. Checking only before a session lets a long session keep spending.
 
-**Today.** Before each session, the engine asks plugins whether the run may go on. A plugin answers with a reason to wait, such as "spent $23 of $20". The engine saves that reason and shows the run as waiting. It asks again later, and when no plugin objects any more, it continues the same step. The wait does not use up one of the step's tries, and the feedback from earlier tries is kept. If a plugin fails to answer, that also becomes a reason to wait, naming the plugin. [src/run/settle.ts:79-84](../src/run/settle.ts#L79), [src/run/events.ts:235-238](../src/run/events.ts#L235)
+**Today.** Before each session, the engine calls every eligible `session.checked` hook. Plugins return `wait`, `minutes` and `watch`; the engine keeps every reason, takes the smallest time limit and watches spending during the session. The limits plugin already reads trusted `agent:usd-per-run:40` and `agent:minutes:60` labels, bounded by `limits-max`. Conflicting, invalid or excessive overrides cause a wait. Its timeout wait clears only when the time limit increases. [limits plugin](../src/plugins/limits.ts#L25), [hook replies](../src/requests.ts#L159), [combining replies](../src/run/events.ts#L219), [live watch](../src/run/live.ts#L140)
+
+The run waits with a saved reason and is checked again on later passes. It keeps its step and feedback. That behaviour exists; a void hook, usage notices and a dedicated request to pause for policy do not. Today's `run.stop` ends the run; `session.end` interrupts and asks how to continue. Neither means "wait for this budget to change". [saved wait](../src/run/settle.ts#L79), [session ending](requests.ts#L20)
+
+**One example for all three options.** Run 31 on issue 7 has spent $23 of $20. The limit plugin holds it at the build step. An operator replaces `agent:usd-per-run:20` with `agent:usd-per-run:40`, or, in the proposed board integration, moves its card to a column configured for $40. GitHub interprets that change, the new limit takes effect, and admission runs again. The same step can continue if every policy allows it. A login blocker can still keep it waiting. A stopped agent process need not remain alive while the run waits; the next session uses the saved context the harness supports.
+
+**A. Plugins return limits; the engine enforces them.** Keep today's split. Before starting, the engine asks every policy for data. During the session, it evaluates their watches and time limits. It interrupts into a saved wait when one fails. A label change wakes admission, which asks every policy again.
 
 ```ts
-if (checked.wait !== undefined && !isRunDone(next) && !(next.status === 'waiting' && isHeld))
-  next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
-else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
-  const { waiting: _, ...rest } = next;
-  next = { ...rest, status: isHuman ? 'waiting' : 'running' };
+async function beforeSession({ usage }) {
+  const usd = await readCurrentLimit();
+  return usage.usd >= usd
+    ? { wait: `Spent $${usage.usd} of $${usd}` }
+    : { watch: { usd: { maximum: usd } } };
 }
 ```
 
-**Example.** Run 31 on issue 7 is at the build step and has spent its $20 limit. Studio shows "waiting: spent $23 of $20". The operator raises the limit to $40 with a label. On its next check, the engine sees no objection and run 31 continues building, with its earlier test failures still in the agent's feedback.
+This keeps policy plugins small and uses the existing mechanism. The engine retains the rules for combining limits and watching usage. The shown admission comparison follows [D20](#d20); today's inclusive `maximum` check still needs that correction.
 
-**Decision.** Keep it this way: plugins give a reason to wait, and the engine checks again and continues on its own. Nobody has to send a separate "wake up" command.
+**B. Plugins answer admission and interrupt their own limits.** Before every session, each policy returns only a reason to wait or nothing. While work runs, usage notices and plugin timers let each policy react. A policy calls a generic engine request to interrupt the current session into a saved wait. The engine handles cancellation and recovery, but knows no budget units or watch language. A limit change requests another admission check; the engine also revisits saved policy waits after restart.
 
+```ts
+async function beforeSession({ usage }) {
+  return usage.usd >= await readCurrentLimit() ? 'Budget reached' : undefined;
+}
+async function usageChanged({ run, session, usage }) {
+  if (usage.usd >= await readCurrentLimit())
+    await pauseForPolicy({ run, session, why: 'Budget reached' });
+}
+```
+
+The admission reply and the live reaction use the same policy check. A plugin failure at admission also holds the run, as today. The first valid interrupt stops that session; later calls for the same session do nothing. On recheck, every policy runs, so clearing one reason cannot bypass another. This adds usage delivery and one waiting transition, and removes engine-owned limit aggregation and watches.
+
+**C. Hooks return nothing; plugins issue the commands.** A pre-session hook returns no policy result. It can call the same pause request used for live usage. Once all hooks finish, the engine starts only if none paused that proposed session. GitHub applies a changed limit and requests resume; resume runs these hooks again before work starts. A saved policy wait is revisited after restart too.
+
+```ts
+async function beforeSession({ run, session, usage }) {
+  if (usage.usd >= await readCurrentLimit())
+    await pauseForPolicy({ run, session, why: 'Budget reached' });
+}
+async function limitChanged({ run }) {
+  await requestAdmissionAgain({ run });
+}
+```
+
+This gives plugins the same command model before and during a session. It also needs an explicit ordering rule: allocate the proposed session, finish all hooks, then start under the run lock only if that session is still eligible. Hook calls must not wait on a lock held by their caller. A hook failure must save a wait. An interrupt naming an old session must never stop its replacement. These are additional mechanics compared with B's returned reason.
+
+**Policy failures in B and C.** Required policy monitoring must not disappear while work keeps spending. A failed policy or unavailable usage delivery pauses the session with that reason; recovery checks saved usage and restores any timer before admission. The detection and delivery contract is still to specify, not a feature these sketches already provide.
+
+The function names in these sketches describe proposed operations, not accepted SDK exports. Choosing B or C requires specifying that waiting transition; renaming `run.stop` does not supply it.
+
+**Who reads GitHub labels?** In all three options, GitHub owns trusted label events and board fields. The generic limits policy owns dollars, minutes, defaults and ceilings. Today those concerns share `limits.ts`; separating them must preserve trusted-author checks, conflicting-label errors and `limits-max` enforcement. The engine receives neither label syntax nor board column names.
+
+A small integration can call a typed request owned by the configured limits plugin. For example, `setLimit({ run, usd: 40 })` saves the normalized policy change before `requestAdmissionAgain({ run })`. These are illustrative request names; whether that policy applies to a run, subject or workflow remains a separate configuration choice. There is one handler for each request, following [D5](#d5), rather than a new chain of arbitrary plugin writes. Repeated delivery sets the same limit and safely requests admission again. A board move raises a limit only if the integration explicitly maps it that way.
+
+**Safety of resuming.** All options recheck before starting a chargeable session, including a side conversation. The run lock serializes admission and state changes. Live notices can arrive after spending passes a limit, so none promises an exact billing ceiling. [D20](#d20) still forbids starting at equality. [D21](#d21) still puts budgets across runs in a plugin; these sketches add no shared-budget reservation system.
+
+**Recommendation.** B. It keeps the before-start decision a small question with an answer and gives live enforcement to the policy plugin. C fits a strict no-result hook preference, with extra ordering rules to make commands safe. A keeps the most existing code.
+
+**Your call.** A: returned limits and engine watches, B: returned wait reason and plugin interrupts, or C: no-result hooks and plugin commands?
 ---
 
 <a id="d9"></a>
 
-### D9. When a pull request's base branch moves, what survives a crash?
+### D9. What must survive a crash after the engine accepts work?
 
-**Status.** Decided: save a small "checks only" note before running the checks.
+**Status.** Decided by you: recovery is a general engine responsibility from the point it accepts a handoff. Pull requests and base-branch policy belong to plugins. This replaces the narrower plan for a pull-request-specific "checks only" note.
 
-**The situation.** A pull request is built on top of `main`. When `main` moves on, the engine updates the pull request onto the new `main` and runs the checks (tests, judges) again. No agent needs to work for that. If the engine crashes while those checks run, it should finish them after the restart, without starting the agent again and without using up one of its tries.
+**The situation.** A plugin asks the engine to start a run, run checks or perform a workflow action. The process can crash after accepting that request, during execution or after the work finishes but before the caller gets its reply. The engine must know what it accepted and how far it got. A lock alone remembers none of that.
 
-**Today.** The engine does this "catch-up" itself, under the run's lock, and applies the result. Nothing is saved before the checks start, so after a crash the engine cannot tell that only checks were needed. [src/run/steps.ts:194-199](../src/run/steps.ts#L194)
+**Today.** The pieces exist, but the complete guarantee does not. The file store writes a temporary file, flushes it and renames it over the saved run. Locks exclude another worker; the driver rereads the run after acquiring its lock. Saved `pendingChecks` already let final workflow checks continue after restart. However, the current branch catch-up path does not save a complete accepted check operation before executing it, and saving trace, results and run state is not one transaction. [file writes](../src/store.ts#L65), [run locking](../src/run/steps.ts), [remaining end checks](../src/run/settle.ts#L35), [branch follow-up](../src/run/pull/follow.ts)
+
+**Who saves what?**
+
+| Owner | Saved state | What it decides after restart |
+| --- | --- | --- |
+| GitHub or git plugin | External event cursor, issue and pull-request identity, base and head observations, branch-update policy, outstanding handoff key and any external-write receipt. | Whether a branch needs updating, whether an external effect already happened, and which common engine request to send or retry. |
+| Engine | Accepted request key and input, workflow and step, work identity needed by the operation, progress, saved results, attempt counts and pending notifications. | Which accepted operation remains, what completed, and whether to reconnect, resume or safely retry it. |
+| Runner or external-effect owner | Workspace/process identity, reconnect information or a receipt for its own effect, where supported. | Whether work still runs, whether an effect already happened, and whether repetition is safe. |
+
+A plugin's files do not become engine policy. The engine does not inspect a pull request, select a base branch or decide that a branch should be rebased.
+
+**Example.** A plugin notices that `main` moved. Its own policy updates the working branch and records the resulting work identity. It then asks the engine to run the workflow's tests, using a stable request key. Once accepted, that check operation belongs to the engine. A crash during tests must recover that operation, without opening a new build-agent attempt. A later branch change must not reuse a result from different work.
 
 ```ts
-if (checks) {
-  const caught = yield* checks;
-  if (!caught) return { run: current, drove: false };
-  current = caught.run;
-  if (caught.outcome) yield* settle(caught.outcome, transition(w, current, caught.outcome));
-  else return { run: yield* writeRun(graph, current), drove: false };
+const work = await updateBranchAccordingToPolicy();
+const key = await saveHandoff({ work, checks: ['tests'] });
+await call(engine.checkRun, { instance, id, key, checks: ['tests'] });
 ```
 
-**Example.** Pull request 12 for issue 7 has already used 2 of its 3 build tries. `main` moves, the engine updates the branch to commit `abc1234` and starts the tests. The machine restarts in the middle. Today the run could start the build agent again and spend try 3 to get the same code. With the decision, the engine finds the saved note "run the checks on `abc1234`", runs only the tests, and try 3 stays unused.
+This uses the existing target request name, not a new pull-request command. The engine must also bind the accepted operation to the work being checked. The current target sketch has no explicit work-identity field; that part still needs designing. A caller key prevents duplicate requests; it does not by itself prove what code was tested.
 
-**Decision.** Before running the checks, save which checks to run and which commit they check. After a restart, finish that note first.
+**The target flow.**
 
-**Why.** Saving only the check names is not enough: they do not say which commit was checked, so an old note could pass a newer commit.
+1. The plugin saves its pending handoff and stable key. If it loses the reply, it can retry the same request rather than invent a new one.
+2. The engine validates the request and serializes acceptance with the relevant run state. It durably records the accepted input and the identity of the work before starting effects or acknowledging acceptance. The same key and same input identify the same operation; changed input conflicts.
+3. The worker claims the saved operation, rereads its current state and runs the next unfinished part. It saves results, progress and whether each result has changed the run, so recovery can reuse completed work without applying its transition twice. A saved result is associated with its work identity.
+4. After a crash, a new worker reacquires ownership and reads that state. It reconnects where supported, otherwise retries only work whose repetition is safe. If an external effect's outcome cannot be established, it waits with a reason rather than blindly repeating it.
+5. Completion and its run transition are committed consistently, preferably in one authoritative record. A caller can read the saved result again. If notification delivery is required, pending deliveries are saved too. Delivery may repeat after a lost reply; the receiver uses the saved notification key to recognize it. The plugin records the completed handoff and advances its cursor.
 
+**Where the lock fits.** Your point is that intent must survive independently of the worker and its lock. That does not require writing shared run state without a lock. A lean file-backed design can acquire the run lock, reread and validate, save the accepted operation, then execute from that saved intent. An intake journal could instead save the request before a worker claims it. The invariant is durable acceptance before execution or acknowledgement; the exact locking and storage transaction remain implementation choices. Recovery claims the same recorded operation, not a newly invented task. The plugin releases its own state lock before awaiting engine work; engine callbacks that can call back into it must not wait on a lock their caller holds.
+
+Atomic replacement prevents a partly written file from appearing as a complete checkpoint. Mutual exclusion prevents concurrent owners from changing the same state. Durable intent and progress make recovery possible. A check may run again if it finished just before its result was saved. None alone makes an external action happen exactly once; the owner also needs a receipt, an idempotency key or a way to inspect the outcome.
+
+**Left to build.** Generalize saved operation recovery beyond final checks. Specify the accepted-operation record, work binding, progress and notification commit boundary, then test crashes before acceptance, after acceptance, during execution, after saving a result and before delivering the reply. The target's `continuation: string[]` is still an incomplete sketch, not this storage contract. No runtime change has been made here.
 ---
 
 <a id="d10"></a>
 
 ### D10. Must a workspace be a git checkout?
 
-**Status.** Your call.
+**Status.** Decided by you: no. The engine works with a workspace; Git is optional and its state belongs to a plugin. Your approval is conditional on checking the seams below. The target runner sketch supports this direction, but the complete workflows are not implemented or proved yet.
 
-**The situation.** A runner gives each step a folder to work in, called a workspace. Today that folder is always a git checkout with a base commit and a branch. Some work has no git repository at all: a plugin that processes a folder of JSON files, or a writing task in a plain folder.
+**The situation.** Most coding runs use Git, but a workflow may process plain files or use another version-control system. The engine needs somewhere to execute work and a way to recover it. Neither requirement gives it a reason to interpret branches, commits or publishing.
 
-**Today.** The workspace type requires git fields, so a plain folder does not fit. [src/types.ts:5-10](../src/types.ts#L5)
+**Today.** The runtime `Checkout` requires Git fields, `workspace.open` takes source and branch information, and the sandbox and attempt paths call Git snapshot and restore operations. Changing only the workspace return type would leave those dependencies behind. [Checkout](../src/types.ts#L5), [workspace requests](../src/requests.ts), [sandbox](../src/sandbox.ts), [attempts](../src/run/attempt.ts)
+
+**What the target seams already express.** The runner opens a workspace with capability requirements, executes commands, reads and writes files, replays output and closes the workspace. Its reply is `{ dir, relay }`, with no Git field. The engine remembers the opener so later commands and cleanup reach the same runner. These are target declarations, not proof that the runtime supports work without Git. [runner requests](requests.ts#L70), [requirements](types.ts#L120), [runner lifecycle](README.md#where-commands-run)
 
 ```ts
-export const Checkout = Schema.Struct({
-  dir: Schema.String,
-  base: Schema.mutableKey(Schema.String),
-  head: Schema.mutableKey(OptionalText),
-  published: Schema.mutableKey(OptionalText),
-  git: Schema.Struct({ GIT_DIR: Schema.String, GIT_WORK_TREE: Schema.String, GIT_INDEX_FILE: OptionalText }),
+type Workspace = Rpc.Success<typeof runner.open>;
+
+const workspace = await call(runner.open, {
+  id, instance, requirements, readonly: false,
+});
 ```
 
-**Example.** A json-files plugin wants a run for item 7 to work in `/work/7`, a folder of plain JSON files. Today it has to make up a git repository, a base commit and a branch just to satisfy the type.
+**Three situations.** Preparation and saving below are plugin-owned operations. Their names illustrate each plugin's implementation; they are not new SDK exports or a proposed universal snapshot API. A plugin uses runner requests for remote files and processes, rather than treating `dir` as a path on its own host.
 
-**Options.**
+| Situation | Before execution | After execution and on recovery |
+| --- | --- | --- |
+| Plain JSON files | A folder plugin copies the selected input into the opened workspace. It saves which input was selected. | It saves outputs before the workspace closes. After a crash it can restore the same input and saved progress, or reconnect to the surviving workspace. No repository is created. |
+| Git coding task | A Git plugin prepares the selected revision and working branch through the runner. | It captures the working changes and version receipt in its own state, publishes according to its policy, and restores that exact work for checks or recovery. A moving branch name alone is insufficient. |
+| Another version-control system | Its plugin prepares a chosen revision through the same command and file requests. | It saves and restores its own revision and working changes. The engine treats that receipt as plugin-owned state and never interprets its format. |
 
-- **A. The engine knows only folders.** A workspace is a folder. Versions, branches and publishing belong to the git plugin, the same way GitHub comments belong to the GitHub plugin. Work without git becomes possible.
-- **B. The engine keeps git.** Every workspace stays a git checkout, and the engine keeps saving its versions. Non-git work stays impossible.
+For plain files, the existing target requests can write input, execute a program and read output:
 
-**Recommendation.** A. It follows the same rule as comments: the engine knows no tool-specific concepts, and git is one plugin among others.
+```ts
+await call(runner.write, { dir: workspace.dir, path: 'input.json', base64: input });
+const output = await call(runner.exec, {
+  dir: workspace.dir, session, argv: ['node', 'process.mjs'],
+  env: {}, credentials: {}, network: 'none', timeoutMs: 60_000,
+});
+for await (const chunk of output) consume(chunk);
+const result = await call(runner.read, { dir: workspace.dir, path: 'output.json' });
+await saveOutput(result);
+```
 
-**Your call.** Should the engine see only folders (A), or keep git built in (B)?
+The plugin must also supply `process.mjs` and persist its selected input. Merely writing `output.json` inside a temporary workspace does not preserve it after close.
 
+A Git plugin can use the same execution request with an argument list such as `['git', 'checkout', '--detach', revision]` after preparing the repository. A different plugin can use its own VCS command. Both run where the workspace lives. Cloning, credentials, branch selection, preserving uncommitted changes and publishing remain their policies, not engine branches around `command.run`.
+
+**What is still missing?**
+
+- **Preparation order.** The engine must not start a session until the owning plugin has supplied its input. The current runner requests do not show where that preparation joins the saved workflow. Do not register a second `workspace.open` handler for Git; [D5](#d5) still gives that request one owner. Use an ordinary plugin request in the workflow or a deliberate composition at that boundary. The exact seam remains to specify.
+- **Recovery input and outputs.** The plugin needs persistent input identity and any receipt or working changes required to restore the workspace. The engine needs to record the accepted operation and where preparation reached, as in [D9](#d9). The current target has no complete restore or output-retention contract. Plugins retain what their task needs; a folder workflow need not acquire a VCS to do that.
+- **Runner ownership after restart.** `{ dir, relay }` alone does not say whether a workspace survives, how to reopen it, or how a changed configuration finds its original owner. Reconnection, command replay and cleanup of orphaned workspaces must be demonstrated with the runner lifecycle. Host paths are not portable workspace identities.
+
+**Decision.** Keep repository and version semantics outside the engine. Preserve its workspace lifecycle, execution and recovery responsibilities. The remaining seam work is a verification condition on this decision, not a reason to silently require Git again.
+
+**Verification before implementation is called complete.** Run the plain-file example without invoking Git, then exercise a Git workspace with uncommitted changes and a plugin with another revision format. Crash after preparation, during execution and before saving outputs. Recover the selected work, route through the original runner and clean up after success, failure and cancellation. The same saved input must be used for any repeated check.
 ---
 
 <a id="d11"></a>

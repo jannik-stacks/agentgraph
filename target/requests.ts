@@ -3,7 +3,6 @@ import { Rpc } from 'effect/rpc';
 import { CheckResult, Refused, RunView, WorkspaceRequirements } from './types.ts';
 
 const text = S.NonEmptyString;
-const strings = S.Array(text);
 const dict = S.Record(S.String, S.String);
 const run = { id: RunView.fields.id, instance: RunView.fields.instance };
 const change = { ...run, key: text };
