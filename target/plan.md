@@ -72,7 +72,7 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | T23 | Start Studio as an engine-managed process or container and publish its port. | T20, T21, T22 | M | Reach Studio on the configured port in both modes. Stop the engine and verify the child exits. |
 | T24 | Support independent attachment if the owner chooses it. | T21, T22, [U20](unsures.md#studio-process) | L | Start Studio against a headless engine. Restart the engine and reconnect to the same instance. Refuse an invalid credential. |
 
-## Small settings changes
+## Small tasks from the decisions
 
 | Task | Change | Comes from | Size | Check |
 | --- | --- | --- | --- | --- |
