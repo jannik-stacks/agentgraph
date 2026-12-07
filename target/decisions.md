@@ -965,17 +965,15 @@ steps:
 
 **The situation.** A run can start a helper run and wait for it. When the helper ends, the engine has to wake the right parent.
 
-**Today.** There are two ways. When the engine starts a conflict helper, it sets the parent itself. When a plugin starts a child, the engine works out the parent from where the call came from. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207), [src/run/instruction.ts:82](../src/run/instruction.ts#L82)
+**Today.** The engine starts a conflict helper with a parent; plugin-started children infer a parent from the caller. The conflict path also extracts a GitHub issue number from the subject. This is current coupling to migrate, not the target contract. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207), [src/run/instruction.ts:82](../src/run/instruction.ts#L82)
+
+**Target example.** A plugin starts a helper for its opaque subject and explicitly names the waiting parent. The following is illustrative target input, not a current request shape:
 
 ```ts
-const resolved = { ...seed, ...Struct.pick(run, ['subject', 'checkout']), parent: run.id };
-if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
-  return { run: current };
+await startRun({ workflow: 'resolve', subject: parent.subject, parent: parent.id, key: helperKey });
 ```
 
-**Example.** Run 31 on issue 7 hits a merge conflict while updating pull request 12. It starts helper run 32 to fix the conflict. When run 32 ends, the engine wakes run 31, which continues where it stopped.
-
-**Decision.** `run.start` takes an optional `parent`. The engine checks that the parent exists, is waiting, and belongs to the same work item, then links them. The engine's own conflict helper uses the same field. Working out the parent from where the call came from goes away.
+**Decision.** `run.start` takes an optional `parent`. The engine validates the parent exists, is waiting, and belongs to the same plugin-owned subject, then links the child and wakes the parent on completion. The plugin interprets the subject and supplies the parent; the engine and workflow do not extract issue numbers. Conflict helpers use the same validation path. Explicit parent input, ownership checks and removal of the current inference and issue coupling remain to be implemented.
 
 ---
 
@@ -1042,17 +1040,17 @@ export const scanIssuesAndRunningRuns = (
 
 **The situation.** While pull request 12 waits for review, `main` moves on. The branch has to be updated, and when that conflicts, a helper run fixes it. Then the checks run again (D9).
 
-**Today.** The engine updates the branch itself and starts the conflict helper with the waiting run as its parent. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207)
+**Today.** The engine updates the branch and starts the conflict helper, extracting an issue number from the run subject. This Git and tracker coupling remains in the runtime and must be migrated. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207)
+
+**Target example.** The Git plugin detects a branch conflict and starts a helper with the same opaque plugin-owned subject and an explicit waiting parent. The input below is illustrative, not an implemented request:
 
 ```ts
-const resolved = { ...seed, ...Struct.pick(run, ['subject', 'checkout']), parent: run.id };
-if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
-  return { run: current };
+await startRun({ workflow: 'resolve', subject: parent.subject, parent: parent.id, key: helperKey });
 ```
 
-**Example.** Pull request 12 for issue 7 conflicts with the new `main`. The git plugin tries the update, sees the conflict, and starts helper run 32 with `parent: 31` (D45). When 32 is done, the git plugin asks the engine to run the checks on the new commit. Run 31 continues after they pass.
+When the helper completes, the plugin manages the branch and asks the engine to run checks. The engine validates ownership and parent linkage, records outcomes and wakes the parent; it does not interpret the subject as an issue or decide branch conflict policy.
 
-**Decision.** The git plugin updates branches and starts conflict helpers. The engine only runs the checks it is asked to run and records the result. With D10 A, the engine has no git code left. With D10 B, the engine keeps the checkout but not the branch updates.
+**Decision.** The Git plugin owns branch updates and conflict helpers. The engine handles generic runs, parent validation and requested checks. D10 permits plain workspaces, with Git optional. Extracting the remaining Git policy and issue-specific paths is still pending; the target example does not claim that migration is complete.
 
 ---
 
