@@ -1,10 +1,18 @@
 # Engine types and seams
 
+From this worktree, start the dev docs and open [the review index](http://127.0.0.1:5197/docs/target-README). Studio takes its strict port from `AGI_PORT`.
+
+```sh
+AGI_HOST=127.0.0.1 AGI_PORT=5197 NODE_OPTIONS= node studio/dev.ts --auth none --data ~/agentgraph-work/session-notes/engine-domain-audit/studio-target-data
+```
+
 The design starts at `ff52b895`. A source starts a workflow with an instance, workflow name, stable key and text. In the target, the engine is the sole writer of the run. The source keeps its delivery cursor and reply destination.
 
 [Types](types.ts) describe the public shapes. [Requests](requests.ts) define their payloads, successes, errors and streams. [Examples](examples.ts) and a [workflow](workflow.ts) type-check against those declarations with `NODE_OPTIONS= command npx tsc -p target --noEmit`.
 
 ## How to review
+
+Start with [features](features.md) to find what the engine does today. Read [rulings](rulings.md) to challenge a boundary, [open questions](unsures.md) to see what would settle it, and the [migration plan](plan.md) to see which tasks each pick blocks.
 
 Read the system hierarchy below, then read the [decisions](decisions.md). Look up any request, hook, type or field in the [names reference](names.md). Each entry identifies who uses the name, shows its shape and points to the current implementation.
 
