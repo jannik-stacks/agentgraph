@@ -98,7 +98,7 @@ const policy = w.on.comment as Move | undefined;
 
 ### D3. Who remembers where to post a reply?
 
-**Status.** Decided by you: the tracker keeps the threads, and the agent can reply in a thread itself.
+**Status.** Decided by you: the tracker keeps the threads, the agent can reply in a thread itself, and a thread the agent skipped gets a short note from the plugin.
 
 **The situation.** A reviewer writes on line 8 of pull request 12: "Please add a test for the empty case." That comment starts a thread on line 8. The run takes the comment and works on it for twenty minutes. Its answer ("Added the test in `tests/empty.test.ts`") belongs in that thread, not as a new comment at the bottom of the pull request. The loop may restart in those twenty minutes, so the thread has to be saved somewhere.
 
@@ -116,18 +116,18 @@ const open = (run.replyTo ?? []).filter(s => s.under === undefined || s.under ==
 
 What is missing: a thread the agent did not answer gets nothing. The reviewer on line 8 never hears back if the agent forgot.
 
-**Example.** Pull request 12 has two new line comments: "Please add a test for the empty case" on line 8 (thread 41) and "Typo in the name" on line 20 (thread 44). The last review step of the repair workflow fixes both. The agent replies in thread 41 with "Added the test in `tests/empty.test.ts`", but makes no call for thread 44. When the step ends, the GitHub plugin sees one draft for 41 and none for 44. It posts the agent's reply in 41, and posts its own short fixed reply in 44, such as "Addressed in commit `abc1234`", or nothing, depending on its settings. After a restart it still knows threads 41 and 44 from its own files.
+**Example.** Pull request 12 has two new line comments: "Please add a test for the empty case" on line 8 (thread 41) and "Typo in the name" on line 20 (thread 44). The last review step of the repair workflow fixes both. The agent replies in thread 41 with "Added the test in `tests/empty.test.ts`", but makes no call for thread 44. When the step ends, the GitHub plugin sees one draft for 41 and none for 44. It posts the agent's reply in 41, and its own short note in 44: "Addressed in commit `abc1234`. Run 31 did not reply here directly." If run 31 had stopped with an error instead, the note in both threads would say so: "Run 31 stopped before answering: tests failed. A maintainer will follow up." After a restart it still knows threads 41 and 44 from its own files.
 
 **Decision.**
 
 - The tracker keeps the threads in its own files. The engine stores nothing about them.
 - The tracker passes the thread IDs to the agent, so the agent can reply in each thread through a tool call. In a classic workflow, that is the last review step.
-- When the step ends, the tracker checks which threads got a reply and decides what to do with the rest: post a fixed reply without a model (for example a short summary with the commit), or post nothing.
+- When the step ends, or the run stops or fails, the tracker checks which threads got a reply. Every thread without one gets a short note written by the plugin, not by a model: a few lines at most, with the commit or the reason the run stopped. Nobody waits forever on a thread the agent skipped.
 - When more comments arrive while the agent works, the tracker picks per its settings: queue them for the next step, pass them into the running session, or cancel the session and start over with all of them. That is the same plugin choice as D2.
 
 **Why.** Only the tracker knows what a thread is (a line comment on GitHub, a reply file in the folder tracker). It already sees every draft, so it knows which threads were answered without asking the engine.
 
-**Left to build.** The fallback reply for unanswered threads, as a GitHub plugin setting. The queue, steer and cancel choice depends on the message request from D2.
+**Left to build.** The note for skipped threads in the GitHub plugin, also when a run stops or fails. The queue, steer and cancel choice depends on the message request from D2.
 
 **Open detail.** You suggested the plugin could read the run's traces from the end to see which threads were answered. Today it does not need to: the drafts reach the tracker directly when the step ends. Reading traces would matter only for a reply the agent posts directly instead of as a draft, which no runner does today.
 
