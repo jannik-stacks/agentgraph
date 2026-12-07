@@ -402,11 +402,18 @@ describe('registered policy notifications', () => {
 
   it('waits for quiet while retaining a short crossing and latest cleared value', async () => {
     const test = await observe();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     await test.register({ waitMs: 100, maxWaitMs: 500 });
     await test.sample(1);
     await test.sample(0);
     expect(test.notices).toHaveLength(0);
-    await vi.waitFor(() => expect(test.notices).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(99);
+    expect(test.notices).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.notices).toHaveLength(1);
     expect(test.notices[0]!.match).toMatchObject({
       first: { value: 1 },
       latest: { value: 0, matched: false },
