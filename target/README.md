@@ -1,9 +1,9 @@
 # Engine types and seams
 
-From this worktree, start the dev docs and open [the review index](http://127.0.0.1:5197/docs/target-README). Studio takes its strict port from `AGI_PORT`.
+From this worktree, start the dev docs and open [the review index](http://127.0.0.1:5197/docs/target-README). For environment overrides, set `AGI_HOST` or `AGI_PORT` when you omit the matching flag.
 
 ```sh
-AGI_HOST=127.0.0.1 AGI_PORT=5197 NODE_OPTIONS= node studio/dev.ts --auth none --data ~/agentgraph-work/session-notes/engine-domain-audit/studio-target-data
+NODE_OPTIONS= command node studio/dev.ts --host 127.0.0.1 --port 5197 --auth none --data ~/agentgraph-work/session-notes/engine-domain-audit/studio-target-data
 ```
 
 The design starts at `ff52b895`. Any plugin can call the engine action [run.start](names.md#name-run-start) with an instance, workflow name, stable key and text. The plugin decides when and why to start. In the target, the engine is the sole writer of the run. The source keeps its delivery cursor and reply destination.
