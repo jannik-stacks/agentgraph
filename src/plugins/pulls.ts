@@ -1,6 +1,6 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { isRunOn, PositiveInt } from '../event.ts';
 import { Comment, type Event, findBranchPull, type Issue } from './events.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
@@ -70,11 +70,8 @@ export const findNewestBranch = (runs: readonly Run[]) =>
 export const findBranch = (data: string, issue: number) =>
   Effect.map(readRuns(data), runs => findNewestBranch(runs.filter(r => isRunOn(r, issue))));
 
-export const findBranchIssue = (data: string, branch: string) =>
-  Effect.map(
-    readRuns(data),
-    runs => runs.filter(r => r.checkout?.branch === branch).map(r => readIssueNumber(r.subject))[0]
-  );
+export const findBranchSubject = (data: string, branch: string) =>
+  Effect.map(readRuns(data), runs => runs.find(r => r.checkout?.branch === branch)?.subject);
 
 export const runPullRequest = <R extends PluginRequest>(
   request: R,
@@ -88,8 +85,8 @@ export const runPullRequest = <R extends PluginRequest>(
 
 const writeBranchIssueClosed = (data: string, branch: string | undefined) =>
   Effect.gen(function* () {
-    const issue = branch === undefined ? undefined : yield* findBranchIssue(data, branch);
-    return issue === undefined ? [] : yield* runSubjectRequest(SubjectClose, issue, {});
+    const subject = branch === undefined ? undefined : yield* findBranchSubject(data, branch);
+    return subject === undefined ? [] : yield* runSubjectRequest(SubjectClose, subject, {});
   });
 
 export const mergePull = (data: string, issue: number) =>

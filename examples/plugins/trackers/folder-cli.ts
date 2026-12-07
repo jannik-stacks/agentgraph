@@ -1,5 +1,6 @@
 import { basename, dirname } from 'node:path';
 import { Effect, type Layer } from 'effect';
+import { makeSubject } from '../../../src/event.ts';
 import { isBotLogin } from '../../../src/plugins/subjects.ts';
 import type { Graph } from '../../../src/folder.ts';
 import { parseLabelPatch, parseLabels } from '../../../src/labels.ts';
@@ -16,7 +17,7 @@ import {
 } from '../../../src/subjects.ts';
 import {
   findBranch,
-  findBranchIssue,
+  findBranchSubject,
   findPull,
   mergePull,
   PullExport,
@@ -56,10 +57,10 @@ export const writeTriggeringIssue = async (
   return Number(applied.id);
 };
 
-const findPullIssue = (data: string, n: number) =>
+const findPullSubject = (data: string, n: number) =>
   Effect.gen(function* () {
     const pull = findPull(yield* findSubjects(), n, yield* findBranch(data, n));
-    return (pull && (yield* findBranchIssue(data, pull.pull.branch))) ?? n;
+    return (pull && (yield* findBranchSubject(data, pull.pull.branch))) ?? makeSubject((yield* Subjects).tracker, n);
   });
 
 const readNumber = (verb: string, args: string[], host: CliHost) => {
@@ -111,7 +112,7 @@ const local: Record<string, CliVerb> = {
       const n = readNumber('say', args, host);
       const text = args.slice(1).join(' ').trim();
       if (!text) host.fail('say takes text\nsee agi say --help');
-      const issue = await send(host, findPullIssue(host.instance.data, n));
+      const subject = await send(host, findPullSubject(host.instance.data, n));
       await host.prepare('Nothing was posted.');
       const line = flags.line?.at(-1);
       if (line) {
@@ -124,8 +125,8 @@ const local: Record<string, CliVerb> = {
           })
         );
       } else await send(host, runSubjectRequest(SaySubject, n, { text }));
-      if (flags.label) await send(host, writeSubject(issue, { kind: 'label', add: flags.label, remove: [] }));
-      return host.drive(issue);
+      if (flags.label) await send(host, writeSubject(subject, { kind: 'label', add: flags.label, remove: [] }));
+      return host.drive(Number(subject.id));
     },
   },
   review: {
@@ -137,12 +138,12 @@ const local: Record<string, CliVerb> = {
       ];
       if (!verdict) host.fail('review takes approve or changes');
       const n = readNumber('review', args, host);
-      const issue = await send(host, findPullIssue(host.instance.data, n));
+      const subject = await send(host, findPullSubject(host.instance.data, n));
       if (verdict === 'changes_requested') await host.prepare('Nothing was posted.');
       else await host.sync();
       const body = args.slice(2).join(' ').trim();
       await send(host, runPullRequest(PullReview, host.instance.data, n, { kind: verdict, comment: { body } }));
-      if (verdict === 'changes_requested') return host.drive(issue);
+      if (verdict === 'changes_requested') return host.drive(Number(subject.id));
       console.log(`approved #${n}`);
     },
   },

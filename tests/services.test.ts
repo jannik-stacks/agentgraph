@@ -19,11 +19,13 @@ import {
   Subjects,
   makeSubjectsLayer,
   SettleSubject,
+  SubjectClose,
   WriteSubject,
 } from '../src/subjects.ts';
 import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
-import { fileStore } from '../src/store.ts';
+import { fileStore, Store } from '../src/store.ts';
+import { mergePull, PullMerge } from '../src/plugins/pulls.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { writeProposals } from '../src/run/settle.ts';
 import { readHooks, readIssueWithPull } from '../src/run/events.ts';
@@ -357,5 +359,36 @@ it.each(['hook', 'push', 'settle'])('refuses a %s write after switching trackers
     }).pipe(Effect.provide(layer))
   );
   expect(JSON.stringify(result)).toContain('subject owned by plugin previous, which plugin current does not own');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('refuses a merge-driven close after switching trackers', async () => {
+  const data = tmp('branch-close');
+  const branch = 'agentgraph/7';
+  const write = vi.fn(async () => {
+    throw new Error('reached the new tracker');
+  });
+  const merge = vi.fn(async () => ({ base: 'main', head: 'abc', branch }));
+  const registry = await readPlugins([
+    definePlugin({
+      name: 'current',
+      handles: [ReadSubject, SubjectClose],
+      hooks: { 'subject.read': write, 'subject.close': write },
+    }),
+    definePlugin({ name: 'pulls', handles: [PullMerge], hooks: { 'pull.merge': merge } }),
+  ]);
+  const layer = makeSubjectsLayer(
+    { plugin: 'current' },
+    (subject, operation) => registry.openRequests('engine', { data, env: {} }, undefined, subject, operation),
+    request => registry.handlers.has(request._tag)
+  );
+  await Effect.runPromise(
+    Effect.flatMap(Store, store =>
+      store.put({ ...fresh(), subject: { plugin: 'previous', id: '7' }, checkout: { branch, base: 'main' } })
+    ).pipe(Effect.provide(fileStore(data)))
+  );
+  const result = await Effect.runPromise(Effect.flip(mergePull(data, 8)).pipe(Effect.provide(layer)));
+  expect(result.message).toContain('subject owned by plugin previous, which plugin current does not own');
+  expect(merge).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { Effect, Result, Stream } from 'effect';
+import { Effect, Result, Stream, Struct } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { readGit } from '../../git.ts';
 import {
@@ -205,7 +205,7 @@ const follow = (w: Workflow, given: Run, graph: Graph, pull: NonNullable<Issue['
         ].join('\n\n');
         const seed = { onto: { sha: onto, ...(merge && { merge: true as const }) }, feedback: why };
         if (!resolver) return { run: { ...reopened, onto: seed.onto }, outcome: { kind: 'back', why } as const };
-        const resolved = { ...seed, parent: run.id, ...(run.checkout && { checkout: run.checkout }) };
+        const resolved = { ...seed, ...Struct.pick(run, ['subject', 'checkout']), parent: run.id };
         if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
           return { run: current };
       }
