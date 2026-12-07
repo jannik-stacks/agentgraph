@@ -275,7 +275,7 @@ So the engine knows what a time limit is, how to combine two of them, and how to
 
 ### D6. Do plugin commands and pages keep everything they can do today?
 
-**Status.** Decided: yes, nothing is lost.
+**Status.** Decided: nothing is lost. The command shape is yours: each CLI command calls a typed request, and its schema checks the arguments. How a plugin pairs requests with functions is open in [D56](#d56).
 
 **The situation.** A plugin can add a CLI command (such as `agi review 12 changes`) and a Studio page (such as a table of runs). Today both get a `host` object from the engine with helper methods. In the target, that object goes away and commands and pages become ordinary requests to the engine, like every other plugin call. The question is whether anything a command or page can do today gets lost on the way.
 
@@ -1415,7 +1415,7 @@ const readAccess = async (req: IncomingMessage, url: URL, form?: URLSearchParams
 
 ### D52. Who starts Studio?
 
-**Status.** Decided, following D25: the engine starts Studio like any other plugin. Today it does not.
+**Status.** Decided by you: Studio becomes a plugin that the engine starts (D25). You called it the ideal case, not the next step. Today it does not.
 
 **The situation.** Studio is the browser view of the engine. The engine can run with no terminal (for example in Docker Compose). Studio should then come up and go down with it, and reconnect after an engine restart.
 
