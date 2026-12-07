@@ -228,7 +228,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     for (const hook of yield* readHooks(graph)) {
       if (
         !hook.session ||
-        (hook.plugin !== run.subject.plugin && graph.registry.handlers.has(`${hook.plugin}/${ReadSubject._tag}`))
+        (hook.plugin !== run.subject.plugin && graph.registry.handlers.get(ReadSubject._tag)?.plugin === hook.plugin)
       )
         continue;
       const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(

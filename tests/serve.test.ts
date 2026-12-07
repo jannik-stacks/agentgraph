@@ -104,19 +104,36 @@ describe('a plugin listed with container', () => {
     });
   });
 
-  it('routes the reads a served plugin needs to the subject plugin, else to the tracker plugin', async () => {
+  it('serves reads through the sole tracker and refuses foreign subjects', async () => {
     const registry = await readPlugins(
-      [makeTestTracker('alpha', 1), makeTestTracker('beta', 2)],
+      [makeTestTracker('alpha', 1)],
+      { './finder.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const look = (subject?: { plugin: string; id: string }) =>
+      registry
+        .openRequests(
+          'engine',
+          { data, env: {}, repo: 'o/r', tracker: { plugin: 'alpha', as: 'bot' } },
+          undefined,
+          subject
+        )
+        .call(Look, { query: 'q' });
+    expect(await look()).toEqual(['1 by alpha']);
+    expect(await look({ plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
+    await expect(look({ plugin: 'beta', id: '1' })).rejects.toThrow(
+      'plugin finder calls subjects.find for subject owned by plugin beta, which plugin alpha does not own'
+    );
+    const boxed = await readPlugins(
+      [],
       { './finder.ts': { container: true }, './boxed.ts': { container: true } },
       { dir, launch: makeProcessArgs }
     );
-    const look = (plugin: string, subject?: { plugin: string; id: string }) =>
-      registry
-        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin, as: 'bot' } }, undefined, subject)
-        .call(Look, { query: 'q' });
-    expect(await look('beta')).toEqual(['2 by beta']);
-    expect(await look('beta', { plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
-    expect(await look('boxed')).toEqual(['3 by boxed as bot for o/r']);
+    expect(
+      await boxed
+        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin: 'boxed', as: 'bot' } })
+        .call(Look, { query: 'q' })
+    ).toEqual(['3 by boxed as bot for o/r']);
   });
 
   it('refuses a served call whose schema differs from the handler', async () => {

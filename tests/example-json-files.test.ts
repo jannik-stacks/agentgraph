@@ -2,7 +2,6 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
-import { pickTracker } from '../src/services.ts';
 import { FindSubjects, ReadSubject } from '../src/subjects.ts';
 import { ReadEvents } from '../src/plugins/requests.ts';
 import { tmp } from './kit.ts';
@@ -27,7 +26,7 @@ it('serves subjects from one JSON file each', async () => {
   const subject = { plugin: 'json-files', id: '1' };
   const engine = registry.openRequests('engine', { data: dir, env: {}, tracker }, undefined, subject);
 
-  expect(pickTracker(registry)).toEqual({ plugin: 'json-files' });
+  expect(registry.handlers.get(ReadSubject._tag)?.plugin).toBe('json-files');
   expect(await engine.call(ReadSubject, undefined)).toMatchObject({
     number: 1,
     title: 'Crash',

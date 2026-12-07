@@ -54,14 +54,7 @@ import { findRunsWaitingOnPeople, formatInstanceFlags, formatShellWord } from '.
 import { formatNextSteps } from '../src/plugins/next.ts';
 import { runServed, startServed } from './foreground.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
-import {
-  makeTrackerSetup,
-  pickTracker,
-  readConfiguredPlugins,
-  readHostSettings,
-  makeRunner,
-  whyRunnerRefuses,
-} from '../src/services.ts';
+import { makeTrackerSetup, readHostSettings, makeRunner, whyRunnerRefuses } from '../src/services.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, writeStoredRunLabels } from '../src/labels.ts';
 import { formatReason, type RunRecord, isOnSubject } from '../src/record.ts';
@@ -133,7 +126,6 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
 const checkGraph = async (graph: string, i: Instance | undefined) => {
-  const picked = existsSync(graph) && pickTracker(await readConfiguredPlugins(scope.settings.config));
   const problems = await Effect.runPromise(
     Effect.all([readHarnessFile(scope.settings), readConfiguredGraph(graph, scope.settings, i, overrides)]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
@@ -147,7 +139,6 @@ const checkGraph = async (graph: string, i: Instance | undefined) => {
       Effect.provideService(ConfigProvider.ConfigProvider, scope.config)
     )
   );
-  if (picked && 'problem' in picked) problems.push({ path: 'tracker', message: picked.problem });
   for (const p of problems) console.error(`${p.path}: ${p.message}`);
   console.log(problems.length ? `${problems.length} problem(s)` : 'ok');
   process.exit(problems.length ? 1 : 0);

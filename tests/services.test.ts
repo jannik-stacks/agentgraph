@@ -9,12 +9,11 @@ import { Sandbox } from '../src/sandbox.ts';
 import {
   makeProductionLayers,
   makeTrackerSetup,
-  pickTracker,
   readConfiguredPlugins,
   readHostSettings,
   settings,
 } from '../src/services.ts';
-import { findSubjects, Subjects } from '../src/subjects.ts';
+import { findSubjects, ReadSubject, Subjects } from '../src/subjects.ts';
 import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
@@ -96,14 +95,22 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
-const pick = async (plugins: string) => pickTracker(await readConfiguredPlugins(writeConfig(plugins)));
-
 it('picks the one listed tracker and says why it cannot pick', async () => {
-  expect(await pick('folder()')).toEqual({ plugin: 'folder' });
-  expect(await pick('folder(), github()')).toEqual({
-    problem: 'the plugin list has the trackers folder and github; list one',
-  });
-  expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
+  const registry = await readConfiguredPlugins(writeConfig('folder()'));
+  expect(registry.handlers.get(ReadSubject._tag)?.plugin).toBe('folder');
+  await expect(readConfiguredPlugins(writeConfig('folder(), github()'))).rejects.toThrow(
+    /takes one handler, but plugin folder and plugin github both handle it/
+  );
+  await expect(
+    makeTrackerSetup({
+      repo: 'o/r',
+      studio: '',
+      data: tmp('data'),
+      pluginEnv: {},
+      config: writeConfig(''),
+      trackerDir: '',
+    })
+  ).rejects.toThrow('the plugin list has no tracker');
 });
 
 it('confines tracker plugins to their folder', async () => {

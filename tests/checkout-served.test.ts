@@ -51,7 +51,7 @@ const makeTrackerFolder = async (registry: (typeof registries)['served']) => {
   const subjects = makeSubjectsLayer(
     tracker,
     (subject, operation) => registry.openRequests('engine', host, undefined, subject, operation),
-    request => registry.handlers.has(`folder/${request._tag}`)
+    request => registry.handlers.get(request._tag)?.plugin === 'folder'
   );
   const runner = { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) };
   const sandbox = makeSandbox({

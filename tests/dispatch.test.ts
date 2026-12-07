@@ -1,9 +1,10 @@
 import { Record, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
 import '../src/run/watch.ts';
+import { ReadSubject, SaySubject, WriteSubject } from '../src/subjects.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { fakeCall, makeTestHookContext, tmp } from './kit.ts';
@@ -128,6 +129,59 @@ describe('calls across plugins', () => {
       return JSON.parse((answer as { text: string }).text).operation;
     };
     expect(await call()).not.toBe(await call());
+  });
+
+  it.each([ReadSubject, engine.listRuns, engine.listCalls, engine.restoreRuns])(
+    'rejects duplicate $_tag handlers, including engine requests',
+    async request => {
+      const plugin = (name: string) =>
+        definePlugin({ name, handles: [request], hooks: { [request._tag]: async () => undefined } });
+      const plugins = request === ReadSubject ? [plugin('first'), plugin('second')] : [plugin('second')];
+      await expect(readPlugins(plugins)).rejects.toThrow(
+        `${request._tag} takes one handler, but plugin ${request === ReadSubject ? 'first' : 'engine'} and plugin second both handle it`
+      );
+    }
+  );
+
+  it('still refuses a missing subject handler at call time', async () => {
+    const registry = await readPlugins([]);
+    await expect(registry.openRequests('engine', { data, env: {} }).call(ReadSubject, undefined)).rejects.toMatchObject(
+      {
+        _tag: 'Refused',
+        reason: 'plugin engine calls subject.read, which no plugin handles',
+      }
+    );
+  });
+
+  it.each([WriteSubject, SaySubject])('refuses foreign-subject writes before invoking $_tag', async request => {
+    const write = vi.fn(async (payload: Rpc.Payload<typeof WriteSubject> | Rpc.Payload<typeof SaySubject>) =>
+      'proposal' in payload ? { ok: true, proposal: payload.proposal } : undefined
+    );
+    const registry = await readPlugins([
+      definePlugin({
+        name: 'current',
+        handles: [ReadSubject, request],
+        hooks: {
+          'subject.read': async () => {
+            throw new Error('unused');
+          },
+          [request._tag]: write,
+        },
+      }),
+    ]);
+    const open = (plugin: string) =>
+      registry.openRequests('engine', { data, env: {}, tracker: { plugin: 'current' } }, undefined, {
+        plugin,
+        id: '7',
+      });
+    const payload = request === WriteSubject ? { proposal: { kind: 'comment', text: 'hello' } } : { text: 'hello' };
+    await expect(open('previous').call(request, payload as never)).rejects.toMatchObject({
+      _tag: 'Refused',
+      reason: `plugin engine calls ${request._tag} for subject owned by plugin previous, which plugin current does not own`,
+    });
+    expect(write).not.toHaveBeenCalled();
+    await open('current').call(request, payload as never);
+    expect(write).toHaveBeenCalledOnce();
   });
 
   it('fails the load on a second handler', async () => {

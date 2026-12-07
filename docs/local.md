@@ -22,7 +22,7 @@ agi show
 
 Run these commands in the target repository after [GitHub App setup](github.md). Review the copied graph before starting. Open an issue on GitHub and add the `agent:ready` label. The starter implements the issue, runs the repository's npm test script if present, opens a pull request, asks for review, and waits for a human to merge. With a clone, copy `examples/starter`. With `npx`, a missing graph error prints the installed starter path. [Graph selection](reference.md#graph-selection). <!-- code: examples/starter/workflows/issue.md examples/starter/checks/tests.md src/instance.ts#ensureGraph -->
 
-The first command in a repository creates an instance under `~/.agentgraph`. Keep the instance outside temporary folders. The tracker is the one tracker plugin in the [plugin list](plugins.md#trackers). The [folder tracker](plugins.md#the-folder-tracker) keeps issues on disk instead of GitHub. <!-- code: src/instance.ts#ensureInstance src/main.ts#findTemporaryPaths src/services.ts#pickTracker -->
+The first command in a repository creates an instance under `~/.agentgraph`. Keep the instance outside temporary folders. The tracker is the one tracker plugin in the [plugin list](plugins.md#trackers). The [folder tracker](plugins.md#the-folder-tracker) keeps issues on disk instead of GitHub. <!-- code: src/instance.ts#ensureInstance src/main.ts#findTemporaryPaths src/services.ts#makeTrackerSetup -->
 
 ## Local runs
 

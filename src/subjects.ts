@@ -176,8 +176,6 @@ export const SubjectClose = Rpc.make('subject.close', {
   error: TrackerError,
 });
 
-const trackerSpaces = new Set(['subject', 'subjects', 'checkout', 'tracker', 'pull', 'call']);
-export const isRouted = (tag: string) => trackerSpaces.has(tag.split('.')[0]!);
 export type SubjectFilter = Rpc.Payload<typeof FindSubjects>;
 
 type Sent<R extends PluginRequest> = Effect.Effect<Rpc.Success<R>, TrackerError>;
