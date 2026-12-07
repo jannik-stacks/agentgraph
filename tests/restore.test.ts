@@ -27,7 +27,7 @@ const graph = { ...small, workflows: { issue: flow } };
 const ended = (id: string, at: string) => ({ ...fresh(), id, status: 'done' as const, ended: at });
 const asks = (session: string, question: string) => [start(session), reply({ kind: 'ask', question })];
 
-it('rebuilds a parked run from the tracker after the data folder is lost, and goes on at its step', async () => {
+it('still restores a parked checkpoint but refuses execution when its definition was lost', async () => {
   const where = world();
   writeIssueAt(issuePath(where.tracker, 7, 'events.jsonl'), '');
   say(where, {
@@ -53,7 +53,7 @@ it('rebuilds a parked run from the tracker after the data folder is lost, and go
   say(where, comment(7, 'morgan', true, '/agent hello', '2099-01-01T00:00:01.000Z'));
   const { specs, run } = services(where, [asks('c', 'Which file?')]);
   await takeStarts(where, run, graph);
-  await run(scanIssuesAndRunningRuns(graph));
+  await expect(run(scanIssuesAndRunningRuns(graph))).rejects.toThrow('saved workflow definition is missing');
 
   const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
   const said = (n: number) =>
@@ -62,10 +62,10 @@ it('rebuilds a parked run from the tracker after the data folder is lost, and go
       .filter(Boolean)
       .flatMap(line => (JSON.parse(line) as Event).comment?.body.split('\n')[0] ?? []);
   expect([runs.map(r => [r.id, r.step, r.status, r.answers]), specs.map(s => s.resume), said(7), said(8)]).toEqual([
-    [[asked!.id, 'implement', 'waiting', [{ question: '', answer: 'hello' }]]],
-    [undefined],
-    ['/agent hello'],
-    ['@morgan Hello or hi?', '@morgan Which file?'],
+    [[asked!.id, 'implement', 'waiting', undefined]],
+    [],
+    ['/agent hello', expect.stringContaining('saved workflow definition is missing')],
+    ['@morgan Hello or hi?'],
   ]);
 });
 
@@ -85,8 +85,9 @@ it('skips a given record that does not decode, and replaces a stored one that do
   });
   const { specs, run } = services(where, []);
   await takeStarts(where, run, graph);
-  await run(scanIssuesAndRunningRuns(graph));
+  await expect(run(scanIssuesAndRunningRuns(graph))).rejects.toThrow('saved workflow definition is missing');
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
+  expect(runs.map(run => run.definition)).toEqual([undefined]);
   expect([runs.map(r => [r.id, r.status, r.tries]), specs.length]).toEqual([[[parked.id, 'waiting', 0]], 0]);
 });
 
@@ -126,7 +127,7 @@ it('publishes the newest ended run and ended runs with pending checks, at their 
   mkdirSync(where.data);
   const { specs, run } = services(where, []);
   await takeStarts(where, run, checked);
-  await run(scanIssuesAndRunningRuns(checked));
+  await expect(run(scanIssuesAndRunningRuns(checked))).rejects.toThrow('saved workflow definition is missing');
   const runs = await run(Effect.flatMap(Store, s => s.listRecords()));
   expect([
     published.map(r => [r.id, r.waiting]).toSorted(),
