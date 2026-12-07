@@ -12,7 +12,7 @@ import {
   type CheckResult,
 } from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
-import type { Graph } from '../folder.ts';
+import { makeRunGraph, type Graph } from '../folder.ts';
 import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import { type Step, formatParagraphs } from '../workflow.ts';
@@ -466,18 +466,63 @@ export const runChecksOnEndedRun = (
     }
   });
 
+export const runPendingChecks = (graph: Graph, accepted: RunRecord) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const request = accepted.checkRequest;
+    const definition = request?.definition ?? accepted.definition;
+    const saved = yield* readRunGraph(graph, { id: accepted.id, ...(definition && { definition }) });
+    const completed = new Set(
+      request
+        ? (yield* store.readChecks(accepted.id))
+            .slice(request.after)
+            .filter(
+              entry =>
+                entry.item === undefined &&
+                entry.later &&
+                entry.version === (saved.checks[entry.check.check]?.version ?? '')
+            )
+            .map(entry => entry.check.check)
+        : []
+    );
+    let run = accepted;
+    const settled = (name: string) => {
+      const { pendingChecks = [], checkRequest, ...rest } = run;
+      const left = pendingChecks.filter(check => check !== name);
+      run = { ...rest, ...(left.length && { pendingChecks: left, ...(checkRequest && { checkRequest }) }) };
+      return store.put(run);
+    };
+    for (const name of accepted.pendingChecks ?? []) if (completed.has(name)) yield* settled(name);
+    if (run.pendingChecks?.length)
+      yield* runChecksOnEndedRun(request ? saved : makeRunGraph(saved, run), run, run.pendingChecks, {
+        ...(request && { later: true as const }),
+        settled,
+      });
+    return { run, graph: saved };
+  });
+
 export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
   Effect.gen(function* () {
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
-    const run = yield* store.getRecord(id);
+    let run = yield* store.getRecord(id);
     if (!run?.ended || run.archived) return;
+    const ended = run.ended;
+    if (run.pendingChecks?.length) run = (yield* runPendingChecks(graph, run)).run;
     const saved = run.workflow === 'import' ? graph : yield* readRunGraph(graph, run);
-    const after = (yield* store.readChecks(id)).filter(e => e.at >= run.ended! && !e.item);
+    const history = yield* store.readChecks(id);
+    const after = history.filter(entry => entry.at >= ended && !entry.item);
     const due = names.filter(
-      name => !after.some(e => e.check.check === name && e.version === saved.checks[name]?.version)
+      name => !after.some(entry => entry.check.check === name && entry.version === saved.checks[name]?.version)
     );
     if (due.length === 0) return;
-    yield* runChecksOnEndedRun(saved, run, due, { later: true });
-    return run;
+    if (!saved.definition)
+      return yield* new StoreError({ path: id, cause: new Error('loaded check definition is missing') });
+    run = {
+      ...run,
+      pendingChecks: due,
+      checkRequest: { after: history.length, ...(run.workflow === 'import' && { definition: saved.definition }) },
+    };
+    yield* store.put(run);
+    return (yield* runPendingChecks(saved, run)).run;
   }).pipe(Effect.scoped);

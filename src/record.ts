@@ -84,6 +84,9 @@ export const Checkpoint = Schema.Struct({
 });
 
 const RunFields = {
+  checkRequest: Schema.optionalKey(
+    Schema.Struct({ after: NonNegativeInt, definition: Schema.optionalKey(GraphDefinition) })
+  ),
   definition: Schema.optionalKey(GraphDefinition),
   ...Checkpoint.fields,
   title: OptionalText,
