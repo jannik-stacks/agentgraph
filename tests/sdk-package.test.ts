@@ -83,7 +83,6 @@ console.log(JSON.stringify([plugin.name, [...lines], typeof RunCommand, typeof S
         '--moduleResolution',
         'nodenext',
         '--strict',
-        '--skipLibCheck',
         '--types',
         'node',
         '--outDir',

@@ -16,7 +16,7 @@ import {
   Exit,
   type JsonSchema,
   Layer,
-  Record,
+  Record as Dict,
   Schema,
   Scope,
   SchemaRepresentation,
@@ -51,7 +51,7 @@ registerHooks({
 });
 
 type WireRun = (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => Promise<unknown>;
-type WireRequests = Record.ReadonlyRecord<string, { stream?: true }>;
+type WireRequests = Dict.ReadonlyRecord<string, { stream?: true }>;
 
 export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
@@ -104,7 +104,7 @@ type GroupLaunch = {
 
 const makeWireGroup = (requests: WireRequests) =>
   RpcGroup.make(
-    ...Record.collect(requests, (tag, { stream }) => {
+    ...Dict.collect(requests, (tag, { stream }) => {
       const fields = { payload: Schema.Any, error: Schema.Any };
       return stream
         ? Rpc.make(tag, { ...fields, success: Schema.Any, stream: true })
@@ -118,9 +118,9 @@ const settle = (promise: Promise<unknown>) =>
     (error: unknown) => (error instanceof RequestFailure ? Exit.fail(error.failure) : Exit.die(error))
   );
 
-export const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
+export const makeWireHandler = (requests: Dict.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
   const group = makeWireGroup(requests);
-  const handlers = Record.map(
+  const handlers = Dict.map(
     requests,
     ({ stream, run }) =>
       (payload: unknown, { headers }: { headers: Record<string, string> }) => {
@@ -318,7 +318,7 @@ const openGroup = async (
     cwd: readWorkdir(files),
     env: {
       PATH: process.env.PATH ?? '',
-      ...Record.fromEntries(
+      ...Dict.fromEntries(
         (container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))
       ),
       AGENTGRAPH_PLUGIN_SECRET: secret,
@@ -358,13 +358,13 @@ const openGroup = async (
     if (known && !isDeepStrictEqual(descriptions, known))
       throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
     for (const { name, handles } of descriptions)
-      for (const [tag, { digest }] of Record.toEntries(handles))
+      for (const [tag, { digest }] of Dict.toEntries(handles))
         if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
           throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);
     const handles = descriptions.flatMap(({ name, handles }) =>
-      Record.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
+      Dict.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
     );
-    const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
+    const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Dict.fromEntries(handles));
     const calls = new Map<string, RequestHost>();
     const transfers = new Map<string, Map<string, { received: () => Promise<void>; discard: () => void }>>();
     const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
@@ -457,16 +457,16 @@ const makeServedPlugin = (
         group.transfers.delete(call);
       });
     };
-  const on = Record.fromEntries(
-    Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
+  const on = Dict.fromEntries(
+    Dict.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
   );
   return {
     name,
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
-    ...(!Record.isEmptyRecord(on) && { on }),
-    handles: Record.fromEntries(
-      Record.collect(handles, (tag, handle) =>
+    ...(!Dict.isEmptyRecord(on) && { on }),
+    handles: Dict.fromEntries(
+      Dict.collect(handles, (tag, handle) =>
         Object.hasOwn(sent, tag) ? [] : [[tag, { ...handle, hook: send(tag) }] as const]
       ).flat()
     ),

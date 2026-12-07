@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Effect, Layer, Scope } from 'effect';
-import { Predicate, Record, Result, Schema, SchemaRepresentation, Struct } from 'effect';
+import { Predicate, Record as Dict, Result, Schema, SchemaRepresentation, Struct } from 'effect';
 import type { SandboxRunner } from './runner.ts';
 import type { Rpc } from 'effect/rpc';
 import type { KeyClaim, KeyLocation } from './keys.ts';
@@ -183,11 +183,11 @@ export const makeHandler = <R extends PluginRequest>(
 
 export const definePlugin = <
   const N extends string,
-  K extends Record.ReadonlyRecord<string, PluginKey> = Record<never, never>,
+  K extends Dict.ReadonlyRecord<string, PluginKey> = Record<never, never>,
   D = unknown,
   I = D,
   H extends readonly PluginRequest[] = [],
-  T extends Record.ReadonlyRecord<string, unknown> = Record<never, never>,
+  T extends Dict.ReadonlyRecord<string, unknown> = Record<never, never>,
 >(
   plugin: {
     name: N;
@@ -207,17 +207,14 @@ export const definePlugin = <
   } & (Record<never, never> extends K ? { keys?: K } : { keys: K })
 ) => {
   const { name, keys = {}, handles = [], hooks = {} } = plugin;
-  const tools = (plugin.tools ?? {}) as Record.ReadonlyRecord<string, PluginTool<unknown, RequestContext<K>>>;
-  const own: Record.ReadonlyRecord<string, PluginKey> = keys;
-  for (const [key, value] of Record.toEntries(own))
+  const tools = (plugin.tools ?? {}) as Dict.ReadonlyRecord<string, PluginTool<unknown, RequestContext<K>>>;
+  const own: Dict.ReadonlyRecord<string, PluginKey> = keys;
+  for (const [key, value] of Dict.toEntries(own))
     if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
       throw new Error(`plugin ${name}: key ${key} cannot sit in workflow or step; use the key ${name}`);
   const declared = new Map(handles.map(request => [request._tag, request]));
   if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
-  const given = Record.filter(
-    hooks as Record.ReadonlyRecord<string, RequestHook | undefined>,
-    Predicate.isNotUndefined
-  );
+  const given = Dict.filter(hooks as Dict.ReadonlyRecord<string, RequestHook | undefined>, Predicate.isNotUndefined);
   for (const request of declared.keys())
     if (!Object.hasOwn(given, request)) throw new Error(`plugin ${name} lists ${request} in handles without a hook`);
   const open = async (host: RequestHost, tag?: string) => ({
@@ -234,9 +231,9 @@ export const definePlugin = <
       'write',
     ]),
     ...(host.claim && { claim: host.claim }),
-    keys: Record.fromEntries(
+    keys: Dict.fromEntries(
       await Promise.all(
-        Record.collect(tag === 'instances.changed' ? Record.filter(own, Schema.isSchema) : own, async (key, value) => {
+        Dict.collect(tag === 'instances.changed' ? Dict.filter(own, Schema.isSchema) : own, async (key, value) => {
           if (Schema.isSchema(value)) return [key, host.settings] as const;
           if (!value.at.some(at => at !== 'on' && wrapping.has(at))) return [key, undefined] as const;
           const found = key === name ? host.key : await host.claim?.('settings', '', key);
@@ -247,7 +244,7 @@ export const definePlugin = <
   });
   const on: Partial<Record<(typeof sent)[keyof typeof sent]['hook'], RequestHook>> = {};
   const handlers: Record<string, typeof Handle.Type & { hook: RequestHook }> = { ...plugin.handlers };
-  for (const [tag, hook] of Record.toEntries(given)) {
+  for (const [tag, hook] of Dict.toEntries(given)) {
     const shipped = Object.hasOwn(sent, tag) ? sent[tag as keyof typeof sent] : undefined;
     const request = shipped?.request ?? declared.get(tag);
     if (!request) throw new Error(`plugin ${name} hooks ${tag}; list its request in handles`);
@@ -260,12 +257,12 @@ export const definePlugin = <
   }
   for (const tool of Object.keys(tools))
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(tool)) throw new Error(`plugin ${name}: invalid tool name ${tool}`);
-  if (!Record.isEmptyRecord(tools) && Object.hasOwn(handlers, CallTool._tag))
+  if (!Dict.isEmptyRecord(tools) && Object.hasOwn(handlers, CallTool._tag))
     throw new Error(`plugin ${name} handles ${CallTool._tag} twice`);
-  if (!Record.isEmptyRecord(tools))
+  if (!Dict.isEmptyRecord(tools))
     handlers[CallTool._tag] = {
       ...describeRequest(CallTool),
-      tools: Record.map(tools, t => ({
+      tools: Dict.map(tools, t => ({
         description: t.description,
         input: makeJsonSchema(t.input) as Record<string, unknown>,
       })),
@@ -293,7 +290,7 @@ export const definePlugin = <
         async () => {}
       ),
     };
-  const claims: (Omit<KeyClaim, 'plugin' | 'at'> & { at: KeyLocation | 'on' })[] = Record.collect(own, (key, value) =>
+  const claims: (Omit<KeyClaim, 'plugin' | 'at'> & { at: KeyLocation | 'on' })[] = Dict.collect(own, (key, value) =>
     Schema.isSchema(value) ? [] : value.at.map(at => ({ at, key, schema: value.schema }))
   ).flat();
   return {
@@ -305,7 +302,7 @@ export const definePlugin = <
     ...(Schema.isSchema(own[name]) && { settingsSchema: own[name] }),
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
-    ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
+    ...(!Dict.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };
 
