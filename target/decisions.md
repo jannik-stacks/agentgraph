@@ -18,6 +18,16 @@ Every section starts with a status:
 
 **Today.** A start can carry a [key](names.md#name-key), the ID of the command that asked for it. [src/run/instruction.ts:84](../src/run/instruction.ts#L84) The engine saves the key with the run. When a start arrives with a key it already knows, the engine returns the existing run instead of making a new one. There is one gap. The engine only compares the text and files of the two starts while the run is still being set up. Once the run is set up, a second start with the same key but different text quietly gets the old run back. [src/run/start.ts:116-121](../src/run/start.ts#L116)
 
+```ts
+// `before` is only read while the run is still pending setup
+const before = known?.pendingStart && (yield* readStartSetup(store.getRunDir(known.id)));
+if (before && !isDeepStrictEqual(wanted(before), wanted(setup)))
+  return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
+if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
+```
+
+**Example.** A chat plugin starts a run when someone types `/fix 7 the login button is broken`. It calls `run.start` with key `chat-9921` and crashes before it saves the reply. After its restart it sends the same call again and gets run 31 back, so issue 7 still has one run. Now say a bug makes it resend key `chat-9921` with different text. Today that quietly returns run 31 once setup is done. With the decision, it fails with "start chat-9921 was asked before with other files or text", so the bug shows up.
+
 **Decision.** Every start must carry a key. The same key with the same text and files returns the existing run. The same key with different text or files is refused, at any point in the run's life.
 
 **Why.** One rule with no exceptions. An optional key would need a second path for starts without one, and that path could not tell a retry from a new request.
@@ -46,6 +56,13 @@ These are the cases today:
 
 The tracker reads the comment from GitHub or the folder and hands it to the engine. Then the engine itself looks up `comment` in the workflow and decides what the comment does. [src/verbs.ts:149-159](../src/verbs.ts#L149) That is the leak: the meaning of a comment is split between the tracker and the engine, so changing it means changing both.
 
+```ts
+// engine code, reading a YAML key that a plugin registered
+const policy = w.on.comment as Move | undefined;
+const move = (policy === 'pass' || policy === 'back') && !human ? 'answer' : (policy ?? 'answer');
+if (move === 'none' || isRunDone(run)) return undefined;
+```
+
 **Options.**
 
 - **A. The tracker decides.** The tracker plugin owns the `comment` key and its values, reads the comment, and sends the engine an explicit request: answer, pass, back or stop. The engine never reads `comment`. It still checks that the author is trusted, that the run is free to change, and that pass and back only happen while the run waits for a person.
@@ -65,6 +82,13 @@ The tracker reads the comment from GitHub or the folder and hands it to the engi
 
 **Today.** When a comment arrives, the tracker writes down where its thread is, in the tracker's own files. When the run's answer is ready, the tracker looks that up and posts in the thread. If the saved thread is missing, the tracker refuses to post and the run reports "reply target is missing", so the answer never lands in the wrong place. The run itself only stores which comments it is answering, not where their threads are. [src/plugins/replies.ts:15-30](../src/plugins/replies.ts#L15), [src/plugins/subjects.ts:371](../src/plugins/subjects.ts#L371)
 
+```ts
+// tracker: on arrival, save the thread under a file named after issue and comment
+await writeFileUnder(dir, getPath(issue, c.id), JSON.stringify({ under }));
+// tracker: when posting, a missing file means "do not guess"
+if (target.under === null) return { proposal, ok: false, reason: 'reply target is missing' };
+```
+
 **Options.**
 
 - **A. Keep it with the tracker.** The tracker keeps saving the thread in its own files and refuses to post when it is missing. Nothing changes.
@@ -82,6 +106,19 @@ The tracker reads the comment from GitHub or the folder and hands it to the engi
 
 **Today.** Both work, from the same plugin code. In the settings, a plugin with no `container` or `group` key loads inside the engine. A plugin with one of those keys runs in its own process or container, and several plugins can share one with the same `group`. [src/plugin.ts:140-165](../src/plugin.ts#L140)
 
+```yaml
+plugins:
+  limits: {}                    # inside the engine
+  ./plugins/notes.ts:           # its own container, can read only /srv/notes
+    container: { network_mode: bridge, environment: [NOTES_TOKEN], volumes: ['/srv/notes:/srv/notes:ro'] }
+  ./plugins/links.ts:           # links and feeds share one process
+    group: web
+  ./plugins/feeds.ts:
+    group: web
+```
+
+**Example.** The `limits` plugin only reads usage numbers, so it runs inside the engine at no cost. A notes plugin needs a token and one folder on the server, so the operator puts it in a container that sees only that folder and that token.
+
 **Decision.** Keep both. The same plugin code runs in either place, and the settings choose where.
 
 **Why.** It is already built, and the choice belongs to whoever runs the engine, not to the plugin author. Allowing only separate processes would make every small plugin pay for a process boundary.
@@ -92,19 +129,28 @@ The tracker reads the comment from GitHub or the folder and hands it to the engi
 
 **The situation.** Plugins answer named requests. For example, [subject.read](names.md#name-subject-read) asks the plugin that owns a work item for the issue's title, text and comments. If two plugins both answered it, say a GitHub tracker and a folder tracker, the engine would not know whose answer to use, or where a reply should go.
 
-**Today.** A second plugin that registers the same request fails when the engine loads, and the error names both plugins. Every run saves which plugin owns its work item. A write for that run, such as posting a comment, goes only to that plugin, and the engine refuses it otherwise. [src/dispatch.ts:25](../src/dispatch.ts#L25), [src/dispatch.ts:52](../src/dispatch.ts#L52) Settings still name one tracker, and the engine falls back to it when a run has no saved owner.
+**Today.** A second plugin that registers the same request fails when the engine loads, and the error names both plugins. Every run saves which plugin owns its work item. A write for that run, such as posting a comment, goes only to that plugin, and the engine refuses it otherwise. [src/dispatch.ts:25](../src/dispatch.ts#L25), [src/dispatch.ts:52](../src/dispatch.ts#L52) No setting names the tracker. The engine treats whichever plugin answers `subject.read` as "the tracker" and checks writes against it. [src/dispatch.ts:41](../src/dispatch.ts#L41)
+
+```ts
+// load time: a second handler for the same request stops the engine
+if (known) throw new Error(`${request} takes one handler, but plugin ${known.plugin} and plugin ${name} both handle it`);
+// call time: "the tracker" is whoever answers subject.read
+const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
+```
+
+**Example.** A team tracks bugs in GitHub and small chores in a folder. They load the GitHub tracker and the folder tracker together. Today the engine refuses to start: both answer `subject.read`. With the decision, they add one small plugin that answers `subject.read` by asking whichever source owns the work item. Run 40 belongs to GitHub, so its comments go to GitHub. A bug in the folder plugin cannot post to it.
 
 **Decision.**
 
 - One plugin per request name. A duplicate fails at load.
 - To use two sources, such as GitHub issues and a folder, you write one small plugin that asks both and answers once.
 - Each source plugin reads its own instance files and reports when it is ready.
-- The single tracker setting goes away, together with the fallback to it.
+- "The tracker" stops being a special plugin. Every write goes to the plugin that owns the run's work item.
 - A write is refused when the run belongs to a different plugin.
 
 **Built.** The duplicate check and the refused writes.
 
-**Left to build.** An example plugin that combines two sources, the per-plugin instance files and readiness report (the plan task defines exactly what readiness means), and removing the single tracker setting.
+**Left to build.** An example plugin that combines two sources, the per-plugin instance files and readiness report (the plan task defines exactly what readiness means), and making "the tracker" an ordinary plugin.
 
 <a id="c1-should-local-admission-policies-form-a-chain"></a>
 
