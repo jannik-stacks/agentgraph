@@ -122,7 +122,7 @@ export const startRunTools = (
               Effect.runPromise(
                 at.write({ at: new Date().toISOString(), step: at.step, sessionEvent: event, key: at.key })
               ),
-            { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: at.key },
+            { session: at.key },
             route,
             Object.values(host.env).flatMap(value => (value ? [value] : []))
           );

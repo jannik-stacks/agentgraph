@@ -4,11 +4,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { rmSync } from 'node:fs';
-import { Effect, Schema } from 'effect';
+import { Schema } from 'effect';
 import { makeIssueSubject, makeRun, serveTestTool, tmp } from './kit.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
-import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
 
 const endpoints: Awaited<ReturnType<typeof startTools>>[] = [];
@@ -32,13 +31,7 @@ const startServed = async (
     { issues: { ...entry, ...shown } },
     context,
     trace,
-    {
-      save: (bytes, signal) =>
-        Effect.runPromise(
-          Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(dir)))
-        ),
-      session: 'test-session',
-    },
+    { session: 'test-session' },
     route,
     hidden,
     timeout
@@ -510,6 +503,9 @@ it('delivers an uploaded image to a served tool before recording its receipt', a
   );
   const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
   let rejectReceipt = false;
+  let holdReceipt = false;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const endpoint = await startTools(
     { image: registry.tools['tooled.image']! },
     {
@@ -525,17 +521,15 @@ it('delivers an uploaded image to a served tool before recording its receipt', a
         };
       },
     },
-    event => {
+    async event => {
+      if (holdReceipt && event.name === 'file_read') {
+        entered.resolve();
+        await release.promise;
+      }
       if (rejectReceipt && event.name === 'file_read') throw new Error('receipt unavailable');
       trace.push(event);
     },
-    {
-      save: (bytes, signal) =>
-        Effect.runPromise(
-          Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(dir)))
-        ),
-      session: 's1',
-    }
+    { session: 's1' }
   );
   endpoints.push(endpoint);
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
@@ -607,6 +601,37 @@ it('delivers an uploaded image to a served tool before recording its receipt', a
   expect(await retry.json()).toMatchObject({
     result: { isError: true, content: [{ text: expect.stringContaining('unknown, expired or outside this session') }] },
   });
+  const third = await readLocalHttp(`${endpoint.url}/files`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${endpoint.secret}` },
+    body: bytes,
+  });
+  const cancelledRef = await third.text();
+  holdReceipt = true;
+  const controller = new AbortController();
+  const cancelled = readLocalHttp(endpoint.url, {
+    method: 'POST',
+    signal: controller.signal,
+    headers: {
+      Authorization: `Bearer ${endpoint.secret}`,
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'image', arguments: { query: cancelledRef } },
+    }),
+  }).catch(() => undefined);
+  await entered.promise;
+  controller.abort();
+  rejectReceipt = true;
+  release.resolve();
+  await cancelled;
+  endpoints.splice(endpoints.indexOf(endpoint), 1);
+  await endpoint.close();
+  expect(trace.filter(event => event.name === 'file_read')).toHaveLength(1);
 });
 
 it('counts binary chunks before a lying Content-Length finishes', async () => {

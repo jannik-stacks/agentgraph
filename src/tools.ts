@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { hash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -42,7 +42,7 @@ const magicBytes = [
 
 const makeFiles = (
   trace: (event: Extract<SessionEvent, { type: 'tool' }>) => void | Promise<void>,
-  { save, session }: { save: (bytes: Uint8Array, signal: AbortSignal) => Promise<string>; session: string }
+  { session }: { session: string }
 ) => {
   const note = (action: 'put' | 'read', input: Record<string, unknown>) =>
     trace({ type: 'tool', id: randomUUID(), name: `file_${action}`, input: { ...input, session }, ok: true });
@@ -117,11 +117,11 @@ const makeFiles = (
         const ref = `file_${randomBytes(32).toString('hex')}`;
         total += size;
         try {
-          const hash = await save(bytes, signal);
+          const digest = hash('sha256', bytes, 'hex');
           ensureOpen(signal);
-          await note('put', { ref, bytes: size, type, hash });
+          await note('put', { ref, bytes: size, type, hash: digest });
           ensureOpen(signal);
-          files.set(ref, { bytes, type, hash });
+          files.set(ref, { bytes, type, hash: digest });
           return ref;
         } catch (error) {
           if (!closed) total -= size;
