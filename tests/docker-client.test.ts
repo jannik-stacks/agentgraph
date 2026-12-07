@@ -161,6 +161,32 @@ describe('docker with a stand-in docker client', () => {
     expect(networks).toContain(`network rm ${name}`);
   });
 
+  it('connects an open network command to its tool relay', async () => {
+    const before = read(`${log}.all`).length;
+    const connected = read(`${log}.network`).length;
+    const exit = await use(layer, s =>
+      s.exec(
+        command(tmp('work'), {
+          network: 'open',
+          tools: { url: 'http://tools-open.internal:4321/run', host: '127.0.0.1' },
+        })
+      )
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    const lines = read(`${log}.all`).slice(before).split('\n');
+    const networks = read(`${log}.network`).slice(connected).split('\n');
+    const relay = /--name (agentgraph-tools-[a-f0-9]+)/.exec(
+      lines.find(line => line.includes('--entrypoint socat'))!
+    )![1]!;
+    const box = lines.find(line => line.includes(' --init '))!;
+    const name = `${/--name (agentgraph-[a-f0-9]+)/.exec(box)![1]!}-tools`;
+    const owned = `--label agentgraph.layer=${startHeartbeat()}`;
+    expect(networks).toContain(`network create --label com.docker.compose.project=agentgraph ${owned} ${name}`);
+    expect(networks).toContain(`network connect --alias tools-open.internal ${name} ${relay}`);
+    expect(box).toContain(`--network ${name} `);
+    expect(networks).toContain(`network rm ${name}`);
+  });
+
   it.each([
     ['timeout', 'tools-session.internal', ['-c', 'sleep'], false, true],
     ['connection failure', 'tools-fail.internal', ['-c', 'echo hi'], false, true],
