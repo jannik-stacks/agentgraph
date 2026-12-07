@@ -75,8 +75,8 @@ export const PolicyWatch = Schema.Struct({
       input: JsonValue,
       debounce: Schema.optionalKey(
         Schema.Struct({
-          waitMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-          maxWaitMs: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+          waitMs: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2147483647 })),
+          maxWaitMs: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2147483647 })),
         }).check(
           Schema.makeFilter(value => value.maxWaitMs >= value.waitMs || 'maxWaitMs must be at least waitMs', {
             representation: { id: 'debounce-order', payload: {} },

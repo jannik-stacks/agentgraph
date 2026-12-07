@@ -6,7 +6,7 @@ import { parseJson, readRecordSync } from '../read.ts';
 import { Store, StoreError, startTraceWatch, writeFileAtomic } from '../store.ts';
 import { SessionStop } from '../schemas.ts';
 import type { RequestHost } from '../requests.ts';
-import { readTotal } from './totals.ts';
+import { readTotal, readTotalTail, Total } from './totals.ts';
 
 const Registration = PolicyWatch.mapFields(fields => ({
   ...fields,
@@ -15,7 +15,7 @@ const Registration = PolicyWatch.mapFields(fields => ({
   revision: Schema.NonEmptyString,
   scope: Schema.optionalKey(Schema.Struct({ instance: Schema.NonEmptyString, run: Schema.NonEmptyString })),
   observed: Schema.optionalKey(
-    Schema.Struct({ position: Schema.String, matched: Schema.Boolean, value: Schema.Finite })
+    Schema.Struct({ total: Total, matched: Schema.Boolean, value: Schema.optionalKey(Schema.Finite) })
   ),
   notice: Schema.optionalKey(PolicyMatch),
 }));
@@ -78,7 +78,7 @@ const comparisons = {
 export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
   Effect.gen(function* () {
     const dir = (yield* Store).getRunDir(id);
-    for (;;) {
+    retry: for (;;) {
       const saved = yield* Effect.try({
         try: () => readWatches(dir),
         catch: cause => new StoreError({ path: dir, cause }),
@@ -97,15 +97,24 @@ export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
         if ('command' in watch.action) {
           if (!known) waits.push(`${watch.owner}/${watch.key}: measurement unavailable`);
           else if (matched) waits.push(watch.action.why);
-        } else if (known && watch.scope) {
-          const position = JSON.stringify([total.read, pending.length]);
-          if (position !== watch.observed?.position && value !== watch.observed?.value) {
-            const current = readWatches(dir);
-            const at = current.findIndex(item => item.revision === watch.revision);
-            if (at >= 0) {
-              const record = current[at]!;
+        } else if (watch.scope) {
+          const samples: Record<string, unknown>[] = [];
+          const next = watch.observed
+            ? yield* readTotalTail(dir, watch.observed.total, sample => samples.push(sample))
+            : total;
+          if (!watch.observed) samples.push(total.value);
+          const current = readWatches(dir);
+          const at = current.findIndex(item => item.revision === watch.revision);
+          if (at >= 0) {
+            let record = current[at]!;
+            if (JSON.stringify(record.observed) !== JSON.stringify(watch.observed)) continue retry;
+            for (const sample of samples) {
+              const observed = sample.value ?? (['sum', 'count'].includes(when.measure.op) ? 0 : undefined);
+              if (typeof observed !== 'number' || !Number.isFinite(observed) || observed === record.observed?.value)
+                continue;
+              const matches = comparisons[when.comparison](observed, when.value);
+              const crossing = matches && !record.observed?.matched;
               const now = new Date().toISOString();
-              const crossing = matched && !record.observed?.matched;
               const notice =
                 record.notice ??
                 (crossing
@@ -115,25 +124,26 @@ export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
                       sequence: 0,
                       key: watch.key,
                       revision: watch.revision,
-                      first: { at: now, value },
-                      latest: { at: now, value, matched },
+                      first: { at: now, value: observed },
+                      latest: { at: now, value: observed, matched: matches },
                       crossings: 0,
                     }
                   : undefined);
-              current[at] = {
-                ...record,
-                observed: { position, matched, value },
+              Object.assign(record, {
+                observed: { total: next, matched: matches, value: observed },
                 ...(notice && {
                   notice: {
                     ...notice,
                     sequence: notice.sequence + 1,
-                    latest: { at: now, value, matched },
+                    latest: { at: now, value: observed, matched: matches },
                     crossings: notice.crossings + Number(crossing),
                   },
                 }),
-              };
-              writeFileAtomic(getWatchPath(dir), current);
+              });
             }
+            record = { ...record, observed: { matched: false, ...record.observed, total: next } };
+            current[at] = record;
+            writeFileAtomic(getWatchPath(dir), current);
           }
           scheduleNotice(dir, watch.revision);
         }

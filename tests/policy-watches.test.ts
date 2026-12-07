@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Exit, Schema, Stream } from 'effect';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -343,6 +343,48 @@ const observe = async () => {
 };
 
 describe('registered policy notifications', () => {
+  it('retains a crossing and clear written in one trace batch', async () => {
+    const test = await observe();
+    await test.register();
+    await test.run(
+      Effect.flatMap(Store, store =>
+        store.trace(
+          'run-7',
+          { at: new Date().toISOString(), step: 'triage', plugin: 'fixture', data: { spent: 1 } },
+          { at: new Date().toISOString(), step: 'triage', plugin: 'fixture', data: { spent: 0 } }
+        )
+      )
+    );
+    await vi.waitFor(() => expect(test.notices).toHaveLength(1));
+    expect(test.notices[0]!.match).toMatchObject({
+      first: { value: 1 },
+      latest: { value: 0, matched: false },
+      crossings: 1,
+    });
+  });
+
+  it('replays a crossing and clear recorded while the observer is disconnected', async () => {
+    const test = await observe();
+    await test.register();
+    const entries = [1, 0].map(spent => ({
+      at: new Date().toISOString(),
+      step: 'triage',
+      plugin: 'fixture',
+      data: { spent },
+    }));
+    appendFileSync(
+      join(test.where.data, 'run-7', 'trace.jsonl'),
+      entries.map(entry => JSON.stringify(entry)).join('\n') + '\n'
+    );
+    await test.register();
+    await vi.waitFor(() => expect(test.notices).toHaveLength(1));
+    expect(test.notices[0]!.match).toMatchObject({
+      first: { value: 1 },
+      latest: { value: 0, matched: false },
+      crossings: 1,
+    });
+  });
+
   it('delivers an initial match once, rearms, and leaves admission unblocked', async () => {
     const test = await observe();
     await test.sample(1);
@@ -429,11 +471,12 @@ describe('registered policy notifications', () => {
         await call(engine.writeTrace, { id: 'run-7', instance: 'restart', data: { spent: 1 } });
         process.exit(0);
       }
+      if (phase === 'arm') process.exit(0);
       await new Promise(resolve => setTimeout(resolve, 2000));
       process.exit(2);
     `;
-    const execute = (phase: string) =>
-      execFileSync(process.execPath, ['--input-type=module', '-e', script, test.where.data, output, phase], {
+    const execute = (phase: string, data = test.where.data, destination = output) =>
+      execFileSync(process.execPath, ['--input-type=module', '-e', script, data, destination, phase], {
         cwd: process.cwd(),
         env: { ...process.env, NODE_OPTIONS: '' },
         timeout: 10000,
@@ -442,6 +485,25 @@ describe('registered policy notifications', () => {
     const saved = JSON.parse(readFileSync(join(test.where.data, 'run-7', 'watches.json'), 'utf8'));
     execute('recover');
     expect(JSON.parse(readFileSync(output, 'utf8')).match.id).toBe(saved[0].notice.id);
+    const offline = await setup();
+    const offlineOutput = join(offline.where.root, 'offline-notice.json');
+    execute('arm', offline.where.data, offlineOutput);
+    const entries = [1, 0].map(spent => ({
+      at: new Date().toISOString(),
+      step: 'triage',
+      plugin: 'fixture',
+      data: { spent },
+    }));
+    appendFileSync(
+      join(offline.where.data, 'run-7', 'trace.jsonl'),
+      entries.map(entry => JSON.stringify(entry)).join('\n') + '\n'
+    );
+    execute('recover', offline.where.data, offlineOutput);
+    expect(JSON.parse(readFileSync(offlineOutput, 'utf8')).match).toMatchObject({
+      first: { value: 1 },
+      latest: { value: 0, matched: false },
+      crossings: 1,
+    });
   });
 
   it('retries the saved match identity after failure', async () => {
@@ -456,5 +518,10 @@ describe('registered policy notifications', () => {
   it('refuses invalid debounce bounds', async () => {
     const test = await observe();
     await expect(test.register({ waitMs: 100, maxWaitMs: 50 })).rejects.toThrow('maxWaitMs');
+  });
+
+  it('refuses a debounce beyond the timer range', async () => {
+    const test = await observe();
+    await expect(test.register({ waitMs: 2147483648, maxWaitMs: 2147483648 })).rejects.toThrow();
   });
 });

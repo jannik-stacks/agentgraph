@@ -41,28 +41,35 @@ const startTotal = (runDir: string, measures: Total['measures']): Total => ({
   value: {},
 });
 
-const addTail = async (runDir: string, total: Total): Promise<Total> => {
+const addTail = async (runDir: string, total: Total, observe?: (value: Result) => void): Promise<Total> => {
   let value: Result = total.value;
+  const observed: Result[] = [];
   const read = { ...total.read };
   for (const record of ['trace', 'checks'] as const) {
     const file = getRecordPath(dirname(runDir), total.scope.run, record);
     const tail = await readFileTail(file, read[record]);
-    if (!tail) return addTail(runDir, startTotal(runDir, total.measures));
+    if (!tail) return addTail(runDir, startTotal(runDir, total.measures), observe);
     const whole = tail.subarray(0, tail.lastIndexOf(10) + 1);
     for (const line of whole.toString('utf8').split('\n'))
-      if (line)
+      if (line) {
         value = makeNextValue(
           value,
           parseJson(Schema.Unknown, line, `${file} after byte ${read[record]}`),
           total.measures
         );
+        observed.push(value);
+      }
     read[record] += whole.length;
   }
+  for (const sample of observed) observe?.(sample);
   return { ...total, read, value };
 };
 
-export const readTotalTail = (runDir: string, total: Total) =>
-  Effect.tryPromise({ try: () => addTail(runDir, total), catch: cause => new StoreError({ path: runDir, cause }) });
+export const readTotalTail = (runDir: string, total: Total, observe?: (value: Result) => void) =>
+  Effect.tryPromise({
+    try: () => addTail(runDir, total, observe),
+    catch: cause => new StoreError({ path: runDir, cause }),
+  });
 
 export const writeTotal = (runDir: string, total: Total) => {
   const path = getTotalPath(runDir, total.measures);
