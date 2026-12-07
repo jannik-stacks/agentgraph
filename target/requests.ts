@@ -95,24 +95,26 @@ export const checkLogin = Rpc.make('login.check', {
   success: S.Union([S.Struct({ user: text }), S.Struct({ login: text }), S.Struct({ refuse: text })]),
   error: Refused,
 });
-export const readPage = Rpc.make('page.read', {
-  payload: { instance: run.instance },
-  success: S.Struct({
-    views: S.Array(
-      S.Union([
-        S.Struct({ text: S.String }),
-        S.Struct({ title: text, rows: S.Array(dict) }),
-        S.Struct({ label: text, command: text, args: strings }),
-      ])
-    ),
-  }),
-  error: Refused,
-});
-export const runCli = Rpc.make('cli.run', {
-  payload: { instance: run.instance, command: text, args: strings, flags: S.Record(S.String, strings) },
-  success: S.Struct({ exit: S.Int, text: S.String }),
-  error: Refused,
-});
+export const readPage = (owner: string) =>
+  Rpc.make(`${owner}.page.read`, {
+    payload: { instance: run.instance },
+    success: S.Struct({
+      views: S.Array(
+        S.Union([
+          S.Struct({ text: S.String }),
+          S.Struct({ title: text, rows: S.Array(dict) }),
+          S.Struct({ label: text, command: text, args: strings }),
+        ])
+      ),
+    }),
+    error: Refused,
+  });
+export const runCli = (owner: string) =>
+  Rpc.make(`${owner}.cli.run`, {
+    payload: { instance: run.instance, command: text, args: strings, flags: S.Record(S.String, strings) },
+    success: S.Struct({ exit: S.Int, text: S.String }),
+    error: Refused,
+  });
 
 export const harness = {
   prepare: Rpc.make('session.prepare', {

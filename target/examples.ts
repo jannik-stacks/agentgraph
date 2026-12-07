@@ -121,10 +121,10 @@ export const counts = definePlugin({
   tools: { count: { description: 'Count runs in this instance', request: countRuns } },
   setup(handle) {
     handle(countRuns, async (input, { call }) => (await call(engine.listRuns, input)).length);
-    handle(readPage, async (input, { call, settings }) => ({
+    handle(readPage('counts'), async (input, { call, settings }) => ({
       views: [{ text: `${settings.label}: ${await call(countRuns, input)}` }],
     }));
-    handle(runCli, async ({ instance, command }, { call }) => {
+    handle(runCli('counts'), async ({ instance, command }, { call }) => {
       if (command !== 'count') throw new Refused({ reason: `Unknown command ${command}` });
       return { exit: 0, text: String(await call(countRuns, { instance })) };
     });

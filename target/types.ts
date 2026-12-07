@@ -68,7 +68,7 @@ export type Workflow = {
 const State = Schema.Union([
   Schema.Struct({ status: Schema.Literal('running') }),
   Schema.Struct({ status: Schema.Literal('waiting'), question: Schema.NonEmptyString }),
-  Schema.Struct({ status: Schema.Literal('waiting'), reasons: Schema.NonEmptyArray(Schema.NonEmptyString) }),
+  Schema.Struct({ status: Schema.Literal('waiting'), why: Schema.NonEmptyString }),
   Schema.Struct({ status: Schema.Literal('waiting'), child: Schema.String }),
   Schema.Struct({ status: Schema.Literal('parked'), why: Schema.NonEmptyString }),
   Schema.Struct({ status: Schema.Literal('done'), result: Schema.String }),
