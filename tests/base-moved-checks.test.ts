@@ -272,17 +272,17 @@ describe('a base that moved', () => {
     expect(rebases(where)).toEqual([]);
   });
 
-  it('checks a waiting run again under a new graph and keeps it waiting when the checks pass', async () => {
+  it('keeps a waiting run pinned when the graph changes', async () => {
     const where = await parked();
     const { specs, run } = services(where, [judged]);
     await run(syncIssue({ ...graph, sha: 'next' }));
-    expect(specs).toHaveLength(1);
+    expect(specs).toHaveLength(0);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
-    expect(stored).toMatchObject({ step: 'merge', status: 'waiting', graph: 'next' });
+    expect(stored).toMatchObject({ step: 'merge', status: 'waiting', graph: graph.definition!.hash });
     expect(rebases(where)).toEqual([]);
   });
 
-  it('sends a waiting run back to implement when a check of the new graph fails', async () => {
+  it('keeps the original checks when a newer graph adds a failing check', async () => {
     const where = await parked();
     const stricter = {
       ...graph,
@@ -294,13 +294,12 @@ describe('a base that moved', () => {
       [start('i2'), reply({ kind: 'ask', question: 'Drop hello.txt?' })],
     ]);
     await run(syncIssue(stricter));
-    expect(specs[1]!.prompt).toMatch(/^the merge step sent this back: types: /);
+    expect(specs).toHaveLength(0);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({
-      step: 'implement',
+      step: 'merge',
       status: 'waiting',
-      reason: 'Drop hello.txt?',
-      graph: 'stricter',
+      graph: graph.definition!.hash,
     });
   });
 });

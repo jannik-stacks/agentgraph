@@ -5,7 +5,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { TrackerError, findSubjects, readSubject, Subjects } from '../src/subjects.ts';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { begin } from '../src/workflow.ts';
+import { begin as beginWorkflow } from '../src/workflow.ts';
 import { getReplyKey } from '../src/run/events.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
@@ -29,6 +29,8 @@ import {
   failing,
 } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
+
+const begin: typeof beginWorkflow = (...args) => ({ ...beginWorkflow(...args), definition: merging.definition! });
 
 const flow = merging.workflows.issue;
 const { issue_comment: _heard, ...work } = flow.on;

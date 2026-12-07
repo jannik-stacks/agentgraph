@@ -73,8 +73,12 @@ it('restores an instance from a copy of its folder without the cache', async () 
     'rev-parse',
     `refs/agentgraph/graphs/${run!.graphTree}`
   );
-  expect(pinned).toBe(git(w.seed, 'rev-parse', 'HEAD:.agentgraph'));
   expect(pinned).toBe(run!.graphTree);
+  const saved = Object.entries(run!.definition!.files);
+  const archived = saved.map(([path]) =>
+    spawnSync('git', ['--git-dir', join(i.tracker, 'origin.git'), 'show', `${pinned}:${path}`], { encoding: 'utf8' })
+  );
+  expect(archived.map(result => [result.status, result.stdout])).toEqual(saved.map(([, file]) => [0, file.text]));
   const bytes = new TextEncoder().encode('uploaded');
   const hash = await inStore(i.data, s => s.putFile(bytes, new AbortController().signal));
 

@@ -15,7 +15,7 @@ import { Sandbox } from '../src/sandbox.ts';
 import { makeInfraError } from '../src/exec.ts';
 import type { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { begin } from '../src/workflow.ts';
+import { begin as beginWorkflow } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import {
@@ -41,6 +41,7 @@ import type { RequestHost } from '../src/define.ts';
 const graph = await Effect.runPromise(
   loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)
 );
+const begin: typeof beginWorkflow = (...args) => ({ ...beginWorkflow(...args), definition: graph.definition! });
 
 const unbounded = { ...graph, checks: { ...graph.checks, sized: { ...graph.checks.sized!, run: 'true' } } };
 
