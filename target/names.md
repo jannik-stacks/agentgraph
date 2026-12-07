@@ -163,11 +163,10 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [checkout.chooseBase](#name-checkout-base) | name option | open |
 | [checkout.readCredential](#name-checkout-token) | name option | open |
 | [counts.countRuns](#name-counts-read) | name option | open |
-| [credential.resolveReference](#name-credential-read) | name option | open |
+| [credential.resolve](#name-credential-read) | name option | open |
 | [github.setProjectField](#name-github-setfield) | name option | open |
 | [harness.prepareSession](#name-session-prepare) | name option | open |
 | [harness.readSessionOutcome](#name-session-finish) | name option | open |
-| [instance.discoverWork](#name-instances-changed) | name option | open |
 | [instance.listRuns](#name-run-list) | name option | open |
 | [on.runChanged](#name-run-change-hook) | name option | open |
 | [pull.exportPatch](#name-pull-export) | name option | open |
@@ -175,7 +174,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [release.askApproval](steps.md#step-contract) | name option | open |
 | [run.appendTrace](#name-trace-write) | name option | open |
 | [run.changed](#name-run-change-hook) | name option | open |
-| [run.checkResultSaved](#name-result-changed) | name option | open |
+| [run.checkSaved](#name-result-changed) | name option | open |
 | [run.interruptAttempt](#name-session-end) | name option | open |
 | [run.moveStep](#name-run-move) | name option | open |
 | [run.queueChecks](#name-run-check) | name option | open |
@@ -188,7 +187,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [sandbox.openWorkspace](#name-workspace-open) | name option | open |
 | [sandbox.readProcessOutput](#name-command-replay) | name option | open |
 | [sandbox.runProcess](#name-command-run) | name option | open |
-| [session.checkAdmission](#name-session-checked) | name option | open |
+| [session.askToStart](#name-session-checked) | name option | open |
 | [step.runAgent](steps.md#step-contract) | name option | open |
 | [step.runScript](steps.md#step-contract) | name option | open |
 | [step.waitForAnswer](steps.md#step-contract) | name option | open |
@@ -203,7 +202,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [Retry ID](#name-retry-id) | name option | open |
 | [Work item](#name-work-item) | name option | open |
 | [StepAttempt](#name-step-attempt) | name option | open |
-| [HarnessSession](#name-harness-session) | name option | open |
+| [AgentSession](#name-harness-session) | name option | open |
 | [key](#name-key) | field | changes |
 | [keys](#name-keys) | field | changes |
 | [log](#name-log) | method | same |
@@ -2400,13 +2399,13 @@ Proposed name `workItem` for a plugin and its item ID if the engine keeps [Subje
 
 ### StepAttempt
 
-Proposed public name for one [attempt](#name-attempt) at a workflow step. The shorter option is `stepTry`.
+Proposed public name for one [attempt](#name-attempt) at a workflow step.
 
 <a id="name-harness-session"></a>
 
-### HarnessSession
+### AgentSession
 
-Proposed public name for the [session](#name-session) that an agent harness opens or resumes. Another option is `agentSession`.
+Proposed public name for the [session](#name-session) that an agent harness opens or resumes.
 
 <a id="name-key"></a>
 

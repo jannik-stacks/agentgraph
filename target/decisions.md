@@ -190,8 +190,27 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 **Left to build.** An example plugin that combines two sources, the per-plugin instance files and readiness report (the plan task defines exactly what readiness means), and making "the tracker" an ordinary plugin.
 
 <a id="c1-should-local-admission-policies-form-a-chain"></a>
+<a id="c1"></a>
 
-**Admission policies (C1).** Decided by the simpler-option rule. One handler combines wait reasons and takes the tightest ceiling. Each policy can run without a cross-process chain.
+### C1. Several plugins can hold a run back. How are their answers combined?
+
+**Status.** Decided, simpler option: keep today's behaviour. The engine asks every plugin, keeps every reason, and takes the smallest limit.
+
+**The situation.** An operator loads two plugins that can hold runs back (see D8): `limits` caps time, and `spend-cap` caps tokens. For one run they may both object, or set different limits. The operator should see both reasons, and the stricter limit should win.
+
+**Today.** Before a session, the engine asks each of these plugins in turn. It collects every reason to wait and keeps the smallest time limit. [src/run/events.ts:241-243](../src/run/events.ts#L241)
+
+```ts
+if (patch?.minutes !== undefined) current.minutes = Math.min(patch.minutes, current.minutes ?? Infinity);
+if (patch?.costNote !== undefined) current.costNote = patch.costNote;
+if (patch?.wait !== undefined) waits.push(patch.wait);
+```
+
+**Example.** Run 31 asks to start its next session. `spend-cap` answers "used 900k of 1M tokens, wait", and `limits` sets 30 minutes while the workflow allows 60. Studio shows run 31 waiting with the `spend-cap` reason. When it may go on, it runs with a 30 minute limit.
+
+**Decision.** Every plugin is asked, every reason is kept, and the smallest limit wins. No plugin can stop the others from being asked.
+
+**Why.** It is built and short. A chain where one plugin can skip the rest would hide reasons, and a separate combining plugin would add a layer that does the same thing.
 
 <a id="d6"></a>
 
@@ -749,68 +768,113 @@ if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNu
 
 **Decision.** `run.start` takes an optional `parent`. The engine checks that the parent exists, is waiting, and belongs to the same work item, then links them. The engine's own conflict helper uses the same field. Working out the parent from where the call came from goes away.
 
-## Engine and plugin split
+## Moving tracker and git knowledge out of the engine
 
-These five proposed changes come from the domain audit. The proposed shapes are design sketches (inferred). The target start request currently omits a subject entirely. Choosing whether an opaque subject crosses the engine boundary is part of moves one and four.
+The engine should not know what a GitHub issue, a label or a pull request is (D2, D5). Today it still does in five places. Each move below is decided by that rule, so none needs your pick. D10 decides how far move 3 goes.
 
-### 1. Work items and activity
+<a id="move-1"></a>
 
-**Today.** The engine defines [Issue](names.md#name-type-issue), [Comment](names.md#name-type-comment) and [Event](names.md#name-type-event), including review kinds, labels and trust. [src/event.ts:21](../src/event.ts#L21)
+### Move 1. The tracker turns activity into engine work
 
-**Target (inferred).** The tracker can interpret those private facts and send only a work identity and an event it understands. A ready label on issue 7 then becomes a keyed start. [src/event.ts:21](../src/event.ts#L21) and [src/event.ts:60](../src/event.ts#L60).
+**Status.** Decided, follows from D2.
 
-```ts
-type Before = Pick<Event, 'issue' | 'kind' | 'comment' | 'review' | 'label'>
-type After = { subject: Subject; key: string; kind: string; data: unknown }
-```
+**The situation.** A person adds the `ready` label to GitHub issue 7, or drops a file into a folder item. Something has to turn that into "start a run" or "answer run 31".
 
-### 2. Discovery and recovery
-
-**Today.** The engine scans open issues and active runs. The current signature takes the loaded graph, an optional function for starting concurrent work, and numbered gates that serialize work per issue. [src/run/scan.ts:49](../src/run/scan.ts#L49)
-
-**Target.** The source can discover new work and send [run.start](names.md#name-run-start) or [run.tell](names.md#name-run-tell). The engine can drive stored run IDs directly, including pending starts, cleanup and final checks. D11 covers the deadline currently consumed by the foreground command. [src/run/scan.ts:49](../src/run/scan.ts#L49) and [bin/foreground.ts:28](../bin/foreground.ts#L28).
+**Today.** The engine's event type has an issue number and a list of tracker activity kinds, and engine code reads them. [src/plugins/events.ts:36-41](../src/plugins/events.ts#L36)
 
 ```ts
-type Before = Parameters<typeof scanIssuesAndRunningRuns>
-type IssueGateKey = number
-type Discover = (instance: string) => Promise<{ due?: number }>
-type DriveSaved = (run: Pick<RunView, 'instance' | 'id'>) => Promise<void>
+export const Event = Schema.Struct({
+  source: Schema.optionalKey(Schema.String),
+  id: Schema.String,
+  issue: NonNegativeInt,
+  on: Schema.optionalKey(PositiveInt),
+  kind: Schema.Literals([
 ```
 
-### 3. Pull updates and conversations
+**Example.** The GitHub plugin sees `ready` added to issue 7. It calls `run.start` with key `github:7:ready` and its own item ID. The folder tracker sees `7/request.md` appear and calls `run.start` the same way. The engine sees two starts, not a label and a file.
 
-**Today.** Catch-up reads branch history, tries to merge or rebase, counts failed writes and may start a resolver. [src/run/pull/follow.ts:147](../src/run/pull/follow.ts#L147)
+**Decision.** The tracker reads its own activity and calls engine requests: `run.start`, the request from D46, or the message request from D2. The engine's event type loses issue numbers and activity kinds.
 
-**Target.** Pull and comment handling in synchronization and side conversations move to the tracker or git owner. After updating the branch, that owner sends [run.check](names.md#name-run-check) and the engine records the ordinary check result. [src/run/pull/follow.ts:147](../src/run/pull/follow.ts#L147), [src/run/sync.ts:392](../src/run/sync.ts#L392) and [src/run/aside.ts:122](../src/run/aside.ts#L122).
+<a id="move-2"></a>
+
+### Move 2. Plugins find new work, the engine finishes saved runs
+
+**Status.** Decided, no feature changes.
+
+**The situation.** After a restart, two things need doing: new work may be waiting in the tracker, and saved runs may be half done. Today one scan does both, and it walks the tracker's open issues to get there.
+
+**Today.** The scan takes the workflows and a lock per issue number, and mixes open issues with saved runs. [src/run/scan.ts:49-53](../src/run/scan.ts#L49)
 
 ```ts
-type Before = (workflow: Workflow, run: Run, graph: Graph, pull: NonNullable<Issue['pull']>) => unknown
-type After = { instance: string; id: string; key: string; checks: [string, ...string[]] }
+export const scanIssuesAndRunningRuns = (
+  graph: Graph,
+  fork?: DriveFork,
+  gates = new Map<number, Semaphore.Semaphore>()
+): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
 ```
 
-### 4. Identity for locks, writes and commands
+**Example.** The engine crashes while run 31 is cleaning up. Nobody comments on issue 7 afterwards. On restart the engine finds run 31 in its own files and finishes the cleanup. Separately, the GitHub plugin lists its open issues and starts runs for new ones.
 
-**Today.** The start lock uses an issue number. The same issue number identifies the start gate, contributes to the key for an external write and appears in the CLI flag. [src/run/start.ts:111](../src/run/start.ts#L111)
+**Decision.** The engine drives the runs it has saved, by run ID. Plugins find new work and call `run.start`. The scan no longer reads issues.
 
-**Option A in D54 (inferred).** In the audit proposal the complete [Subject](names.md#name-type-subject) includes the provider, so two sources can both own item 7. A CLI lookup would take `--subject` in place of `--issue`. Run commands in the target already address an instance and run ID. [src/run/start.ts:111](../src/run/start.ts#L111), [src/run/scan.ts:15](../src/run/scan.ts#L15), [src/run/settle.ts:104](../src/run/settle.ts#L104) and [bin/run.ts:395](../bin/run.ts#L395).
+<a id="move-3"></a>
+
+### Move 3. Updating a pull request branch moves to the git plugin
+
+**Status.** Decided, follows from D2. How far it goes depends on D10.
+
+**The situation.** While pull request 12 waits for review, `main` moves on. The branch has to be updated, and when that conflicts, a helper run fixes it. Then the checks run again (D9).
+
+**Today.** The engine updates the branch itself and starts the conflict helper with the waiting run as its parent. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207)
 
 ```ts
-type Before = (issue: number) => string
-type After = (instance: string, subject: { plugin: string; id: string }) => string
+const resolved = { ...seed, ...Struct.pick(run, ['subject', 'checkout']), parent: run.id };
+if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
+  return { run: current };
 ```
 
-### 5. Forge-specific setup, links and imports
+**Example.** Pull request 12 for issue 7 conflicts with the new `main`. The git plugin tries the update, sees the conflict, and starts helper run 32 with `parent: 31` (D45). When 32 is done, the git plugin asks the engine to run the checks on the new commit. Run 31 continues after they pass.
 
-**Today.** The engine formats an issue URL and the CLI checks the tracker name. [src/status.ts:27](../src/status.ts#L27)
+**Decision.** The git plugin updates branches and starts conflict helpers. The engine only runs the checks it is asked to run and records the result. With D10 A, the engine has no git code left. With D10 B, the engine keeps the checkout but not the branch updates.
 
-**Target.** GitHub App setup, URL parsing in Studio and forge-specific imports also belong with the integration. A tracker can supply display text and a link for its own work item. [src/status.ts:27](../src/status.ts#L27), [bin/run.ts:544](../bin/run.ts#L544), [bin/setup-app.ts:58](../bin/setup-app.ts#L58), [studio/src/runs/locate.ts:7](../studio/src/runs/locate.ts#L7) and [src/sandbox.ts:7](../src/sandbox.ts#L7).
+<a id="move-4"></a>
+
+### Move 4. Locks and lookups use plugin plus item ID
+
+**Status.** Decided by D54.
+
+**The situation.** GitHub issue 7 and folder chore 7 can exist at the same time (D5). They must not share a start lock, and a lookup must not mix their runs.
+
+**Today.** The start lock is the issue number alone. [src/run/start.ts:109-111](../src/run/start.ts#L109)
 
 ```ts
-type Before = (github: string, issue: number) => string
-type After = (subject: Subject) => Promise<{ title: string; url?: string }>
+const subject = makeSubject((yield* Subjects).tracker, p.issue);
+const store = yield* Store;
+yield* store.lock(String(p.issue), 'issues').pipe(
 ```
 
-<!-- code: src/event.ts src/run/scan.ts src/run/pull/follow.ts src/run/start.ts src/status.ts -->
+**Example.** GitHub issue 7 and folder chore 7 both get a start at the same second. They take the locks `github/7` and `folder/7`, so neither waits for the other, and each gets its own run.
+
+**Decision.** Locks, write keys and lookups use the plugin name plus the item ID. CLI commands name a run by its run ID, as today.
+
+<a id="move-5"></a>
+
+### Move 5. Links and setup come from the integration
+
+**Status.** Decided, no feature changes.
+
+**The situation.** Studio shows a link for each run's item, and lets someone paste a GitHub comment link to find its run. The CLI has a GitHub App setup command. All of that only makes sense for GitHub.
+
+**Today.** Studio itself knows the shape of GitHub comment links. [studio/src/runs/locate.ts:11-12](../studio/src/runs/locate.ts#L11) GitHub App setup lives in the engine's CLI. [bin/setup-app.ts:58](../bin/setup-app.ts#L58)
+
+```ts
+const { gh } = yield* Schema.decodeUnknownEffect(Query)(input);
+const id = /(?:#discussion_r|#issuecomment-|#r|^)(\d+)$/.exec(gh)?.[1];
+```
+
+**Example.** A reviewer pastes `https://github.com/acme/mono/pull/12#discussion_r42` into Studio. Studio asks the plugins whether one of them knows this link. The GitHub plugin answers with run 31 and step `review`. With the folder tracker, a pasted path `issues/7` works the same way.
+
+**Decision.** Each integration supplies the title and link of its items, reads its own links, and brings its own setup command (D6). Studio and the CLI contain no GitHub knowledge.
 
 <a id="d46-input-request-name"></a>
 
@@ -871,105 +935,117 @@ moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: O
 
 **Your call.** Which rows do you want different from the recommendation?
 
-## Word options
+<a id="word-options"></a>
 
-The table gives the current spelling, its meaning and the proposed alternative (inferred).
+## Word table for D47
 
-| Word or request name | Meaning | Possible confusion | Recommendation and options |
+One row per word or request. "Keep" means no change. "Remove" means the request stops being public, because the plugin that owns the job does it itself (see the moves above). Mark only the rows you want different.
+
+### Everyday words
+
+| Word | What it means | What can confuse | Recommended |
 | --- | --- | --- | --- |
-| Instance | One configured project supplies workflows and holds their runs. | Also used for a process or an object. | Use `project instance` when describing deployment. Keep `instance` in requests. |
-| Workflow | A named definition lists steps and how to move between them. | A reader may mistake the definition for a live run. | Keep `workflow`. Use `workflow definition` beside saved run data. |
-| Run | One execution of one workflow. | Also a verb for executing a command. | Keep `run`. Say `workflow run` beside commands. |
-| Step | A named part of the workflow. | A visit to the step may sound like another definition. | Use `workflow step` at the boundary and `step` inside a workflow. |
-| Attempt | One try at the current step. | Could mean a request retry or a whole run. | Prefer `StepAttempt` to `stepTry`. |
-| Session | The harness can open or resume an agent conversation. | Studio login and a command stream also use session IDs. | Prefer `HarnessSession` to `agentSession` for the agent conversation. Review the interrupt separately in U17. |
-| Plugin | A named extension registers calls or hooks. | The word alone leaves its job open. | Keep `plugin`. Name the job when relevant. |
-| Source | A plugin chooses when to send work to the engine. | Could mean a repository or an event's origin. | Use `starting plugin` when discussing who called `run.start`. |
-| Runner | A plugin opens workspaces and executes commands there. | Sounds like the engine driving the workflow. | Use `sandbox runner`. U21 uses ordinary plugin requests. |
-| Subject | The plugin name and its local item ID identify where a run belongs. | The word hides ownership. A reply can also need a thread within that item. | First test whether the engine needs the pair (U23). If kept, prefer `workItem`. Other options are `item`, `owner`, `origin`, `replyTo` and `subject`. Today `origin` and `replyTo` already carry other data. |
-| Key | A caller keeps one ID for the first call and all its retries. | A fresh request ID on each try would repeat the action. Settings and secrets also use “key”. | Prefer `retryId`. Alternatives are `dedupeId`, `requestId`, `idempotencyKey` and `key`. |
-| [status.changed](names.md#name-status-changed) (`notices.changed`) | The engine sends plugins the run and its current step. | Status could mean an issue label. A step can change while the run stays running. | Prefer `run.statusChanged`. Other options are `run.changed` and `on.runChanged`. |
-| [run.start](names.md#name-run-start) (`engine.startRun`) | Starts a workflow once for a delivery key and returns the saved run. | Could mean launch a process. The run is a workflow. | Keep `run.start`. |
-| [run.tell](names.md#name-run-tell) (`engine.tellRun`) | The engine accepts text for a human wait or queues input for an ended run. | Could mean send text straight to the harness. | Prefer `run.answer`. Alternatives are `run.input` and `run.tell` (D46). |
-| [run.move](names.md#name-run-move) (`engine.moveRun`) | Asks the engine to pass a step or send the run back. | Sounds like moving a run to another project. | Prefer `run.moveStep`. |
-| [run.stop](names.md#name-run-stop) (`engine.stopRun`) | Ends the workflow and records why. | Could mean pause. This ends the run. | Keep `run.stop`. |
-| [session.end](names.md#name-session-end) (`engine.endSession`) | Interrupts the current execution attempt. | Sounds like closing a harness conversation. | Prefer `run.interruptAttempt`. |
-| [run.resume](names.md#name-run-resume) (`engine.resumeRun`) | Asks the engine to continue a parked run. | A parked run and a parked harness session can both resume. | Keep `run.resume`. |
-| [run.restart](names.md#name-run-restart) (`engine.restartRun`) | Restarts a run, optionally at a named step. | A restart can begin at a chosen step. | Keep `run.restart`. |
-| [run.archive](names.md#name-run-archive) (`engine.archiveRun`) | Sets whether a run is archived. | The same call can also restore listing visibility. | Prefer `run.setArchived`. |
-| [run.unarchive](names.md#name-run-unarchive) (`engine.unarchiveRun`) | Restores a run to the active listing through a separate command today. | A second action hides the shared archived flag. | Remove the public request. |
-| [run.check](names.md#name-run-check) (`engine.checkRun`) | Queues named workflow checks without another agent attempt. | Could mean read the run's health. | Prefer `run.queueChecks`. |
-| [run.read](names.md#name-run-read) (`engine.readRun`) | Returns the public record of a single run. | A reader might expect the full trace. | Keep `run.read`. |
-| [run.list](names.md#name-run-list) (`engine.listRuns`) | Lists the public records in one instance. | The scope of the listing is unclear. | Prefer `instance.listRuns`. |
-| [run.history](names.md#name-run-history) (`engine.readHistory`) | Reads saved check entries and trace events together. | A noun leaves the action unclear. | Prefer `run.readHistory`. |
-| [trace.write](names.md#name-trace-write) (`engine.writeTrace`) | Appends keyed evidence to a run's history. | Write could mean replace the trace. | Prefer `run.appendTrace`. |
-| [runs.restore](names.md#name-runs-restore) (`engine.restoreRuns`) | Offers saved checkpoints for restoring an instance. | A plugin supplying checkpoints looks like the owner of recovery. | Remove the public request. |
-| [call.list](names.md#name-call-list) | Lists commands recorded for a run. | Calls could mean plugin RPCs or queued engine verbs. | Remove the public request. |
-| [instances.read](names.md#name-instances-read) (`engine.readInstances`) | Lists the projects currently served by the engine, including idle ones. | Read could mean load project settings. | Remove the public request. |
-| [instances.changed](names.md#name-instances-changed) (`notices.sync`) | Tells the discovery plugin to look for work in one configured project. | Sounds like a settings notification. | Prefer `instance.discoverWork`. |
-| [result.changed](names.md#name-result-changed) (`notices.result`) | Delivers one saved workflow check entry to the result observer. | Result could mean the whole workflow's outcome. | Prefer `run.checkResultSaved`. |
-| [session.checked](names.md#name-session-checked) (`notices.checked`) | Asks the admission plugin whether work may proceed and which usage ceilings apply. | Sounds like a completed check. The reply can block the session. | Prefer `session.checkAdmission`. |
-| [drafts.freeze](names.md#name-drafts-freeze) | Collects and validates proposed writes before settlement. | Freeze hides who settles the proposed writes. | Keep draft settlement inside the owner. |
-| [workspace.open](names.md#name-workspace-open) (`runner.open`) | Acquires a working directory for one run. | Open could mean opening an editor. | Prefer `sandbox.openWorkspace`. |
-| [workspace.close](names.md#name-workspace-close) (`runner.close`) | Releases a directory through its original runner. | Close leaves the workspace owner unclear. | Prefer `sandbox.closeWorkspace`. |
-| [command.run (sandbox: execute one process)](names.md#name-command-run) (`runner.exec`) | The engine asks the sandbox runner to execute one process. | Command also means a CLI verb, a workflow script, a plugin verb or a saved engine instruction. | Prefer `sandbox.runProcess`. Alternatives are `sandbox.exec` and `runner.execute`. |
-| [command.replay](names.md#name-command-replay) (`runner.replay`) | Reads command output after a saved offset. | Replay sounds like executing the process again. | Prefer `sandbox.readProcessOutput`. |
-| [file.read](names.md#name-file-read) (`runner.read`) | Returns workspace file bytes encoded as base64 text. | The path could belong to the plugin or the host. | Prefer `workspace.readFile`. |
-| [file.write](names.md#name-file-write) (`runner.write`) | Writes base64-encoded bytes to a workspace path. | The path could belong to the plugin or the host. | Prefer `workspace.writeFile`. |
-| [credential.read](names.md#name-credential-read) (`readCredential`) | Resolves a credential reference to a redacted secret. | Read could mean list names or inspect metadata. | Prefer `credential.resolveReference`. |
-| [tool.call](names.md#name-tool-call) | Bridges a session tool invocation to its implementation. | The tool name in the payload selects its provider. | Keep `tool.call`. |
-| [session.prepare](names.md#name-session-prepare) (`harness.prepare`) | Builds the command, environment and credential references for an agent session. | Could mean provisioning a workspace. | Prefer `harness.prepareSession`. |
-| [session.finish](names.md#name-session-finish) (`harness.finish`) | Interprets a process exit and output as a result, a question or a rejection. | Finish sounds like killing an active process. | Prefer `harness.readSessionOutcome`. |
-| [login.check](names.md#name-login-check) (`checkLogin`) | Decides whether to admit a Studio visitor, display login or refuse access. | Could refer to an agent or tracker login. | Prefer `studio.checkLogin`. |
-| [OWNER.page.read](names.md#name-type-owner-page-read) (`readPage`) | Reads one plugin's page for the selected instance, with its registered name in place of OWNER. | The owner prefix identifies which plugin supplies the page. | Keep `OWNER.page.read`. |
-| [counts.page.read](names.md#name-counts-page-read) | Studio reads the counts page for one instance. | The counts prefix identifies the example page owner. | Keep `counts.page.read`. |
-| [OWNER.cli.run](names.md#name-type-owner-cli-run) (`runCli`) | Invokes a command supplied by the named plugin. | The owner and CLI prefixes identify a plugin verb. | Keep `OWNER.cli.run`. |
-| [counts.cli.run](names.md#name-counts-cli-run) | The CLI asks the counts plugin to run its verb. | The CLI prefix distinguishes the example verb from a sandbox process. | Keep `counts.cli.run`. |
-| [counts.read](names.md#name-counts-read) | Counts the runs in one instance for the example tool, command and page. | The name omits what gets counted. | Prefer `counts.countRuns`. |
-| [git.readHead](names.md#name-git-readhead) | The git plugin resolves a reference to its commit. | Head means a Git reference here. | Keep `git.readHead`. |
-| [github.setField](names.md#name-github-setfield) | Sets or clears a field on a project board. | Field could mean part of an issue or a project card. | Prefer `github.setProjectField`. |
-| [checkout.base](names.md#name-checkout-base) | Chooses a base and branch for a workflow checkout. | A noun hides the choice of branch and base. | Prefer `checkout.chooseBase`. |
-| [checkout.token](names.md#name-checkout-token) | Provides credentials needed to access a checkout. | Token could mean a usage count. | Prefer `checkout.readCredential`. |
-| [pull.export](names.md#name-pull-export) | Exports a patch from the tracker to a checkout. | The name omits what gets exported. | Prefer `pull.exportPatch`. |
-| [pull.merge](names.md#name-pull-merge) | Merges a pull request and returns its branch and commit references. | The pull request is the object being merged. | Keep `pull.merge`. |
-| [pull.read](names.md#name-pull-read) | Reads the number and diff of a matching pull request. | Read could mean fetching a branch. The reply describes a pull request. | Keep `pull.read`. |
-| [pull.review](names.md#name-pull-review) | Submits a review and an optional line position in its comment. | Review could mean reading earlier reviews. | Prefer `pull.submitReview`. |
-| [call.place](names.md#name-call-place) | Finds the issue and run to receive a command. | Place could mean dispatch an engine verb immediately. | Remove the public request. |
-| [subject.close](names.md#name-subject-close) | Closes associated work items and returns their numbers. | Subject hides the tracker item being closed. | Remove the public request. |
-| [subject.context](names.md#name-subject-context) | Builds prompt context from the issue, discussion and current run. | Context could mean engine or plugin context. | Remove the public request. |
-| [subject.findWrite](names.md#name-subject-findwrite) | Finds the existing receipt for a proposed write. | Finding a draft differs from finding proof it was applied. | Prefer `tracker.findWriteReceipt`. |
-| [subject.read](names.md#name-subject-read) | Reads one bound work item, including its title, body and events. | Subject could mean the run or its tracker item. | Remove the public request. |
-| [subject.say](names.md#name-subject-say) | Posts text to the bound work item. | Say leaves the destination unclear. | Remove the public request. |
-| [subject.setHeader](names.md#name-subject-setheader) | Updates the summary at the top of a work item. | Header could mean an HTTP header. | Prefer `tracker.setItemHeader`. |
-| [subject.setStatus](names.md#name-subject-setstatus) | Publishes an external status with optional label names. | Tracker status and engine run status differ. | Prefer `tracker.setItemStatus`. |
-| [subject.settle](names.md#name-subject-settle) | Applies a batch of writes with their operation identities. | Settle hides which plugin applies the writes. | Remove the public request. |
-| [subject.start](names.md#name-subject-start) | Selects a workflow from tracker events and configured triggers. | Sounds like starting a run. The reply chooses a workflow. | Remove the public request. |
-| [subject.status](names.md#name-subject-status) | Computes the external issue status for a run. | Could mean the run's saved status. | Prefer `tracker.readItemStatus`. |
-| [subject.view](names.md#name-subject-view) | Builds issue views for a set of runs. | The name hides a read across several tracker items. | Remove the public request. |
-| [subject.write](names.md#name-subject-write) | Applies one proposed external write and returns its receipt. | Write could mean updating a run record. | Remove the public request. |
-| [subjects.events](names.md#name-subjects-events) | Reads tracker activity from a cursor. | The name omits the cursor read. | Remove the public request. |
-| [subjects.find](names.md#name-subjects-find) | Searches the tracker's work items using filters. | Subjects hides the tracker search scope. | Remove the public request. |
-| [tracker.notes](names.md#name-tracker-notes) | Returns the tracker's setup notes. | Notes could mean work item comments. | Prefer `tracker.readSetupNotes`. |
-| [tracker.read](names.md#name-tracker-read) | Describes the repository origin and optional local mirror and push destination. | Read hides the repository connection details. | Remove the public request. |
-| [step.agent](steps.md#step-contract) | The handler runs an agent and returns its outcome. | A kind name hides the handler action. | Prefer `step.runAgent`. |
-| [step.command](steps.md#step-contract) | The handler runs a workflow script in the sandbox. | Command could mean an engine verb. | Prefer `step.runScript`. |
-| [step.humanWait](steps.md#step-contract) | The handler waits for an answer and passes it forward. | Wait leaves the expected reply unclear. | Prefer `step.waitForAnswer`. |
-| [release.confirm](steps.md#step-contract) | The example plugin asks for approval and reads the answer on resume. | Confirm sounds like approval has already been given. | Prefer `release.askApproval`. |
+| instance | One project the engine works on, such as `stacks-kit`, with its workflows and runs. | "Instance" also means a process or an object. | Keep `instance`. |
+| workflow | The steps of a job and how a run moves between them, from a YAML file. | Can be mistaken for a run of it. | Keep `workflow`. |
+| run | One pass of one workflow, such as run 31 on issue 7. | "Run" is also a verb, as in "run a command". | Keep `run`. |
+| step | One named part of a workflow, such as `build`. | A second try of a step can sound like a second step. | Keep `step`. |
+| attempt | One try of a step. Run 31 may be on attempt 2 of `build`. | Can mean a retried request, or a whole run. | `StepAttempt` as the type name. |
+| session | One agent conversation, opened by the harness. | Studio logins and command streams also have session IDs. | `AgentSession` as the type name. |
+| subject | The plugin plus its item ID that a run belongs to, such as GitHub issue 7 (D54). | The word does not say it is the item in a tracker. | `workItem`. |
+| key | The ID a caller sends so a repeated call does not do the work twice (D1). | "Key" also means a setting name, an API key, or a YAML key. | `retryId`. See below. |
 
-### Key meanings
+### Engine requests
 
-| Use in contracts, examples or source | Proposed words (inferred) |
-| --- | --- |
-| Start or change, including a scheduled slot or bench case reused on retry | Retry ID for the call. A saved `startKey` is the start retry ID. |
-| Incoming tracker delivery and its local receipt | Delivery ID. The plugin may use it as the retry ID. |
-| Status or result hook, external write and its receipt | Notification ID for the hook. Write ID for one outgoing effect. |
-| Plugin `keys`, settings paths and unclaimed trigger keys | Settings fields, settings path and trigger field. |
-| Plugin entry in configuration, property in a map or record | Plugin name, entry ID or field name, according to what the lookup selects. |
-| Identity used to serialize issue starts | Issue number today. Item lock ID if the target keeps the item. |
-| Runner environment and credential dictionaries | Environment variable name or credential reference. |
-| GitHub App signing key and provider API key | App private key and API credential. |
+| Today | What it does | Recommended | Why |
+| --- | --- | --- | --- |
+| {n('run.start')} | Starts a workflow once per key and returns the run. | Keep. | Clear already. |
+| {n('run.tell')} | Gives a person's text to a run that waits for it. | Your pick in D46. | |
+| {n('run.move')} | Passes the current step, or sends the run back. | `run.moveStep` | "Move a run" sounds like moving it to another project. |
+| {n('run.stop')} | Ends the run for good and saves why. | Keep. | |
+| {n('session.end')} | Stops the current attempt, even for a step with no agent. | `run.interruptAttempt` | There may be no session to end. |
+| {n('run.resume')} | Continues a run that was parked. | Keep. | |
+| {n('run.restart')} | Starts a run over, at its first step or a named one. | Keep. | |
+| {n('run.archive')} and {n('run.unarchive')} | Hide a run from the list, or show it again. | `run.setArchived` with true or false. | One flag, one request. |
+| {n('run.check')} | Runs named checks again without an agent attempt (D9). | `run.queueChecks` | "Check a run" sounds like reading its health. |
+| {n('run.read')} | Returns one run. | Keep. | |
+| {n('run.list')} | Lists the runs of one instance. | `instance.listRuns` | Says what it lists from. |
+| {n('run.history')} | Returns a run's trace and check results together. | `run.readHistory` | Every other read starts with a verb. |
+| {n('trace.write')} | Adds an entry to a run's trace. | `run.appendTrace` | It never replaces the trace. |
+| {n('runs.restore')} | Lets a tracker hand saved runs to the engine after a restart. | Remove. | The engine recovers its own runs (D43). |
+| {n('call.list')} | Lists the requests recorded for a run. | Remove. | Its data is in `run.readHistory`. |
+| {n('instances.read')} | Lists the instances the engine serves. | Remove. | Plugins get the list with `instances.changed` (D11). |
+| {n('instances.changed')} | Sends plugins the new list of instances. | Keep. | It does what it says (D11). |
+| {n('status.changed')} | Tells plugins a run or its step changed. | `run.statusChanged` | "Status" can mean a GitHub label. |
+| {n('result.changed')} | Tells a plugin a check result was saved. | `run.checkSaved` | "Result" can mean the run's final answer. |
+| {n('session.checked')} | Asks plugins whether a run may start its next session (D8, C1). | `session.askToStart` | The reply can hold the run back, so it is a question. |
+| {n('drafts.freeze')} | Collects an agent's draft writes when a step ends. | Remove. | The tracker reads its own drafts (D3). |
 
-**Today.** In `src/dispatch.ts:35`, ownership checks compare the subject's plugin with the tracker selected for the write. Some listing and start paths still read the ID as an issue number. The item, a delivery for that item and the destination thread can all have different IDs. <!-- code: src/event.ts src/dispatch.ts src/run/start.ts src/requests.ts src/keys.ts src/plugins/runners/env.ts -->
+### Runner and harness requests
+
+| Today | What it does | Recommended | Why |
+| --- | --- | --- | --- |
+| {n('workspace.open')} | Gets a folder for a run, or refuses with a reason (D40). | `sandbox.openWorkspace` | Says who answers it. |
+| {n('workspace.close')} | Gives the folder back to the runner that opened it. | `sandbox.closeWorkspace` | Same. |
+| {n('command.run')} | Runs one process in the workspace and streams numbered lines (D49). | `sandbox.runProcess` | "Command" also means a CLI command and a workflow script. |
+| {n('command.replay')} | Reads a process's lines after a given line number (D49). | `sandbox.readProcessOutput` | "Replay" sounds like running it again. |
+| {n('file.read')} and {n('file.write')} | Read or write one file in the workspace. | `workspace.readFile`, `workspace.writeFile` | Says whose file. |
+| {n('credential.read')} | Turns a credential name into its secret for one session. | `credential.resolve` | It does not list or show credentials. |
+| {n('tool.call')} | Passes an agent's tool call to the plugin that has the tool. | Keep. | |
+| {n('session.prepare')} | Builds the command and environment for an agent session. | `harness.prepareSession` | Says who answers it. |
+| {n('session.finish')} | Reads a finished session's output: an answer, a question, or a rejected login (D13). | `harness.readSessionOutcome` | "Finish" sounds like killing the session. |
+| {n('login.check')} | Decides whether a browser visitor may use Studio (D51). | `studio.checkLogin` | Not an agent or GitHub login. |
+
+### Tracker and plugin requests
+
+Most of these become the tracker's own business after Move 1, so they stop being public engine requests. The tracker keeps the code, just not the public name.
+
+| Today | What it does | Recommended | Why |
+| --- | --- | --- | --- |
+| {n('subject.read')}, {n('subjects.find')}, {n('subjects.events')}, {n('subject.view')}, {n('subject.context')} | Read issues, search them, read new activity, and build prompt text from them. | Remove. | Only the tracker reads its items (Move 1). |
+| {n('subject.start')}, {n('call.place')} | Pick the workflow for an event, or the run for a comment. | Remove. | The tracker calls `run.start` or `run.tell` itself (D2). |
+| {n('subject.write')}, {n('subject.settle')}, {n('subject.say')}, {n('subject.close')} | Post comments, apply a batch of writes, close issues. | Remove. | The tracker posts its own writes (D3). |
+| {n('subject.findWrite')} | Finds the proof that a write was already posted. | `tracker.findWriteReceipt` | Says what it finds. |
+| {n('subject.setHeader')} | Updates the summary at the top of an issue. | `tracker.setItemHeader` | "Header" can mean an HTTP header. |
+| {n('subject.setStatus')}, {n('subject.status')} | Set or compute the status shown on an issue. | `tracker.setItemStatus`, `tracker.readItemStatus` | An issue status is not a run status. |
+| {n('tracker.notes')} | Returns the tracker's setup notes. | `tracker.readSetupNotes` | "Notes" can mean comments. |
+| {n('tracker.read')} | Describes the repository and where to push. | Remove. | It belongs to the git plugin (Move 3). |
+| {n('pull.export')} | Copies a pull request's patch into a checkout. | `pull.exportPatch` | Says what is copied. |
+| {n('pull.review')} | Posts a review on a pull request. | `pull.submitReview` | "Review" can mean reading reviews. |
+| {n('pull.merge')}, {n('pull.read')} | Merge a pull request, or read its number and diff. | Keep. | |
+| {n('checkout.base')} | Picks the base commit and branch for a checkout. | `checkout.chooseBase` | It makes a choice. |
+| {n('checkout.token')} | Gives the credential for cloning. | `checkout.readCredential` | "Token" can mean a count of model tokens. |
+| {n('git.readHead')} | Turns a git reference into a commit. | Keep. | |
+| {n('github.setField')} | Sets a field on a GitHub project board. | `github.setProjectField` | "Field" can mean an issue field. |
+| {n('OWNER.page.read','type-owner-page-read')}, {n('OWNER.cli.run','type-owner-cli-run')} | Read a plugin's Studio page, or run its CLI command. | Keep. | The plugin name in front says whose it is. |
+| {n('counts.read')} | The example plugin counts an instance's runs. | `counts.countRuns` | Says what it counts. |
+
+### Step kinds
+
+These matter only if D53 lets plugins add step kinds.
+
+| Today | What it does | Recommended | Why |
+| --- | --- | --- | --- |
+| [step.agent](steps.md#step-contract) | Runs an agent. | `step.runAgent` | Verb first, like the requests. |
+| [step.command](steps.md#step-contract) | Runs a workflow script in the workspace. | `step.runScript` | "Command" is used for too many things. |
+| [step.humanWait](steps.md#step-contract) | Waits for a person's answer. | `step.waitForAnswer` | Says what it waits for. |
+| [release.confirm](steps.md#step-contract) | The example plugin asks "Publish v2?" and waits. | `release.askApproval` | "Confirm" sounds like it is already approved. |
+
+<a id="key-meanings"></a>
+
+### What "key" means today
+
+The word "key" means eight different things in the code, which makes D1 hard to read. With the recommended names, each use gets its own word.
+
+| Where "key" is used today | Example | Recommended word |
+| --- | --- | --- |
+| The ID a caller repeats so a start or change happens once | `github:7:ready` on `run.start` | retry ID |
+| A tracker's ID for one incoming comment or label | GitHub comment 42 | delivery ID |
+| The ID of one notice the engine sends, or one write a plugin posts | the notice "run 31 finished" | notice ID, write ID |
+| The YAML keys a plugin registers | `issue_comment:` under `on:` | setting |
+| A plugin's name in the settings | `limits` | plugin name |
+| The lock for starting work on an item | `github/7` (Move 4) | item lock |
+| Names of environment variables and credentials | `OPENAI_API_KEY` | variable name, credential name |
+| The GitHub App signing key and model API keys | the App's private key | private key, API key |
 
 <a id="pick-d48"></a>
 
@@ -1171,28 +1247,41 @@ writeFileAtomic(join(dir, 'files', hash), bytes, { mode: 0o600, signal });
 
 **Decision.** Nothing is deleted automatically. The operator can delete old files by hand after checking that nothing reads them.
 
-## Two-source proof
+<a id="two-source-proof"></a>
 
-In this proposed test, two plugins start the same answer workflow (inferred). Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. The engine restarts while the run waits. A plugin answers through [run.tell](names.md#name-run-tell), and the final step writes result.txt. A second restart preserves one start, one delivery and the reply destination. The test also covers a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent.
+## The test that proves the split
 
-## Decisions kept in chat
+Once the moves above are built, one end-to-end test shows that the engine no longer depends on a particular tracker. It loads two trackers at once and runs the same small workflow from each.
 
-- **D15**. HTTPS requirements are remote deployment policy.
-- **D16**. Who may expand tool access or load code is operator security policy.
-- **D17**. Scanning outgoing bytes for supplied credentials is publication policy.
-- **D19**. Which gesture retries a parked engine error is retry policy. The explicit resume command and parked state are described here.
-- **D22**. Which missed schedule slots to replay is scheduler policy.
-- **D23**. Which action authorizes withheld issue text is tracker trust policy.
-- **D24**. Whether older comment edits can steer work is tracker input policy.
-- **D26**. A live test repository and the loop gate concern integration process.
-- **D27**. Contributor communication and handoff timing concern process.
-- **D28**. Studio routes, reader placement and catalog layout are a Studio refactor.
-- **D29**. Studio naming, formatting and row layout concern presentation.
-- **D30**. Builder holds and check-in intervals concern process.
-- **D31**. Bot follow-ups concern the Kit queue.
-- **D32**. Client contracts and gap closure concern Kit.
-- **D33**. Issue closure and migration actions concern Kit.
-- **D34**. Decision-log cleanup concerns Kit documentation.
-- **D35**. Filing the slide-release issue concerns release process.
+**The workflow.** Step 1 reads `input.txt` and asks a person a question. Step 2 waits for the answer. Step 3 writes `result.txt`.
 
-Within D43, tracker gestures and labels remain tracker policy. Within D42, CLI renaming stays with the command design. The unnumbered loop restart, startup label selection and human-merge label choices remain operational or tracker policy.
+**The story.**
+
+1. The GitHub plugin starts a run for issue 7, and the folder tracker starts a run for its item 7. Both use the same workflow (D5, Move 4).
+2. The GitHub plugin sends its start twice, as after a lost reply. It still gets one run (D1).
+3. Both runs ask their question and wait. The engine restarts.
+4. A person answers on GitHub, in the thread of the question. The GitHub plugin passes the answer to its run (D46), not to the folder item's run.
+5. Both runs write `result.txt`. The GitHub plugin posts the answer in the right thread (D3).
+6. The engine restarts again. Still one run per item, each answer delivered once, and the thread still known.
+
+**Failures it also checks.** A request nobody handles is refused with a clear reason. Two plugins registering the same request fail at startup (D5). A saved run whose plugin is no longer loaded is shown as such, not silently dropped.
+
+<a id="decisions-kept-in-chat"></a>
+
+## Other numbers from the review chat
+
+D15 to D35 were numbered items in the review chat. They are not engine design questions, so this page does not decide them. They are listed here so the numbers do not look missing.
+
+**Policy that a plugin or the operator sets.** The engine only provides the mechanism.
+
+- **D15.** Whether Studio must sit behind HTTPS is a deployment choice. Example: the operator puts Studio on port 5194 behind an HTTPS proxy. Studio's own login check (D51) does not depend on it.
+- **D16.** Who may load a plugin or give an agent more tools is the operator's security choice. The engine only refuses calls a plugin may not make. [src/dispatch.ts:43](../src/dispatch.ts#L43)
+- **D17.** Which outgoing text gets scanned for secrets is the publishing plugin's choice. Today the tool server replaces known secrets in tool output. [src/tools.ts:155](../src/tools.ts#L155)
+- **D19.** After an engine error, a run first asks a person what to do. On the next error it parks and waits. The operator resumes it with `agi resume` (the same command as D13 B). Whether a label can also resume it is the tracker's choice. [src/run/steps.ts:182](../src/run/steps.ts#L182)
+- **D22.** When the engine was down for three hourly slots, the schedule plugin decides whether to start one catch-up run or three. Today it starts one. [src/plugins/schedule.ts:40](../src/plugins/schedule.ts#L40)
+- **D23.** When an untrusted person opens issue 7, the GitHub plugin hides its text from the agent. Which maintainer action shows it is the GitHub plugin's choice. [src/plugins/github.ts:639](../src/plugins/github.ts#L639)
+- **D24.** When comment 42 is edited from "Use v1" to "Use v2", the tracker decides whether the edit steers work. Today each version gets its own delivery. [src/plugins/starts.ts:25](../src/plugins/starts.ts#L25)
+
+**Studio layout.** D28 (routes and where pages sit) and D29 (names, formatting and rows) belong to the Studio work in D52.
+
+**Work process, not product.** D26 (a live test repository and the loop gate), D27 (talking with contributors), D30 (builder holds and check-in times), and D31 to D35 (Kit follow-ups, Kit contracts, Kit issue closing, Kit decision log cleanup, and the slide release issue) are about how we work, or about the Stacks Kit project.
