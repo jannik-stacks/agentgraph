@@ -1,0 +1,35 @@
+# Open questions
+
+Start with the blocked issue sweep. Each row names alternatives and the evidence that would let the owner close the question. Options and proposed acceptance tests are design sketches (inferred).
+
+## Issue sweep
+
+| Question | Options and affected seams | What would settle it |
+| --- | --- | --- |
+| U1. What wakes a finished run when only the base branch moves? Replacement is blocked. Intake hooks emit nothing for that event. | A base-move plugin hook could pass a changed revision to a handler that calls [run.check](names.md#name-run-check). A git plugin watcher could poll [git.readHead](names.md#name-git-readhead), persist its last revision under [files.dir](names.md#name-files-dir) and issue the same keyed check. A narrowed engine timer could retain [due](names.md#name-due), list saved runs through [run.list](names.md#name-run-list) and schedule checks only for eligible runs. | The prototype passed 276 of 280 tests. Three cleanup tests saw redundant tracker reads. One triage test observed a changed read-after-write. Reproduce all four with read counts and ordering. Move only the base of a finished run, restart before delivery, and require one end-check pass. Exercise cleanup and retry scheduling on an idle instance before retiring the sweep. |
+
+## Run identity and delivery
+
+| Question | Options and affected seams | What would settle it |
+| --- | --- | --- |
+| U2. Where does a reply go without an external subject? | Keep results in [run.history](names.md#name-run-history), or require a tracker-owned [thread](names.md#name-thread) for a public post and return [Refused](names.md#name-type-refused) when missing. | Start from a plain folder and from a review thread. Lose the receipt after posting and retry. Owner picks what the folder user should see. |
+| U3. Can both sources run in one instance? | Give each a distinct request behind an explicit composing [instances.changed](names.md#name-instances-changed) handler, or require separate instances. Check the saved [Subject](names.md#name-type-subject) before writing. | Load both sources, restart with their order reversed, then remove the original owner. Show one accepted start and zero redirected writes. |
+| U4. Which workflow version resumes old work? | Pin the starting [version](names.md#name-version), allow explicit live [updates](names.md#name-updates), or keep following the configured graph. | Change a return step while waiting, then resume and restart. Compare reports, checks and old checkpoints. Owner picks the intended results. |
+| U5. Does a child need a durable parent field? | Recover through [origin](names.md#name-origin) and the start [key](names.md#name-key), or validate [parent](names.md#name-parent) on start. | Crash after the child starts and before the parent saves its wait. Recover both a triage child and a conflict resolver with one parent wake. |
+| U6. Who owns responses after completion? | Keep an aside under [session.checked](names.md#name-session-checked), or have a tracker start a separate workflow with [run.start](names.md#name-run-start) and a stored [thread](names.md#name-thread). | Replay one late review comment with the PR open and one after merge. Compare thread, spend, discarded edits and final state. Owner picks whether post-completion replies are required. |
+
+## Execution and storage
+
+| Question | Options and affected seams | What would settle it |
+| --- | --- | --- |
+| U7. How can a workspace close after configuration changes? | Save the opener identity with [workspace.open](names.md#name-workspace-open), or defer reconfiguration until outstanding [workspace.close](names.md#name-workspace-close) calls finish. | Disconnect a remote runner, reorder providers and cancel. Prove the original owner releases the directory once with a fresh cleanup signal. |
+| U8. How much streamed output survives a disconnect? | Keep chunks until workspace close or bound retention and return an explicit gap on [command.replay](names.md#name-command-replay) after an expired [offset](names.md#name-offset). | Interrupt at a line and again at exit. Reconnect and verify ordered output, one terminal exit and a visible retention failure. |
+| U9. Who detects recovered credentials? | Provide a harness-specific probe through [ready](names.md#name-ready) for the same [reference](names.md#name-reference), or require explicit [run.resume](names.md#name-run-resume) after a rejection. | Replace the credential while waiting. The next session must use the same execution environment and step, with its retry count intact. |
+| U10. Does any consumer need upload retention? | Expose [readFile](names.md#name-readfile) once per session, or let a storage plugin take a durable copy through [upload](names.md#name-upload). Existing retained bytes are a separate owner decision. | Consume a PNG through local and served tools. End the session and test replay. Identify an actual post-session reader before keeping future copies. |
+| U11. Can one admission owner represent independent policies? | Compose behind [session.checked](names.md#name-session-checked) or allow local [next](names.md#name-next) handlers. Each must preserve [maximum](names.md#name-maximum) and the blocking reason. | Combine a login blocker, a budget and a live watch. Clear them in reverse order after restart. Compare observable waits and cancellation. |
+| U12. What counts against a daily budget? | Compute totals from [usage](names.md#name-usage), [trace.write](names.md#name-trace-write) and owner files, or ask core for a missing durable fact. | Replay a day boundary and a restart with concurrent runs. Check counting once, equality and reported spend after cancellation. |
+| U13. Which page shapes must cross the plugin boundary? | Keep [views](names.md#name-views) limited to text and rows or extend [OWNER.page.read](names.md#name-type-owner-page-read) for charts with accessible descriptions. | Render one Results chart and one filtered Bench plot. Verify keyboard access, labels and instance isolation before choosing a larger shape. |
+| U14. Can the target workflow describe parallel reports? | Keep adjacent steps with matching [needs](names.md#name-needs), or declare a parallel group and use [reads](names.md#name-reads) for explicit inputs. | Compile the same two reviewers and downstream consumer. Compare grants, shared checkout, report order and restart at either reviewer. |
+| U15. How far should the settings schema reach? | Use [definePlugin.settings](names.md#name-defineplugin-settings) at existing locations or retain separate validation for an agent or check whose context is required. | Port the most nested check and agent settings from a real graph. Require equivalent errors for unknown keys and old files. |
+
+<!-- code: src/run/scan.ts src/run/pull/follow.ts src/run/sync.ts src/run/aside.ts src/tools.ts src/plugins/git/requests.ts -->
