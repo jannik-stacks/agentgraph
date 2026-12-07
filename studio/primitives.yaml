@@ -36,7 +36,7 @@
   what: Shows pages and data that plugins add, and serves them from the plugin side.
   under: studio
   files: [src/DataPage.tsx, src/plugins.ts, plugins.ts]
-  relies: ["what a plugin can add: pages"]
+  relies: ['what a plugin can add: pages']
 - name: dev server and auth
   what: Serves the app in development, loads sample data and applies sign-in.
   under: studio

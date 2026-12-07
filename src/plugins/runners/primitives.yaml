@@ -2,7 +2,7 @@
   what: The ways the engine opens a sandbox workspace for a checkout.
   under: sandbox
   files: []
-  relies: ["what a plugin can add: runners"]
+  relies: ['what a plugin can add: runners']
 - name: docker runner
   what: Runs each checkout in a Docker container.
   under: built-in runners
@@ -22,5 +22,5 @@
 - name: shared runner plugin
   what: Wraps any runner so it can be served as a plugin.
   under: built-in runners
-  files: [serve.ts]
-  relies: ["what a plugin can add: runners"]
+  files: [serve.ts, replay.ts]
+  relies: ['what a plugin can add: runners']

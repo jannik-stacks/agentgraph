@@ -1,7 +1,15 @@
-import react from '@vitejs/plugin-react'
-import { join } from 'node:path'
-import { defineConfig } from 'vite'
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const data = join(process.cwd(), 'primitives/primitives.json')
+const modules = resolve(existsSync('studio/node_modules') ? 'studio/node_modules' : 'node_modules');
+const libraries = ['react', 'react-dom', '@xyflow/react', 'd3-force'];
 
-export default defineConfig({ plugins: [react()], resolve: { alias: { './primitives.json': data } }, server: { port: 5199, strictPort: true, host: '127.0.0.1' } })
+export default {
+  resolve: {
+    alias: {
+      ...Object.fromEntries(libraries.map(name => [name, resolve(modules, name)])),
+      './primitives.json': resolve('primitives/primitives.json'),
+    },
+  },
+  server: { port: 5199, strictPort: true, host: '127.0.0.1' },
+};

@@ -1,6 +1,37 @@
 {
   "primitives": [
     {
+      "name": "bench runs",
+      "what": "Records case and arm associations in bench.json beside each run.",
+      "under": "bench and tune scripts",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 1129,
+      "files": [
+        "bench/graph-size.ts",
+        "bench/runs.ts",
+        "bench/score.ts",
+        "bench/start-runs.ts"
+      ],
+      "docs": [
+        "docs/bench.md#cases-and-arms",
+        "docs/bench.md#commands",
+        "docs/bench.md#cost-against-quality"
+      ],
+      "testLines": 3216,
+      "symbols": [
+        "bench/runs.ts#makeEngineHost",
+        "bench/runs.ts#makeSetHost",
+        "bench/runs.ts#getBenchSlot",
+        "bench/runs.ts#BenchRun",
+        "bench/runs.ts#isBenchRunDone",
+        "bench/start-runs.ts#formatStaleSlots",
+        "bench/runs.ts#Submission",
+        "bench/runs.ts#readBenchData"
+      ]
+    },
+    {
       "name": "command line",
       "what": "The agentgraph command people type to start, inspect and resume runs.",
       "under": null,
@@ -10,7 +41,7 @@
         "instance"
       ],
       "level": 0,
-      "lines": 2045,
+      "lines": 2023,
       "files": [
         "bin/run.ts",
         "bin/cli.ts",
@@ -29,7 +60,7 @@
         "docs/local.md#the-studio",
         "docs/plugins.md#the-folder-tracker"
       ],
-      "testLines": 4719,
+      "testLines": 4623,
       "symbols": [
         "bin/cli.ts#readArgs",
         "bin/run.ts#runOnInstance",
@@ -50,7 +81,7 @@
         "runs"
       ],
       "level": 1,
-      "lines": 531,
+      "lines": 515,
       "files": [
         "bin/instance.ts",
         "bin/status.ts",
@@ -64,11 +95,10 @@
         "docs/cli.md#flags",
         "docs/reference.md#graph-selection",
         "docs/runs.md#imported-runs",
-        "docs/runs.md#metadata",
         "docs/runs.md#run-labels",
         "docs/sandbox.md#providers"
       ],
-      "testLines": 4126,
+      "testLines": 4032,
       "symbols": [
         "bin/results.ts#readRunResults",
         "bin/instance.ts#writeImportedRun",
@@ -113,7 +143,7 @@
         "graph folder"
       ],
       "level": 0,
-      "lines": 2656,
+      "lines": 4944,
       "files": [
         "bin/bench.ts",
         "bin/tune.ts",
@@ -128,7 +158,7 @@
         "docs/bench.md#tune",
         "docs/sandbox.md#secrets-on-the-host"
       ],
-      "testLines": 2485,
+      "testLines": 3818,
       "symbols": [
         "bin/bench.ts#score",
         "bin/bench.ts#whyPointUnready",
@@ -147,7 +177,7 @@
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 1179,
+      "lines": 1177,
       "files": [
         "bin/check.sh",
         "bin/precommit.sh",
@@ -202,7 +232,7 @@
       "lines": 1340,
       "files": [],
       "docs": [],
-      "testLines": 4955,
+      "testLines": 4956,
       "symbols": []
     },
     {
@@ -328,14 +358,14 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 5014,
+      "lines": 5861,
       "files": [
         "src/plugins/index.ts"
       ],
       "docs": [
         "docs/workflows.md#schedule"
       ],
-      "testLines": 17830,
+      "testLines": 25854,
       "symbols": [
         "src/plugins/index.ts#schedule"
       ]
@@ -349,15 +379,19 @@
         "trackers"
       ],
       "level": 2,
-      "lines": 2205,
+      "lines": 2751,
       "files": [
         "src/plugins/github.ts",
         "src/plugins/subjects.ts",
         "src/plugins/requests.ts",
-        "src/plugins/github/requests.ts"
+        "src/plugins/github/requests.ts",
+        "src/plugins/subjects/requests.ts",
+        "src/plugins/context.ts",
+        "src/plugins/checkout.ts"
       ],
       "docs": [
         "docs/events.md#event",
+        "docs/events.md#sources",
         "docs/github.md",
         "docs/github.md#the-key",
         "docs/github.md#webhooks",
@@ -371,24 +405,26 @@
         "docs/plugins.md#plugin-folder-helpers",
         "docs/plugins.md#trackers",
         "docs/plugins.md#tools",
+        "docs/plugins.md#planned-changes",
         "docs/proposals.md#pushes",
         "docs/proposals.md#issue-filing",
         "docs/proposals.md#stacks-on-and-depends-on",
         "docs/runs.md#the-data-folder",
         "docs/workflows.md#project-boards",
         "docs/workflows.md#trust-and-scope",
-        "docs/workflows.md#commands-and-gestures"
+        "docs/workflows.md#commands-and-gestures",
+        "docs/workflows.md#tries-and-waits"
       ],
-      "testLines": 8068,
+      "testLines": 12140,
       "symbols": [
         "src/plugins/github.ts#makeGithub",
         "src/plugins/github.ts#github",
         "src/plugins/github.ts#readProjectToken",
+        "src/plugins/checkout.ts#readCheckoutWait",
         "src/plugins/github.ts#toComment",
-        "src/plugins/subjects.ts#fileIssues",
-        "src/plugins/github.ts#lastAt",
-        "src/plugins/github.ts#readOwnEnv",
-        "src/plugins/github.ts#readInstallationReach"
+        "src/plugins/subjects.ts#makeSubjectHandlers",
+        "src/plugins/checkout.ts#pickCheckout",
+        "src/plugins/subjects.ts#fileIssues"
       ]
     },
     {
@@ -424,7 +460,7 @@
         "proposals"
       ],
       "level": 2,
-      "lines": 113,
+      "lines": 107,
       "files": [
         "src/plugins/posts.ts"
       ],
@@ -433,7 +469,7 @@
         "docs/proposals.md#pushes",
         "docs/runs.md#run-links"
       ],
-      "testLines": 306,
+      "testLines": 312,
       "symbols": [
         "src/plugins/posts.ts#pickCommentPlaces",
         "src/plugins/posts.ts#makePushResult",
@@ -450,7 +486,7 @@
         "events"
       ],
       "level": 2,
-      "lines": 298,
+      "lines": 301,
       "files": [
         "src/plugins/webhook.ts",
         "src/plugins/poll.ts"
@@ -463,7 +499,7 @@
         "docs/plugins.md#starts",
         "docs/workflows.md#order-and-limits"
       ],
-      "testLines": 969,
+      "testLines": 1070,
       "symbols": [
         "src/plugins/poll.ts#pollEvery",
         "src/plugins/poll.ts#takeEachOnce",
@@ -481,17 +517,24 @@
       "labels": [],
       "relies": [],
       "level": 2,
-      "lines": 355,
+      "lines": 461,
       "files": [
         "src/plugins/defaults.ts",
         "src/plugins/starts.ts",
-        "src/plugins/closed.ts"
+        "src/plugins/closed.ts",
+        "src/plugins/start/label.ts",
+        "src/plugins/start/requests.ts",
+        "src/plugins/place/owner.ts",
+        "src/plugins/place/requests.ts"
       ],
       "docs": [
         "docs/events.md#sources",
         "docs/plugins.md#instances",
         "docs/plugins.md#plugin-folder-helpers",
         "docs/plugins.md#starts",
+        "docs/plugins.md#trackers",
+        "docs/plugins.md#the-folder-tracker",
+        "docs/plugins.md#triggers",
         "docs/runs.md#the-data-folder",
         "docs/workflows.md#run-starts",
         "docs/workflows.md#project-boards",
@@ -501,15 +544,16 @@
         "docs/workflows.md#limits-on-an-issue",
         "docs/workflows.md#retros"
       ],
-      "testLines": 3265,
+      "testLines": 3696,
       "symbols": [
         "src/plugins/starts.ts#takeStartEvents",
         "src/plugins/closed.ts#startOnClose",
         "src/plugins/defaults.ts#defaults",
+        "src/plugins/place/owner.ts#pickCallOwner",
         "src/plugins/starts.ts#takeMove",
         "src/plugins/starts.ts#tellOwner",
         "src/plugins/starts.ts#makeRestorer",
-        "src/plugins/defaults.ts#findTriggerProjects"
+        "src/plugins/place/requests.ts#PlaceCall"
       ]
     },
     {
@@ -530,7 +574,7 @@
         "docs/plugins.md#settings",
         "docs/plugins.md#run-hooks"
       ],
-      "testLines": 218,
+      "testLines": 236,
       "symbols": [
         "src/plugins/board.ts#Settings"
       ]
@@ -545,22 +589,26 @@
         "run states"
       ],
       "level": 2,
-      "lines": 313,
+      "lines": 316,
       "files": [
         "src/plugins/status.ts"
       ],
       "docs": [
+        "docs/github.md#run-records",
+        "docs/reference.md#settingsyaml",
         "docs/runs.md#the-data-folder",
         "docs/workflows.md#commands-and-gestures",
         "docs/workflows.md#status-on-the-issue"
       ],
-      "testLines": 4366,
+      "testLines": 4731,
       "symbols": [
+        "src/plugins/status.ts#findIssueStatus",
         "src/plugins/status.ts#writeIssueStatus",
+        "src/plugins/status.ts#readIssueWithPull",
+        "src/plugins/status.ts#StatusSettings",
         "src/plugins/status.ts#readIssueStatus",
         "src/plugins/status.ts#proposeQuestion",
         "src/plugins/status.ts#issueStatuses",
-        "src/plugins/status.ts#findIssueStatus",
         "src/plugins/status.ts#formatStatusHeader"
       ]
     },
@@ -575,21 +623,34 @@
         "what a plugin can add: tools"
       ],
       "level": 2,
-      "lines": 330,
+      "lines": 529,
       "files": [
-        "src/plugins/outcomes.ts"
+        "src/plugins/outcomes.ts",
+        "src/plugins/drafts.ts",
+        "src/plugins/proposal.ts",
+        "src/plugins/workflow.ts"
       ],
       "docs": [
+        "docs/events.md#event",
+        "docs/events.md#sources",
+        "docs/index.md#terms",
         "docs/plugins.md",
+        "docs/plugins.md#trackers",
         "docs/plugins.md#tools",
+        "docs/proposals.md",
+        "docs/proposals.md#kinds",
         "docs/workflows.md#required-outcomes"
       ],
-      "testLines": 1339,
+      "testLines": 13820,
       "symbols": [
         "src/plugins/outcomes.ts#takeOutcomeDrafts",
+        "src/plugins/proposal.ts#Drafted",
+        "src/plugins/drafts.ts#makeDraftTool",
+        "src/plugins/proposal.ts#FieldProposal",
         "src/plugins/outcomes.ts#pickVerdict",
-        "src/plugins/outcomes.ts#makeOutcomeTools",
-        "src/plugins/outcomes.ts#readTrackerKey"
+        "src/plugins/proposal.ts#IssueProposal",
+        "src/plugins/proposal.ts#Refuse",
+        "src/plugins/outcomes.ts#makeOutcomeTools"
       ]
     },
     {
@@ -601,7 +662,7 @@
         "sandbox"
       ],
       "level": 2,
-      "lines": 1019,
+      "lines": 1020,
       "files": [
         "src/plugins/git.ts",
         "src/plugins/git/push.ts",
@@ -614,7 +675,7 @@
         "docs/runs.md#checkouts",
         "docs/sandbox.md#the-sandbox"
       ],
-      "testLines": 7440,
+      "testLines": 7781,
       "symbols": [
         "src/plugins/git.ts#openMirror",
         "src/plugins/git.ts#makeGitCalls",
@@ -628,21 +689,21 @@
     },
     {
       "name": "limits plugin",
-      "what": "Reads the usage limits and says when to raise them.",
+      "what": "Returns a wait reason or live limits when checking session admission.",
       "under": "built-in plugins",
       "labels": [],
       "relies": [
         "what a plugin can add: hooks"
       ],
       "level": 2,
-      "lines": 118,
+      "lines": 114,
       "files": [
         "src/plugins/limits.ts"
       ],
       "docs": [
         "docs/workflows.md#limits-on-an-issue"
       ],
-      "testLines": 366,
+      "testLines": 359,
       "symbols": [
         "src/plugins/limits.ts#readLimits",
         "src/plugins/limits.ts#formatRaise"
@@ -695,14 +756,14 @@
         "sandbox"
       ],
       "level": 2,
-      "lines": 22,
+      "lines": 21,
       "files": [
         "src/plugins/runners.ts"
       ],
       "docs": [
         "docs/sandbox.md#runners"
       ],
-      "testLines": 242,
+      "testLines": 0,
       "symbols": [
         "src/plugins/runners.ts#local",
         "src/plugins/runners.ts#box"
@@ -731,6 +792,26 @@
       ]
     },
     {
+      "name": "reply targets",
+      "what": "Keeps the destination of a tracker reply in plugin files and refuses a missing target.",
+      "under": "github tracker",
+      "labels": [],
+      "relies": [],
+      "level": 3,
+      "lines": 35,
+      "files": [
+        "src/plugins/replies.ts"
+      ],
+      "docs": [
+        "docs/events.md#sources"
+      ],
+      "testLines": 2036,
+      "symbols": [
+        "src/plugins/replies.ts#writeReplyTarget",
+        "src/plugins/replies.ts#readReplyTarget"
+      ]
+    },
+    {
       "name": "built-in runners",
       "what": "The ways the engine opens a sandbox workspace for a checkout.",
       "under": "sandbox",
@@ -739,10 +820,10 @@
         "what a plugin can add: runners"
       ],
       "level": 1,
-      "lines": 2292,
+      "lines": 2371,
       "files": [],
       "docs": [],
-      "testLines": 3300,
+      "testLines": 4442,
       "symbols": []
     },
     {
@@ -752,7 +833,7 @@
       "labels": [],
       "relies": [],
       "level": 2,
-      "lines": 712,
+      "lines": 708,
       "files": [
         "src/plugins/runners/docker.ts"
       ],
@@ -769,10 +850,10 @@
         "docs/sandbox.md#harnesses",
         "docs/sandbox.md#secrets-on-the-host"
       ],
-      "testLines": 1395,
+      "testLines": 1397,
       "symbols": [
         "src/plugins/runners/docker.ts#dockerArgs",
-        "src/plugins/runners/docker.ts#dockerRunner",
+        "src/plugins/runners/docker.ts#makeDockerRunner",
         "src/plugins/runners/docker.ts#readImage",
         "src/plugins/runners/docker.ts#ensureDockerHost",
         "src/plugins/runners/docker.ts#ensureImage",
@@ -786,7 +867,7 @@
       "labels": [],
       "relies": [],
       "level": 2,
-      "lines": 373,
+      "lines": 371,
       "files": [
         "src/plugins/runners/remote.ts"
       ],
@@ -796,10 +877,10 @@
         "docs/proposals.md",
         "docs/sandbox.md#runners"
       ],
-      "testLines": 549,
+      "testLines": 547,
       "symbols": [
         "src/plugins/runners/remote.ts#makeBoxRunner",
-        "src/plugins/runners/remote.ts#boxRunner",
+        "src/plugins/runners/remote.ts#makeRemoteRunner",
         "src/plugins/runners/remote.ts#whyBoxRefused"
       ]
     },
@@ -858,16 +939,20 @@
         "what a plugin can add: runners"
       ],
       "level": 2,
-      "lines": 69,
+      "lines": 154,
       "files": [
-        "src/plugins/runners/serve.ts"
+        "src/plugins/runners/serve.ts",
+        "src/plugins/runners/replay.ts"
       ],
       "docs": [
-        "docs/plugins.md#runners"
+        "docs/plugins.md#runners",
+        "docs/proposals.md",
+        "docs/sandbox.md#runners"
       ],
-      "testLines": 356,
+      "testLines": 1946,
       "symbols": [
-        "src/plugins/runners/serve.ts#makeRunnerPlugin"
+        "src/plugins/runners/replay.ts#makeBlockReplay",
+        "src/plugins/runners/serve.ts#makeSharedRunner"
       ]
     },
     {
@@ -881,7 +966,7 @@
         "runs"
       ],
       "level": 0,
-      "lines": 802,
+      "lines": 789,
       "files": [
         "src/main.ts",
         "src/engine.ts",
@@ -904,19 +989,18 @@
         "docs/plugins.md#studio-pages",
         "docs/runs.md#the-data-folder",
         "docs/runs.md#instanceyaml",
-        "docs/runs.md#metadata",
         "docs/runs.md#check-logs",
         "docs/sandbox.md#runners",
         "docs/sandbox.md#toolchains",
         "docs/sandbox.md#settings",
         "docs/sandbox.md#secrets-on-the-host"
       ],
-      "testLines": 10632,
+      "testLines": 11043,
       "symbols": [
         "src/main.ts#readInstanceEnv",
         "src/services.ts#pickTracker",
-        "src/main.ts#start",
         "src/services.ts#readSettings",
+        "src/main.ts#start",
         "src/services.ts#hostSettings",
         "src/main.ts#findTemporaryPaths",
         "src/main.ts#removeShellSettings",
@@ -949,7 +1033,7 @@
         "docs/runs.md#backup-and-restore",
         "docs/runs.md#instanceyaml"
       ],
-      "testLines": 5418,
+      "testLines": 5416,
       "symbols": [
         "src/instance.ts#ensureInstance",
         "src/settings.ts#InstanceFile",
@@ -966,36 +1050,40 @@
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 1178,
+      "lines": 1301,
       "files": [
-        "src/folder.ts"
+        "src/folder.ts",
+        "src/schemas.ts"
       ],
       "docs": [
         "docs/checks.md#end-checks",
         "docs/index.md",
         "docs/index.md#terms",
         "docs/plugins.md#settings",
+        "docs/plugins.md#triggers",
         "docs/proposals.md",
         "docs/reference.md",
         "docs/reference.md#graph-selection",
         "docs/reference.md#settingsyaml",
         "docs/reference.md#agents",
+        "docs/reference.md#checks",
         "docs/reference.md#skills",
+        "docs/runs.md#the-trace",
         "docs/runs.md#the-check-record",
         "docs/sandbox.md#harnesses",
         "docs/workflows.md#run-starts",
         "docs/workflows.md#base-and-graph-changes"
       ],
-      "testLines": 23921,
+      "testLines": 27041,
       "symbols": [
         "src/folder.ts#loadGraph",
-        "src/folder.ts#compile",
-        "src/folder.ts#SkillFile",
         "src/folder.ts#compileTriggers",
+        "src/folder.ts#compile",
+        "src/schemas.ts#SkillFile",
+        "src/schemas.ts#Agent",
+        "src/schemas.ts#Check",
         "src/folder.ts#Graph",
-        "src/folder.ts#GraphSettings",
-        "src/folder.ts#Limits",
-        "src/folder.ts#markdown"
+        "src/schemas.ts#GraphSettings"
       ]
     },
     {
@@ -1005,7 +1093,7 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 407,
+      "lines": 410,
       "files": [
         "src/workflow.ts"
       ],
@@ -1013,7 +1101,7 @@
         "docs/checks.md#end-checks",
         "docs/index.md#run",
         "docs/index.md#terms",
-        "docs/plugins.md#the-folder-tracker",
+        "docs/plugins.md#planned-changes",
         "docs/reference.md#workflows",
         "docs/reference.md#steps",
         "docs/reference.md#sessions",
@@ -1023,16 +1111,16 @@
         "docs/workflows.md#tries-and-waits",
         "docs/workflows.md#step-dependencies"
       ],
-      "testLines": 19457,
+      "testLines": 20219,
       "symbols": [
         "src/workflow.ts#transition",
         "src/workflow.ts#compileWorkflow",
         "src/workflow.ts#begin",
         "src/workflow.ts#Step",
-        "src/workflow.ts#findTrustedLabel",
         "src/workflow.ts#WorkflowFrontmatter",
         "src/workflow.ts#formatTemplate",
-        "src/workflow.ts#StepFile"
+        "src/workflow.ts#StepFile",
+        "src/workflow.ts#isQuiet"
       ]
     },
     {
@@ -1091,7 +1179,7 @@
         "docs/reference.md#checks",
         "docs/runs.md#totals"
       ],
-      "testLines": 1191,
+      "testLines": 1187,
       "symbols": [
         "src/result.ts#readScriptResult",
         "src/result.ts#defaultReturns",
@@ -1133,12 +1221,12 @@
     },
     {
       "name": "plugin system",
-      "what": "Code outside the engine that adds tools, hooks, keys, requests, pages and runners through one plugin file. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.",
+      "what": "Code outside the engine that adds tools, hooks, keys, requests, pages and runners through definePlugin. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.",
       "under": null,
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 7222,
+      "lines": 8093,
       "files": [
         "src/serve.ts",
         "src/dispatch.ts"
@@ -1150,7 +1238,7 @@
         "docs/plugins.md#reactive-totals",
         "docs/plugins.md#instances"
       ],
-      "testLines": 23399,
+      "testLines": 33399,
       "symbols": [
         "src/serve.ts#startGroup",
         "src/dispatch.ts#makeDispatch",
@@ -1192,7 +1280,7 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 667,
+      "lines": 612,
       "files": [
         "src/define.ts",
         "src/plugin.ts"
@@ -1207,7 +1295,6 @@
         "docs/plugins.md#containers",
         "docs/plugins.md#settings",
         "docs/plugins.md#run-hooks",
-        "docs/plugins.md#reactive-totals",
         "docs/plugins.md#engine-commands",
         "docs/plugins.md#the-folder-tracker",
         "docs/plugins.md#tools",
@@ -1215,19 +1302,20 @@
         "docs/plugins.md#triggers",
         "docs/plugins.md#studio-pages",
         "docs/runs.md#the-data-folder",
+        "docs/runs.md#caller-data",
         "docs/workflows.md#run-starts",
         "docs/workflows.md#review-events"
       ],
-      "testLines": 16234,
+      "testLines": 17374,
       "symbols": [
         "src/plugin.ts#readPlugins",
         "src/define.ts#definePlugin",
-        "src/plugin.ts#CliVerb",
-        "src/plugin.ts#Trigger",
-        "src/define.ts#RequestContext",
         "src/plugin.ts#makePluginFiles",
-        "src/plugin.ts#PluginHooks",
-        "src/plugin.ts#makePlugin"
+        "src/define.ts#CliVerb",
+        "src/plugin.ts#Trigger",
+        "src/define.ts#PluginFile",
+        "src/define.ts#CliHost",
+        "src/define.ts#RunnerHost"
       ]
     },
     {
@@ -1254,20 +1342,27 @@
     },
     {
       "name": "what a plugin can add: runners",
-      "what": "Ways to start a sandbox, such as on this machine or on a remote box.",
+      "what": "Scoped sandbox factories registered with the runner field of definePlugin.",
       "under": "plugin system",
       "labels": [],
       "relies": [
         "sandbox"
       ],
       "level": 1,
-      "lines": 6,
+      "lines": 50,
       "files": [
-        "src/runners.ts"
+        "src/runners.ts",
+        "src/runner.ts"
       ],
-      "docs": [],
-      "testLines": 977,
-      "symbols": []
+      "docs": [
+        "docs/plugins.md#runners",
+        "docs/sandbox.md#runners"
+      ],
+      "testLines": 3103,
+      "symbols": [
+        "src/runner.ts#SandboxRunner",
+        "src/runner.ts#Replay"
+      ]
     },
     {
       "name": "what a plugin can add: keys",
@@ -1287,7 +1382,7 @@
         "docs/reference.md#workflows",
         "docs/workflows.md#limits-on-an-issue"
       ],
-      "testLines": 1212,
+      "testLines": 1224,
       "symbols": [
         "src/keys.ts#readKey",
         "src/keys.ts#compileKeys",
@@ -1302,7 +1397,7 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 373,
+      "lines": 408,
       "files": [
         "src/requests.ts"
       ],
@@ -1312,24 +1407,26 @@
         "docs/plugins.md",
         "docs/plugins.md#containers",
         "docs/plugins.md#run-hooks",
+        "docs/plugins.md#reactive-totals",
         "docs/plugins.md#instances",
         "docs/plugins.md#engine-commands",
         "docs/plugins.md#tools",
         "docs/plugins.md#runners",
         "docs/plugins.md#auth",
+        "docs/plugins.md#planned-changes",
         "docs/runs.md#the-data-folder",
         "docs/runs.md#checkouts"
       ],
-      "testLines": 5429,
+      "testLines": 7483,
       "symbols": [
         "src/requests.ts#InstancesChanged",
         "src/requests.ts#engine",
+        "src/requests.ts#SessionResult",
+        "src/requests.ts#RequestContext",
         "src/requests.ts#RunCommand",
         "src/requests.ts#CheckLogin",
-        "src/requests.ts#SessionResult",
-        "src/requests.ts#sent",
         "src/requests.ts#SessionChecked",
-        "src/requests.ts#StatusChanged"
+        "src/requests.ts#sent"
       ]
     },
     {
@@ -1341,9 +1438,10 @@
         "harnesses"
       ],
       "level": 0,
-      "lines": 2675,
+      "lines": 2785,
       "files": [
         "src/sandbox.ts",
+        "src/exec.ts",
         "src/command.ts",
         "src/git.ts",
         "src/session.ts"
@@ -1354,22 +1452,22 @@
         "docs/plugins.md#containers",
         "docs/plugins.md#runners",
         "docs/reference.md#graph-selection",
+        "docs/reference.md#settingsyaml",
         "docs/runs.md#runjson",
         "docs/runs.md#checkouts",
         "docs/sandbox.md#the-sandbox",
-        "docs/sandbox.md#runners",
         "docs/sandbox.md#secrets-on-the-host"
       ],
-      "testLines": 20950,
+      "testLines": 20725,
       "symbols": [
         "src/session.ts#Session",
         "src/sandbox.ts#makeSandbox",
         "src/sandbox.ts#sandboxPaths",
         "src/sandbox.ts#Sandbox",
-        "src/sandbox.ts#Runner",
         "src/command.ts#readCommandLines",
-        "src/git.ts#readEngineVersions",
-        "src/sandbox.ts#Replay"
+        "src/exec.ts#CommandLimits",
+        "src/exec.ts#sandboxImage",
+        "src/git.ts#readEngineVersions"
       ]
     },
     {
@@ -1381,7 +1479,7 @@
         "events"
       ],
       "level": 0,
-      "lines": 504,
+      "lines": 487,
       "files": [
         "src/trackers.ts",
         "src/subjects.ts"
@@ -1390,7 +1488,7 @@
         "docs/events.md#plugin-interfaces",
         "docs/plugins.md#trackers"
       ],
-      "testLines": 22536,
+      "testLines": 23371,
       "symbols": [
         "src/subjects.ts#ReadSubject",
         "src/subjects.ts#ReadTracker",
@@ -1411,7 +1509,7 @@
         "runs"
       ],
       "level": 1,
-      "lines": 178,
+      "lines": 177,
       "files": [
         "src/verbs.ts"
       ],
@@ -1425,7 +1523,7 @@
         "docs/workflows.md#tries-and-waits",
         "docs/workflows.md#retros"
       ],
-      "testLines": 1848,
+      "testLines": 1850,
       "symbols": [
         "src/verbs.ts#verbTable",
         "src/verbs.ts#getCallOutcome",
@@ -1437,7 +1535,7 @@
     },
     {
       "name": "runs",
-      "what": "One walk of a workflow over one subject, with its steps, state and results.",
+      "what": "One walk of a workflow with an optional subject, with its steps, state and results.",
       "under": null,
       "labels": [],
       "relies": [
@@ -1445,10 +1543,10 @@
         "sandbox"
       ],
       "level": 0,
-      "lines": 5508,
+      "lines": 5605,
       "files": [],
       "docs": [],
-      "testLines": 41404,
+      "testLines": 44706,
       "symbols": []
     },
     {
@@ -1458,7 +1556,7 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 428,
+      "lines": 426,
       "files": [
         "src/store.ts",
         "src/labels.ts"
@@ -1469,11 +1567,10 @@
         "docs/runs.md#the-data-folder",
         "docs/runs.md#runjson",
         "docs/runs.md#imported-runs",
-        "docs/runs.md#metadata",
         "docs/runs.md#run-labels",
         "docs/runs.md#check-logs"
       ],
-      "testLines": 28626,
+      "testLines": 29823,
       "symbols": [
         "src/store.ts#fileStore",
         "src/store.ts#writeIdleRunsCompressed",
@@ -1492,28 +1589,34 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 281,
+      "lines": 284,
       "files": [
         "src/status.ts",
-        "src/types.ts"
+        "src/types.ts",
+        "src/record.ts"
       ],
       "docs": [
         "docs/checks.md#the-results-tab",
+        "docs/events.md#sources",
         "docs/index.md#terms",
         "docs/plugins.md#trackers",
+        "docs/plugins.md#planned-changes",
         "docs/runs.md#the-data-folder",
         "docs/runs.md#runjson",
+        "docs/runs.md#caller-data",
         "docs/runs.md#the-trace",
         "docs/runs.md#the-check-record"
       ],
-      "testLines": 20454,
+      "testLines": 21077,
       "symbols": [
-        "src/types.ts#Run",
-        "src/types.ts#Trace",
-        "src/types.ts#isWaitingOnPeople",
-        "src/types.ts#PushReceipt",
-        "src/types.ts#Checkpoint",
-        "src/types.ts#CheckEntry"
+        "src/record.ts#isWaitingOnPeople",
+        "src/record.ts#Run",
+        "src/record.ts#Trace",
+        "src/record.ts#Write",
+        "src/record.ts#PushReceipt",
+        "src/record.ts#Checkpoint",
+        "src/record.ts#RunRecord",
+        "src/record.ts#CheckEntry"
       ]
     },
     {
@@ -1542,7 +1645,7 @@
       "labels": [],
       "relies": [],
       "level": 1,
-      "lines": 153,
+      "lines": 149,
       "files": [
         "src/event.ts"
       ],
@@ -1551,7 +1654,7 @@
         "docs/events.md#call",
         "docs/events.md#scan-and-sync"
       ],
-      "testLines": 16548,
+      "testLines": 17212,
       "symbols": [
         "src/event.ts#Event",
         "src/event.ts#EventCall",
@@ -1580,7 +1683,7 @@
         "docs/runs.md#the-check-record",
         "docs/sandbox.md#settings"
       ],
-      "testLines": 4372,
+      "testLines": 4340,
       "symbols": [
         "src/trace.ts#findLatestChecks",
         "src/prices.ts#readPrices",
@@ -1596,54 +1699,45 @@
         "checks"
       ],
       "level": 1,
-      "lines": 127,
+      "lines": 126,
       "files": [
         "src/results.ts"
       ],
       "docs": [
         "docs/checks.md#the-results-tab"
       ],
-      "testLines": 374,
+      "testLines": 369,
       "symbols": [
         "src/results.ts#sumHumanInteractions"
       ]
     },
     {
       "name": "shared helpers",
-      "what": "Small pieces used everywhere, such as hashing, JSON types, file reads, run locks and retired words.",
+      "what": "Small pieces used everywhere, such as hashing, JSON types, file reads and retired words.",
       "under": null,
       "labels": [],
       "relies": [],
       "level": 0,
-      "lines": 412,
+      "lines": 203,
       "files": [
         "src/hash.ts",
         "src/meta.ts",
         "src/retired.ts",
-        "src/read.ts",
-        "src/owner.ts"
+        "src/read.ts"
       ],
       "docs": [
-        "docs/cli.md#verbs",
-        "docs/local.md#local-runs",
-        "docs/local.md#loop-controls",
         "docs/plugins.md#settings",
         "docs/plugins.md#studio-pages",
         "docs/runs.md#runjson",
-        "docs/runs.md#metadata",
-        "docs/sandbox.md#environments",
         "docs/sandbox.md#secrets-on-the-host"
       ],
-      "testLines": 10256,
+      "testLines": 3207,
       "symbols": [
-        "src/owner.ts#readLoopHolder",
         "src/read.ts#readPluginEnv",
-        "src/owner.ts#createLoopLock",
         "src/meta.ts#ownerPattern",
         "src/read.ts#readFileUnder",
         "src/read.ts#findPathUnder",
-        "src/read.ts#parseJsonlRows",
-        "src/meta.ts#PluginMetadata"
+        "src/read.ts#parseJsonlRows"
       ]
     },
     {
@@ -1668,7 +1762,7 @@
         "docs/sandbox.md#settings",
         "docs/workflows.md#trust-and-scope"
       ],
-      "testLines": 4395,
+      "testLines": 4396,
       "symbols": [
         "src/harnesses.ts#harnessSession",
         "src/harnesses.ts#getSettings",
@@ -1681,15 +1775,41 @@
       ]
     },
     {
+      "name": "run lock",
+      "what": "Grants one owner at a time the right to update a run.",
+      "under": "runs",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 166,
+      "files": [
+        "src/owner.ts"
+      ],
+      "docs": [
+        "docs/cli.md#verbs",
+        "docs/local.md#local-runs",
+        "docs/local.md#loop-controls",
+        "docs/sandbox.md#environments"
+      ],
+      "testLines": 6949,
+      "symbols": [
+        "src/owner.ts#readLoopHolder",
+        "src/owner.ts#createLoopLock",
+        "src/owner.ts#readStateDir",
+        "src/owner.ts#waitForLock"
+      ]
+    },
+    {
       "name": "run scheduler",
-      "what": "Finds work in trackers and the inbox, then starts or wakes one run per issue.",
+      "what": "Finds work in trackers and the inbox, then starts runs and rechecks plugin wait reasons under the run lock.",
       "under": "runs",
       "labels": [],
       "relies": [
-        "trackers"
+        "trackers",
+        "run lock"
       ],
       "level": 1,
-      "lines": 618,
+      "lines": 566,
       "files": [
         "src/run/scan.ts",
         "src/run/pool.ts",
@@ -1711,7 +1831,7 @@
         "docs/workflows.md#base-and-graph-changes",
         "docs/workflows.md#order-and-limits"
       ],
-      "testLines": 14647,
+      "testLines": 15507,
       "symbols": [
         "src/run/sync.ts#answerRuns",
         "src/run/sync.ts#startTriggeredRuns",
@@ -1733,7 +1853,7 @@
         "trackers"
       ],
       "level": 1,
-      "lines": 287,
+      "lines": 265,
       "files": [
         "src/run/events.ts"
       ],
@@ -1744,22 +1864,23 @@
         "docs/plugins.md#settings",
         "docs/plugins.md#run-hooks",
         "docs/plugins.md#reactive-totals",
+        "docs/plugins.md#planned-changes",
         "docs/runs.md#the-trace",
         "docs/runs.md#totals",
         "docs/workflows.md#routing",
         "docs/workflows.md#tries-and-waits",
         "docs/workflows.md#limits-on-an-issue"
       ],
-      "testLines": 6486,
+      "testLines": 6583,
       "symbols": [
+        "src/run/events.ts#runSessionHooks",
         "src/run/events.ts#pickCallOutcome",
         "src/run/events.ts#writeReceivedEvents",
         "src/run/events.ts#findUnansweredCalls",
         "src/run/events.ts#readHooks",
         "src/run/events.ts#readRunSpend",
         "src/run/events.ts#readCallOutcome",
-        "src/run/events.ts#runHook",
-        "src/run/events.ts#runSessionHooks"
+        "src/run/events.ts#runHook"
       ]
     },
     {
@@ -1772,7 +1893,7 @@
         "workflows"
       ],
       "level": 1,
-      "lines": 239,
+      "lines": 262,
       "files": [
         "src/run/start.ts",
         "src/run/archive.ts"
@@ -1790,12 +1911,12 @@
         "docs/workflows.md#routing",
         "docs/workflows.md#retros"
       ],
-      "testLines": 3361,
+      "testLines": 3863,
       "symbols": [
+        "src/run/start.ts#startWorkflowRun",
         "src/run/start.ts#findUndispatchable",
         "src/run/start.ts#queueVerbCall",
         "src/run/archive.ts#writeArchive",
-        "src/run/start.ts#startProposedRun",
         "src/run/start.ts#readOwner",
         "src/run/start.ts#startParts",
         "src/run/start.ts#pickCallRun",
@@ -1813,7 +1934,7 @@
         "steps"
       ],
       "level": 1,
-      "lines": 587,
+      "lines": 568,
       "files": [
         "src/run/steps.ts",
         "src/run/instruction.ts",
@@ -1826,8 +1947,8 @@
         "docs/index.md#run",
         "docs/plugins.md#reactive-totals",
         "docs/plugins.md#engine-commands",
+        "docs/plugins.md#planned-changes",
         "docs/runs.md#runjson",
-        "docs/runs.md#metadata",
         "docs/runs.md#checkouts",
         "docs/sandbox.md#the-sandbox",
         "docs/sandbox.md#the-network",
@@ -1838,7 +1959,7 @@
         "docs/workflows.md#order-and-limits",
         "docs/workflows.md#retros"
       ],
-      "testLines": 8186,
+      "testLines": 10326,
       "symbols": [
         "src/run/steps.ts#runSteps",
         "src/run/instruction.ts#runInstruction",
@@ -1859,7 +1980,7 @@
         "sandbox"
       ],
       "level": 1,
-      "lines": 483,
+      "lines": 484,
       "files": [
         "src/run/execute.ts"
       ],
@@ -1874,7 +1995,7 @@
         "docs/sandbox.md#the-sandbox",
         "docs/workflows.md#order-and-limits"
       ],
-      "testLines": 687,
+      "testLines": 689,
       "symbols": [
         "src/run/execute.ts#openSession",
         "src/run/execute.ts#runSession",
@@ -1894,7 +2015,7 @@
         "agents"
       ],
       "level": 1,
-      "lines": 536,
+      "lines": 537,
       "files": [
         "src/run/attempt.ts"
       ],
@@ -1924,7 +2045,7 @@
         "checks"
       ],
       "level": 1,
-      "lines": 488,
+      "lines": 481,
       "files": [
         "src/run/check.ts"
       ],
@@ -1940,7 +2061,7 @@
         "docs/runs.md#imported-runs",
         "docs/workflows.md#retros"
       ],
-      "testLines": 3495,
+      "testLines": 3732,
       "symbols": [
         "src/run/check.ts#runOneCheck",
         "src/run/check.ts#runStepChecks",
@@ -1962,21 +2083,24 @@
         "trackers"
       ],
       "level": 1,
-      "lines": 192,
+      "lines": 215,
       "files": [
         "src/run/settle.ts"
       ],
       "docs": [
         "docs/index.md#run",
+        "docs/plugins.md#run-hooks",
+        "docs/plugins.md#planned-changes",
         "docs/proposals.md#kinds",
         "docs/proposals.md#proposal-order",
         "docs/runs.md#the-data-folder",
         "docs/runs.md#run-links",
         "docs/workflows.md#status-on-the-issue"
       ],
-      "testLines": 3193,
+      "testLines": 3445,
       "symbols": [
         "src/run/settle.ts#writeProposals",
+        "src/run/settle.ts#runAdmission",
         "src/run/settle.ts#writeRun",
         "src/run/settle.ts#writeOnce",
         "src/run/settle.ts#findAppliedBefore"
@@ -1991,7 +2115,7 @@
         "sandbox"
       ],
       "level": 1,
-      "lines": 58,
+      "lines": 59,
       "files": [
         "src/run/checkout.ts"
       ],
@@ -2037,7 +2161,7 @@
         "docs/workflows.md#status-on-the-issue",
         "docs/workflows.md#order-and-limits"
       ],
-      "testLines": 7762,
+      "testLines": 8043,
       "symbols": [
         "src/run/watch.ts#makeEngine",
         "src/run/watch.ts#makeWatchHost",
@@ -2054,19 +2178,20 @@
       "under": "runs",
       "labels": [],
       "relies": [
-        "trackers"
+        "trackers",
+        "run lock"
       ],
       "level": 1,
-      "lines": 280,
+      "lines": 266,
       "files": [
-        "src/run/pull/branch.ts",
         "src/run/pull/follow.ts"
       ],
       "docs": [
+        "docs/plugins.md#planned-changes",
         "docs/proposals.md#stacks-on-and-depends-on",
         "docs/workflows.md#base-and-graph-changes"
       ],
-      "testLines": 120,
+      "testLines": 365,
       "symbols": [
         "src/run/pull/follow.ts#runCatchUp",
         "src/run/pull/follow.ts#runFollow",
@@ -2107,10 +2232,10 @@
         "graph folder"
       ],
       "level": 0,
-      "lines": 8966,
+      "lines": 8948,
       "files": [],
       "docs": [],
-      "testLines": 3584,
+      "testLines": 3577,
       "symbols": []
     },
     {
@@ -2212,7 +2337,7 @@
       "docs": [
         "docs/bench.md#cost-against-quality"
       ],
-      "testLines": 524,
+      "testLines": 523,
       "symbols": [
         "studio/src/bench/BenchPage.tsx#BenchPage",
         "studio/src/bench/Forest.tsx#BenchExcludeButton"
@@ -2227,7 +2352,7 @@
         "checks"
       ],
       "level": 1,
-      "lines": 771,
+      "lines": 753,
       "files": [
         "studio/src/results/ResultChart.tsx",
         "studio/src/results/ResultTable.tsx",
@@ -2238,7 +2363,7 @@
       "docs": [
         "docs/checks.md#the-results-tab"
       ],
-      "testLines": 195,
+      "testLines": 189,
       "symbols": [
         "studio/src/results/ResultsPage.tsx#ResultsPage"
       ]
@@ -2296,7 +2421,7 @@
         "docs/local.md#the-studio",
         "docs/plugins.md#studio-pages"
       ],
-      "testLines": 2019,
+      "testLines": 2018,
       "symbols": [
         "studio/plugins.ts#readBenchPages",
         "studio/plugins.ts#readResultsPage",
@@ -2368,9 +2493,104 @@
         "studio/src/Markdown.tsx#remarkStatus",
         "studio/src/Markdown.tsx#rehypeStatus"
       ]
+    },
+    {
+      "name": "tune runs",
+      "what": "Records each variant in variant.json beside its run.",
+      "under": "bench and tune scripts",
+      "labels": [],
+      "relies": [],
+      "level": 1,
+      "lines": 1161,
+      "files": [
+        "tune/propose.ts",
+        "tune/runs.ts",
+        "tune/skill.ts"
+      ],
+      "docs": [
+        "docs/bench.md#tune"
+      ],
+      "testLines": 1035,
+      "symbols": [
+        "tune/runs.ts#Variant",
+        "tune/runs.ts#writeVariantRun",
+        "tune/runs.ts#readTuneSteps"
+      ]
     }
   ],
   "links": [
+    {
+      "from": "bench runs",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "bench runs",
+      "to": "run store",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "bench runs",
+      "to": "traces",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "bench runs",
+      "to": "results",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench runs",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench runs",
+      "to": "instance",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench runs",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench runs",
+      "to": "engine",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "bench runs",
+      "to": "run states",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "bench runs",
+      "to": "bench and tune scripts",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench runs",
+      "to": "docker runner",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench runs",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
     {
       "from": "command line",
       "to": "events",
@@ -2447,13 +2667,19 @@
       "from": "command line",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 3
+      "count": 1
     },
     {
       "from": "command line",
       "to": "live watching",
       "kind": "imports",
       "count": 4
+    },
+    {
+      "from": "command line",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "command line",
@@ -2466,6 +2692,12 @@
       "to": "run store",
       "kind": "imports",
       "count": 2
+    },
+    {
+      "from": "command line",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "command line",
@@ -2490,12 +2722,6 @@
       "to": "instance",
       "kind": "imports",
       "count": 2
-    },
-    {
-      "from": "command line reports",
-      "to": "shared helpers",
-      "kind": "imports",
-      "count": 4
     },
     {
       "from": "command line reports",
@@ -2547,6 +2773,12 @@
     },
     {
       "from": "command line reports",
+      "to": "bench runs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
       "to": "disk cache",
       "kind": "imports",
       "count": 1
@@ -2558,10 +2790,22 @@
       "count": 1
     },
     {
+      "from": "command line reports",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "command line reports",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
       "from": "bench and tune scripts",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 3
+      "count": 1
     },
     {
       "from": "bench and tune scripts",
@@ -2625,9 +2869,21 @@
     },
     {
       "from": "bench and tune scripts",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "bench and tune scripts",
       "to": "graph folder",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "bench runs",
+      "kind": "imports",
+      "count": 4
     },
     {
       "from": "bench and tune scripts",
@@ -2640,6 +2896,18 @@
       "to": "checks",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "bench and tune scripts",
+      "to": "tune runs",
+      "kind": "imports",
+      "count": 2
     },
     {
       "from": "repo checks",
@@ -2656,6 +2924,12 @@
     {
       "from": "repo checks",
       "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "repo checks",
+      "to": "outcome tools",
       "kind": "imports",
       "count": 1
     },
@@ -2722,6 +2996,12 @@
     {
       "from": "opencode harness",
       "to": "harness helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "opencode harness",
+      "to": "graph folder",
       "kind": "imports",
       "count": 1
     },
@@ -2807,7 +3087,7 @@
       "from": "github tracker",
       "to": "events",
       "kind": "imports",
-      "count": 3
+      "count": 6
     },
     {
       "from": "github tracker",
@@ -2825,7 +3105,7 @@
       "from": "github tracker",
       "to": "default triggers",
       "kind": "imports",
-      "count": 3
+      "count": 7
     },
     {
       "from": "github tracker",
@@ -2847,27 +3127,27 @@
     },
     {
       "from": "github tracker",
-      "to": "run states",
-      "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "github tracker",
-      "to": "trackers",
+      "to": "outcome tools",
       "kind": "imports",
       "count": 3
     },
     {
       "from": "github tracker",
-      "to": "issue status",
+      "to": "run states",
       "kind": "imports",
-      "count": 2
+      "count": 5
     },
     {
       "from": "github tracker",
-      "to": "outcome tools",
+      "to": "trackers",
       "kind": "imports",
-      "count": 1
+      "count": 6
+    },
+    {
+      "from": "github tracker",
+      "to": "issue status",
+      "kind": "imports",
+      "count": 3
     },
     {
       "from": "github tracker",
@@ -2885,11 +3165,35 @@
       "from": "github tracker",
       "to": "what a plugin can add: requests",
       "kind": "imports",
-      "count": 3
+      "count": 4
+    },
+    {
+      "from": "github tracker",
+      "to": "reply targets",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "github tracker",
       "to": "workflows",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "github tracker",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "github tracker",
+      "to": "verbs",
       "kind": "imports",
       "count": 1
     },
@@ -2936,10 +3240,28 @@
       "count": 1
     },
     {
+      "from": "posts",
+      "to": "reply targets",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "posts",
+      "to": "outcome tools",
+      "kind": "imports",
+      "count": 1
+    },
+    {
       "from": "webhook and polling",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 3
+      "count": 2
+    },
+    {
+      "from": "webhook and polling",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "webhook and polling",
@@ -2951,13 +3273,43 @@
       "from": "default triggers",
       "to": "events",
       "kind": "imports",
-      "count": 1
+      "count": 5
     },
     {
       "from": "default triggers",
       "to": "what a plugin can add: hooks",
       "kind": "imports",
       "count": 3
+    },
+    {
+      "from": "default triggers",
+      "to": "run store",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "default triggers",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "outcome tools",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 4
     },
     {
       "from": "default triggers",
@@ -2969,11 +3321,35 @@
       "from": "default triggers",
       "to": "workflows",
       "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "default triggers",
+      "to": "github tracker",
+      "kind": "imports",
       "count": 2
     },
     {
       "from": "default triggers",
       "to": "webhook and polling",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "default triggers",
+      "to": "reply targets",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "default triggers",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "default triggers",
+      "to": "what a plugin can add: requests",
       "kind": "imports",
       "count": 2
     },
@@ -3010,6 +3386,12 @@
     {
       "from": "issue status",
       "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "issue status",
+      "to": "outcome tools",
       "kind": "imports",
       "count": 2
     },
@@ -3053,31 +3435,31 @@
       "from": "outcome tools",
       "to": "what a plugin can add: hooks",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "outcome tools",
       "to": "events",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "outcome tools",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "outcome tools",
       "to": "proposals",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "outcome tools",
       "to": "what a plugin can add: requests",
       "kind": "imports",
-      "count": 1
+      "count": 3
     },
     {
       "from": "outcome tools",
@@ -3088,6 +3470,12 @@
     {
       "from": "outcome tools",
       "to": "posts",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "outcome tools",
+      "to": "reply targets",
       "kind": "imports",
       "count": 1
     },
@@ -3125,13 +3513,19 @@
       "from": "git plugin",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 5
+    },
+    {
+      "from": "git plugin",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "git plugin",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "git plugin",
@@ -3143,11 +3537,17 @@
       "from": "git plugin",
       "to": "run states",
       "kind": "imports",
-      "count": 3
+      "count": 4
     },
     {
       "from": "git plugin",
       "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "git plugin",
+      "to": "outcome tools",
       "kind": "imports",
       "count": 1
     },
@@ -3183,7 +3583,7 @@
     },
     {
       "from": "limits plugin",
-      "to": "workflows",
+      "to": "default triggers",
       "kind": "imports",
       "count": 1
     },
@@ -3237,7 +3637,7 @@
     },
     {
       "from": "runner plugins",
-      "to": "shared runner plugin",
+      "to": "what a plugin can add: hooks",
       "kind": "imports",
       "count": 1
     },
@@ -3272,10 +3672,22 @@
       "count": 1
     },
     {
+      "from": "reply targets",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "reply targets",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
       "from": "docker runner",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 3
+      "count": 2
     },
     {
       "from": "docker runner",
@@ -3303,7 +3715,19 @@
     },
     {
       "from": "docker runner",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
       "to": "git plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "docker runner",
+      "to": "what a plugin can add: runners",
       "kind": "imports",
       "count": 1
     },
@@ -3311,7 +3735,7 @@
       "from": "docker runner",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "docker runner",
@@ -3327,6 +3751,12 @@
     },
     {
       "from": "remote runner",
+      "to": "shared runner plugin",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "remote runner",
       "to": "sandbox environment",
       "kind": "imports",
       "count": 1
@@ -3341,37 +3771,43 @@
       "from": "remote runner",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "remote runner",
-      "to": "graph folder",
+      "to": "what a plugin can add: runners",
       "kind": "imports",
       "count": 1
     },
     {
       "from": "sandbox environment",
       "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "sandbox environment",
+      "to": "sandbox",
       "kind": "imports",
       "count": 3
     },
     {
       "from": "sandbox environment",
-      "to": "sandbox",
+      "to": "run lock",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "disk cache",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "disk cache",
       "to": "sandbox",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "disk cache",
@@ -3380,8 +3816,8 @@
       "count": 1
     },
     {
-      "from": "shared runner plugin",
-      "to": "what a plugin can add: hooks",
+      "from": "disk cache",
+      "to": "run lock",
       "kind": "imports",
       "count": 1
     },
@@ -3393,9 +3829,15 @@
     },
     {
       "from": "shared runner plugin",
+      "to": "what a plugin can add: runners",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "shared runner plugin",
       "to": "sandbox",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "engine",
@@ -3435,9 +3877,9 @@
     },
     {
       "from": "engine",
-      "to": "shared helpers",
+      "to": "run lock",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "engine",
@@ -3467,7 +3909,7 @@
       "from": "engine",
       "to": "github tracker",
       "kind": "imports",
-      "count": 1
+      "count": 3
     },
     {
       "from": "engine",
@@ -3485,7 +3927,7 @@
       "from": "engine",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "engine",
@@ -3502,6 +3944,12 @@
     {
       "from": "engine",
       "to": "what a plugin can add: hooks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "engine",
+      "to": "shared helpers",
       "kind": "imports",
       "count": 1
     },
@@ -3549,12 +3997,6 @@
     },
     {
       "from": "graph folder",
-      "to": "events",
-      "kind": "imports",
-      "count": 1
-    },
-    {
-      "from": "graph folder",
       "to": "what a plugin can add: hooks",
       "kind": "imports",
       "count": 1
@@ -3569,7 +4011,7 @@
       "from": "graph folder",
       "to": "checks",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "graph folder",
@@ -3585,7 +4027,31 @@
     },
     {
       "from": "graph folder",
+      "to": "what a plugin can add: runners",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
       "to": "verbs",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "events",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph folder",
+      "to": "proposals",
       "kind": "imports",
       "count": 1
     },
@@ -3603,7 +4069,19 @@
     },
     {
       "from": "workflows",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
       "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "workflows",
+      "to": "sandbox",
       "kind": "imports",
       "count": 1
     },
@@ -3628,6 +4106,12 @@
     {
       "from": "agents",
       "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "checks",
+      "to": "sandbox",
       "kind": "imports",
       "count": 1
     },
@@ -3669,6 +4153,12 @@
     },
     {
       "from": "plugin system",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "plugin system",
       "to": "trackers",
       "kind": "imports",
       "count": 1
@@ -3698,32 +4188,50 @@
       "count": 1
     },
     {
-      "from": "what a plugin can add: hooks",
-      "to": "events",
+      "from": "what a plugin can add: tools",
+      "to": "graph folder",
       "kind": "imports",
-      "count": 3
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: hooks",
+      "to": "what a plugin can add: runners",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "what a plugin can add: hooks",
       "to": "what a plugin can add: keys",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "what a plugin can add: hooks",
-      "to": "proposals",
-      "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "what a plugin can add: hooks",
-      "to": "what a plugin can add: requests",
+      "to": "what a plugin can add: pages",
       "kind": "imports",
       "count": 3
     },
     {
       "from": "what a plugin can add: hooks",
+      "to": "trackers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "what a plugin can add: hooks",
       "to": "shared helpers",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "what a plugin can add: hooks",
+      "to": "what a plugin can add: requests",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "what a plugin can add: hooks",
+      "to": "events",
       "kind": "imports",
       "count": 2
     },
@@ -3735,13 +4243,7 @@
     },
     {
       "from": "what a plugin can add: hooks",
-      "to": "trackers",
-      "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "what a plugin can add: hooks",
-      "to": "run states",
+      "to": "shared runner plugin",
       "kind": "imports",
       "count": 1
     },
@@ -3750,12 +4252,6 @@
       "to": "sandbox",
       "kind": "imports",
       "count": 1
-    },
-    {
-      "from": "what a plugin can add: hooks",
-      "to": "what a plugin can add: pages",
-      "kind": "imports",
-      "count": 2
     },
     {
       "from": "what a plugin can add: hooks",
@@ -3813,15 +4309,9 @@
     },
     {
       "from": "what a plugin can add: runners",
-      "to": "shared runner plugin",
-      "kind": "imports",
-      "count": 1
-    },
-    {
-      "from": "what a plugin can add: runners",
       "to": "sandbox",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "what a plugin can add: runners",
@@ -3830,8 +4320,38 @@
       "count": 1
     },
     {
+      "from": "what a plugin can add: runners",
+      "to": "what a plugin can add: keys",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: runners",
+      "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
       "from": "what a plugin can add: keys",
       "to": "shared helpers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "what a plugin can add: keys",
       "kind": "imports",
       "count": 1
     },
@@ -3863,6 +4383,18 @@
       "from": "what a plugin can add: requests",
       "to": "run states",
       "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "what a plugin can add: requests",
+      "to": "sandbox",
+      "kind": "imports",
       "count": 1
     },
     {
@@ -3873,7 +4405,7 @@
     },
     {
       "from": "sandbox",
-      "to": "graph folder",
+      "to": "what a plugin can add: runners",
       "kind": "imports",
       "count": 1
     },
@@ -3885,9 +4417,9 @@
     },
     {
       "from": "sandbox",
-      "to": "shared helpers",
+      "to": "run lock",
       "kind": "imports",
-      "count": 3
+      "count": 1
     },
     {
       "from": "sandbox",
@@ -3898,6 +4430,18 @@
     {
       "from": "sandbox",
       "to": "run states",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "sandbox",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "sandbox",
+      "to": "graph folder",
       "kind": "imports",
       "count": 1
     },
@@ -3921,7 +4465,7 @@
     },
     {
       "from": "trackers",
-      "to": "what a plugin can add: hooks",
+      "to": "sandbox",
       "kind": "imports",
       "count": 1
     },
@@ -3945,9 +4489,15 @@
     },
     {
       "from": "trackers",
-      "to": "run states",
+      "to": "graph folder",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "trackers",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
     },
     {
       "from": "verbs",
@@ -3958,6 +4508,12 @@
     {
       "from": "verbs",
       "to": "proposals",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "verbs",
+      "to": "graph folder",
       "kind": "imports",
       "count": 1
     },
@@ -3977,11 +4533,23 @@
       "from": "run store",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 5
+      "count": 3
+    },
+    {
+      "from": "run store",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "run store",
       "to": "workflows",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run store",
+      "to": "graph folder",
       "kind": "imports",
       "count": 1
     },
@@ -4005,6 +4573,12 @@
     },
     {
       "from": "run states",
+      "to": "proposals",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "run states",
       "to": "events",
       "kind": "imports",
       "count": 1
@@ -4017,7 +4591,13 @@
     },
     {
       "from": "run states",
-      "to": "proposals",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run states",
+      "to": "sandbox",
       "kind": "imports",
       "count": 1
     },
@@ -4040,6 +4620,18 @@
       "count": 1
     },
     {
+      "from": "traces",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "traces",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
       "from": "results",
       "to": "checks",
       "kind": "imports",
@@ -4064,6 +4656,12 @@
       "count": 1
     },
     {
+      "from": "results",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
       "from": "harness interface",
       "to": "instance",
       "kind": "imports",
@@ -4079,13 +4677,13 @@
       "from": "harness interface",
       "to": "graph folder",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "harness interface",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "harness interface",
@@ -4098,6 +4696,12 @@
       "to": "agents",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "run lock",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
     },
     {
       "from": "run scheduler",
@@ -4161,12 +4765,6 @@
     },
     {
       "from": "run scheduler",
-      "to": "shared helpers",
-      "kind": "imports",
-      "count": 1
-    },
-    {
-      "from": "run scheduler",
       "to": "traces",
       "kind": "imports",
       "count": 1
@@ -4203,9 +4801,15 @@
     },
     {
       "from": "run scheduler",
+      "to": "default triggers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "run scheduler",
       "to": "pull request follow-up",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "event delivery",
@@ -4293,12 +4897,6 @@
     },
     {
       "from": "event delivery",
-      "to": "pull request follow-up",
-      "kind": "imports",
-      "count": 1
-    },
-    {
-      "from": "event delivery",
       "to": "live watching",
       "kind": "imports",
       "count": 1
@@ -4341,13 +4939,19 @@
     },
     {
       "from": "starting runs",
-      "to": "shared helpers",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "starting runs",
+      "to": "graph folder",
       "kind": "imports",
       "count": 2
     },
     {
       "from": "starting runs",
-      "to": "graph folder",
+      "to": "shared helpers",
       "kind": "imports",
       "count": 2
     },
@@ -4365,15 +4969,21 @@
     },
     {
       "from": "starting runs",
-      "to": "pull request follow-up",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "starting runs",
+      "to": "default triggers",
       "kind": "imports",
       "count": 1
     },
     {
       "from": "starting runs",
-      "to": "verbs",
+      "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "starting runs",
@@ -4397,7 +5007,7 @@
       "from": "step driver",
       "to": "graph folder",
       "kind": "imports",
-      "count": 3
+      "count": 5
     },
     {
       "from": "step driver",
@@ -4419,15 +5029,9 @@
     },
     {
       "from": "step driver",
-      "to": "verbs",
-      "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "step driver",
       "to": "sandbox",
       "kind": "imports",
-      "count": 3
+      "count": 4
     },
     {
       "from": "step driver",
@@ -4475,7 +5079,19 @@
       "from": "step driver",
       "to": "shared helpers",
       "kind": "imports",
-      "count": 3
+      "count": 2
+    },
+    {
+      "from": "step driver",
+      "to": "run lock",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "step driver",
+      "to": "verbs",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "step driver",
@@ -4523,13 +5139,13 @@
       "from": "step execution",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "step execution",
       "to": "graph folder",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "step execution",
@@ -4589,7 +5205,7 @@
       "from": "step execution",
       "to": "run states",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "attempts",
@@ -4613,13 +5229,13 @@
       "from": "attempts",
       "to": "sandbox",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "attempts",
       "to": "graph folder",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "attempts",
@@ -4703,7 +5319,7 @@
       "from": "attempts",
       "to": "run states",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "attempts",
@@ -4721,13 +5337,13 @@
       "from": "run checks",
       "to": "sandbox",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "run checks",
       "to": "graph folder",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "run checks",
@@ -4787,7 +5403,7 @@
       "from": "run checks",
       "to": "run states",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "run checks",
@@ -4871,6 +5487,12 @@
       "from": "settling runs",
       "to": "run states",
       "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "settling runs",
+      "to": "traces",
+      "kind": "imports",
       "count": 1
     },
     {
@@ -4901,7 +5523,7 @@
       "from": "run checkouts",
       "to": "sandbox",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "run checkouts",
@@ -4913,13 +5535,13 @@
       "from": "run checkouts",
       "to": "run states",
       "kind": "imports",
-      "count": 1
+      "count": 2
     },
     {
       "from": "live watching",
       "to": "graph folder",
       "kind": "imports",
-      "count": 2
+      "count": 3
     },
     {
       "from": "live watching",
@@ -4965,6 +5587,12 @@
     },
     {
       "from": "live watching",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "live watching",
       "to": "event delivery",
       "kind": "imports",
       "count": 2
@@ -4994,14 +5622,8 @@
       "count": 2
     },
     {
-      "from": "live watching",
-      "to": "pull request follow-up",
-      "kind": "imports",
-      "count": 1
-    },
-    {
       "from": "pull request follow-up",
-      "to": "events",
+      "to": "sandbox",
       "kind": "imports",
       "count": 2
     },
@@ -5009,19 +5631,7 @@
       "from": "pull request follow-up",
       "to": "workflows",
       "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "pull request follow-up",
-      "to": "run states",
-      "kind": "imports",
-      "count": 2
-    },
-    {
-      "from": "pull request follow-up",
-      "to": "sandbox",
-      "kind": "imports",
-      "count": 2
+      "count": 1
     },
     {
       "from": "pull request follow-up",
@@ -5038,6 +5648,12 @@
     {
       "from": "pull request follow-up",
       "to": "trackers",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "events",
       "kind": "imports",
       "count": 1
     },
@@ -5076,6 +5692,12 @@
       "to": "run checks",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "pull request follow-up",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
     },
     {
       "from": "run totals",
@@ -5187,6 +5809,18 @@
     },
     {
       "from": "graph view",
+      "to": "outcome tools",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "graph view",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "graph view",
       "to": "engine",
       "kind": "imports",
       "count": 2
@@ -5223,6 +5857,12 @@
     },
     {
       "from": "runs view",
+      "to": "outcome tools",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "runs view",
       "to": "results view",
       "kind": "imports",
       "count": 1
@@ -5232,6 +5872,12 @@
       "to": "traces",
       "kind": "imports",
       "count": 2
+    },
+    {
+      "from": "runs view",
+      "to": "sandbox",
+      "kind": "imports",
+      "count": 1
     },
     {
       "from": "runs view",
@@ -5292,6 +5938,12 @@
       "to": "results view",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "bench view",
+      "to": "bench runs",
+      "kind": "imports",
+      "count": 5
     },
     {
       "from": "bench view",
@@ -5404,6 +6056,12 @@
     {
       "from": "data pages from plugins",
       "to": "command line reports",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "data pages from plugins",
+      "to": "bench runs",
       "kind": "imports",
       "count": 1
     },
@@ -5532,6 +6190,78 @@
       "to": "source view",
       "kind": "imports",
       "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "bench and tune scripts",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "tune runs",
+      "to": "bench runs",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "tune runs",
+      "to": "command line reports",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "tune runs",
+      "to": "agents",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "traces",
+      "kind": "imports",
+      "count": 3
+    },
+    {
+      "from": "tune runs",
+      "to": "harness interface",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "engine",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "graph folder",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "run store",
+      "kind": "imports",
+      "count": 4
+    },
+    {
+      "from": "tune runs",
+      "to": "run states",
+      "kind": "imports",
+      "count": 2
+    },
+    {
+      "from": "tune runs",
+      "to": "checks",
+      "kind": "imports",
+      "count": 1
+    },
+    {
+      "from": "tune runs",
+      "to": "shared helpers",
+      "kind": "imports",
+      "count": 2
     },
     {
       "from": "command line",
@@ -5804,6 +6534,12 @@
       "count": 1
     },
     {
+      "from": "run scheduler",
+      "to": "run lock",
+      "kind": "relies",
+      "count": 1
+    },
+    {
       "from": "event delivery",
       "to": "events",
       "kind": "relies",
@@ -5918,6 +6654,12 @@
       "count": 1
     },
     {
+      "from": "pull request follow-up",
+      "to": "run lock",
+      "kind": "relies",
+      "count": 1
+    },
+    {
       "from": "run totals",
       "to": "run store",
       "kind": "relies",
@@ -5990,53 +6732,26 @@
       "count": 1
     }
   ],
-  "problems": [
-    "file in no primitive: src/exec.ts",
-    "file in no primitive: src/plugins/checkout.ts",
-    "file in no primitive: src/plugins/context.ts",
-    "file in no primitive: src/plugins/drafts.ts",
-    "file in no primitive: src/plugins/proposal.ts",
-    "file in no primitive: src/plugins/runners/replay.ts",
-    "file in no primitive: src/plugins/subjects/requests.ts",
-    "file in no primitive: src/plugins/workflow.ts",
-    "file in no primitive: src/schemas.ts"
-  ],
+  "problems": [],
   "undocumented": [
     "code probes",
     "harness helpers",
     "auth choices",
-    "what a plugin can add: runners",
     "graph view",
     "docs view",
     "source view"
   ],
   "unplaced": [
-    "docs/bench.md#cases-and-arms",
-    "docs/bench.md#commands",
-    "docs/bench.md#cost-against-quality",
-    "docs/events.md#event",
     "docs/events.md#sources",
     "docs/hosting.md",
-    "docs/index.md#terms",
     "docs/patterns.md#checks",
     "docs/plugin-examples.md#comments",
     "docs/plugins.md#plugin-folder-helpers",
-    "docs/plugins.md#trackers",
     "docs/plugins.md#the-folder-tracker",
     "docs/plugins.md#tools",
     "docs/plugins.md#studio-pages",
-    "docs/proposals.md",
-    "docs/proposals.md#kinds",
-    "docs/proposals.md#pushes",
-    "docs/proposals.md#stacks-on-and-depends-on",
-    "docs/reference.md#settingsyaml",
-    "docs/reference.md#agents",
-    "docs/reference.md#checks",
     "docs/runs.md#the-data-folder",
-    "docs/runs.md#the-trace",
-    "docs/sandbox.md#runners",
     "docs/sandbox.md#secrets-on-the-host",
-    "docs/workflows.md#commands-and-gestures",
-    "docs/workflows.md#tries-and-waits"
+    "docs/workflows.md#commands-and-gestures"
   ]
 }

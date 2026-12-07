@@ -1,8 +1,8 @@
 - name: run scheduler
-  what: Finds work in trackers and the inbox, then starts or wakes one run per issue.
+  what: Finds work in trackers and the inbox, then starts runs and rechecks plugin wait reasons under the run lock.
   under: runs
   files: [scan.ts, pool.ts, sync.ts]
-  relies: [trackers]
+  relies: [trackers, run lock]
 - name: event delivery
   what: Writes received events to a run, routes them to the step that waits for them and runs the plugin hooks.
   under: runs
@@ -52,7 +52,7 @@
   what: Keeps a run's branch and pull request current by catching up, moving work and spotting closed pulls.
   under: runs
   files: [pull/*.ts]
-  relies: [trackers]
+  relies: [trackers, run lock]
 - name: run totals
   what: Reads and writes the token and cost totals of a run.
   under: runs

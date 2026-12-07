@@ -10,7 +10,7 @@
 
 - name: graph folder
   what: The folder in a repo that holds workflows, steps, agents, checks and skills as plain files.
-  files: [folder.ts]
+  files: [folder.ts, schemas.ts]
 
 - name: workflows
   what: Files that list the steps a run walks through and how it moves between them.
@@ -43,46 +43,46 @@
   relies: [workflows]
 
 - name: plugin system
-  what: Code outside the engine that adds tools, hooks, keys, requests, pages and runners through one plugin file. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.
+  what: Code outside the engine that adds tools, hooks, keys, requests, pages and runners through definePlugin. Trackers, sign-in, triggers, watching, commands, settings and comment syntax are built from those.
   files: [serve.ts, dispatch.ts]
 
-- name: "what a plugin can add: tools"
+- name: 'what a plugin can add: tools'
   what: Functions an agent can call during a step.
   under: plugin system
   files: [tools.ts]
   relies: [agents]
 
-- name: "what a plugin can add: hooks"
+- name: 'what a plugin can add: hooks'
   what: Functions the engine calls on events, status changes, deliveries and sessions.
   under: plugin system
   files: [define.ts, plugin.ts]
 
-- name: "what a plugin can add: pages"
+- name: 'what a plugin can add: pages'
   what: Pages that read data and show it in the studio.
   under: plugin system
   files: [page.ts]
   relies: [studio]
 
-- name: "what a plugin can add: runners"
-  what: Ways to start a sandbox, such as on this machine or on a remote box.
+- name: 'what a plugin can add: runners'
+  what: Scoped sandbox factories registered with the runner field of definePlugin.
   under: plugin system
-  files: [runners.ts]
+  files: [runners.ts, runner.ts]
   relies: [sandbox]
 
-- name: "what a plugin can add: keys"
+- name: 'what a plugin can add: keys'
   what: Extra keys a plugin claims in settings, workflows, steps, agents or checks.
   under: plugin system
   files: [keys.ts]
   relies: [graph folder]
 
-- name: "what a plugin can add: requests"
+- name: 'what a plugin can add: requests'
   what: Calls a plugin answers for others, such as reading subjects or checking a login.
   under: plugin system
   files: [requests.ts]
 
 - name: sandbox
   what: The isolated workspace where an agent step runs commands on a checkout.
-  files: [sandbox.ts, command.ts, git.ts, session.ts]
+  files: [sandbox.ts, exec.ts, command.ts, git.ts, session.ts]
   relies: [harnesses]
 
 - name: trackers
@@ -97,7 +97,7 @@
   relies: [runs]
 
 - name: runs
-  what: One walk of a workflow over one subject, with its steps, state and results.
+  what: One walk of a workflow with an optional subject, with its steps, state and results.
   relies: [workflows, sandbox]
 
 - name: run store
@@ -108,7 +108,7 @@
 - name: run states
   what: The statuses a run moves through and the ones that wait on people.
   under: runs
-  files: [status.ts, types.ts]
+  files: [status.ts, types.ts, record.ts]
 
 - name: proposals
   what: Changes an agent suggests, such as comments or edits, that a person can accept.
@@ -132,11 +132,15 @@
   relies: [checks]
 
 - name: shared helpers
-  what: Small pieces used everywhere, such as hashing, JSON types, file reads, run locks and retired words.
-  files: [hash.ts, meta.ts, retired.ts, read.ts, owner.ts]
-
+  what: Small pieces used everywhere, such as hashing, JSON types, file reads and retired words.
+  files: [hash.ts, meta.ts, retired.ts, read.ts]
 
 - name: harness interface
   what: The shape every agent harness fills in so the engine can start it and read its output.
   under: harnesses
   files: [harnesses.ts]
+
+- name: run lock
+  what: Grants one owner at a time the right to update a run.
+  under: runs
+  files: [owner.ts]

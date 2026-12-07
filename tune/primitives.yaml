@@ -1,0 +1,4 @@
+- name: tune runs
+  what: Records each variant in variant.json beside its run.
+  under: bench and tune scripts
+  files: ['*.ts']

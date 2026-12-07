@@ -5,7 +5,7 @@
 - name: github tracker
   what: Reads and writes GitHub issues, tokens and repository access, and finds the subjects a run works on.
   under: built-in plugins
-  files: [github.ts, subjects.ts, requests.ts, github/requests.ts]
+  files: [github.ts, subjects.ts, requests.ts, github/requests.ts, subjects/requests.ts, context.ts, checkout.ts]
   relies: [trackers]
 - name: pull requests
   what: Reads, reviews, merges and exports pull requests and finds the pull behind a branch.
@@ -25,12 +25,12 @@
 - name: default triggers
   what: Maps labels, columns, closes and review events to the moves that start or advance a run, and starts the runs.
   under: built-in plugins
-  files: [defaults.ts, starts.ts, closed.ts]
+  files: [defaults.ts, starts.ts, closed.ts, start/*.ts, place/*.ts]
 - name: board plugin
   what: Sets project board fields when a run changes status.
   under: built-in plugins
   files: [board.ts]
-  relies: ["what a plugin can add: hooks", run states]
+  relies: ['what a plugin can add: hooks', run states]
 - name: issue status
   what: Sets the status header and label on an issue from the state of its runs.
   under: built-in plugins
@@ -39,18 +39,18 @@
 - name: outcome tools
   what: The tools an agent calls to draft a pull request, comment, label, reaction, field, issue or merge, and the posting of what a step must leave behind.
   under: built-in plugins
-  files: [outcomes.ts]
-  relies: [trackers, proposals, "what a plugin can add: tools"]
+  files: [outcomes.ts, drafts.ts, proposal.ts, workflow.ts]
+  relies: [trackers, proposals, 'what a plugin can add: tools']
 - name: git plugin
   what: Answers requests for branches, workspaces, pushed trees, diffs and merges of the repo's git mirror.
   under: built-in plugins
   files: [git.ts, git/*.ts]
   relies: [sandbox]
 - name: limits plugin
-  what: Reads the usage limits and says when to raise them.
+  what: Returns a wait reason or live limits when checking session admission.
   under: built-in plugins
   files: [limits.ts]
-  relies: ["what a plugin can add: hooks"]
+  relies: ['what a plugin can add: hooks']
 - name: schedule plugin
   what: Starts a run for an issue every so often or on a cron time.
   under: built-in plugins
@@ -64,8 +64,13 @@
   what: The local and box plugins that offer a sandbox runner.
   under: built-in plugins
   files: [runners.ts]
-  relies: ["what a plugin can add: runners", sandbox]
+  relies: ['what a plugin can add: runners', sandbox]
 - name: plugin host
   what: Starts a plugin as its own process and talks to it over a socket.
   under: plugin system
   files: [host.ts]
+
+- name: reply targets
+  what: Keeps the destination of a tracker reply in plugin files and refuses a missing target.
+  under: github tracker
+  files: [replies.ts]
