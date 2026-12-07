@@ -7,7 +7,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { PolicyWatch, Watch } from './result.ts';
-import { Checkpoint, Frozen, Run, Write } from './record.ts';
+import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
 import { Checkout } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
@@ -277,6 +277,10 @@ export const engine = {
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  setRunMetadata: Rpc.make('run.metadata.set', {
+    payload: { ...RunId, metadata: RunMetadata },
+    error: Refused,
+  }),
   listCalls: Rpc.make('call.list', { payload: RunId, success: Schema.Array(VerbCall), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
     payload: Schema.Union([

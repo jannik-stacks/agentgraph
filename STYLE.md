@@ -175,6 +175,11 @@ one without that check.
   are also the values of `AGENTGRAPH_AUTH`. The harness schema helper `some` reads as
   `some(Str, 'type', 'id')`, a list of optional fields. `bin/style.mjs` exempts these names.
 
+- **Display metadata raises the engine ceiling by 43 lines and the tracker-line count by one:**
+  The engine stores bounded display facts under the calling plugin's name, while plugins retain private state.
+  The added tracker-line match is the generic `label` field, not tracker behavior.
+  <!-- code: src/record.ts#RunMetadata src/engine.ts#engineHandles -->
+
 - **Saved definitions, check recovery and served transfers raise the engine ceiling to 11,690 lines:**
   Durable source capture and recovery belong to the engine. Source pinning adds 141 lines, and
   accepted manual-check recovery adds 75, including owner isolation and status acknowledgment. The served transfer receipt adds 73 lines. The other ratchets stay unchanged. Follow up by simplifying transfer receipt handling and selecting and materializing one saved graph

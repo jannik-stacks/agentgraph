@@ -277,6 +277,35 @@ export const engineHandles = {
     const { i, run } = await findRun(given);
     return { run: await view(i, run) };
   }),
+  ...makeHandler(engine.setRunMetadata, async ({ id, instance, metadata }, { caller }) => {
+    if (Object.keys(metadata).length > 32 || Buffer.byteLength(JSON.stringify(metadata)) > 16_384)
+      throw new Refused({ reason: 'run metadata exceeds its limit' });
+    for (const entry of Object.values(metadata)) {
+      if (!entry.url) continue;
+      try {
+        const url = new URL(entry.url);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('unsafe');
+      } catch {
+        throw new Refused({ reason: 'run metadata contains an invalid URL' });
+      }
+    }
+    const found = (
+      await Promise.all(
+        listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).getRecord(id)) }))
+      )
+    ).filter(found => found.run);
+    if (found.length !== 1) throw new Refused({ reason: found.length ? `run ${id} is ambiguous` : `no run ${id}` });
+    const store = readStore(found[0]!.i);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        if (!(yield* Effect.isSuccess(store.lock(id))))
+          return yield* new Refused({ reason: `run ${id} is busy`, busy: true });
+        const run = yield* store.getRecord(id);
+        if (!run) return yield* new Refused({ reason: `no run ${id}` });
+        yield* store.put({ ...run, metadata: { ...run.metadata, [caller]: metadata } });
+      }).pipe(Effect.scoped)
+    );
+  }),
   ...makeHandler(engine.listCalls, async given => {
     const { i } = await findRun(given);
     const trace = await Effect.runPromise(Stream.runCollect(readStore(i).read(given.id)));

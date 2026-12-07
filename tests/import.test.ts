@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { writeImportedRun } from '../bin/instance.ts';
@@ -13,6 +13,9 @@ import { makeTestGraph, seeded } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { runStudioAction, startStudioServer } from './studio.ts';
 import { services } from './world.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { engine } from '../src/requests.ts';
+import { serving } from '../src/run/served.ts';
 
 const dirs: string[] = [];
 const servers: { close: () => Promise<void> }[] = [];
@@ -33,6 +36,60 @@ const serveStudio = async (data: string) => {
     results: () => runStudioAction(`${base}/api/actions`, actions => actions.results()),
   };
 };
+
+it('keeps bounded display metadata under the calling plugin across reads', async () => {
+  const w = seeded('metadata', { 'README.md': 'hi\n' });
+  dirs.push(w.root);
+  const i = await ensureInstance(join(w.root, 'agentgraph'), 'test', w.seed);
+  const id = await writeImportedRun(i, 'HEAD', { from: 'HEAD' });
+  const graph = makeTestGraph('kit');
+  serving.set(i.data, {
+    name: 'metadata',
+    repo: 'local/test',
+    every: 1,
+    data: i.data,
+    graph,
+    tracker: 'folder',
+    drive: async () => [],
+  });
+  onTestFinished(() => void serving.delete(i.data));
+  const registry = await readPlugins([definePlugin({ name: 'alpha' }), definePlugin({ name: 'beta' })]);
+  const call = (plugin: string) => registry.openRequests(plugin, { data: i.data, env: {} }).call;
+  await call('alpha')(engine.setRunMetadata, {
+    id,
+    metadata: { ticket: { label: 'Ticket', value: '32', url: 'https://example.com/32' } },
+  });
+  await call('beta')(engine.setRunMetadata, { id, metadata: { status: { label: 'Status', value: 'Ready' } } });
+  await call('alpha')(engine.setRunMetadata, {
+    id,
+    metadata: { link: { label: 'Reference', value: 'See item', url: 'https://example.com/item' } },
+  });
+  await expect(
+    call('beta')(engine.setRunMetadata, {
+      id,
+      metadata: { bad: { label: 'Bad', value: 'Bad', url: 'javascript:alert(1)' } },
+    })
+  ).rejects.toThrow();
+  await expect(
+    call('beta')(engine.setRunMetadata, { id, metadata: { bad: { label: 'Bad', value: 'x'.repeat(513) } } })
+  ).rejects.toThrow();
+  await expect(
+    call('beta')(engine.setRunMetadata, {
+      id,
+      metadata: { bad: { label: 'Bad', value: 'Bad', url: 'https://user:pass@example.com/' } },
+    })
+  ).rejects.toThrow();
+  const metadata = {
+    alpha: { link: { label: 'Reference', value: 'See item', url: 'https://example.com/item' } },
+    beta: { status: { label: 'Status', value: 'Ready' } },
+  };
+  const record = await Effect.runPromise(
+    Effect.flatMap(Store, store => store.getRecord(id)).pipe(Effect.provide(fileStore(i.data)))
+  );
+  expect(record?.metadata).toEqual(metadata);
+  const studio = await serveStudio(i.data);
+  expect((await studio.opened(id))?.run.metadata).toEqual(metadata);
+});
 
 it('scores a source-less imported change and reads its history after restart', async () => {
   const w = seeded('import-scored', { 'README.md': 'hi\n' });
