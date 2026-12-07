@@ -860,7 +860,7 @@ The retired caller metadata field allowed associations on an engine run. The cal
 { meta?: Record<string,unknown> }
 ```
 
-Bench now keeps its association in a file beside the run.
+Bench currently keeps its association in a file beside the run. [D12](decisions.md#d12) makes its format and storage the owning plugin's choice, not a required location.
 
 Today [bench/runs.ts:96](../bench/runs.ts#L96). Target **removed**.
 
@@ -2127,7 +2127,7 @@ This is the TypeScript member for [instances.read](#name-instances-read). Lists 
 () => Promise<Rpc.Success<typeof engine.readInstances>>
 ```
 
-A comment listener looks up a project before it has any runs.
+Today a comment listener looks up a project before it has any runs. In the target, plugins initialize from fixed configuration ([D11](decisions.md#d11)); no live configuration query is required.
 
 Today [src/requests.ts:236](../src/requests.ts#L236). Target **removed**.
 
@@ -2365,7 +2365,7 @@ Tells the discovery plugin to look for work in one configured project. The engin
 (input: { instance: string }) => Promise<{ due?: number }>
 ```
 
-The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer.
+The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer. This is a work-discovery tick; [D11](decisions.md#d11) removes live configuration changes and requires restart instead. The current tag still needs a clearer name.
 
 Today [src/requests.ts:211](../src/requests.ts#L211). Target **changes**. [Target declaration](requests.ts#L36).
 
@@ -2379,7 +2379,7 @@ Lists the projects currently served by the engine, including idle ones. A source
 () => Promise<Rpc.Success<typeof engine.readInstances>>
 ```
 
-A comment listener looks up a project before it has any runs.
+Today a comment listener looks up a project before it has any runs. In the target, plugins initialize from fixed configuration ([D11](decisions.md#d11)); no live configuration query is required.
 
 Today [src/requests.ts:236](../src/requests.ts#L236). Target **removed**.
 
@@ -2613,7 +2613,7 @@ This is the TypeScript member for [instances.changed](#name-instances-changed). 
 (input: { instance: string }) => Promise<{ due?: number }>
 ```
 
-The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer.
+The GitHub tracker checks for a trusted delivery and returns an empty reply when it has no timer. This is a work-discovery tick; [D11](decisions.md#d11) removes live configuration changes and requires restart instead. The current tag still needs a clearer name.
 
 Today [src/requests.ts:211](../src/requests.ts#L211). Target **changes**. [Target declaration](requests.ts#L36).
 
