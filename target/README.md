@@ -28,10 +28,12 @@ Read the system hierarchy below, then read the [decisions](decisions.md). Look u
 | [Session](names.md#name-session) | An agent attempt can open or resume harness sessions, while a human wait opens none. [session.end](names.md#name-session-end) calls the engine verb `cancel`, which interrupts active work and asks how to continue. |
 | [Plugin](names.md#name-defineplugin) and [source](names.md#name-source) | A plugin adds behavior through requests or hooks. A plugin acts as a source when it decides to send work to the engine. |
 | [Sandbox runner](names.md#name-sandbox-runner) | The plugin that opens a workspace and runs commands there. The engine asks it to run work for a step. |
-| [Subject](names.md#name-type-subject) | A work item identified by its tracker and that tracker's local ID. |
-| [Key](names.md#name-key) | A caller's stable ID for one action. The caller reuses it when retrying the same action. |
+| [Subject](names.md#name-type-subject) | This pair tells the engine which plugin owns an item and where the run reports its status and replies. For GitHub issue 7 it is `{ plugin: 'github', id: '7' }`. Runs can be found for that item. The host refuses a tracker write when the selected plugin differs from the saved owner. A tracker can also save a more precise reply thread. Today's start request still expects an issue number. In the target a timer could start a run with no external item (inferred). |
+| [Key](names.md#name-key) | The calling plugin chooses a stable ID for one action, such as a GitHub delivery or comment ID. It sends the same ID if it loses the reply, even after restart. Today the field is optional. A matching start finds the saved run. A repeated input with the same ID adds no second call to its trace. The ID matters across restarts for as long as those records are kept. |
 
 <!-- code: src/instance.ts src/workflow.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/verbs.ts src/event.ts src/run/start.ts -->
+
+The [word names decision](decisions.md#d47-word-names) lists the options for each word.
 
 ## System hierarchy
 

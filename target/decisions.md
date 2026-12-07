@@ -636,6 +636,39 @@ At stack tip `ddc72fde`, a plugin or operator sends text to the engine with `run
 
 The owner picks the public name. Until then the declaration is [run.tell](names.md#name-run-tell).
 
+## D47. Word names
+
+The owner can pick each row separately. These are proposals (inferred).
+
+| Word today | Meaning | Possible confusion | Recommendation and options |
+| --- | --- | --- | --- |
+| Instance | One configured project supplies workflows and holds their runs. | Also used for a process or an object. | Use `project instance` when describing deployment. Keep `instance` in requests. |
+| Workflow | A named definition lists steps and how to move between them. | A reader may mistake the definition for a live run. | Keep `workflow`. Use `workflow definition` beside saved run data. |
+| Run | One execution of one workflow. | Also a verb for executing a command. | Keep `run`. Say `workflow run` beside commands. |
+| Step | A named part of the workflow. | A visit to the step may sound like another definition. | Use `workflow step` at the boundary and `step` inside a workflow. |
+| Attempt | One try at the current step. | Could mean a request retry or a whole run. | Prefer `StepAttempt` to `stepTry`. |
+| Session | The harness can open or resume an agent conversation. | Studio login and a command stream also use session IDs. | Prefer `HarnessSession` to `agentSession` for the agent conversation. Review the interrupt separately in U17. |
+| Plugin | A named extension registers calls or hooks. | The word alone leaves its job open. | Keep `plugin`. Name the job when relevant. |
+| Source | A plugin chooses when to send work to the engine. | Could mean a repository or an event's origin. | Use `starting plugin` when discussing who called `run.start`. |
+| Runner | A plugin opens workspaces and executes commands there. | Sounds like the engine driving the workflow. | Use `sandbox runner`. Its status as a plugin kind is open in U21. |
+| Subject | The plugin name and its local item ID identify where a run belongs. | The word hides ownership. A reply can also need a thread within that item. | First test whether the engine needs the pair (U23). If kept, prefer `workItem`. Other options are `item`, `owner`, `origin`, `replyTo` and `subject`. Today `origin` and `replyTo` already carry other data. |
+| Key | A caller keeps one ID for the first call and all its retries. | A fresh request ID on each try would repeat the action. Settings and secrets also use “key”. | Prefer `retryId`. Alternatives are `dedupeId`, `requestId`, `idempotencyKey` and `key`. |
+
+### Key meanings
+
+| Use in contracts, examples or source | Proposed words (inferred) |
+| --- | --- |
+| Start or change, including a scheduled slot or bench case reused on retry | Retry ID for the call. A saved `startKey` is the start retry ID. |
+| Incoming tracker delivery and its local receipt | Delivery ID. The plugin may use it as the retry ID. |
+| Status or result hook, external write and its receipt | Notification ID for the hook. Write ID for one outgoing effect. |
+| Plugin `keys`, settings paths and unclaimed trigger keys | Settings fields, settings path and trigger field. |
+| Plugin entry in configuration, property in a map or record | Plugin name, entry ID or field name, according to what the lookup selects. |
+| Identity used to serialize issue starts | Issue number today. Item lock ID if the target keeps the item. |
+| Runner environment and credential dictionaries | Environment variable name or credential reference. |
+| GitHub App signing key and provider API key | App private key and API credential. |
+
+Current ownership checks compare the subject's plugin with the tracker selected for the write. Some listing and start paths still read the ID as an issue number. The item, a delivery for that item and the destination thread can all have different IDs. <!-- code: src/event.ts src/dispatch.ts src/run/start.ts src/requests.ts src/keys.ts src/plugins/runners/env.ts -->
+
 ## Two-source proof
 
 After D2, run one answer workflow from two plugins. Each chooses when to call the same engine action, [run.start](names.md#name-run-start). Its first step reads input.txt and asks a question. Restart while waiting, answer through [run.tell](names.md#name-run-tell), and have the final step write result.txt. Restart again and verify one start, one delivery and a preserved reply destination. Exercise a missing handler, duplicate registration, ambiguous provider choice and a saved subject whose original owner is absent. This is a proposed test.

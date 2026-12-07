@@ -159,6 +159,10 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [input](#name-input) | field | changes |
 | [instances.changed](#name-instances-changed) | hook | changes |
 | [instances.read](#name-instances-read) | request | removed |
+| [Retry ID](#name-retry-id) | name option | open |
+| [Work item](#name-work-item) | name option | open |
+| [StepAttempt](#name-step-attempt) | name option | open |
+| [HarnessSession](#name-harness-session) | name option | open |
 | [key](#name-key) | field | changes |
 | [keys](#name-keys) | field | changes |
 | [log](#name-log) | method | same |
@@ -1322,7 +1326,7 @@ A work item is identified by its provider and a provider-local identifier. The e
 type Subject = { plugin: string; id: string }
 ```
 
-The GitHub tracker identifies issue 7 using its own name and the string "7".
+The GitHub tracker identifies issue 7 using its own name and the string "7". This scopes writes and groups runs for the item. See the [word names decision](decisions.md#d47-word-names).
 
 Today [src/event.ts:9](../src/event.ts#L9). Target **changes**.
 
@@ -2322,6 +2326,30 @@ A comment listener looks up a project before it has any runs.
 
 Today [src/requests.ts:236](../src/requests.ts#L236). Target **removed**.
 
+<a id="name-retry-id"></a>
+
+### Retry ID
+
+Proposed name `retryId` for the caller's ID for one action across retries. The other options are `dedupeId`, `requestId`, `idempotencyKey` and the existing [key](#name-key). The engine also uses a key on notices. See [D47](decisions.md#d47-word-names).
+
+<a id="name-work-item"></a>
+
+### Work item
+
+Proposed name `workItem` for a plugin and its item ID if the engine keeps [Subject](#name-type-subject). Other options are `item`, `owner`, [origin](#name-origin), [replyTo](#name-replyto) and `subject`. A thread identifies a reply destination within that item.
+
+<a id="name-step-attempt"></a>
+
+### StepAttempt
+
+Proposed public name for one [attempt](#name-attempt) at a workflow step. The shorter option is `stepTry`.
+
+<a id="name-harness-session"></a>
+
+### HarnessSession
+
+Proposed public name for the [session](#name-session) that an agent harness opens or resumes. Another option is `agentSession`.
+
 <a id="name-key"></a>
 
 ### key
@@ -2332,7 +2360,7 @@ Identifies a delivery or change across retries. The caller supplies the field an
 { key: string }
 ```
 
-A scheduling plugin can use the due time as its start key.
+A scheduling plugin can use the due time as its start key. See the [key meanings](decisions.md#key-meanings) and the [retry ID proposal](#name-retry-id).
 
 Today [src/requests.ts:246](../src/requests.ts#L246). Target **changes**.
 
