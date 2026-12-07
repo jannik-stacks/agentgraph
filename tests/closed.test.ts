@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
 import { compileTriggers } from '../src/folder.ts';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import { type RequestHost, readPlugins, Refused } from '../src/plugin.ts';
 import { startOnClose } from '../src/plugins/closed.ts';
 import { github } from '../src/plugins/github.ts';

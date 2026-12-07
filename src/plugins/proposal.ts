@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import { Event } from '../event.ts';
+import { Event } from './events.ts';
 import { CommentId, Control, OptionalText, Push, Rebase, Stuck } from '../proposal.ts';
 
 const Names = Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String)));

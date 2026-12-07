@@ -1,6 +1,7 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import { findBranchPull, type Issue, isRunOn } from '../event.ts';
+import { isRunOn } from '../event.ts';
+import { findBranchPull, type Issue } from './events.ts';
 import { makeTrackerError, type ReadBase, TrackerError } from '../subjects.ts';
 import { engine, type Requests, type RequestHost } from '../requests.ts';
 import type { Run } from '../record.ts';

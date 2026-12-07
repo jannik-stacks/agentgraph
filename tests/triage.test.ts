@@ -7,7 +7,8 @@ import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { isDeliveredTo } from '../src/run/events.ts';
 
-import { type Event, readIssueNumber } from '../src/event.ts';
+import { readIssueNumber } from '../src/event.ts';
+import { type Event } from '../src/plugins/events.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { type Graph } from '../src/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -627,7 +628,7 @@ describe('dispatch', () => {
     );
     expect(trace.flatMap(t => ('outcome' in t ? [t.outcome] : []))).toContainEqual({
       kind: 'answer',
-      text: 'triage on #1 waits for review',
+      text: 'triage on #1 waits for a person',
     });
   });
 

@@ -46,9 +46,9 @@ export const Event = Schema.Struct({
 export type Event = Types.Mutable<typeof Event.Type>;
 ```
 
-At this HEAD, an event records a tracker change or carries an internal call. `issue` is a positive integer tracker item number, including a pull request number. `id` identifies the event at its source. `actor` is the actor's name. `at` is the event time as a string. `OptionalText` means an optional string. <!-- code: src/event.ts#Event src/event.ts#EventCall src/event.ts#PositiveInt src/proposal.ts#OptionalText -->
+At this HEAD, an event records a tracker change or carries an internal call. `issue` is a positive integer tracker item number, including a pull request number. `id` identifies the event at its source. `actor` is the actor's name. `at` is the event time as a string. `OptionalText` means an optional string. <!-- code: src/plugins/events.ts#Event src/event.ts#EventCall src/event.ts#PositiveInt src/proposal.ts#OptionalText -->
 
-`kind` describes the change. `label` names an added or removed label. `field` holds `{ project, field, value }`, where `value` is a string or `null`. `commit` holds a SHA and title. `check` holds a name and conclusion. `review: true` marks a review comment; `reviewer` names the requested reviewer. The schema makes these payloads optional independently of `kind`. <!-- code: src/event.ts#Event src/plugins/proposal.ts#FieldProposal src/plugins/github.ts#makeGithub -->
+`kind` describes the change. `label` names an added or removed label. `field` holds `{ project, field, value }`, where `value` is a string or `null`. `commit` holds a SHA and title. `check` holds a name and conclusion. `review: true` marks a review comment; `reviewer` names the requested reviewer. The schema makes these payloads optional independently of `kind`. <!-- code: src/plugins/events.ts#Event src/plugins/proposal.ts#FieldProposal src/plugins/github.ts#makeGithub -->
 
 ```ts
 export const Comment = Schema.Struct({
@@ -64,7 +64,7 @@ export const Comment = Schema.Struct({
 export type Comment = Types.Mutable<typeof Comment.Type>;
 ```
 
-`comment.at` is the original comment time; `edited` is its edit time. `path` and `line` locate a line comment. `under` identifies its thread. GitHub sets the event's `at` to the latest comment time, including an edit. <!-- code: src/event.ts#Comment src/plugins/github.ts#lastAt src/plugins/github.ts#toComment -->
+`comment.at` is the original comment time; `edited` is its edit time. `path` and `line` locate a line comment. `under` identifies its thread. GitHub sets the event's `at` to the latest comment time, including an edit. <!-- code: src/plugins/events.ts#Comment src/plugins/github.ts#lastAt src/plugins/github.ts#toComment -->
 
 `trusted` is the tracker's permission decision. The engine does not infer it from `actor`. `bot` is a separate flag. GitHub excludes bots, checks writer permissions and applies the instance trust list. It withholds untrusted comment text. Untrusted events cannot start a run or move it through the ordinary event rules. <!-- code: src/plugins/github.ts#makeGithub src/plugins/github.ts#toComment src/verbs.ts#getCallOutcome src/run/sync.ts#startTriggeredRuns -->
 

@@ -1,6 +1,7 @@
 import type { Rpc } from 'effect/rpc';
 import { Effect, Option, Schema, Stream, Struct } from 'effect';
-import { type Issue, type Event, findBranchPull, formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
+import { formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
+import { type Issue, type Event, findBranchPull } from '../plugins/events.ts';
 import { type RequestHost, readPluginHost } from '../plugin.ts';
 import { type Requests, SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
@@ -118,7 +119,7 @@ export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[
   const landed = new Set(trace.flatMap(t => ('applied' in t && t.applied.ok ? [t.applied.operation] : [])));
   const isAnswered = (m: VerbCall) =>
     ['answer', 'refuse'].some(kind =>
-      landed.has(getReplyKey(run.id, formatEventKey(m.on ?? m.issue ?? 0, { id: m.input.comment || m.id }), kind))
+      landed.has(getReplyKey(run.id, formatEventKey(m.on ?? m.issue ?? 0, m.input.comment || m.id), kind))
     );
   return findUntakenCalls(trace).filter(m => !isAnswered(m));
 };

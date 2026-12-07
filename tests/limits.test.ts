@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { makeRunGraph, type Graph } from '../src/folder.ts';
 import { formatRaise, readLimits } from '../src/plugins/limits.ts';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import { ConfigProvider, Effect, Layer, Stream } from 'effect';
 import { Session } from '../src/session.ts';
 import type { RequestHost } from '../src/plugin.ts';

@@ -1,7 +1,8 @@
 import { Effect, Result, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestContext } from '../define.ts';
-import { Event, findBranchPull, formatEventKey, labelPrefix } from '../event.ts';
+import { formatEventKey, labelPrefix } from '../event.ts';
+import { Event, findBranchPull } from './events.ts';
 import { getSha } from '../hash.ts';
 import { isRecord } from '../meta.ts';
 import { CommentId } from '../proposal.ts';
@@ -288,7 +289,7 @@ const makePlan = (
     return {
       proposal: p.kind === 'pull_request' ? { ...p, base: base ?? p.base, body: body || '' } : p,
       ...(on && { on }),
-      ...(answered && { answers: formatEventKey(answered.issue, answered) }),
+      ...(answered && { answers: formatEventKey(answered.issue, answered.id) }),
     };
   });
   const isFiling = (w: (typeof planned)[number]) => aside !== undefined && 'relation' in w.proposal;

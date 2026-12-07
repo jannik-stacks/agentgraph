@@ -1,5 +1,6 @@
 import { Schema, Struct, type Types } from 'effect';
-import { Applied, NonNegativeInt, PositiveInt, Event, ReplyPlace, VerbCall, Subject } from './event.ts';
+import { Applied, NonNegativeInt, PositiveInt, ReplyPlace, VerbCall, Subject } from './event.ts';
+import { Event } from './plugins/events.ts';
 import { JsonValue } from './meta.ts';
 import { Control, Draft, OptionalText, Push } from './proposal.ts';
 import { Positive, SavedSession, SessionEnd, SessionEvent, SessionSpec, StopReason, Strings } from './schemas.ts';
@@ -68,7 +69,7 @@ export const Checkpoint = Schema.Struct({
   checkout: Schema.optionalKey(RunCheckout),
   startCommit: OptionalText,
   pendingChecks: Schema.optionalKey(Strings),
-  pendingComments: Flag,
+  pendingCalls: Flag,
   started: Schema.String,
   ended: OptionalText,
 });
@@ -143,9 +144,7 @@ export const Trace = Schema.Union([
     prompt: SessionSpec,
     key: OptionalText,
     item: OptionalText,
-    aside: Schema.optionalKey(
-      Schema.Struct({ issue: Schema.optionalKey(PositiveInt), comment: OptionalText, review: Flag })
-    ),
+    aside: Schema.optionalKey(ReplyPlace.mapFields(f => ({ ...f, issue: Schema.optionalKey(f.issue) }))),
   }),
   Schema.Struct({ ...LineFields, sessionEvent: SessionEvent, key: OptionalText }),
   Schema.Struct({

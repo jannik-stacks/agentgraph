@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Struct } from 'effect';
-import { type Workflow, transition, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
-import { type Event, type Issue, readIssueNumber } from '../event.ts';
+import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagraphs } from '../workflow.ts';
+import { readIssueNumber } from '../event.ts';
+import { type Event, type Issue } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store, type StoreError } from '../store.ts';
 import {
@@ -175,7 +176,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph, list?: ReturnType<
       if (!current.retried && !host) return settle({ kind: 'ask', question: why }, { ...current, retried: true });
       return settle(
         { kind: 'ask', question: why },
-        { ...removeThreads(current), status: 'waiting', waiting: { on: 'engine' }, retried: true, reason: why }
+        { ...removeReplyTargets(current), status: 'waiting', waiting: { on: 'engine' }, retried: true, reason: why }
       );
     };
     const routes = w.name === findRouter(graph)?.name;

@@ -1,4 +1,4 @@
-import type { Issue } from '../src/event.ts';
+import type { Issue } from '../src/plugins/events.ts';
 import { runFollow, runCatchUp } from '../src/run/pull/follow.ts';
 import { Effect, Schema } from 'effect';
 import { beforeAll, expect, it } from 'vitest';

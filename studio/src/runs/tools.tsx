@@ -1,5 +1,5 @@
 import { type ComponentType, type ReactNode, useState } from 'react';
-import type { Issue } from '../../../src/event.ts';
+import type { Issue } from '../../../src/plugins/events.ts';
 import { getFileHighlightLanguage } from '../source/lang.ts';
 import { Icon } from '../icons.tsx';
 import { Badge, cx } from '../ui.tsx';

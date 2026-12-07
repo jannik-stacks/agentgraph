@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { change, git, runScript, tmp, write } from './kit.ts';
 import { formatContext } from '../src/plugins/context.ts';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { makeTestEvent } from './world.ts';
 

@@ -9,7 +9,8 @@ import { begin } from '../src/workflow.ts';
 import { getReplyKey } from '../src/run/events.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
-import { type Event, readIssueNumber } from '../src/event.ts';
+import { readIssueNumber } from '../src/event.ts';
+import { type Event } from '../src/plugins/events.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { appendIssueAt, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -328,12 +329,12 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ pendingComments: true });
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ pendingCalls: true });
     const again = services(where, [[start('f'), reply(followUp, answer)]]);
     await syncWithStarts(where, again.run, merging, { issue: 7, marked: true });
     await syncWithStarts(where, again.run, merging, { issue: 7, marked: true });
     expect([specs.length, again.specs.length]).toEqual([2, 1]);
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingComments');
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingCalls');
     expect(await readOutcome(run)).toMatchObject({ status: 'done', filed: [followUp.title] });
   });
 
@@ -374,7 +375,7 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     expect(await readOutcome(run)).toMatchObject({ replies: [], filed: [] });
     expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({
-      pendingComments: true,
+      pendingCalls: true,
     });
     const applied = readTrace(where.data, 'run-7').filter(t => 'applied' in t);
     expect(applied.map(t => 'applied' in t && t.applied.ok)).toEqual([false]);
@@ -1525,14 +1526,14 @@ describe('a plain comment on the pull request of a run', () => {
       }))
     );
     await takeStarts(where, run, bare);
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ pendingComments: true });
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).toMatchObject({ pendingCalls: true });
     vi.setSystemTime(Date.parse('2026-10-18T00:00:00.000Z'));
     const later = services(where, [[start('g'), reply(answer)]]);
     await takeStarts(where, run, bare);
     await later.run(syncIssue(bare, { issue: 7, marked: true }));
     expect(later.specs.map(s => s.prompt.includes(asked))).toEqual([true]);
     expect(readBodies(where, 7)).toContain(answer.body);
-    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingComments');
+    expect(await run(Effect.flatMap(Store, s => s.get('run-7')))).not.toHaveProperty('pendingCalls');
   });
 
   it('lets one ended run answer a pull request comment when another ended run is on the pull request itself', async () => {
@@ -1637,7 +1638,7 @@ describe('a plain comment on the pull request of a run', () => {
     say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
     const marks: unknown[] = [];
     const later = services(where, [[start('g'), reply(answer)]], () =>
-      marks.push(JSON.parse(readFileSync(join(where.data, 'run-7', 'run.json'), 'utf8')).pendingComments)
+      marks.push(JSON.parse(readFileSync(join(where.data, 'run-7', 'run.json'), 'utf8')).pendingCalls)
     );
     await syncWithStarts(where, later.run, merging, { issue: 7, marked: true });
     expect(marks).toEqual([true]);

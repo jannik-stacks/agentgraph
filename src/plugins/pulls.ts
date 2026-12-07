@@ -1,6 +1,7 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Comment, type Event, findBranchPull, type Issue, isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { isRunOn, PositiveInt, readIssueNumber } from '../event.ts';
+import { Comment, type Event, findBranchPull, type Issue } from './events.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
 import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose, TrackerError } from '../subjects.ts';

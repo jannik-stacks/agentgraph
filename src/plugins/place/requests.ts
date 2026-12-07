@@ -1,6 +1,7 @@
 import { Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Issue, PositiveInt, VerbCall } from '../../event.ts';
+import { PositiveInt, VerbCall } from '../../event.ts';
+import { Issue } from '../events.ts';
 import { OptionalText } from '../../proposal.ts';
 import { engine } from '../../requests.ts';
 import { TrackerError } from '../../subjects.ts';

@@ -10,7 +10,7 @@ import { defaults, github, schedule } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import shippedClaims from '../src/shipped.json' with { type: 'json' };
 import { Store } from '../src/store.ts';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import { reply, start } from './fixtures.ts';
 import { fresh, graph, makeTestEvent, say, services, world, syncWithStarts } from './world.ts';
 

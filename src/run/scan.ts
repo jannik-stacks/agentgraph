@@ -54,7 +54,7 @@ export const scanIssuesAndRunningRuns = (
   Effect.gen(function* () {
     const { all, listed, fetched, look } = yield* readIssueScan(graph, fork);
     yield* startArchivedRuns(graph, all);
-    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingComments);
+    const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingCalls);
     const open = listed.filter(t => !t.pull);
     const held = runs.map(r => readIssueNumber(r.subject));
     const issues = [...new Set([...held, ...open.map(t => t.number)])];

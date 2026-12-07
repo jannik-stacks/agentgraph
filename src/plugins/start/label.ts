@@ -1,6 +1,6 @@
 import { Effect, Record, Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import type { Event } from '../../event.ts';
+import type { Event } from '../events.ts';
 import { IssueTrigger } from '../defaults.ts';
 import type { PickStart } from './requests.ts';
 

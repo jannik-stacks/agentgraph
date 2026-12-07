@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatRequest, formatNews } from '../src/plugins/context.ts';
 import type { IssueWithPull } from '../src/subjects.ts';
-import type { Comment, Event, Issue } from '../src/event.ts';
+import type { Comment, Event, Issue } from '../src/plugins/events.ts';
 
 const said = (
   actor: string,

@@ -1,4 +1,4 @@
-import type { Event, Issue } from '../src/event.ts';
+import type { Event, Issue } from '../src/plugins/events.ts';
 import type { Run, Trace } from '../src/record.ts';
 
 export const findLoginProvider = (trace: Trace[], step: Run['step']) => {

@@ -8,7 +8,8 @@ import {
   writeSubject,
   type TrackerError,
 } from '../subjects.ts';
-import { type VerbCall, findBranchPull, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
+import { type VerbCall, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
+import { findBranchPull } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
@@ -139,7 +140,7 @@ const writeRefusals = (run: Run, comments: readonly VerbCall[], why: string) =>
   Effect.forEach(comments, m =>
     Effect.gen(function* () {
       const place = m.on ?? m.issue ?? 0;
-      const op = getReplyKey(run.id, formatEventKey(place, { id: m.input.comment || m.id }), 'refuse');
+      const op = getReplyKey(run.id, formatEventKey(place, m.input.comment || m.id), 'refuse');
       const refusal = { kind: 'refuse', why, ...(m.input.comment && { comment: m.input.comment }) };
       const posted = yield* writeOnce(run, place, op, writeSubject(place, refusal)).pipe(
         useRunLink(run),
@@ -190,14 +191,14 @@ const answerDoneRun = (s: SyncState, w: Workflow, run: Run, trace: readonly Trac
     );
     const left = findUnansweredCalls(run, yield* Stream.runCollect(s.store.read(run.id)));
     if (left.some(isAnswer)) return;
-    const { pendingComments: _, ...rest } = (yield* s.store.get(run.id)) ?? run;
+    const { pendingCalls: _, ...rest } = (yield* s.store.get(run.id)) ?? run;
     yield* s.store.put(rest);
   });
 
 const answerRuns = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, store, events, used, issues } = s;
-    const due = (r: Run) => !r.pendingStart && (!isRunDone(r) || !!r.pendingComments);
+    const due = (r: Run) => !r.pendingStart && (!isRunDone(r) || !!r.pendingCalls);
     const answerRun = (id: string, ended = false) =>
       withLockedRun(id, run =>
         Effect.gen(function* () {

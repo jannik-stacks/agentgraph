@@ -1,6 +1,7 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { findBranchPull, PositiveInt, readIssueNumber, type Issue } from './event.ts';
+import { PositiveInt, readIssueNumber } from './event.ts';
+import { findBranchPull, type Issue } from './plugins/events.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
 import { formatReason, type Outcome, type Run, type RunRecord } from './record.ts';
@@ -45,7 +46,7 @@ export const formatSettled = (run: Run) =>
         ? `stopped: ${run.reason}`
         : run.reason
           ? `asks: ${run.reason}`
-          : 'waits for review'
+          : 'waits for a person'
   }`;
 
 export const isRunDone = (run: RunRecord) => run.status === 'done' || run.status === 'stopped';
@@ -190,13 +191,13 @@ export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
 export const isQuiet = (w: Workflow) => w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
-export const removeThreads = (run: Run): Run =>
+export const removeReplyTargets = (run: Run): Run =>
   run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
 const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
 
 const unapplied =
-  'Nothing from this reply was applied: fix what failed, then send every proposal again, not only the fixed ones. Only you see these findings, so answer them by changing the code, not with a comment.';
+  'Nothing from this reply was applied: fix what failed, then send every proposal again, not only the fixed ones. Only you see these findings, so answer them by changing the code.';
 
 export const formatFailedTryFeedback = (o: Extract<Outcome, { kind: 'failed' }>) =>
   [

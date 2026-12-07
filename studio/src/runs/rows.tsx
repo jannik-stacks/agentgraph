@@ -396,8 +396,8 @@ const sessionRow = (
   const spec = prompt?.prompt;
   const aside = prompt?.aside;
   const commentUrl =
-    repo && aside?.issue !== undefined && aside.comment !== undefined
-      ? `https://github.com/${repo}/issues/${aside.issue}#${aside.review ? 'discussion_r' : 'issuecomment-'}${aside.comment}`
+    repo && aside?.issue !== undefined && aside.id !== undefined
+      ? `https://github.com/${repo}/issues/${aside.issue}#issuecomment-${aside.id}`
       : undefined;
   const started = events.find(
     (e): e is typeof e & { sessionEvent: { type: 'start' } } => e.sessionEvent.type === 'start'

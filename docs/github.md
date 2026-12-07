@@ -34,7 +34,7 @@ Setup accepts HTTPS and rejects the public smee.io relay. It subscribes to issue
 
 ## Run records
 
-Status updates look up the run's branch directly and read issue and pull summaries while a run works or waits for review. Questions and ended runs still read their histories. A run waiting for review with a linked pull request gets `agent:needs-review`, or the configured name for `needs-review`. <!-- code: src/plugins/status.ts#readIssueWithPull src/plugins/status.ts#findIssueStatus src/plugins/github.ts#makeGithub -->
+Status updates look up the run's branch directly and read issue and pull summaries while a run works or waits for a person. Questions and ended runs still read their histories. A run waiting for review with a linked pull request gets `agent:needs-review`, or the configured name for `needs-review`. <!-- code: src/plugins/status.ts#readIssueWithPull src/plugins/status.ts#findIssueStatus src/plugins/github.ts#makeGithub -->
 
 Startup label discovery allows 30 seconds for each search page and each issue history, with four histories read at once. Completed histories stay cached if another history fails. Empty or malformed successful GET responses retry once; writes are not replayed on a malformed response. <!-- code: src/plugins/github.ts#makeGithub src/plugins/github.ts#requester -->
 

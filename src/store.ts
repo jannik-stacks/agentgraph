@@ -29,7 +29,7 @@ import { Context, Data, Effect, Layer, Predicate, Schema, Stream, type Scope, Se
 import { createLock, LockHeldError, waitForLock } from './owner.ts';
 import { isRunDone } from './workflow.ts';
 import { type Check } from './schemas.ts';
-import type { Event } from './event.ts';
+import type { Event } from './plugins/events.ts';
 import type { TrackerError } from './subjects.ts';
 import { CheckEntry, type StoredLog, type Run, RunRecord, Trace, isOnSubject } from './record.ts';
 

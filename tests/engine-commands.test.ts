@@ -656,7 +656,7 @@ describe('engine commands', () => {
       })
     );
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([Result.isFailure(told) && told.failure.message, stored?.archived, stored?.pendingComments]).toEqual([
+    expect([Result.isFailure(told) && told.failure.message, stored?.archived, stored?.pendingCalls]).toEqual([
       'run run-7 is archived',
       expect.any(String),
       undefined,

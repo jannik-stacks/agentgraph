@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { Effect, Record, Result, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { makeHandler, type RequestHost } from '../define.ts';
-import { Applied, type Issue, isAddable, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
+import { Applied, makeSubject, readIssueNumber, type RunLink, type Subject } from '../event.ts';
+import { type Issue, isAddable } from './events.ts';
 import { getSha } from '../hash.ts';
 import { IssueProposal, Proposal, Refuse } from './proposal.ts';
 import {

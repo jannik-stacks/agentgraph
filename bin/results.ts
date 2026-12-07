@@ -1,5 +1,6 @@
 import type { Graph } from '../src/folder.ts';
-import { findCheckFields, sumHumanInteractions } from '../src/results.ts';
+import { findCheckFields } from '../src/results.ts';
+import { sumHumanInteractions } from '../src/plugins/interactions.ts';
 import { makeVersionLabels } from '../src/labels.ts';
 import type { RunResults } from '../studio/src/results/result.ts';
 import { readTraceSync } from '../src/store.ts';

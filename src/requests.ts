@@ -1,7 +1,8 @@
 import type { KeyLocation } from './keys.ts';
 import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Applied, Event, PositiveInt, type Subject, VerbCall } from './event.ts';
+import { Applied, PositiveInt, type Subject, VerbCall } from './event.ts';
+import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';

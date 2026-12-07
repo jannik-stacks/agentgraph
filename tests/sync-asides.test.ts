@@ -259,7 +259,7 @@ describe('syncIssue', () => {
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).not.toContain('Undone.');
     const marks = readTrace(where.data, 'run-7').filter(t => t.step === 'merge');
     expect(marks.flatMap(t => ('prompt' in t && t.aside ? [t.aside] : []))).toEqual([
-      { issue: 8, comment: '2026-10-16T00:00:05.000Z' },
+      { issue: 8, id: '2026-10-16T00:00:05.000Z' },
     ]);
     expect(marks.flatMap(t => ('session' in t ? [!!t.session.aside] : []))).toEqual([true]);
     expect(readFileSync(issuePath(where.tracker, 8, 'reactions'), 'utf8')).toBe('eyes 2026-10-16T00:00:05.000Z\n');
@@ -320,7 +320,7 @@ describe('syncIssue', () => {
     const locked = Effect.flatMap(Store, s => s.lock('run-7'));
     const refused = await run(Effect.scoped(Effect.andThen(locked, Effect.flip(runInstruction(merging, said, true)))));
     const stored = await run(Effect.flatMap(Store, s => s.get('run-7')));
-    expect([refused, stored?.pendingComments]).toMatchObject([{ busy: true }, undefined]);
+    expect([refused, stored?.pendingCalls]).toMatchObject([{ busy: true }, undefined]);
   });
 
   it('runs a step fresh with its full prompt once its kept session fails to resume, and traces why', async () => {

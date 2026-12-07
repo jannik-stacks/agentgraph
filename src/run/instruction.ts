@@ -106,7 +106,7 @@ const tellRun = (graph: Graph, call: VerbCall) =>
     if (!locked) return yield* refuse(`run ${run.id} is busy`, true);
     if (locked.archived) return yield* refuse(`run ${run.id} is archived`);
     yield* queueVerbCall(locked, call);
-    const marked = { ...locked, pendingComments: true as const };
+    const marked = { ...locked, pendingCalls: true as const };
     yield* store.put(marked);
     return [marked];
   }).pipe(Effect.scoped);

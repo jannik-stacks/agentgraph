@@ -50,7 +50,8 @@ import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
 import type { ServedInstance } from '../src/run/served.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
-import { findRunsWaitingOnPeople, formatInstanceFlags, formatNextSteps, formatShellWord } from '../src/status.ts';
+import { findRunsWaitingOnPeople, formatInstanceFlags, formatShellWord } from '../src/status.ts';
+import { formatNextSteps } from '../src/plugins/next.ts';
 import { runServed, startServed } from './foreground.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
 import {

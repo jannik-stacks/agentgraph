@@ -1,6 +1,7 @@
 import { makeIssueSubject } from './kit.ts';
 import { describe, expect, it } from 'vitest';
-import type { Event, VerbCall } from '../src/event.ts';
+import type { VerbCall } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import type { Graph } from '../src/folder.ts';
 import { begin, makeRunWithFreshRound, transition } from '../src/workflow.ts';
 import { getCallOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';

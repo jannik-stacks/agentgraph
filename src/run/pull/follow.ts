@@ -7,13 +7,14 @@ import {
   isRunDone,
   isHumanWaitStep,
   formatFailedTryFeedback,
-  removeThreads,
+  removeReplyTargets,
   formatParagraphs,
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
 import { findSubjects, getEvents, readContext, readNeededSubjects, readSubject, writeSubject } from '../../subjects.ts';
-import { findBranchPull, type Issue, type Applied, readIssueNumber, type Subject } from '../../event.ts';
+import { type Applied, readIssueNumber, type Subject } from '../../event.ts';
+import { findBranchPull, type Issue } from '../../plugins/events.ts';
 import type { Push, Rebase } from '../../proposal.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
 import { writeAppliedTrace, writeRun, runAdmission, useRunLink } from '../settle.ts';
@@ -168,7 +169,7 @@ export const runCatchUp = (w: Workflow, given: Run, graph: Graph, pull: NonNulla
     const behind = follows && from !== onto;
     const pending = checked && run.moved?.onto === onto ? run.moved : undefined;
     const renewed = waits && (run.blocked !== undefined || (run.graph ?? graph.sha) !== graph.sha);
-    const { blocked: _blocked, moved: _moved, ...current } = { ...removeThreads(run), graph: graph.sha };
+    const { blocked: _blocked, moved: _moved, ...current } = { ...removeReplyTargets(run), graph: graph.sha };
     const reopened = waits ? current : { ...current, step: step.name, status: 'waiting' as const };
     if (!behind && !renewed && !pending)
       return run.graph ? undefined : { run: { ...current, ...(run.moved && { moved: run.moved }) } };

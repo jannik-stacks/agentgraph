@@ -1,8 +1,9 @@
 import { Effect, Schema } from 'effect';
-import { type Workflow, isRunDone, removeThreads, formatParagraphs } from '../workflow.ts';
+import { type Workflow, isRunDone, removeReplyTargets, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { type Issue, type VerbCall } from '../event.ts';
+import { type VerbCall } from '../event.ts';
+import { type Issue } from '../plugins/events.ts';
 import { getEvents, readContext, readSubject } from '../subjects.ts';
 import { findAnswerer, readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
@@ -44,7 +45,7 @@ const runAsideSession = (
     const ask = (whole: boolean) => formatParagraphs([whole && [w.body, text.context].join('\n\n'), text.header]);
     const harness = graph.agents[agent]!.harness;
     const first = remarks[0];
-    const aside = first?.input.comment ? { issue: first.on ?? first.issue ?? 0, comment: first.input.comment } : {};
+    const aside = first?.input.comment ? { issue: first.on ?? first.issue ?? 0, id: first.input.comment } : {};
     const spec = makeAgentSessionSpec(graph, agent, { dir: work.dir });
     const refused = new Set(['ask', 'push', 'run', 'tell', ...(open ? [] : ['back'])]);
     const talk = (prompt: string, fresh: string, resume?: (typeof run.sessions)[string], fork?: boolean) =>
@@ -98,7 +99,7 @@ const runAsideSession = (
         reason: 'provider',
         detail: missed.map(a => `${a.proposal.kind}: ${a.reason ?? 'not applied'}`).join('\n'),
       });
-    const answered = landed.length > 0 ? removeThreads(run) : run;
+    const answered = landed.length > 0 ? removeReplyTargets(run) : run;
     if (!checked.back || r.id === undefined) return { run: answered };
     const sessions = {
       ...run.sessions,

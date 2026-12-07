@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { afterEach, describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';

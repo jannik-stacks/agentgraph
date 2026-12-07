@@ -1,5 +1,6 @@
 import { Option, Schema } from 'effect';
-import { type Event, labelPrefix } from '../event.ts';
+import { labelPrefix } from '../event.ts';
+import { type Event } from './events.ts';
 import { findMismatch, spendMeasures } from '../result.ts';
 import { definePlugin, engine } from '../plugin.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';

@@ -1,7 +1,8 @@
 import { Schema } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { formatSqueezed } from '../context.ts';
-import { type Event, formatEventKey, type Issue, isAddable, PositiveInt } from '../event.ts';
+import { formatEventKey, PositiveInt } from '../event.ts';
+import { type Event, type Issue, isAddable } from './events.ts';
 import type { NewsCursor } from '../schemas.ts';
 import { getEvents, type IssueWithPull, type ReadContext } from '../subjects.ts';
 import { isCommand, makeCallEvent } from '../verbs.ts';
@@ -134,8 +135,11 @@ const formatFiledIssues = (listing: readonly Issue[], source: number) => {
 
 const formatRemark = (m: Event) =>
   m.comment?.path
-    ? formatEventLine({ ...m, comment: { ...m.comment, under: formatEventKey(m.on ?? m.issue, m) } })
-    : `id ${formatEventKey(m.on ?? m.issue, m)}, ${formatEventLine(m)}`;
+    ? formatEventLine({
+        ...m,
+        comment: { ...m.comment, under: formatEventKey(m.on ?? m.issue, m.comment?.id || m.id) },
+      })
+    : `id ${formatEventKey(m.on ?? m.issue, m.comment?.id || m.id)}, ${formatEventLine(m)}`;
 
 type Gain = NonNullable<Rpc.Payload<typeof ReadContext>['gain']>;
 

@@ -6,8 +6,8 @@ import { Store, fileStore, startRun } from '../src/store.ts';
 import { queueVerbCall } from '../src/run/start.ts';
 import { readCallOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
 
-import type { Event } from '../src/event.ts';
-import { sumHumanInteractions } from '../src/results.ts';
+import type { Event } from '../src/plugins/events.ts';
+import { sumHumanInteractions } from '../src/plugins/interactions.ts';
 import { type Run, type Trace } from '../src/record.ts';
 import { tmp } from './kit.ts';
 import { fresh, graph, makeTestEvent, w, world } from './world.ts';

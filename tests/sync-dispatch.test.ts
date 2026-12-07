@@ -178,7 +178,7 @@ describe('syncIssue', () => {
     ]);
     const [parked] = await syncWithStarts(where, run, small);
     expect(parked).toMatchObject({ status: 'waiting', reason: 'a pass needs a pull request or an ask' });
-    expect(specs[1]!.prompt).toContain('answer them by changing the code, not with a comment');
+    expect(specs[1]!.prompt).toContain('answer them by changing the code');
     expect(bodies(await run(readSubject(7)))).not.toContain('Dropped the TODO.');
   });
 

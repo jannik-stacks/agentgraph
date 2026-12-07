@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Issue } from '../../event.ts';
+import { Issue } from '../events.ts';
 import { Checkout } from '../../types.ts';
 import { SandboxError } from '../../exec.ts';
 

@@ -1,5 +1,6 @@
 import { Result, Schema } from 'effect';
-import { type Event, type Move, type VerbCall, isRunOn } from './event.ts';
+import { type Move, type VerbCall, isRunOn } from './event.ts';
+import { type Event } from './plugins/events.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings } from './schemas.ts';
 import type { Outcome, Run, Trace } from './record.ts';

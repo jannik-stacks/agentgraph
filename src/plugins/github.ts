@@ -22,7 +22,8 @@ import {
   Semaphore,
   Struct,
 } from 'effect';
-import { type Applied, type Comment, type Event, type Issue, labelPrefix, readIssueNumber } from '../event.ts';
+import { type Applied, labelPrefix, readIssueNumber } from '../event.ts';
+import { type Comment, type Event, type Issue } from './events.ts';
 import {
   getStatusHeader,
   isPostedBy,

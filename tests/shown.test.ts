@@ -4,7 +4,7 @@ import { formatRunMark, makeBodyWithStatus, makeStatusLabel, removeRunLink } fro
 import { formatContext, formatSubjectContext } from '../src/plugins/context.ts';
 import type { IssueWithPull } from '../src/subjects.ts';
 import { findIssueStatus, formatStatusHeader, proposeQuestion } from '../src/plugins/status.ts';
-import { type Issue } from '../src/event.ts';
+import { type Issue } from '../src/plugins/events.ts';
 
 import { type Run } from '../src/record.ts';
 

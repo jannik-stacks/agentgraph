@@ -62,7 +62,7 @@ export const writeRun = (graph: Graph, given: Run, publish = false) =>
     const run = {
       ...given,
       ...(isRunDone(given) && !given.ended && { ended: new Date().toISOString() }),
-      ...(pending && { pendingComments: true as const }),
+      ...(pending && { pendingCalls: true as const }),
     };
     yield* store.put(run);
     if (publish || !before || formatShown(before) !== formatShown(run))

@@ -1,7 +1,8 @@
 import { Context, Duration, Effect, Layer, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { Flag } from './exec.ts';
-import { Applied, Event, Issue, makeSubject, PositiveInt, RunLink, type Subject, VerbCall } from './event.ts';
+import { Applied, makeSubject, PositiveInt, RunLink, type Subject, VerbCall } from './event.ts';
+import { Event, Issue } from './plugins/events.ts';
 import { Draft, OptionalText } from './proposal.ts';
 import type { PluginRequest, RequestHost } from './requests.ts';
 import { NewsCursor } from './schemas.ts';

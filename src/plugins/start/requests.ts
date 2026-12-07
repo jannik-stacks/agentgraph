@@ -1,6 +1,6 @@
 import { Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Event } from '../../event.ts';
+import { Event } from '../events.ts';
 import { OptionalText } from '../../proposal.ts';
 import { engine } from '../../requests.ts';
 import { TrackerError } from '../../subjects.ts';

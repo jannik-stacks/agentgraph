@@ -1,4 +1,5 @@
-import type { Event, EventCall, Subject, VerbCall } from '../src/event.ts';
+import type { EventCall, Subject, VerbCall } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import { limits } from '../src/plugins/index.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';

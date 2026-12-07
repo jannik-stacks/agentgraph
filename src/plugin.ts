@@ -8,7 +8,8 @@ import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { Config, Effect, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
-import type { Event, EventCall, Move, Issue, Subject } from './event.ts';
+import type { EventCall, Move, Subject } from './event.ts';
+import type { Event, Issue } from './plugins/events.ts';
 import { type KeyClaim, makeKeyClaims, readPluginName } from './keys.ts';
 import { isRecord, ownerPattern } from './meta.ts';
 import { PluginFile, makeHandler } from './define.ts';
@@ -68,7 +69,7 @@ export type { Event, EventCall, Move, Issue };
 
 type Trigger = { settingsSchema: KeyClaim['schema'] };
 export { PageData, type PageHost, type PageView } from './page.ts';
-export { sumHumanInteractions } from './results.ts';
+export { sumHumanInteractions } from './plugins/interactions.ts';
 export { spendMeasures } from './result.ts';
 export { pickReadyEvents, pollEach, pollEvery, repeatPass, takeEachOnce } from './plugins/poll.ts';
 

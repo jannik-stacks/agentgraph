@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { waitForLock } from '../owner.ts';
-import type { Event } from '../event.ts';
+import type { Event } from './events.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
 
 const heldPath = 'held.json';

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { Effect } from 'effect';
 import { expect, it } from 'vitest';
-import type { Event } from '../src/event.ts';
+import type { Event } from '../src/plugins/events.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';

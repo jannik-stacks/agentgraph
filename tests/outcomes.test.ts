@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { writeReplyTarget } from '../src/plugins/replies.ts';
-import type { Issue } from '../src/event.ts';
+import type { Issue } from '../src/plugins/events.ts';
 import { takeOutcomeDrafts, makeOutcomeTools, readTrackerKey } from '../src/plugins/outcomes.ts';
 import type { StatusTracker } from '../src/plugins/status.ts';
 import type { RunView } from '../src/requests.ts';

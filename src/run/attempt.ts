@@ -11,7 +11,7 @@ import {
   getStepTools,
   getStepsTogether,
   isQuiet,
-  removeThreads,
+  removeReplyTargets,
   formatParagraphs,
 } from '../workflow.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
@@ -222,7 +222,7 @@ export const runAttempt = (
           Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
         );
         if ('failure' in landed) return { failure: landed.failure, run: { ...tried, ...(passed && { passed }) }, tree };
-        if (landed.some(a => a.ok)) tried = removeThreads(tried);
+        if (landed.some(a => a.ok)) tried = removeReplyTargets(tried);
         if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
           const { onto: _landed, ...rest } = tried;
           tried = rest;

@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { Event, Issue } from '../../event.ts';
+import { Event, Issue } from '../events.ts';
 import { TrackerError } from '../../subjects.ts';
 import { Run } from '../../record.ts';
 
