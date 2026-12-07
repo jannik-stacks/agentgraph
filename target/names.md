@@ -14,6 +14,8 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 
 | Name | Kind | Target |
 | --- | --- | --- |
+| [attempt](#name-attempt) | run field | same |
+| [source](#name-source) | plugin role | same |
 | [agent](#name-agent) | field | same |
 | [answerReview](#name-answerreview) | function | new |
 | [Applied](#name-type-applied) | type | changes |
@@ -383,6 +385,22 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [workspace.open](#name-workspace-open) | request | changes |
 
 ## Engine core
+
+<a id="name-attempt"></a>
+
+### attempt
+
+One try at a workflow step. The engine records its ID in `run.attempt`. Agent work may open or resume harness sessions. A command or a human wait can finish without one.
+
+<!-- code: src/run/attempt.ts src/run/steps.ts src/engine.ts -->
+
+<a id="name-source"></a>
+
+### source
+
+A plugin acts as a source when it chooses work and calls [run.start](#name-run-start) or sends input to a run. The plugin chooses the trigger and key.
+
+<!-- code: src/run/attempt.ts src/run/steps.ts src/engine.ts -->
 
 <a id="name-agent"></a>
 
@@ -3210,7 +3228,7 @@ Closest current operation [src/requests.ts:380](../src/requests.ts#L380). Target
 
 ### session
 
-Identifies a command execution, or in the handler context pairs its ID with the public run. The engine supplies the value to the plugin handling the call.
+A harness session is an agent conversation that can resume on a later attempt. In the target, command execution and replay use a session ID. The handler context pairs that ID with the public run. The engine supplies the value to the plugin handling the call.
 
 ```ts
 { session: string }
