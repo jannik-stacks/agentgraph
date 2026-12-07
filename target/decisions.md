@@ -327,65 +327,124 @@ writeFileAtomic(join(data, id, 'bench.json'), pinned);
 
 **Decision.** Each tool keeps its own file next to the run. The engine does not store extra data for callers.
 
-### D13. Who wakes a run after its model login works again?
+### D13. What happens when the model provider rejects a login?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The step driver stops the workflow when a session reports a rejected login. [src/run/steps.ts:168](../src/run/steps.ts#L168)
+**The situation.** An agent step runs with a model login, such as an API key or a ChatGPT subscription. Sometimes the provider rejects it mid-run because the key expired or the subscription ran out. The operator fixes the login and wants the interrupted work to go on where it stopped.
 
-**Problem.** Replacing the credential leaves the operator with a stopped workflow.
+**Today.** The engine stops the run for good and tells the operator to start a new one. The step's progress and its tries are lost. [src/run/steps.ts:31](../src/run/steps.ts#L31), [src/run/steps.ts:173-176](../src/run/steps.ts#L173)
 
-**Example.** The model rejects credential `build` on the second try of the builder step. An operator replaces it while the run waits.
+```ts
+const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
+// ...
+if (e._tag === 'SessionStop' && e.reason === 'login')
+  return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
+```
 
-**Options.** A. The harness tests the same credential in the same execution environment and asks the engine to resume when access works. B. The operator calls `run.resume` after replacing the credential.
+**Example.** Run 31 is on its second build try when the OpenAI login expires. Today it ends with "the model provider rejected the key or login", and the operator has to start a new run on issue 7 from the first step.
 
-**Recommendation.** A resumes the same step through normal admission and preserves its retry count.
+**Options.** In both options, the run waits with the reason "login rejected" instead of stopping.
 
-**Your call.** Which option do you want, A or B?
+- **A. It continues by itself.** The harness plugin (the part that runs the agent) tries the login again from time to time, in the same environment. Once it works, it tells the engine to continue the run.
+- **B. The operator continues it.** After fixing the login, the operator runs `agi resume 31`, and the run continues the same step.
+
+**Recommendation.** B for now. It is simpler, and the operator is already at the keyboard fixing the login. A can be added later inside the harness plugin, with no engine change.
+
+**Your call.** Should the run continue by itself once the login works (A), or wait for `agi resume` (B)?
 
 <a id="d14-does-a-session-upload-need-a-permanent-copy"></a>
 
-### D14. Who keeps new uploads after a session?
+### D14. How long does a file the agent uploads stay around?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The upload handler saves image bytes by hash and gives a session tool a reference it can consume once. [src/tools.ts:97](../src/tools.ts#L97)
+**The situation.** An agent can hand a file to a plugin tool, for example a screenshot that the GitHub plugin attaches to a comment. The agent uploads the file and gets a short reference. The tool reads the file through that reference.
 
-**Problem.** The saved copy outlives the tool call even when the caller only wants to attach an image once.
+**Today.** Every upload is saved twice: in memory for the session, and on disk under `files/<hash>`. Reading the file through the reference removes it from memory, but the disk copy stays forever. [src/tools.ts:97-102](../src/tools.ts#L97), [src/store.ts:252](../src/store.ts#L252)
 
-**Example.** An agent sends a PNG to a posting tool. The tool consumes its reference and the session closes.
+```ts
+const hash = await save(bytes, signal);
+ensureOpen(signal);
+await note('put', { ref, bytes: size, type, hash });
+files.set(ref, { bytes, type, hash });
+return ref;
+```
 
-**Options.** A. The tool reads the upload during the session and no permanent copy is created. B. An optional storage plugin can keep a copy for later readers. C. The engine saves every upload so it remains available after the session.
+**Example.** The agent on issue 7 takes `empty-login.png` to show a bug and uploads it, and the GitHub plugin posts it in a comment. A year later, that screenshot and every other one is still on disk, though GitHub has its own copy.
 
-**Recommendation.** A. This covers the one-use tool call without indefinite disk growth. D55 covers existing copies.
+**Options.**
 
-**Your call.** Which option do you want, A, B or C?
+- **A. Keep everything.** Today's behaviour. Disk use keeps growing.
+- **B. Only during the session.** The file lives until the session ends. A tool must read it before then.
+- **C. A storage plugin decides.** By default B. A storage plugin can keep copies longer and decide for how long.
+
+**Recommendation.** C. The engine only holds files during the session, and keeping them longer is a plugin's choice. D55 covers the copies that are already on disk.
+
+**Your call.** Keep everything (A), keep files only during the session (B), or only during the session unless a storage plugin keeps them (C)?
 
 <a id="d18-which-workflow-version-drives-a-saved-run"></a>
 
-### D18. Which workflow does a waiting run resume?
+### D18. A workflow changes while a run waits. Which version does the run follow?
 
-**Status.** Open, your pick
+**Status.** Decided by you: a run follows the workflow it started with.
 
-**Today.** The driver uses the loaded graph and applies the saved run’s limits to it. [src/folder.ts:413](../src/folder.ts#L413)
+**The situation.** Runs can wait for days for a review. Meanwhile, someone edits the workflow, for example to change where a requested change sends the run.
 
-**Problem.** An edit made during a human wait can change where an existing run goes next.
+**Today.** When a run first starts work, it saves a copy of the workflow files. [src/run/steps.ts:106-119](../src/run/steps.ts#L106) But when the engine picks the run's next step, it uses the workflow as it is loaded now, not that copy. [src/folder.ts:413](../src/folder.ts#L413)
 
-**Example.** Run 7 waits at review with `back: build`. The workflow author changes it to `back: draft` before the reviewer asks for changes.
+```ts
+export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
+  run.minutes === undefined ? graph : { ...graph, limits: { ...graph.limits, minutes: run.minutes } };
+```
 
-**Options.** A. The run resumes using its starting files and returns to build. B. The run uses the edited files and returns to draft. C. The run keeps its starting files unless the workflow author explicitly enables live updates.
+**Example.** Run 31 waits for review on pull request 12. Its workflow says `changes_requested: back` to the `build` step. The author changes the workflow so that changes go back to a new `draft` step. Then the reviewer writes "Please fix the empty case". Today run 31 goes to `draft`, a step that did not exist when it started. With the decision, it goes back to `build`, and only runs started after the edit use `draft`.
 
-**Recommendation.** C gives existing runs predictable behavior and lets an author opt into live edits.
+**Decision.** A run follows the copy of the workflow it saved when it started. To move a run to the new version, the operator restarts it.
 
-**Your call.** Which option do you want, A, B or C?
+**Left to build.** Use the saved copy when picking the next step, and decide what runs that started before copies existed should follow.
 
-### D21. Who groups spending across runs?
+<a id="pick-d20"></a>
 
-**Status.** Decided by the simpler-option rule
+### D20. Can a new session start when spending is exactly at the limit?
 
-**Today.** The totals reader saves accumulated usage and its position for one run. [src/run/totals.ts:9-14](../src/run/totals.ts#L9)
+**Status.** Decided, simpler option: no. At the limit, the run waits.
 
-**Decision.** The budget plugin totals saved usage across runs because those records already identify the work being counted.
+**The situation.** The limits plugin stops new agent sessions once a run has spent its budget. Its check has to say what happens when spending is exactly at the limit.
+
+**Today.** The check only stops values above the limit, so a run at exactly $20 of $20 starts one more session. [src/result.ts:120-123](../src/result.ts#L120)
+
+```ts
+if (typeof value === 'number' && type.maximum !== undefined && value > type.maximum)
+  return `${at} must be at most ${type.maximum}${describe(type)}`;
+```
+
+**Example.** Run 31 has spent exactly $20 with a $20 limit. Today it starts another session, which can cost a few more dollars before the next spend report arrives.
+
+**Decision.** Reaching the limit is enough to wait.
+
+**Why.** It is the same amount of code either way. "At most $20" should not mean "a bit more than $20".
+
+### D21. Who adds up spending across several runs?
+
+**Status.** Decided: a plugin.
+
+**The situation.** An operator wants a budget across runs, such as "$100 per day for the demo instance". Something has to add up the spending of all runs in that day without counting anything twice.
+
+**Today.** The engine keeps totals for one run at a time, and remembers how far it has read that run's records. [src/run/totals.ts:9-14](../src/run/totals.ts#L9) No daily budget exists. The spend-cap example checks one run.
+
+```ts
+export const Total = Schema.Struct({
+  scope: Schema.Struct({ run: Schema.String }),
+  read: Schema.Struct({ trace: Schema.Finite, checks: Schema.Finite }),
+  measures: Schema.Record(Schema.String, Measure),
+```
+
+**Example.** On one day, runs 31 and 32 in `demo` spend $60 and $45. Before run 33 starts a session, a daily budget plugin sees $105 of $100 and asks run 33 to wait until tomorrow.
+
+**Decision.** A budget plugin keeps its own totals and remembers which records it has counted. The engine keeps only the totals per run.
+
+**Why.** Budget periods and grouping are policy, and policy lives in plugins (same as D2).
 
 ### D25. Who starts and stops plugin services?
 
@@ -693,24 +752,6 @@ The table gives the current spelling, its meaning and the proposed alternative (
 | GitHub App signing key and provider API key | App private key and API credential. |
 
 **Today.** In `src/dispatch.ts:35`, ownership checks compare the subject's plugin with the tracker selected for the write. Some listing and start paths still read the ID as an issue number. The item, a delivery for that item and the destination thread can all have different IDs. <!-- code: src/event.ts src/dispatch.ts src/run/start.ts src/requests.ts src/keys.ts src/plugins/runners/env.ts -->
-
-<a id="pick-d20"></a>
-
-### D20. Does a new session start at the spending limit?
-
-**Status.** Open, your pick
-
-**Today.** The limits plugin waits when spending exceeds the maximum. Spending exactly the maximum still passes. [src/plugins/limits.ts:99](../src/plugins/limits.ts#L99)
-
-**Problem.** At the exact limit another session can incur charges before its first usage report.
-
-**Example.** The budget is 5 units. A run has spent exactly 5 and asks to start the next session.
-
-**Options.** A. The run waits when its recorded spending reaches the limit. B. The run can start at the limit and waits when recorded spending exceeds it.
-
-**Recommendation.** A makes the ceiling meaningful when the next session asks for permission.
-
-**Your call.** Which option do you want, A or B?
 
 <a id="pick-d48"></a>
 
