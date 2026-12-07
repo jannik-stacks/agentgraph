@@ -24,7 +24,7 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 
 | Question | Options and affected seams | What would settle it |
 | --- | --- | --- |
-| U21. Does a sandbox runner need its own plugin kind? | Keep the scoped factory or let an ordinary plugin answer workspace and command requests. | Open a remote workspace, interrupt a command and close it after reconnecting. Check whether ordinary handlers can enforce ownership and release every resource. |
+| U21. Does a sandbox runner need its own plugin kind? | Recommend an ordinary plugin with open, streamed command and explicit close requests. See [where commands run](README.md#where-commands-run). | Open a remote workspace, interrupt a command and close it after reconnecting. Check whether ordinary handlers can enforce ownership and release every resource. |
 | U18. Does a harness need a special contract? | Require [session.prepare](names.md#name-session-prepare) and [session.finish](names.md#name-session-finish) as a pair, or let a plugin register ordinary handlers. | Compare two harnesses. Check what the engine must know to launch each command, read its result and report a rejected login. |
 
 ### Visitor access
@@ -46,6 +46,7 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 | Question | Options and affected seams | What would settle it |
 | --- | --- | --- |
 | U22. Should plugins register step kinds? | Keep three built-ins, or let a plugin register a typed request and return a [step outcome](steps.md). | Replay a wait after restart, cancel an active command, and fail a check after a plugin reports success. Decide who stores resume data and which tool grants a custom kind needs. |
+| U24. Who releases a workspace after the engine crashes? | The engine could list the opener's workspaces on restart and close those with no live owner. The runner could instead reclaim them when a renewable lease expires. | Kill the engine after open and before it records the reply. Restart beside a live run. Verify only the orphan is reclaimed and repeating close is safe. |
 | U7. How can a workspace close after configuration changes? | Save the opener identity with [workspace.open](names.md#name-workspace-open), or defer reconfiguration until outstanding [workspace.close](names.md#name-workspace-close) calls finish. | Disconnect a remote runner, reorder providers and cancel. Prove the original owner releases the directory once with a fresh cleanup signal. |
 | U17. Should callers name a session when interrupting work? | Keep [session.end](names.md#name-session-end), or name the request for the [attempt](names.md#name-attempt) it interrupts. Both take a run ID. | Compare cancellation of a command with cancellation during agent work. Decide which object the caller needs to identify. |
 | U8. How much streamed output survives a disconnect? | Keep chunks until workspace close or bound retention and return an explicit gap on [command.replay](names.md#name-command-replay) after an expired [offset](names.md#name-offset). | Interrupt at a line and again at exit. Reconnect and verify ordered output, one terminal exit and a visible retention failure. |

@@ -116,3 +116,13 @@ export type StepSpec<R extends PluginRequest> = {
   kind: R['_tag'];
   input: Rpc.Payload<R> extends { readonly input: infer Input } ? Input : never;
 };
+
+export const WorkspaceRequirements = Schema.Struct({
+  image: Schema.optionalKey(Schema.NonEmptyString),
+  limits: Schema.Array(
+    Schema.Struct({ memoryBytes: Schema.optionalKey(Schema.Int), cpus: Schema.optionalKey(Schema.Finite) })
+  ),
+  network: Schema.Literals(['egress', 'models']),
+  sessions: Schema.Boolean,
+  offlineCommands: Schema.Boolean,
+});

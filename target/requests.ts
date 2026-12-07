@@ -1,6 +1,6 @@
 import { Schema as S, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { CheckResult, Refused, RunView } from './types.ts';
+import { CheckResult, Refused, RunView, WorkspaceRequirements } from './types.ts';
 
 const text = S.NonEmptyString;
 const strings = S.Array(text);
@@ -69,8 +69,8 @@ const executionError = S.Union([
 
 export const runner = {
   open: Rpc.make('workspace.open', {
-    payload: { ...run, image: S.optionalKey(text), readonly: S.Boolean },
-    success: dir,
+    payload: { ...run, requirements: WorkspaceRequirements, readonly: S.Boolean },
+    success: S.Struct({ ...dir.fields, relay: text }),
     error: executionError,
   }),
   close: Rpc.make('workspace.close', { payload: dir, error: executionError }),

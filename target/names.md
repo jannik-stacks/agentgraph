@@ -437,6 +437,11 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [verifyToken](#name-verifytoken) | function | new |
 | [views](#name-views) | field | changes |
 | [workspace.close](#name-workspace-close) | request | changes |
+| [requirements](#name-requirements) | field | new |
+| [sessions](#name-sessions) | field | new |
+| [offlineCommands](#name-offlinecommands) | field | new |
+| [WorkspaceRequirements](#name-workspace-requirements) | schema | new |
+| [relay](#name-relay) | field | new |
 | [workspace.open](#name-workspace-open) | request | changes |
 
 ## Engine core
@@ -5039,10 +5044,10 @@ Today [src/requests.ts:294](../src/requests.ts#L294). Target **changes**. [Targe
 
 ### runner.open
 
-This is the TypeScript member for [workspace.open](#name-workspace-open). Acquires a working directory for one run. The engine calls the runner that opened the directory.
+This is the TypeScript member for [workspace.open](#name-workspace-open). The engine asks the selected runner for a workspace. The reply gives its directory reference and a tool relay address reachable from the workspace (inferred).
 
 ```ts
-(input: { instance: string; id: string; image?: string; readonly: boolean }) => Promise<{ dir: string }>
+(input: Rpc.Payload<typeof runner.open>) => Promise<Rpc.Success<typeof runner.open>>
 ```
 
 The Docker runner opens a writable workspace for the builder.
@@ -5511,14 +5516,44 @@ After a canceled command the engine asks the opener to clean up.
 
 Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Target declaration](requests.ts#L76).
 
+<a id="name-requirements"></a>
+
+### requirements
+
+The graph settings the runner checks before it allocates a workspace. See [WorkspaceRequirements](#name-workspace-requirements) (inferred).
+
+<a id="name-sessions"></a>
+
+### sessions
+
+Whether setup or agent sessions need model access. See [WorkspaceRequirements](#name-workspace-requirements) (inferred).
+
+<a id="name-offlinecommands"></a>
+
+### offlineCommands
+
+Whether any command needs to run with network access blocked. See [WorkspaceRequirements](#name-workspace-requirements) (inferred).
+
+<a id="name-workspace-requirements"></a>
+
+### WorkspaceRequirements
+
+The engine describes the graph to the runner (inferred). It sends the requested image, graph and step limits, network policy, whether setup or agent sessions need model access (`sessions`), and whether commands need a closed network (`offlineCommands`). See the [schema](types.ts).
+
+<a id="name-relay"></a>
+
+### relay
+
+The runner returns this address when it opens a workspace. A process in that workspace can reach tools there (inferred).
+
 <a id="name-workspace-open"></a>
 
 ### workspace.open
 
-Acquires a working directory for one run. The engine calls the runner that opened the directory.
+The engine asks the selected runner for a workspace. The reply gives its directory reference and a tool relay address reachable from the workspace (inferred).
 
 ```ts
-(input: { instance: string; id: string; image?: string; readonly: boolean }) => Promise<{ dir: string }>
+(input: Rpc.Payload<typeof runner.open>) => Promise<Rpc.Success<typeof runner.open>>
 ```
 
 The Docker runner opens a writable workspace for the builder.

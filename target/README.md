@@ -184,11 +184,13 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 
 #### Where commands run
 
-Today a plugin becomes a sandbox runner by supplying `runner` to `definePlugin`. Its factory receives the host and returns `open` and an optional `whyRefused`. The host connects the factory to `command.run`. The local plugin opens Docker workspaces. The box plugin opens remote ones. <!-- code: src/define.ts src/plugin.ts src/runner.ts src/plugins/runners.ts -->
+A sandbox runner can be an ordinary plugin (inferred). The engine calls three handlers registered with `setup(handle)`. The runner reads its data directory, default image, cache and direct gateway settings through the plugin settings contract.
 
-For each process the engine sends the argument list, workspace references, environment, credential references and timeout. The profile sets the network and can specify a read-only root, limits and a tool relay. The runner streams output lines, then the exit code and resource use. <!-- code: src/requests.ts src/plugin.ts -->
+1. [workspace.open](names.md#name-workspace-open) takes the run, its workspace requirements and a read-only flag. The runner returns `{ dir, relay }` or a typed [Refused](names.md#name-type-refused) with a reason. The engine keeps the opener with the directory reference. The relay is the address the workspace uses to call tools.
+2. [command.run](names.md#name-command-run) takes the directory, session, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered lines and one exit with resource use.
+3. [workspace.close](names.md#name-workspace-close) takes the directory. The engine calls the opener with a fresh cleanup signal after success, failure or cancellation. The reply confirms release.
 
-In the target (inferred), the engine sends [workspace.open](names.md#name-workspace-open) the instance, run ID, read-only flag and optional image. The reply names a directory. For [command.run](names.md#name-command-run) the engine supplies that directory, session ID, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered output lines and a final exit code with usage. The opener handles [workspace.close](names.md#name-workspace-close).
+Today `command.run` already streams through the request registry. Opening a runner still calls its factory's `open` in a scope. The open workspace and command handler share an in-memory lookup. Scope exit releases the workspace. <!-- code: src/define.ts src/runner.ts src/sandbox.ts src/services.ts src/plugins/runners/serve.ts -->
 
 The runner plugin owns two parts of preparing a workspace (inferred).
 
@@ -210,7 +212,7 @@ The runner plugin owns two parts of preparing a workspace (inferred).
 | plugins > tracker > status | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus) | changes |
 | plugins > tracker > access | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | [checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite) | changes |
 | plugins > git | [git-owned requests](names.md#name-git-owned-requests) | [RPC, payload -> reply](types.ts#L17), workspace carries a directory | [checkout.base](names.md#name-checkout-base) and saved versions | changes |
-| where commands run: sandbox runner | [workspace.open](names.md#name-workspace-open) | [run, image?, readonly -> dir](requests.ts#L71) | scoped runner factory | changes |
+| where commands run: sandbox runner | [workspace.open](names.md#name-workspace-open) | [run, requirements, readonly -> dir, relay](requests.ts#L71) | scoped runner factory | changes |
 | plugins > sandbox > close | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L76), through opener | close the checkout | changes |
 | plugins > sandbox > process | [command.run (sandbox: execute one process)](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L77) | execute one process | changes |
 | plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | live session output | new |
