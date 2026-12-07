@@ -5,6 +5,7 @@ import { type Issue, type Event, findBranchPull } from '../plugins/events.ts';
 import { type RequestHost, readPluginHost } from '../plugin.ts';
 import { type Requests, SessionResult } from '../requests.ts';
 import type { Draft } from '../proposal.ts';
+import { readPolicyWait } from './policy.ts';
 import { getSha } from '../hash.ts';
 import type { Graph } from '../folder.ts';
 import { type Workflow, findRunPull, formatRunBranch, isRunDone, getStepTools, isHumanWaitStep } from '../workflow.ts';
@@ -244,6 +245,8 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
       if (patch?.call) call = patch.call;
       if (patch?.watch) watches[hook.plugin] = patch.watch;
     }
+    const policy = yield* readPolicyWait(run.id);
+    if (policy !== undefined) waits.push(policy);
     return { run: current, call, watches, wait: waits.length ? waits.join('; ') : undefined };
   });
 

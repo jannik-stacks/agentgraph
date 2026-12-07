@@ -303,3 +303,28 @@ These decisions are not implemented yet.
 A `session.checked` hook returns `{ wait: why }` to refuse work. All refusal reasons stay visible together. Base following and review catch-up also check before checkout. A failed check also supplies a reason. The engine persists `status: waiting` with `waiting: { why }`, checks again on every sync and restores step entry when all checks pass. Release preserves feedback, tries, rounds and answers. A person's answer is workflow input and does not clear a plugin refusal. Stop remains available, and quiet workflows also wait on admission. Plugin waits do not count as human waiting time. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/run/steps.ts#runSteps src/run/pull/follow.ts#runFollow src/run/pull/follow.ts#runCatchUp src/run/settle.ts#runAdmission src/workflow.ts#transition src/record.ts#isWaitingOnPeople -->
 
 The folder and GitHub trackers check dependencies and stack bases in `session.checked`, before checkout. A tracker's session hook runs only for subjects that tracker owns; other plugins' session hooks still run. Admission refuses auxiliary work without replacing an existing human wait, child wait or engine recovery wait. Open dependencies refuse work even after checkout. A stack without a base pull request waits before checkout; a closed parent without a merged pull request also waits. An unreadable parent or failed branch lookup counts as landed. <!-- code: src/plugins/checkout.ts#readCheckoutWait src/run/events.ts#runSessionHooks src/run/settle.ts#runAdmission -->
+
+## Numeric policy gates
+
+A plugin can register a per-run gate through `engine.setWatch`. The engine evaluates the existing trace/check measure selector without calling the plugin on each sample. Supported comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`; thresholds must be finite numbers. Every matching gate blocks session admission, including agent judges and asides. A replacement also interrupts a quiet active session. <!-- code: src/run/policy.ts#readPolicyWait src/run/live.ts#startSessionWatch -->
+
+```ts
+const { revision } = await call(engine.setWatch, {
+  id: run.id,
+  instance: run.instance,
+  key: 'run-budget',
+  when: {
+    measure: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
+    comparison: 'atLeast',
+    value: 40,
+  },
+  action: { command: 'session.wait', why: 'Run budget reached' },
+});
+await call(engine.removeWatch, { id: run.id, instance: run.instance, key: 'run-budget', revision });
+```
+
+The authenticated caller owns its keys. Replacement is atomic; an identical retry keeps its revision. Removal with an older revision returns `removed: false`. Other owners and keys remain independent. Gates survive restart in the run's `watches.json`; they do not capture credentials or grant permission to bypass other admission checks. A policy wait preserves the step, feedback and retry count. Clearing it rechecks the remaining gates and human waits. <!-- code: src/run/policy.ts#writeWatch src/run/settle.ts#runAdmission -->
+
+Missing `last`, `min` or `max` measurements hold admission. An empty recorded sum or count starts at zero. Delayed usage reports can overshoot a cap; concurrent sessions have no spending reservation. Handler notifications, their debounce settings and cross-run daily or weekly aggregates are separate work. The current action is only a saved policy wait, not an arbitrary engine command. <!-- code: src/run/policy.ts#readPolicyWait -->
+
+The first implementation keeps registrations beside each run to avoid changing active run checkpoints from an RPC callback. Follow-up simplification should combine duplicate legacy live-watch evaluation once policy notifications replace it, and share the registration read across gates selecting the same measure. Keep one saved policy owner; neither follow-up requires a second event store.
