@@ -50,7 +50,7 @@ The file-input trial is example-only. Each plugin chooses its own trigger, so th
 
 | ID | Goal | Seams and types | Depends on | Size | Owner pick | Verification |
 | --- | --- | --- | --- | --- | --- | --- |
-| T16 | Prove experiment and status readers against plugin-owned metadata storage. | [files.dir](names.md#name-files-dir), [run.history](names.md#name-run-history), [CheckResult](names.md#name-type-checkresult), [status.changed](names.md#name-status-changed) | T6, T13 | M | [D21](decisions.md#d21) | Open saved Bench and Tune runs after restart, preserve a skipped check reason, and compare totals across a day boundary. |
+| T16 | Prove plugin-owned metadata readers and reactive budgets across runs. | [files.dir](names.md#name-files-dir), [run.history](names.md#name-run-history), [CheckResult](names.md#name-type-checkresult), [status.changed](names.md#name-status-changed) | T6, T13 | M | [D21](decisions.md#d21) | Open saved Bench and Tune runs after restart. For D21, observe and replay timestamped usage, deduplicate cumulative samples, rebuild daily/weekly totals before admission, and test concurrent runs across a day boundary. |
 
 ## Wave 7, public API
 

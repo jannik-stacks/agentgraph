@@ -174,6 +174,8 @@ One plugin contract covers trackers, git, sandboxes and other services in the ta
 | Files and state | Each plugin keeps its own state under [files.dir](names.md#name-files-dir). The engine stores run state. | Plugins have a data directory. |
 | [Published port](names.md#name-published-port) | A plugin can serve its own clients and check who may connect. | Container settings have no field for publishing a port. |
 
+The core loads configuration and manages plugin startup and shutdown alongside the engine in its main process ([D25](decisions.md#d25)). Configured child processes and containers are managed by that host; no additional daemon is required.
+
 A [harness](names.md#name-harness) handles prepare and finish so the engine knows how to start an agent and read its result (U18). Studio sign-in may need a shared identity check. The [visitor access options](unsures.md#visitor-access) cover Studio and other plugins that publish ports. Visitor access is open.
 
 <!-- code: src/serve.ts src/plugin.ts src/plugins/host.ts -->
@@ -305,6 +307,7 @@ An engine-managed Studio could use the existing process or container transport a
 | Decided ([D9](decisions.md#d9)) | Recovery after acceptance | Plugins choose external policy and save their handoff. The engine saves accepted input, work identity, progress and completed transitions before effects or acknowledgement. After a crash it resumes or safely retries that work. A checks-only request never becomes another agent attempt. |
 | Decided, verification pending ([D10](decisions.md#d10)) | Workspace without Git | The engine owns workspace lifecycle and execution. Plugins prepare and preserve their own inputs, outputs and version state. Plain files, Git and another VCS must prove recovery through the runner seams. |
 | Decided ([D18](decisions.md#d18)) | Workflow version | Save the starting definition and its hash while a run needs them. Recovery uses that definition. Workflow edits require a full process restart; no hot reload. A manual restart can deliberately adopt a new version. |
+| Decided ([D21](decisions.md#d21)) | Budgets across runs | A plugin aggregates timestamped usage in daily or weekly windows, keeps its cursor and totals, and checks admission. Live enforcement follows the still-open D8 mechanism; replayable usage observation remains to build. |
 
 <a id="read-the-examples"></a>
 

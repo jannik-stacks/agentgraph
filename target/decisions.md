@@ -702,56 +702,66 @@ if (typeof value === 'number' && type.maximum !== undefined && value > type.maxi
 
 <a id="d21"></a>
 
-### D21. Who adds up spending across several runs?
+### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided: a plugin.
+**Status.** Decided by you: plugins aggregate usage across runs and react to it. Limits are not restricted to one run or one step. The observation seam below still needs implementing; the admission and interrupt mechanism remains the [D8 vote](#d8).
 
-**The situation.** An operator wants a budget across runs, such as "$100 per day for the demo instance". Something has to add up the spending of all runs in that day without counting anything twice.
+**Today.** Saved usage measures and live watches operate per run. The target offers `run.list`, `run.history` and admission usage, but no replayable live usage observation across runs. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
-**Today.** The engine keeps totals for one run at a time, and remembers how far it has read that run's records. [src/run/totals.ts:9-14](../src/run/totals.ts#L9) No daily budget exists. The spend-cap example checks one run.
+**Example.** A budget plugin for `demo` permits $100 per day and $500 per week across all its runs. Once today's measured spending reaches $100, every new session in that instance waits, including sessions in existing runs. The plugin also reacts to usage from active sessions and interrupts them through the chosen D8 mechanism. Tomorrow's daily window can clear while the weekly budget still blocks.
+
+The existing plugin settings declaration can register this at `instance`, the configured graph level, without adding a field to every workflow step:
 
 ```ts
-export const Total = Schema.Struct({
-  scope: Schema.Struct({ run: Schema.String }),
-  read: Schema.Struct({ trace: Schema.Finite, checks: Schema.Finite }),
-  measures: Schema.Record(Schema.String, Measure),
+settings: {
+  at: ['instance'],
+  schema: Schema.Struct({
+    dailyUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    weeklyUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+}
 ```
 
-**Example.** On one day, runs 31 and 32 in `demo` spend $60 and $45. Before run 33 starts a session, a daily budget plugin sees $105 of $100 and asks run 33 to wait until tomorrow.
+**Small primitive composition.** The plugin reads saved usage, maintains its own totals and observation cursor, checks admission, and reacts to new measurements. The missing shared seam is a way to observe timestamped usage with stable run, session and sample identity, then read or replay anything missed. Existing trace/history storage can supply the saved side; this does not require another event store or a generic rule language in the engine.
 
-**Decision.** A budget plugin keeps its own totals and remembers which records it has counted. The engine keeps only the totals per run.
+```ts
+async function observeUsage(sample) {
+  await updateBudgetState(state => {
+    const sessionKey = JSON.stringify([sample.instance, sample.run, sample.session]);
+    const previous = state.sessions[sessionKey];
+    if (previous && sample.sequence <= previous.sequence) return state;
+    const additionalUsd = sample.totalUsd - (previous?.totalUsd ?? 0);
+    return saveUsageAndCursor(state, { ...sample, sessionKey, usd: additionalUsd });
+  });
+  await recheckActiveRuns(sample.instance);
+}
+async function beforeSession({ run }) {
+  const totals = await readWindowTotals(run.instance);
+  if (totals.dailyUsd >= settings.dailyUsd) return 'Daily budget reached';
+  if (totals.weeklyUsd >= settings.weeklyUsd) return 'Weekly budget reached';
+}
+```
 
-**Why.** Budget periods and grouping are policy, and policy lives in plugins (same as D2).
+These are illustrative plugin functions and a proposed cumulative sample shape, not accepted SDK exports. The sample total is monotonic within its session; the plugin counts only its increase. Saving that increase and cursor together prevents counting it twice after a restart. Serialize updates within the plugin's budget scope. Rebuild or replay missed usage before admitting work after recovery. The same saved samples can produce daily, weekly or other windows without another engine total.
 
+**Window semantics.** Count timestamped usage increments, not lifetime run totals filtered by the run's start date: one run can span several days. Attribute the illustrated increase to its measurement timestamp; that is an approximation if a sample spans midnight. The plugin must state its timezone, window boundaries and handling of unavailable prices. Window changes or a raised budget trigger another check; a different still-exhausted window continues to block.
+
+**Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
+
+**Left to build.** Specify the smallest usage read/observation contract with stable identity and replay position, then prove two concurrent runs, a repeated sample, a missed update, a day boundary and restart. Keep the aggregate in plugin state, not the engine's run schema. No runtime change has been made.
 ---
 
 <a id="d25"></a>
 
-### D25. Who starts and stops plugins that run in their own process?
+### D25. Who starts and stops plugins?
 
-**Status.** Decided: the engine, as today.
+**Status.** Decided by you: the core manages plugin lifecycle from configuration. Its engine runs in the same process by default; no additional manager or daemon is required.
 
-**The situation.** A plugin can run in its own process or container (see D4). Something has to start it when the engine starts and stop it when the engine stops.
+**Today.** The CLI loads configuration and plugin modules, starts configured child processes or containers, connects their requests and stops them on shutdown. In-process plugins run alongside the engine. [plugin startup](../src/plugin.ts), [hosting](../src/serve.ts)
 
-**Today.** The engine reads the plugin settings and starts each process or container itself, then talks to it through requests. It stops them when it exits. [src/plugin.ts:162-167](../src/plugin.ts#L162)
+**Example.** `agi loop` starts the configured plugins and engine. A plugin configured for a shared container runs there; a local plugin stays in the main process. The operator does not start those plugin processes by hand.
 
-```ts
-? (
-    await startGroup(spec, spec.container === undefined ? makeProcessArgs : launch, plugin =>
-      openRequests(plugin, { ...Effect.runSync(Effect.orDie(readPluginHost(env))), data })
-    )
-  )[index]
-: module && (await import(pathToFileURL(module).href)).default;
-```
-
-**Example.** The operator gives the notify and heartbeat plugins the same made-up group name, `alerts`, and one `container` setting (see D4). `agi loop` starts that one container, and Ctrl-C stops it again.
-
-**Decision.** The engine starts and stops plugin processes from the settings. An operator does not run them by hand.
-
-**Why.** It already works. Running them by hand would add a second way to start plugins and leave the operator in charge of shutdown.
-
-**Left to build.** A test that stops the engine while a plugin container hangs, to show the container is still removed.
-
+**Decision.** Keep that managed startup and shutdown. Load configuration, prepare the host and engine request registry, then initialize the configured plugins. The hosting role can be split internally if that simplifies implementation, but this ruling requires neither another process nor a new public component name. Startup failure and shutdown still release resources already opened.
 ---
 
 <a id="d36"></a>
