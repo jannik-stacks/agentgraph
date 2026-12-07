@@ -10,6 +10,8 @@ Every section starts with a status:
 
 "Today" always means the code on the current stack tip. Everything else describes the target.
 
+<a id="d1"></a>
+
 ### D1. What happens when the same start arrives twice?
 
 **Status.** Decided, simpler option. You confirmed it: a key is required.
@@ -33,6 +35,8 @@ if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : kn
 **Why.** One rule with no exceptions. An optional key would need a second path for starts without one, and that path could not tell a retry from a new request.
 
 **What changes.** The comparison also runs after setup, and a start without a key is refused.
+
+<a id="d2"></a>
 
 ### D2. Who decides what a plain comment does?
 
@@ -90,29 +94,44 @@ const policy = w.on.comment as Move | undefined;
 
 <a id="d3-where-does-a-reply-destination-survive-a-restart"></a>
 
+<a id="d3"></a>
+
 ### D3. Who remembers where to post a reply?
 
-**Status.** Your call. My recommendation keeps today's behaviour.
+**Status.** Decided by you: the tracker keeps the threads, and the agent can reply in a thread itself.
 
-**The situation.** A reviewer writes on line 8 of pull request 12: "Please add a test for the empty case." That comment starts a thread on line 8. The run takes the comment and works on it for twenty minutes. When it is done, its answer ("Added the test in `tests/empty.test.ts`") belongs in that thread on line 8, not as a new comment at the bottom of the pull request. The loop may restart in those twenty minutes, so the thread has to be saved somewhere.
+**The situation.** A reviewer writes on line 8 of pull request 12: "Please add a test for the empty case." That comment starts a thread on line 8. The run takes the comment and works on it for twenty minutes. Its answer ("Added the test in `tests/empty.test.ts`") belongs in that thread, not as a new comment at the bottom of the pull request. The loop may restart in those twenty minutes, so the thread has to be saved somewhere.
 
-**Today.** When a comment arrives, the tracker writes down where its thread is, in the tracker's own files. When the run's answer is ready, the tracker looks that up and posts in the thread. If the saved thread is missing, the tracker refuses to post and the run reports "reply target is missing", so the answer never lands in the wrong place. The run itself only stores which comments it is answering, not where their threads are. [src/plugins/replies.ts:15-30](../src/plugins/replies.ts#L15), [src/plugins/subjects.ts:371](../src/plugins/subjects.ts#L371)
+**Today.** Three parts already exist.
+
+- The tracker saves each comment's thread in its own files when the comment arrives, and refuses to post when the saved thread is missing ("reply target is missing"). [src/plugins/replies.ts:15-30](../src/plugins/replies.ts#L15), [src/plugins/subjects.ts:371](../src/plugins/subjects.ts#L371)
+- The agent sees the thread ID next to each line comment in its prompt, and its comment tool takes `under`, the ID of the comment it answers. [src/plugins/context.ts:17-19](../src/plugins/context.ts#L17), [src/plugins/context.ts:218](../src/plugins/context.ts#L218)
+- The agent's comment calls are drafts. When the step ends, the tracker gets all of them and posts each one in its thread. A draft without `under` goes to a thread that has no reply yet. [src/plugins/posts.ts:89-92](../src/plugins/posts.ts#L89)
 
 ```ts
-// tracker: on arrival, save the thread under a file named after issue and comment
-await writeFileUnder(dir, getPath(issue, c.id), JSON.stringify({ under }));
-// tracker: when posting, a missing file means "do not guess"
-if (target.under === null) return { proposal, ok: false, reason: 'reply target is missing' };
+// tracker: threads the agent already answered, then the ones still open
+const threads = new Set(proposals.flatMap(p => (p.kind === 'comment' && p.under !== undefined ? [p.under] : [])));
+const open = (run.replyTo ?? []).filter(s => s.under === undefined || s.under === null || !threads.has(s.under));
 ```
 
-**Options.**
+What is missing: a thread the agent did not answer gets nothing. The reviewer on line 8 never hears back if the agent forgot.
 
-- **A. Keep it with the tracker.** The tracker keeps saving the thread in its own files and refuses to post when it is missing. Nothing changes.
-- **B. Store it in the run.** The tracker gives the engine a small note with the comment, such as `replyTo: "41"`, and the engine hands it back when the answer is ready. The tracker then needs no files of its own for this, but the engine stores something only the tracker understands.
+**Example.** Pull request 12 has two new line comments: "Please add a test for the empty case" on line 8 (thread 41) and "Typo in the name" on line 20 (thread 44). The last review step of the repair workflow fixes both. The agent replies in thread 41 with "Added the test in `tests/empty.test.ts`", but makes no call for thread 44. When the step ends, the GitHub plugin sees one draft for 41 and none for 44. It posts the agent's reply in 41, and posts its own short fixed reply in 44, such as "Addressed in commit `abc1234`", or nothing, depending on its settings. After a restart it still knows threads 41 and 44 from its own files.
 
-**Recommendation.** A. It already works, and the thread rules (line comments, review threads, folder files) stay with the plugin that knows them.
+**Decision.**
 
-**Your call.** Keep the thread with the tracker (A), or store it in the run (B)?
+- The tracker keeps the threads in its own files. The engine stores nothing about them.
+- The tracker passes the thread IDs to the agent, so the agent can reply in each thread through a tool call. In a classic workflow, that is the last review step.
+- When the step ends, the tracker checks which threads got a reply and decides what to do with the rest: post a fixed reply without a model (for example a short summary with the commit), or post nothing.
+- When more comments arrive while the agent works, the tracker picks per its settings: queue them for the next step, pass them into the running session, or cancel the session and start over with all of them. That is the same plugin choice as D2.
+
+**Why.** Only the tracker knows what a thread is (a line comment on GitHub, a reply file in the folder tracker). It already sees every draft, so it knows which threads were answered without asking the engine.
+
+**Left to build.** The fallback reply for unanswered threads, as a GitHub plugin setting. The queue, steer and cancel choice depends on the message request from D2.
+
+**Open detail.** You suggested the plugin could read the run's traces from the end to see which threads were answered. Today it does not need to: the drafts reach the tracker directly when the step ends. Reading traces would matter only for a reply the agent posts directly instead of as a draft, which no runner does today.
+
+<a id="d4"></a>
 
 ### D4. Where does a plugin run?
 
@@ -138,6 +157,8 @@ plugins:
 **Decision.** Keep both. The same plugin code runs in either place, and the settings choose where.
 
 **Why.** It is already built, and the choice belongs to whoever runs the engine, not to the plugin author. Allowing only separate processes would make every small plugin pay for a process boundary.
+
+<a id="d5"></a>
 
 ### D5. Can two plugins answer the same request?
 
@@ -172,6 +193,8 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 **Admission policies (C1).** Decided by the simpler-option rule. One handler combines wait reasons and takes the tightest ceiling. Each policy can run without a cross-process chain.
 
+<a id="d6"></a>
+
 ### D6. Do plugin commands and pages keep everything they can do today?
 
 **Status.** Decided: yes, nothing is lost.
@@ -196,6 +219,8 @@ else await host.sync();
 
 **Left to build.** Today a command returns nothing structured (`Promise<void>`), so results per item are not possible yet. Cancelling a command has no test yet.
 
+<a id="d7"></a>
+
 ### D7. How do we know the new plugin interface covers everything?
 
 **Status.** Decided: a plugin counts as working only when it works both inside the engine and in its own process.
@@ -215,6 +240,8 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 **Decision.** Each example plugin gets a test that runs it both ways and compares the results, including cleanup after a cancel. The sandbox shortcut above goes through requests like everything else.
 
 **Why.** This is the only way to show the interface is complete. Without it, a feature can quietly work in one place and fail in the other.
+
+<a id="d8"></a>
 
 ### D8. How does a plugin pause a run and let it go again?
 
@@ -236,6 +263,8 @@ else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
 **Example.** Run 31 on issue 7 is at the build step and has spent its $20 limit. Studio shows "waiting: spent $23 of $20". The operator raises the limit to $40 with a label. On its next check, the engine sees no objection and run 31 continues building, with its earlier test failures still in the agent's feedback.
 
 **Decision.** Keep it this way: plugins give a reason to wait, and the engine checks again and continues on its own. Nobody has to send a separate "wake up" command.
+
+<a id="d9"></a>
 
 ### D9. When a pull request's base branch moves, what survives a crash?
 
@@ -259,6 +288,8 @@ if (checks) {
 **Decision.** Before running the checks, save which checks to run and which commit they check. After a restart, finish that note first.
 
 **Why.** Saving only the check names is not enough: they do not say which commit was checked, so an old note could pass a newer commit.
+
+<a id="d10"></a>
 
 ### D10. Must a workspace be a git checkout?
 
@@ -288,6 +319,8 @@ export const Checkout = Schema.Struct({
 
 **Your call.** Should the engine see only folders (A), or keep git built in (B)?
 
+<a id="d11"></a>
+
 ### D11. How do plugins learn that instances were added or removed?
 
 **Status.** Decided: keep today's behaviour.
@@ -309,6 +342,8 @@ t.last = sent.catch(() => {});
 
 **Why.** It already works. Sending one notice per instance would need an extra "shutting down" signal, and polling could miss changes that happen in a row.
 
+<a id="d12"></a>
+
 ### D12. Where do benchmark and tuning tools keep their notes about a run?
 
 **Status.** Decided, and built.
@@ -326,6 +361,8 @@ writeFileAtomic(join(data, id, 'bench.json'), pinned);
 **Example.** Bench compares variants A and B on the case `empty-login`. Run 31 belongs to A, so `runs/31/bench.json` says so. Studio's Bench page reads that file. The engine never reads it.
 
 **Decision.** Each tool keeps its own file next to the run. The engine does not store extra data for callers.
+
+<a id="d13"></a>
 
 ### D13. What happens when the model provider rejects a login?
 
@@ -354,6 +391,8 @@ if (e._tag === 'SessionStop' && e.reason === 'login')
 **Your call.** Should the run continue by itself once the login works (A), or wait for `agi resume` (B)?
 
 <a id="d14-does-a-session-upload-need-a-permanent-copy"></a>
+
+<a id="d14"></a>
 
 ### D14. How long does a file the agent uploads stay around?
 
@@ -385,6 +424,8 @@ return ref;
 
 <a id="d18-which-workflow-version-drives-a-saved-run"></a>
 
+<a id="d18"></a>
+
 ### D18. A workflow changes while a run waits. Which version does the run follow?
 
 **Status.** Decided by you: a run follows the workflow it started with.
@@ -406,6 +447,8 @@ export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
 
 <a id="pick-d20"></a>
 
+<a id="d20"></a>
+
 ### D20. Can a new session start when spending is exactly at the limit?
 
 **Status.** Decided, simpler option: no. At the limit, the run waits.
@@ -424,6 +467,8 @@ if (typeof value === 'number' && type.maximum !== undefined && value > type.maxi
 **Decision.** Reaching the limit is enough to wait.
 
 **Why.** It is the same amount of code either way. "At most $20" should not mean "a bit more than $20".
+
+<a id="d21"></a>
 
 ### D21. Who adds up spending across several runs?
 
@@ -445,6 +490,8 @@ export const Total = Schema.Struct({
 **Decision.** A budget plugin keeps its own totals and remembers which records it has counted. The engine keeps only the totals per run.
 
 **Why.** Budget periods and grouping are policy, and policy lives in plugins (same as D2).
+
+<a id="d25"></a>
 
 ### D25. Who starts and stops plugins that run in their own process?
 
@@ -471,6 +518,8 @@ export const Total = Schema.Struct({
 
 **Left to build.** A test that stops the engine while a plugin container hangs, to show the container is still removed.
 
+<a id="d36"></a>
+
 ### D36. What must stay true when an agent's tool call writes somewhere?
 
 **Status.** Decided: refusals stay visible, and no write happens twice.
@@ -490,6 +539,8 @@ const { refused, reply } =
 **Decision.** Every runner gives the agent a direct connection to its tools. A refused write fails the step with the plugin's reason. The workaround that replays calls after the session goes away.
 
 **Left to build.** Direct tool connections for the box runner, and a test of a refused write through a remote runner.
+
+<a id="d37"></a>
 
 ### D37. What happens to old workflow fields?
 
@@ -511,6 +562,8 @@ const { refused, reply } =
 **Why.** Compatibility code is not wanted yet. A clear load error is simpler than a reader for old fields.
 
 **Left to build.** The field-by-field check. These need one each: issue branches, feedback restarts, milestone and auth settings, `agent` on a workflow, `returns` and `reads` on a step, and `session` on an agent.
+
+<a id="d38"></a>
 
 ### D38. When does a plugin need a new kind of engine request?
 
@@ -534,6 +587,8 @@ const work = yield* Effect.acquireRelease(
 
 **Why.** Every request is a promise to plugin authors. The fewer, the simpler.
 
+<a id="d39"></a>
+
 ### D39. Where does a tracker keep comments it is holding back?
 
 **Status.** Decided: in the tracker's own files, as today.
@@ -554,6 +609,8 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 **Decision.** Waiting and retrying are the tracker's business, so it keeps them in its own files. The engine's run records hold none of it.
 
 **Left to build.** A test for a crash after a post but before the receipt is saved.
+
+<a id="d40"></a>
 
 ### D40. Who makes sure a command really runs without network or read-only?
 
@@ -578,6 +635,8 @@ profile: Schema.Struct({
 
 **Left to build.** A test per runner that each limit is applied.
 
+<a id="d41"></a>
+
 ### D41. Which types can plugin authors import?
 
 **Status.** Decided by you: a small SDK, built from what real plugins import.
@@ -600,6 +659,8 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 <a id="d42-what-is-the-destination-of-a-subjectless-reply"></a>
 
+<a id="d42"></a>
+
 ### D42. Where does a run's answer go when there is no issue to post it on?
 
 **Status.** Decided, simpler option: the answer stays in the run's history, and nothing is posted.
@@ -617,6 +678,8 @@ export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run i
 **Example.** A schedule plugin starts a nightly test run, `nightly-07`. It ends with "Tests passed". There is no issue, so nothing is posted. The text is the run's result: Studio shows it, `agi show nightly-07` prints it, and the schedule plugin can read it from the run's history.
 
 **Decision.** A run without an issue keeps its answer as its result. That is normal, not an error. Posting is a tracker's job, and with no issue no tracker is involved.
+
+<a id="d43"></a>
 
 ### D43. After a restart, who recovers what?
 
@@ -636,6 +699,8 @@ if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
 **Decision.** The engine recovers runs, and each plugin recovers its own pending work. A plugin with nothing pending does nothing at startup. The request that lets a tracker hand runs to the engine goes away once runs are fully in the engine's own files (see the word table).
 
 <a id="d44-how-should-parallel-steps-declare-their-report-inputs"></a>
+
+<a id="d44"></a>
 
 ### D44. How does a workflow run two reviews at the same time?
 
@@ -663,6 +728,8 @@ steps:
 **Recommendation.** A for now. It is already built and adds no new key. Add `reads` (B) when a real workflow needs to leave a report out.
 
 **Your call.** Keep today's rule (A), or add `reads` now (B)?
+
+<a id="d45"></a>
 
 ### D45. How does a child run find the run that started it?
 
@@ -747,6 +814,8 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 <a id="d46-input-request-name"></a>
 
+<a id="d46"></a>
+
 ### D46. What is the request that sends text to a run called?
 
 **Status.** Your call.
@@ -781,6 +850,8 @@ if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
 **Your call.** `run.answer` (A), `run.input` (B), or keep `run.tell` (C)?
 
 <a id="d47-word-names"></a>
+
+<a id="d47"></a>
 
 ### D47. Which names change?
 
@@ -902,6 +973,8 @@ The table gives the current spelling, its meaning and the proposed alternative (
 
 <a id="pick-d48"></a>
 
+<a id="d48"></a>
+
 ### D48. Someone comments after the work is done. Who answers?
 
 **Status.** Your call.
@@ -932,6 +1005,8 @@ const woken = yield* wake(hooked.run);
 
 <a id="pick-d49"></a>
 
+<a id="d49"></a>
+
 ### D49. Studio loses its connection while a command runs. What can it still show?
 
 **Status.** Decided, simpler option: the runner keeps all output until the workspace closes.
@@ -954,6 +1029,8 @@ success: Schema.Union([
 **Why.** Keeping only a window of lines would need a rule for how many and a "those lines are gone" answer. Output is small next to the workspace itself.
 
 <a id="pick-d50"></a>
+
+<a id="d50"></a>
 
 ### D50. What can a plugin page show?
 
@@ -979,6 +1056,8 @@ total: Schema.String,
 
 <a id="pick-d51"></a>
 
+<a id="d51"></a>
+
 ### D51. Who checks who a browser visitor is?
 
 **Status.** Decided by you: Studio checks its own visitors, and every plugin with its own port does its own login.
@@ -999,6 +1078,8 @@ const readAccess = async (req: IncomingMessage, url: URL, form?: URLSearchParams
 **Decision.** Studio's check stays built in for now. A plugin that opens a port checks its own visitors and passes the visitor's name with each request it makes on their behalf. There is no shared login chain.
 
 <a id="pick-d52"></a>
+
+<a id="d52"></a>
 
 ### D52. Who starts Studio?
 
@@ -1021,6 +1102,8 @@ const { status } = spawnSync(process.execPath, [join(dir, 'watch.ts'), '--repo',
 **Left to build.** This is a large step. The [Studio as a plugin](README.md#studio-as-a-plugin) section lists the missing read requests. The first one is "read one run with its traces and checks".
 
 <a id="pick-d53"></a>
+
+<a id="d53"></a>
 
 ### D53. Can a plugin add a new kind of workflow step?
 
@@ -1048,6 +1131,8 @@ if (doers.length !== 1) say(key, 'name exactly one of agent, run and wait');
 
 <a id="pick-d54"></a>
 
+<a id="d54"></a>
+
 ### D54. How does someone find the runs for a GitHub issue when a folder item has the same number?
 
 **Status.** Decided, following D5: every run saves which plugin owns its item, and lookups use both.
@@ -1066,6 +1151,8 @@ const own = all.filter(r => r.subject.id === String(m.issue));
 **Decision.** Runs already save the owning plugin and the item ID together. `run.list` filters by both, so a lookup always names the plugin.
 
 <a id="pick-d55"></a>
+
+<a id="d55"></a>
 
 ### D55. What happens to uploads already saved on disk?
 

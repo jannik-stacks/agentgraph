@@ -184,7 +184,7 @@ The [SDK](names.md#name-sdk) is the import boundary for a plugin author (inferre
 
 **Today.** In `package.json:8`, the package exports its root, `./plugins`, `./trackers` and `./runners`. The Modal example imports `makeBoxRunner` from the runners entry. The folder tracker and its CLI still import engine files by relative path, including dispatch and label parsing. <!-- code: package.json examples/plugins/modal/modal.ts examples/plugins/trackers/folder.ts examples/plugins/trackers/folder-cli.ts -->
 
-[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) bases the SDK on actual plugin imports. Examples compile against the packed package. Tests use the same requests and hooks as shipped plugins. [U25](unsures.md#plugin-contracts) selects a sub-export so plugin and engine schemas ship together.
+[D41](decisions.md#d41) bases the SDK on actual plugin imports. Examples compile against the packed package. Tests use the same requests and hooks as shipped plugins. [U25](unsures.md#plugin-contracts) selects a sub-export so plugin and engine schemas ship together.
 
 #### Where commands run
 
@@ -288,19 +288,19 @@ An engine-managed Studio could use the existing process or container transport a
 
 | Status | Topic | Target behavior |
 | --- | --- | --- |
-| Decided ([D5](decisions.md#d5-how-many-plugins-may-answer-one-request)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
-| Decided ([D5](decisions.md#d5-how-many-plugins-may-answer-one-request)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
-| Decided ([D8](decisions.md#d8-how-does-a-plugin-pause-and-release-a-run)) | Permission to start work | One plugin combines reasons to wait and takes the tightest limit. The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
-| Decided ([D12](decisions.md#d12-where-does-experiment-metadata-live)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
-| Open ([D3](decisions.md#d3-where-does-a-reply-destination-survive-a-restart)) | Reply thread | The tracker can save the thread itself (recommended), or the engine can carry the tracker's token. |
+| Decided ([D5](decisions.md#d5)) | Registration | The engine loads one handler per request name. It rejects a duplicate even if nobody calls the request. Before a call, it checks permissions, the handler and the schema. Named page and CLI requests include their plugin name. |
+| Decided ([D5](decisions.md#d5)) | Multiple sources | One discovery plugin combines sources and reports the earliest time any source needs attention. |
+| Decided ([D8](decisions.md#d8)) | Permission to start work | One plugin combines reasons to wait and takes the tightest limit. The engine checks under the run lock before opening a workspace or starting a session, including a side conversation. A failed check saves a reason. A live breach interrupts the session. When the reason clears, the same step continues with its feedback and retry counts. |
+| Decided ([D12](decisions.md#d12)) | Files | The engine writes start.json, run.json, trace.jsonl, checks.jsonl and the run inputs. Bench writes bench.json and tune writes variant.json. Plugins store their state under [files.dir](names.md#name-files-dir) and can append evidence to the run trace. |
+| Decided ([D3](decisions.md#d3)) | Reply thread | The tracker saves each thread in its own files and passes the thread IDs to the agent. When a step ends, it posts the agent's replies and decides what an unanswered thread gets. |
 
 ## Recovery
 
 | Status | Topic | Target behavior |
 | --- | --- | --- |
-| Decided ([D1](decisions.md#d1-what-happens-when-a-start-arrives-twice)) | Repeated start | After a lost reply, the source sends the same key and input. It gets the same run. Different input with that key fails. |
+| Decided ([D1](decisions.md#d1)) | Repeated start | After a lost reply, the source sends the same key and input. It gets the same run. Different input with that key fails. |
 | Decided ([U7](unsures.md#execution-and-storage)) | Workspace | The original runner handles commands, file access and close. A reader resumes output after its last saved position and receives one exit. Close uses a fresh cleanup signal after success, failure or cancellation. |
-| Decided ([D9](decisions.md#d9-what-must-survive-a-restart-when-only-checks-need-to-run-again)) | Checks | The engine saves the checks before running them. After a restart it can finish without spending another agent try. Each status or result notification carries a key so the plugin can recognize repeated delivery. |
+| Decided ([D9](decisions.md#d9)) | Checks | The engine saves the checks before running them. After a restart it can finish without spending another agent try. Each status or result notification carries a key so the plugin can recognize repeated delivery. |
 
 <a id="read-the-examples"></a>
 
@@ -320,23 +320,13 @@ The [SDK](#sdk) exposes checked requests and replies for commands, pages, sign-i
 
 ## Needs your pick
 
-Each line gives the choices in letter order and the recommendation. The [decision records](decisions.md) explain what each answer changes.
+These are the decisions still open. Each line asks one question and gives my recommendation. The [decision page](decisions.md) has the situation, today's code and an example for each. Everything else on that page is decided.
 
-- [D2](decisions.md#d2-who-interprets-a-plain-comment) Who interprets plain comments? A. the tracker plugin / B. the engine. Recommended A.
-- [D3](decisions.md#d3-where-does-a-reply-destination-survive-a-restart) Who remembers the reply thread? A. the tracker / B. the engine carries a tracker token. Recommended A.
-- [D13](decisions.md#d13-who-detects-a-rejected-model-login-and-resumes-the-run) Who wakes a run after its model login works again? A. the harness checks automatically / B. the operator resumes it. Recommended A.
-- [D14](decisions.md#d14-does-a-session-upload-need-a-permanent-copy) Who keeps new uploads after a session? A. nobody by default / B. an optional storage plugin / C. the engine always keeps a copy. Recommended A.
-- [D18](decisions.md#d18-which-workflow-version-drives-a-saved-run) Which workflow does a waiting run resume? A. its starting version / B. the edited version / C. its starting version with an explicit live-update setting. Recommended C.
-- [D42](decisions.md#d42-what-is-the-destination-of-a-subjectless-reply) What happens to a public reply without a destination? A. the caller sees a refusal / B. the caller gets a run-local result. Recommended A.
-- [D44](decisions.md#d44-how-should-parallel-steps-declare-their-report-inputs) How does a workflow declare parallel reviews? A. adjacent steps with matching dependencies / B. a group with explicit report inputs. Recommended B.
-- [D46](decisions.md#d46-input-request-name) What is the public name for sending text? A. `run.answer` / B. `run.input` / C. `run.tell`. Recommended A.
-- [D47](decisions.md#d47-word-names) Which public words should change? A. keep the present names / B. use the recommended names / C. pick exceptions by row. Recommended B.
-- [D48](decisions.md#pick-d48) Where does a late review comment go? A. a side conversation on the finished run / B. a separate workflow / C. the tracker leaves it unanswered. Recommended B.
-- [D49](decisions.md#pick-d49) How much process output survives a disconnect? A. all output until close / B. a bounded window with an explicit gap. Recommended B.
-- [D50](decisions.md#pick-d50) What can a plugin page display? A. text and rows / B. also charts with text descriptions. Recommended B.
-- [D51](decisions.md#pick-d51) Who checks a browser visitor? A. Studio / B. shared checks in order / C. each plugin that serves a port. Recommended C.
-- [D52](decisions.md#pick-d52) Who starts Studio? A. the engine / B. the operator independently. Recommended A.
-- [D53](decisions.md#pick-d53) Who can add a workflow step kind? A. only the engine / B. a plugin author too. Recommended A.
-- [D54](decisions.md#pick-d54) Who indexes runs by external item? A. the engine stores the plugin and item ID / B. the starting plugin stores the mapping. Recommended B.
-- [D55](decisions.md#pick-d55) What happens to upload copies already on disk? A. keep them / B. offer explicit operator cleanup. Recommended A.
-- [D20](decisions.md#pick-d20) Does a new session start at the spending limit? A. wait at the limit / B. wait only above the limit. Recommended A.
+- [D10](decisions.md#d10) Must a workspace be a git checkout? A. no, the engine knows only folders and git is a plugin / B. yes, the engine keeps git. I recommend A.
+- [D13](decisions.md#d13) A model login is rejected mid-run. A. the harness retries and continues the run by itself / B. the run waits until the operator runs `agi resume`. I recommend B.
+- [D14](decisions.md#d14) How long does an uploaded file stay? A. forever, as today / B. only during the session / C. only during the session, unless a storage plugin keeps it. I recommend C.
+- [D44](decisions.md#d44) How does a workflow run two reviews side by side? A. keep today's rule (same `needs`) / B. also add `reads` to pick which reports a step sees. I recommend A.
+- [D46](decisions.md#d46) What is the request that sends a person's text to a run called? A. `run.answer` / B. `run.input` / C. keep `run.tell`. I recommend A.
+- [D47](decisions.md#d47) Which names change? Mark only the rows of the word table you disagree with. Unmarked rows take the recommended name.
+- [D48](decisions.md#d48) Someone comments after the work is done. A. the original run answers / B. a new run answers / C. nobody. I recommend A.
+- [D53](decisions.md#d53) Can a plugin add a new kind of workflow step? A. no, three kinds only / B. yes. I recommend B.
