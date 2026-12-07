@@ -7,6 +7,7 @@ import { Effect } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readDataDir, readPlugins } from '../src/plugin.ts';
 import { github } from '../src/plugins/github.ts';
+import { ReadTracker } from '../src/subjects.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { defineFakeEngine, makeIssueSubject, makeRun, tmp } from './kit.ts';
@@ -490,9 +491,6 @@ describe('github starts', () => {
     const github = await startFakeGithub();
     stops.push(github.stop);
     const env = {
-      AGENTGRAPH_APP_ID: '42',
-      AGENTGRAPH_APP_KEY: privateKey,
-      AGENTGRAPH_APP_WEBHOOK_SECRET: secret,
       AGENTGRAPH_TEST_GITHUB: github.url,
       AGENTGRAPH_TEST_LISTEN: String(await findFreePort()),
     };
@@ -502,10 +500,19 @@ describe('github starts', () => {
     vi.resetModules();
     const registry = await readPlugins([(await import('./fixtures/remote/github.ts')).default]);
     const host = { data: tmp('github-labels-data'), env: {} };
+    const data = tmp('github-labels-instance');
+    const file = join(data, 'app.env');
+    writeFileSync(
+      file,
+      `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY="${privateKey}"\nAGENTGRAPH_APP_WEBHOOK_SECRET=${secret}\n`
+    );
+    await registry
+      .openRequests('engine', { data, repo: 'o/r', env: { AGENTGRAPH_APP_ENV: file }, tracker: { plugin: 'github' } })
+      .call(ReadTracker, undefined);
     const dir = join(host.data, 'plugins', 'github', 'a');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'labels.json'), JSON.stringify({ 5: { wanted: { to: 'working' } } }));
-    const instances = [{ name: 'a', repo: 'o/r', every: 60, data: 'data', on: {} }];
+    const instances = [{ name: 'a', repo: 'o/r', every: 60, data, on: {} }];
     stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
     await registry.instancesChanged.github!({ ...host, instances });
     const labeled = () => github.calls.findIndex(c => c.includes('/issues/5/labels'));

@@ -14,7 +14,7 @@ The App requests write access to contents, issues and pull requests. It requests
 npm run with-key -- <slug> loop --instance live --data ~/agentgraph-data
 ```
 
-Set `AGENTGRAPH_APP_ENV` to the generated `app.env` in the environment of the process that runs the GitHub plugin: the engine's shell, or the plugin's `container.environment` when it is served. The plugin reads its own environment, not the instance env file, so one process serves one App. On macOS, the wrapper reads the App key from the login Keychain and provides it on file descriptor 3. Use `npm run keychain-import -- <slug>` to import an existing key. With a file key, supply `AGENTGRAPH_APP_ID` and `AGENTGRAPH_APP_KEY_FILE` directly or through `app.env`. <!-- code: bin/setup-app.ts#saveKeyInKeychain infra/github/with-key.sh infra/github/keychain-import.sh src/plugins/github.ts#readOwnEnv -->
+Set `AGENTGRAPH_APP_ENV` to the generated `app.env` in the instance env file or in the shell. An in-process tracker uses the instance value first. Instances sharing a webhook listener use the same App and signing secret. A container runs with its own `container.environment` and needs access to its App file. On macOS, the wrapper reads the App key from the login Keychain and provides it on file descriptor 3. Use `npm run keychain-import -- <slug>` to import an existing key. With a file key, supply `AGENTGRAPH_APP_ID` and `AGENTGRAPH_APP_KEY_FILE` directly or through `app.env`. <!-- code: bin/setup-app.ts#saveKeyInKeychain infra/github/with-key.sh infra/github/keychain-import.sh src/plugins/github.ts#readOwnEnv -->
 
 ## Webhooks
 
