@@ -218,8 +218,11 @@ export const bodies = (t: { events: Event[] }) => t.events.flatMap(m => (m.comme
 
 export const driveStored = (flow: typeof w, r: Run, h: Graph) =>
   Effect.andThen(
-    Effect.flatMap(Store, s => s.put(r)),
-    Effect.map(runSteps(flow, r, h), result => result.run)
+    Effect.flatMap(Store, s => s.put({ ...r, definition: h.definition! })),
+    Effect.map(
+      runSteps(flow, { ...r, definition: h.definition! }, { ...h, workflows: { ...h.workflows, [flow.name]: flow } }),
+      result => result.run
+    )
   );
 
 export const settleLongAgo = (id: string) =>
@@ -248,8 +251,10 @@ const removeIdleIn = (
 export const removeIdle = (graph: Graph, mirror: string) =>
   Effect.flatMap(Sandbox, sandbox => removeIdleIn(sandbox, mirror, { branches: readTemplates(graph), fetched: [] }));
 
-export const fresh = (): Run =>
-  begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+export const fresh = (): Run => ({
+  ...begin(w, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+  definition: graph.definition!,
+});
 
 export const makeTestEvent = (m: Omit<Event, 'id' | 'bot'> & Partial<Pick<Event, 'id' | 'bot'>>): Event => ({
   id: m.comment?.id ?? `${m.kind}-${m.issue}-${m.at}-${m.label ?? ''}`,

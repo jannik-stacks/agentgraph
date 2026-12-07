@@ -151,6 +151,13 @@ export const GraphSettings = Schema.Struct({
   limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 
+export const GraphDefinition = Schema.Struct({
+  hash: Schema.NonEmptyString,
+  files: Schema.Record(Schema.String, Schema.Struct({ text: Schema.String, executable: Schema.Boolean })),
+  harness: OptionalText,
+  defaultHarness: OptionalText,
+});
+
 export const SkillFile = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   uses: Schema.optionalKey(Strings),

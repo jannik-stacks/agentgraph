@@ -6,7 +6,7 @@ import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Applied, VerbCall, isRunOn, makeSubject, readIssueNumber, type Subject } from '../event.ts';
-import { startRun, Store, writeFileAtomic } from '../store.ts';
+import { startRun, Store, StoreError, writeFileAtomic } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
@@ -17,6 +17,7 @@ import { PlaceCall } from '../plugins/place/requests.ts';
 import { formatCause, parseJson, readRecordSync, writeFileUnder } from '../read.ts';
 import { Flag } from '../exec.ts';
 import { type Run } from '../record.ts';
+import { readRunGraph } from './definition.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
   id: `${w.name}-${subject.id}-${at.replace(/\D/g, '')}`,
@@ -28,8 +29,13 @@ export const startParts = (graph: Graph, w: Workflow, start: readonly { issue: n
   Effect.flatMap(Subjects, ({ tracker }) =>
     Effect.forEach(start, ({ issue, operation }) => {
       const begun = makeRunStart(w, makeSubject(tracker, issue), new Date().toISOString());
-      return startRun(begin(w, { ...begun, id: `${w.name}-${issue}-${getSha(operation, 12)}` }), r =>
-        Effect.as(runStatusHooks(graph, r), r)
+      if (!graph.definition)
+        return Effect.fail(
+          new StoreError({ path: graph.dir, cause: new Error('loaded workflow definition is missing') })
+        );
+      return startRun(
+        { ...begin(w, { ...begun, id: `${w.name}-${issue}-${getSha(operation, 12)}` }), definition: graph.definition },
+        r => Effect.as(runStatusHooks(graph, r), r)
       );
     })
   );
@@ -93,7 +99,7 @@ const initializeRun = (graph: Graph, r: Run) =>
 
 export const startPendingRun = (graph: Graph, run: Run, resume = true) =>
   Effect.tap(
-    startRun(run, r => initializeRun(graph, r), resume),
+    startRun(run, r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)), resume),
     ready => (ready ? Effect.flatMap(Store, s => useStartSetup(s.getRunDir(run.id), rmSync)) : Effect.void)
   );
 
@@ -104,6 +110,8 @@ export const startWorkflowRun = (
   setup: typeof StartSetup.Type = {}
 ) =>
   Effect.gen(function* () {
+    if (!graph.definition)
+      return yield* new StoreError({ path: graph.dir, cause: new Error('loaded workflow definition is missing') });
     const w = graph.workflows[p.workflow]!;
     const step = w.steps.find(s => s.name === p.step);
     const subject = makeSubject((yield* Subjects).tracker, p.issue);
@@ -124,7 +132,11 @@ export const startWorkflowRun = (
       const at = seed.started ?? new Date().toISOString();
       const begun = begin(w, { ...makeRunStart(w, subject, at), ...seed }, step);
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
-      const run = yield* startPendingRun(graph, { ...begun, ...seed, pendingStart: true }, false);
+      const run = yield* startPendingRun(
+        graph,
+        { ...begun, ...seed, definition: graph.definition, pendingStart: true },
+        false
+      );
       if (run) return run;
       yield* Effect.sleep('1 millis');
     }

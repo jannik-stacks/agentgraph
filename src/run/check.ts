@@ -1,3 +1,4 @@
+import { readRunGraph } from './definition.ts';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -471,11 +472,12 @@ export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     const run = yield* store.getRecord(id);
     if (!run?.ended || run.archived) return;
+    const saved = run.workflow === 'import' ? graph : yield* readRunGraph(graph, run);
     const after = (yield* store.readChecks(id)).filter(e => e.at >= run.ended! && !e.item);
     const due = names.filter(
-      name => !after.some(e => e.check.check === name && e.version === graph.checks[name]?.version)
+      name => !after.some(e => e.check.check === name && e.version === saved.checks[name]?.version)
     );
     if (due.length === 0) return;
-    yield* runChecksOnEndedRun(graph, run, due, { later: true });
+    yield* runChecksOnEndedRun(saved, run, due, { later: true });
     return run;
   }).pipe(Effect.scoped);

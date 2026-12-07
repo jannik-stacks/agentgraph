@@ -458,7 +458,7 @@ describe('end checks', () => {
     const h = ending({ hello: measure('wc -l < hello.txt') });
     const { run } = services(where, []);
     const startCommit = keep(where, 'imported');
-    const { subject: _subject, ...detached } = fresh();
+    const { subject: _subject, definition: _definition, ...detached } = fresh();
     await run(
       Effect.flatMap(Store, s =>
         s.put({ ...detached, workflow: 'import', status: 'done', title: 'Add hello', startCommit })

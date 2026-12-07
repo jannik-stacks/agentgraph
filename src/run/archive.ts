@@ -23,7 +23,11 @@ const startPendingRuns = (graph: Graph, run: Run, source: VerbCall['source']) =>
         const id = `${name}-${run.id}-${run.archived!.replace(/\D/g, '')}`;
         if (!w?.on.archived || (yield* store.getRecord(id))) return false;
         if (runs.some(r => r.workflow === name && !isRunDone(r))) return true;
-        const child = begin(w, { id, subject: run.subject, started: new Date().toISOString() });
+        if (!graph.definition) return yield* refuse('loaded workflow definition is missing');
+        const child = {
+          ...begin(w, { id, subject: run.subject, started: new Date().toISOString() }),
+          definition: graph.definition,
+        };
         const call = { id: `${id}-start`, verb: 'start', workflow: name, input: { text }, at: child.started, source };
         const ready = (r: Run) =>
           Effect.as(

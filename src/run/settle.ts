@@ -22,6 +22,7 @@ import { runStatusHooks } from './live.ts';
 import type { Run, Write } from '../record.ts';
 import type { Checkout } from '../types.ts';
 import { makeOutcomeLine } from '../trace.ts';
+import { readRunGraph } from './definition.ts';
 
 export const useRunLink =
   (run: Run, session = run.sessions[run.step]?.id) =>
@@ -37,8 +38,9 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     const store = yield* Store;
     const ended = yield* readLockedRun(id);
     if (!ended?.pendingChecks?.length) return ended;
+    const saved = yield* readRunGraph(graph, ended);
     let run = ended;
-    yield* runChecksOnEndedRun(makeRunGraph(graph, ended), ended, ended.pendingChecks, {
+    yield* runChecksOnEndedRun(makeRunGraph(saved, ended), ended, ended.pendingChecks, {
       settled: name => {
         const { pendingChecks: before = [], ...rest } = run;
         const left = before.filter(n => n !== name);
@@ -46,7 +48,7 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
         return store.put(run);
       },
     });
-    return graph.workflows[run.workflow] ? yield* writeRun(graph, run, true) : run;
+    return saved.workflows[run.workflow] ? yield* writeRun(saved, run, true) : run;
   }).pipe(Effect.scoped);
 
 const formatShown = (r: Run) => JSON.stringify([r.status, r.step, r.waiting, r.reason]);
