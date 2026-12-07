@@ -537,7 +537,7 @@ export const Total = Schema.Struct({
 : module && (await import(pathToFileURL(module).href)).default;
 ```
 
-**Example.** The operator puts the notify and heartbeat plugins in a shared group `web` with a container setting. `agi loop` starts that one container, and Ctrl-C stops it again.
+**Example.** The operator gives the notify and heartbeat plugins the same made-up group name, `alerts`, and one `container` setting (see D4). `agi loop` starts that one container, and Ctrl-C stops it again.
 
 **Decision.** The engine starts and stops plugin processes from the settings. An operator does not run them by hand.
 
