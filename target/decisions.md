@@ -129,7 +129,7 @@ What is missing: a thread the agent did not answer gets nothing. The reviewer on
 
 **Left to build.** The note for skipped threads in the GitHub plugin, also when a run stops or fails. The queue, steer and cancel choice depends on the message request from D2.
 
-**Open detail.** You suggested the plugin could read the run's traces from the end to see which threads were answered. Today it does not need to: the drafts reach the tracker directly when the step ends. Reading traces would matter only for a reply the agent posts directly instead of as a draft, which no runner does today.
+**Deferred.** Plugins reading or searching a run's trace, for example from the end to find a reply. D3 does not need it, because every comment tool call already goes through the tracker. It will likely be needed later, so it is listed under [later](plan.md#later) in the plan.
 
 <a id="d4"></a>
 

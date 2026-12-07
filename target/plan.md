@@ -72,4 +72,14 @@ This later wave follows T17. The plugin contract can be reviewed and used before
 | T23 | Start Studio as an engine-managed process or container and publish its port. | T20, T21, T22 | M | Reach Studio on the configured port in both modes. Stop the engine and verify the child exits. |
 | T24 | Support independent attachment if the owner chooses it. | T21, T22, [U20](unsures.md#studio-process) | L | Start Studio against a headless engine. Restart the engine and reconnect to the same instance. Refuse an invalid credential. |
 
+<a id="later"></a>
+
+## Later
+
+Ideas that are wanted but not needed by any decision yet. Each starts once a real plugin needs it.
+
+| Idea | Why it waits | Comes from |
+| --- | --- | --- |
+| Plugins read or search a run's trace, for example from the end to find the last reply in a thread. | Today every reply goes through the tracker as a tool call, so the tracker already knows (D3). | [D3](decisions.md#d3) |
+
 <!-- code: src/dispatch.ts src/run/start.ts src/run/scan.ts src/run/sync.ts src/define.ts src/workflow.ts -->
