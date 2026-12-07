@@ -600,55 +600,87 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 <a id="d42-what-is-the-destination-of-a-subjectless-reply"></a>
 
-### D42. What happens to a public reply without a destination?
+### D42. Where does a run's answer go when there is no issue to post it on?
 
-**Status.** Open, your pick
+**Status.** Decided, simpler option: the answer stays in the run's history, and nothing is posted.
 
-**Today.** Saved records allow an absent subject. The operational run schema expects an external item. [src/record.ts:121](../src/record.ts#L121)
+**The situation.** Most runs belong to an issue, so their answer is posted there. Some runs have no issue: a nightly run started by a timer, for example. Its answer has nowhere to be posted.
 
-**Problem.** A scheduled run can have a result to share without an issue or review thread to receive it.
+**Today.** A saved run may lack an issue, but `run.start` still requires an issue number, so runs without an issue do not happen yet. [src/record.ts:122](../src/record.ts#L122), [src/requests.ts:242](../src/requests.ts#L242)
 
-**Example.** A timer starts repair with key `slot-7`. A plugin asks to publish “Tests passed” and has no saved thread.
+```ts
+export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalKey(Subject) });
+export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run is R & Pick<Run, 'subject'> =>
+  run.subject !== undefined;
+```
 
-**Options.** A. The engine keeps the run history and the tracker visibly refuses the external post. B. The caller receives the text as a run-local result and a reader can retrieve it from history.
+**Example.** A schedule plugin starts a nightly test run, `nightly-07`. It ends with "Tests passed". There is no issue, so nothing is posted. The text is the run's result: Studio shows it, `agi show nightly-07` prints it, and the schedule plugin can read it from the run's history.
 
-**Recommendation.** A tells the caller that nobody received a public reply.
+**Decision.** A run without an issue keeps its answer as its result. That is normal, not an error. Posting is a tracker's job, and with no issue no tracker is involved.
 
-**Your call.** Which option do you want, A or B?
+### D43. After a restart, who recovers what?
 
-### D43. Who restores tracker-owned facts?
+**Status.** Decided: each owner recovers its own files.
 
-**Status.** Decided by the simpler-option rule
+**The situation.** When the engine restarts, two kinds of work are unfinished: runs the engine saved, and comments a tracker had received but not yet delivered.
 
-**Today.** A tracker can submit checkpoints when the engine requests restoration. [src/plugins/starts.ts:284-285](../src/plugins/starts.ts#L284)
+**Today.** The engine restores its saved runs. A tracker can hand the engine what it remembers about runs, and its held and handled comments stay in its own files (D39). [src/plugins/starts.ts:282](../src/plugins/starts.ts#L282)
 
-**Decision.** The engine recovers saved runs. Trackers restore their own pending deliveries because each can recover the files it owns.
+```ts
+if ((await call(engine.restoreRuns, { instance: instance.name })).needed)
+  await call(engine.restoreRuns, { instance: instance.name, runs: await read() });
+```
+
+**Example.** The folder tracker restarts with `taken.json` saying comment 42 on issue 7 was taken but not yet handed over, while the engine has run 31 saved. The engine restores run 31 from its own files. The tracker finds comment 42 in its own files and hands it to run 31. Neither needs the other's files.
+
+**Decision.** The engine recovers runs, and each plugin recovers its own pending work. A plugin with nothing pending does nothing at startup. The request that lets a tracker hand runs to the engine goes away once runs are fully in the engine's own files (see the word table).
 
 <a id="d44-how-should-parallel-steps-declare-their-report-inputs"></a>
 
-### D44. How does a workflow declare parallel reviews?
+### D44. How does a workflow run two reviews at the same time?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The compiler checks earlier step names and can group adjacent steps with the same dependencies. [src/workflow.ts:136](../src/workflow.ts#L136)
+**The situation.** After the build step, a workflow wants a style review and a security review to run side by side, because they do not depend on each other. A later summary step waits for both, but should only quote the security review.
 
-**Problem.** The same list describes when work can start and which reports it reads.
+**Today.** Steps run side by side when they come one after another and list the same earlier steps in `needs`. Such steps can only have `agent`, `skill` and `needs`. A later step reads the reports of every step in its `needs`. [src/workflow.ts:141-146](../src/workflow.ts#L141)
 
-**Example.** Style and security both need build. A final step waits for both reviewers but reads only the security report.
+```yaml
+steps:
+  build:    { agent: builder }
+  style:    { agent: reviewer, skill: style, needs: [build] }
+  security: { agent: reviewer, skill: security, needs: [build] }
+  summary:  { agent: writer, needs: [style, security] }   # reads both reports
+```
 
-**Options.** A. Workflow authors use adjacent steps with matching dependencies to run reviewers together. B. Authors declare a parallel group and list the reports a later step reads, such as `reads: [security]`.
+**Example.** For issue 7, `style` and `security` both need `build`, so they run together. `summary` waits for both. Today it also reads both reports, so the style nitpicks end up in the summary.
 
-**Recommendation.** B expresses the final reader’s intent independently of scheduling.
+**Options.**
 
-**Your call.** Which option do you want, A or B?
+- **A. Keep today's rule.** Steps with the same `needs` run together, and a step reads every report it waits for. No new keys.
+- **B. Add `reads`.** Same as A, plus an optional `reads: [security]` on a step to choose which of the reports it waits for go into its prompt.
 
-### D45. Must a plugin identify a parent when starting a child?
+**Recommendation.** A for now. It is already built and adds no new key. Add `reads` (B) when a real workflow needs to leave a report out.
 
-**Status.** Decided by the simpler-option rule
+**Your call.** Keep today's rule (A), or add `reads` now (B)?
 
-**Today.** The conflict resolver starts a child with the blocked run as parent. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207)
+### D45. How does a child run find the run that started it?
 
-**Decision.** A child start reuses its stable start key and recorded origin because that identifies a retry without a second public parent field.
+**Status.** Decided, simpler option: the parent is passed explicitly, and the engine checks it.
+
+**The situation.** A run can start a helper run and wait for it. When the helper ends, the engine has to wake the right parent.
+
+**Today.** There are two ways. When the engine starts a conflict helper, it sets the parent itself. When a plugin starts a child, the engine works out the parent from where the call came from. [src/run/pull/follow.ts:207-209](../src/run/pull/follow.ts#L207), [src/run/instruction.ts:82](../src/run/instruction.ts#L82)
+
+```ts
+const resolved = { ...seed, ...Struct.pick(run, ['subject', 'checkout']), parent: run.id };
+if (yield* startWorkflowRun(graph, { workflow: resolver.name, issue: readIssueNumber(run.subject) }, resolved))
+  return { run: current };
+```
+
+**Example.** Run 31 on issue 7 hits a merge conflict while updating pull request 12. It starts helper run 32 to fix the conflict. When run 32 ends, the engine wakes run 31, which continues where it stopped.
+
+**Decision.** `run.start` takes an optional `parent`. The engine checks that the parent exists, is waiting, and belongs to the same work item, then links them. The engine's own conflict helper uses the same field. Working out the parent from where the call came from goes away.
 
 ## Engine and plugin split
 
@@ -715,39 +747,58 @@ type After = (subject: Subject) => Promise<{ title: string; url?: string }>
 
 <a id="d46-input-request-name"></a>
 
-### D46. What is the public name for sending text?
+### D46. What is the request that sends text to a run called?
 
-**Status.** Open, your pick
+**Status.** Your call.
 
-**Today.** The engine maps text to an answer. A busy run can refuse it. An eligible ended run can queue it for processing. [src/run/instruction.ts:101](../src/run/instruction.ts#L101)
+**The situation.** A plugin sends text to a run when a person answers it, for example when someone on GitHub replies to the run's question. Today this request is called `run.tell`. You asked whether "tell" means the text goes to the running agent or to the engine. It goes to the engine. The engine hands it to the next agent step as the answer. It is never typed into a live agent session (that would be the separate message request from D2).
 
-**Problem.** The name does not tell a plugin author whether the engine or a running harness takes the text.
+**Today.** What the engine does with the text depends on the run. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
 
-**Example.** A reviewer sends `{ instance: "demo", id: "7", key: "comment-42", text: "v2" }` at a human wait. The next agent step receives the answer as input.
+| The run is | What happens to the text |
+| --- | --- |
+| Waiting for a person | It becomes the answer, and the run continues. |
+| Working, or waiting on the engine | Refused: "run 31 is busy". |
+| Ended, and its workflow has a step that asks a person | Saved, and the run opens again to answer it. |
+| Ended, with no such step | Refused: "nothing can answer run 31". |
 
-**Options.** A. Callers use `run.answer`, which names the action at a wait. B. Callers use `run.input`, which names the payload in every state. C. Callers keep `run.tell`, which preserves their existing spelling.
+```ts
+if (run.status === 'waiting' && run.waiting && 'on' in run.waiting && run.waiting.on !== 'engine' && !human)
+  return yield* refuse(`run ${run.id} is busy`, true);
+if (!isRunDone(run)) return undefined;
+if (!w.steps.some(isHumanWaitStep) && call.at > (run.ended ?? ''))
+  return yield* refuse(`nothing can answer run ${run.id}`);
+```
 
-**Recommendation.** A matches the engine verb and describes the common human-wait case.
+**Options.**
 
-**Your call.** Which option do you want, A, B or C?
+- **A. `run.answer`.** It says what the text is for: answering a run that waits for a person.
+- **B. `run.input`.** It says what is sent, but not when it is accepted.
+- **C. Keep `run.tell`.**
+
+**Recommendation.** A. Every case where the text is accepted is an answer to a question from the run.
+
+**Your call.** `run.answer` (A), `run.input` (B), or keep `run.tell` (C)?
 
 <a id="d47-word-names"></a>
 
-### D47. Which public words should change?
+### D47. Which names change?
 
-**Status.** Open, your pick
+**Status.** Your call, row by row.
 
-**Today.** The request registry uses names such as `session.end` for operations on a run. [src/requests.ts:262](../src/requests.ts#L262)
+**The situation.** Plugin authors learn what the engine does from its names. Some names hide what they act on. For example, `session.end` stops the current try of a step, even when the step runs a shell script and no agent session exists.
 
-**Problem.** Several names hide the object they act on. Renaming a public request affects every caller.
+**Today.** The request names are listed in one place. [src/requests.ts:262-266](../src/requests.ts#L262)
 
-**Example.** A CLI operator interrupts an attempt at a shell step. The request takes the run ID even when there is no agent conversation to end.
+```ts
+endSession: changeRun('session.end', Why),
+stopRun: changeRun('run.stop', Why),
+moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
+```
 
-**Options.** A. Plugin authors keep the current vocabulary. B. Plugin authors adopt the recommended spellings in the word table below. C. The owner selects individual exceptions from the table and plugin authors use the resulting names.
+**How to answer.** The table below has one row per word or request: what it means today, how it confuses people, and the name I recommend. Mark only the rows you disagree with. Every row you leave unmarked takes the recommended name. D46 is the `run.tell` row, decided on its own.
 
-**Recommendation.** B. This names the actor and action. D46 settles the text request separately.
-
-**Your call.** Which option do you want, A, B or C?
+**Your call.** Which rows do you want different from the recommendation?
 
 ## Word options
 
