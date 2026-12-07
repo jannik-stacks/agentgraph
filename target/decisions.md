@@ -172,63 +172,160 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 **Admission policies (C1).** Decided by the simpler-option rule. One handler combines wait reasons and takes the tightest ceiling. Each policy can run without a cross-process chain.
 
-### D6. What must a page or command preserve when its host is removed?
+### D6. Do plugin commands and pages keep everything they can do today?
 
-**Status.** Decided by the simpler-option rule
+**Status.** Decided: yes, nothing is lost.
 
-**Today.** A folder review command prepares work when a reviewer requests changes. [examples/plugins/trackers/folder-cli.ts:139-143](../examples/plugins/trackers/folder-cli.ts#L139)
+**The situation.** A plugin can add a CLI command (such as `agi review 12 changes`) and a Studio page (such as a table of runs). Today both get a `host` object from the engine with helper methods. In the target, that object goes away and commands and pages become ordinary requests to the engine, like every other plugin call. The question is whether anything a command or page can do today gets lost on the way.
 
-**Decision.** Commands preserve preparation, batch results, output, exit codes, cancellation and cleanup. Pages read the selected instance so switching hosts preserves what the user sees.
+**Today.** A command receives `CliHost` with helpers such as `sync`, `prepare`, `drive` and `fail`. [src/define.ts:35-43](../src/define.ts#L35) The folder tracker's review command uses them to do different work for different input: asking for changes prepares a new round of work first, while approving only syncs. [examples/plugins/trackers/folder-cli.ts:139-144](../examples/plugins/trackers/folder-cli.ts#L139)
 
-### D7. What proves the public plugin API is complete?
+```ts
+if (!verdict) host.fail('review takes approve or changes');
+const n = readNumber('review', args, host);
+const subject = await send(host, findPullSubject(host.instance.data, n));
+if (verdict === 'changes_requested') await host.prepare('Nothing was posted.');
+else await host.sync();
+```
 
-**Status.** Decided by the simpler-option rule
+**Example.** An operator works with the folder tracker. They run `agi review 12 changes "add a test"`. The command checks the input, prepares a new round of work for pull request 12, and records the review. If the operator presses Ctrl-C halfway, the prepared work is cleaned up. `agi review 12 approve` skips the preparation.
 
-**Today.** The sandbox opens a runner directly. [src/sandbox.ts:63-66](../src/sandbox.ts#L63)
+**Decision.** Every ability stays: checking input, doing work only for the inputs that need it, cleaning up when cancelled, rich page tables with buttons, and results per item for commands that act on several items. Each one becomes an engine request the command or page calls, instead of a method on `host`.
 
-**Decision.** A plugin uses the published SDK for sign-in, pages, commands, tools and workspace access because one checked interface covers local and remote calls.
+**Why.** Dropping an ability would be a cut in scope, not a design choice.
 
-### D8. How does a plugin pause and release a run?
+**Left to build.** Today a command returns nothing structured (`Promise<void>`), so results per item are not possible yet. Cancelling a command has no test yet.
 
-**Status.** Decided
+### D7. How do we know the new plugin interface covers everything?
 
-**Today.** A failed policy call becomes a visible wait. [src/run/events.ts:233-238](../src/run/events.ts#L233)
+**Status.** Decided: a plugin counts as working only when it works both inside the engine and in its own process.
 
-**Decision.** The engine checks admission under the run lock and saves the reason for a wait. Clearing the reason continues the same step with its feedback and retry counts.
+**The situation.** A plugin can run inside the engine or in a separate process or container (see D4). The new request-based interface has to carry everything a plugin does in both places. A type check alone only proves the shapes match, not that the behaviour is the same.
 
-### D9. What must survive a restart when only checks need to run again?
+**Today.** One private shortcut is still left. The sandbox asks for a workspace through a request, but then opens the runner directly instead of through requests. [src/sandbox.ts:62-65](../src/sandbox.ts#L62)
 
-**Status.** Decided by the simpler-option rule
+```ts
+const { lines: _, tools, replay, ...found } = yield* o.runner.open(work, graph);
+yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
+opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
+```
 
-**Today.** The engine applies the outcome of checks after a branch update. [src/run/sync.ts:405-407](../src/run/sync.ts#L405)
+**Example.** The run-count example plugin counts the runs of the `demo` instance. Its test runs it once inside the engine and once in its own process, and checks that both give the same count. A runner test cancels a command halfway and checks that the workspace folder is released both ways.
 
-**Decision.** The engine saves the check request and its key before execution. A restart can finish the checks once without spending another agent try. The git plugin owns the branch update and its conflicts.
+**Decision.** Each example plugin gets a test that runs it both ways and compares the results, including cleanup after a cancel. The sandbox shortcut above goes through requests like everything else.
 
-### D10. Which workspace facts belong in the engine?
+**Why.** This is the only way to show the interface is complete. Without it, a feature can quietly work in one place and fail in the other.
 
-**Status.** Decided by the simpler-option rule
+### D8. How does a plugin pause a run and let it go again?
 
-**Today.** A checkout includes its directory and git revisions. [src/types.ts:5-11](../src/types.ts#L5)
+**Status.** Decided, and built.
 
-**Decision.** The engine keeps the workspace owner, directory, mounts, environment and lifetime. The git plugin keeps branch and revision data so a plain directory also works.
+**The situation.** Some plugins need to hold a run back. The limits plugin, for example, stops a run from starting another agent session once it has spent its budget. The operator needs to see why the run waits, and the run should continue by itself once the reason is gone.
 
-### D11. How do plugins learn which instances changed or stopped?
+**Today.** Before each session, the engine asks plugins whether the run may go on. A plugin answers with a reason to wait, such as "spent $23 of $20". The engine saves that reason and shows the run as waiting. It asks again later, and when no plugin objects any more, it continues the same step. The wait does not use up one of the step's tries, and the feedback from earlier tries is kept. If a plugin fails to answer, that also becomes a reason to wait, naming the plugin. [src/run/settle.ts:79-84](../src/run/settle.ts#L79)
 
-**Status.** Decided by the simpler-option rule
+```ts
+if (checked.wait !== undefined && !isRunDone(next) && !(next.status === 'waiting' && isHeld))
+  next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
+else if (checked.wait === undefined && next.waiting && 'why' in next.waiting) {
+  const { waiting: _, ...rest } = next;
+  next = { ...rest, status: isHuman ? 'waiting' : 'running' };
+}
+```
 
-**Today.** The change hook receives configured instances and a shutdown notification. [src/run/watch.ts:189-193](../src/run/watch.ts#L189)
+**Example.** Run 31 on issue 7 is at the build step and has spent its $20 limit. Studio shows "waiting: spent $23 of $20". The operator raises the limit to $40 with a label. On its next check, the engine sees no objection and run 31 continues building, with its earlier test failures still in the agent's feedback.
 
-**Decision.** Plugins receive ordered changes and shutdown, can list idle instances and can return a deadline. The foreground command needs that deadline to finish pending work.
+**Decision.** Keep it this way: plugins give a reason to wait, and the engine checks again and continues on its own. Nobody has to send a separate "wake up" command.
 
-### D12. Where does experiment metadata live?
+### D9. When a pull request's base branch moves, what survives a crash?
 
-**Status.** Decided
+**Status.** Decided: save a small "checks only" note before running the checks.
 
-**Today.** Bench saves the case and arm beside the run. [bench/runs.ts:96](../bench/runs.ts#L96)
+**The situation.** A pull request is built on top of `main`. When `main` moves on, the engine updates the pull request onto the new `main` and runs the checks (tests, judges) again. No agent needs to work for that. If the engine crashes while those checks run, it should finish them after the restart, without starting the agent again and without using up one of its tries.
 
-**Decision.** Bench and tune store their own case and variant files beside the run because experiment formats can change independently of the checkpoint.
+**Today.** The engine does this "catch-up" itself, under the run's lock, and applies the result. Nothing is saved before the checks start, so after a crash the engine cannot tell that only checks were needed. [src/run/steps.ts:194-199](../src/run/steps.ts#L194)
 
-<a id="d13-who-detects-a-rejected-model-login-and-resumes-the-run"></a>
+```ts
+if (checks) {
+  const caught = yield* checks;
+  if (!caught) return { run: current, drove: false };
+  current = caught.run;
+  if (caught.outcome) yield* settle(caught.outcome, transition(w, current, caught.outcome));
+  else return { run: yield* writeRun(graph, current), drove: false };
+```
+
+**Example.** Pull request 12 for issue 7 has already used 2 of its 3 build tries. `main` moves, the engine updates the branch to commit `abc1234` and starts the tests. The machine restarts in the middle. Today the run could start the build agent again and spend try 3 to get the same code. With the decision, the engine finds the saved note "run the checks on `abc1234`", runs only the tests, and try 3 stays unused.
+
+**Decision.** Before running the checks, save which checks to run and which commit they check. After a restart, finish that note first.
+
+**Why.** Saving only the check names is not enough: they do not say which commit was checked, so an old note could pass a newer commit.
+
+### D10. Must a workspace be a git checkout?
+
+**Status.** Your call.
+
+**The situation.** A runner gives each step a folder to work in, called a workspace. Today that folder is always a git checkout with a base commit and a branch. Some work has no git repository at all: a plugin that processes a folder of JSON files, or a writing task in a plain folder.
+
+**Today.** The workspace type requires git fields, so a plain folder does not fit. [src/types.ts:5-10](../src/types.ts#L5)
+
+```ts
+export const Checkout = Schema.Struct({
+  dir: Schema.String,
+  base: Schema.mutableKey(Schema.String),
+  head: Schema.mutableKey(OptionalText),
+  published: Schema.mutableKey(OptionalText),
+  git: Schema.Struct({ GIT_DIR: Schema.String, GIT_WORK_TREE: Schema.String, GIT_INDEX_FILE: OptionalText }),
+```
+
+**Example.** A json-files plugin wants a run for item 7 to work in `/work/7`, a folder of plain JSON files. Today it has to make up a git repository, a base commit and a branch just to satisfy the type.
+
+**Options.**
+
+- **A. The engine knows only folders.** A workspace is a folder. Versions, branches and publishing belong to the git plugin, the same way GitHub comments belong to the GitHub plugin. Work without git becomes possible.
+- **B. The engine keeps git.** Every workspace stays a git checkout, and the engine keeps saving its versions. Non-git work stays impossible.
+
+**Recommendation.** A. It follows the same rule as comments: the engine knows no tool-specific concepts, and git is one plugin among others.
+
+**Your call.** Should the engine see only folders (A), or keep git built in (B)?
+
+### D11. How do plugins learn that instances were added or removed?
+
+**Status.** Decided: keep today's behaviour.
+
+**The situation.** An instance is one project the engine works on, such as `stacks-kit` or `demo`. The operator can add or remove instances while the loop runs. Plugins such as the folder tracker need to know, so they can start or stop watching that project. The CLI also needs to know whether work is still due soon before it exits.
+
+**Today.** The engine sends every plugin the full list of instances whenever it changes, always in order, including idle ones and removals. Plugins can also ask for the list at any time. The CLI reads when the next delayed work is due before it exits. [src/run/watch.ts:25-29](../src/run/watch.ts#L25), [bin/foreground.ts:28](../bin/foreground.ts#L28)
+
+```ts
+const sent = t.last.then(tell).catch((e: Error) => {
+  throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
+});
+t.last = sent.catch(() => {});
+```
+
+**Example.** The operator removes the `demo` instance while a reply to issue 7 is due in two seconds. The folder tracker gets the new list without `demo` and stops watching its folder. The CLI waits the two seconds for the reply before it exits.
+
+**Decision.** Keep sending the full list, in order, and keep the query.
+
+**Why.** It already works. Sending one notice per instance would need an extra "shutting down" signal, and polling could miss changes that happen in a row.
+
+### D12. Where do benchmark and tuning tools keep their notes about a run?
+
+**Status.** Decided, and built.
+
+**The situation.** The bench and tune tools start runs to compare variants, such as two prompts. They need to remember which variant each run belongs to. The engine should not have to know their formats.
+
+**Today.** Bench writes its own `bench.json` next to the run, and tune writes `variant.json`. The engine's run files hold nothing from them. [bench/runs.ts:94-96](../bench/runs.ts#L94)
+
+```ts
+const id = await writeImportedRun({ checkout, tracker, data }, change, more);
+await Effect.runPromise(writeRunLabels(data, id, labels));
+writeFileAtomic(join(data, id, 'bench.json'), pinned);
+```
+
+**Example.** Bench compares variants A and B on the case `empty-login`. Run 31 belongs to A, so `runs/31/bench.json` says so. Studio's Bench page reads that file. The engine never reads it.
+
+**Decision.** Each tool keeps its own file next to the run. The engine does not store extra data for callers.
 
 ### D13. Who wakes a run after its model login works again?
 
