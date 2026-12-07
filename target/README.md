@@ -177,6 +177,24 @@ A [harness](names.md#name-harness) may need a shared pair of requests so the eng
 | plugins > bench | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), bench stores association | bench.json associates a case and arm | same |
 | plugins > tune | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), tune stores association | variant.json identifies the variant | same |
 
+### Studio as a plugin
+
+Studio could serve its browser app on its own port and call the engine as an ordinary plugin (inferred). The browser would still use Studio for sign-in, pages and live updates.
+
+| Data or action | Studio today | Target boundary (inferred) |
+| --- | --- | --- |
+| Runs and actions | The browser calls Studio's HTTP [Actions](names.md#name-actions). Its server builds `runs` and `run` from local records, labels, traces and checks. It serves results, verdicts and stored logs. Page buttons call `say` or `label`. | Keep the browser calls. Behind them, ask the engine for run data and send writes with the visitor's identity. |
+| Startup | Studio loads instance settings and plugins. Its launcher can also prepare a repository and create an instance. | Let the engine serve configured instances. Keep repository setup in the command that prepares the instance. |
+| Graph and links | Studio loads workflows, checks, agent text and validation errors from graph files. Link lookup searches stored trace entries across instances. | Request graph source, problems and link matches for the selected instances. |
+| Results, Bench and plugin pages | Results reads stored runs. Bench also reads set and case files, labels and prices. A local page callback reads runs, checks, traces and tracker events. | Ask each owner for a snapshot. A plugin page returns fixed views. Studio needs its own server and React routes to serve the whole app. |
+| Live updates | Studio watches graph, instance, run and page files. It tells browsers when to refresh. | Stream changes for those same data sets. After reconnect, refresh anything the browser missed. |
+
+Today the CLI launches Studio separately. Studio opens its own disk-backed instance host. The engine loop can run headlessly with `--detach`. Studio runs in the foreground. Plugins can already call [instances.read](names.md#name-instances-read), [run.list](names.md#name-run-list), [run.read](names.md#name-run-read) and [call.list](names.md#name-call-list). They cover only part of what the HTTP Actions serve. A first slice could keep the browser's `run` Action and fetch one record with its traces and checks through a typed request (inferred).
+
+An engine-managed Studio could use the existing process or container transport and its streaming replies (inferred). It still needs a published port, packaged assets and a way to carry visitor permissions. The CLI currently needs a checkout. The engine creates a socket and secret for each child and closes its input on shutdown. Starting Studio independently as a [daemon](names.md#name-daemon) would also require engine discovery, credentials and reconnect after restart (inferred). The [later Studio wave](plan.md#wave-8-studio-as-a-plugin) covers both launch options.
+
+<!-- code: src/actions.ts src/requests.ts src/serve.ts src/page.ts studio/fixtures.ts studio/served.ts studio/plugins.ts studio/dev.ts bin/run.ts bench/runs.ts -->
+
 ### Workflows
 
 | Today (map primitive)                     | Target seam    | Signature                                                         | Status  |

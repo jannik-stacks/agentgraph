@@ -35,6 +35,10 @@ Start with the blocked issue sweep. Each row names alternatives and the evidence
 | Express-style [middleware](names.md#name-middleware) | Each check can admit, refuse or pass the request to the next check. | Identify two checks that need to compose. Define their order and what happens on refusal, including a live connection. |
 | Per plugin | Each plugin that publishes a port chooses its own sign-in. Studio can keep its existing gate. | Open Studio and a second plugin on separate ports. Decide which visitors may use each and whether either service must pass a visitor identity to the engine. |
 
+### Studio process
+
+**U20. Who starts Studio?** The engine could start it with a plugin group, or the operator could start it separately and attach it to a running engine (inferred). Restart each side in turn. Decide whether Studio must stay up while the engine is down and how it finds the right instances after reconnect.
+
 ## Execution and storage
 
 | Question | Options and affected seams | What would settle it |

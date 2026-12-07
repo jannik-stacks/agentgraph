@@ -33,6 +33,8 @@ The [CLI](../bin/cli.ts) can start a workflow. In the target any plugin can call
 
 ## Studio
 
+See [Studio as a plugin](README.md#studio-as-a-plugin) for the read paths and launch options.
+
 [Routes](../studio/src/App.tsx), [plugin pages](../studio/plugins.ts) and [source display](../studio/src/source/highlight.tsx).
 
 | Feature | What happens today | Current or target boundary | Mapped lines (owner) | Verdict |

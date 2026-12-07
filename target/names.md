@@ -258,6 +258,8 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [after](#name-after) | field | new |
 | [args](#name-args) | field | changes |
 | [argv](#name-argv) | field | same |
+| [Actions](#name-actions) | Studio HTTP requests | changes |
+| [daemon](#name-daemon) | deployment option | open |
 | [middleware](#name-middleware) | access option | open |
 | [published port](#name-published-port) | deployment | new |
 | [auth](#name-auth) | plugin example | changes |
@@ -3634,6 +3636,18 @@ Lists the executable followed by its arguments. The engine and workspace runner 
 A test check launches npm with the test argument.
 
 Today [src/requests.ts:296](../src/requests.ts#L296). Target **same**.
+
+<a id="name-actions"></a>
+
+### Actions
+
+Studio's HTTP request group. The browser asks Studio for a run or sends a label change through this group. Plugins call the engine through a separate request group. [HTTP requests](../src/actions.ts) and [plugin requests](../src/requests.ts).
+
+<a id="name-daemon"></a>
+
+### daemon
+
+A process that keeps running after the command that started it returns. The loop can already detach. A separately started Studio would need a way to find the running engine and reconnect (inferred). [CLI launcher](../bin/run.ts).
 
 <a id="name-middleware"></a>
 
