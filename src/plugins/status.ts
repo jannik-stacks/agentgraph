@@ -11,6 +11,7 @@ import { engine, RunView } from '../requests.ts';
 import { getEvents, type IssueWithPull, type SubjectFilter, TrackerError } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
 import { Checkpoint, formatReason } from '../record.ts';
+import { loginRejected } from '../schemas.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { runLocked } from './drafts.ts';
@@ -73,19 +74,21 @@ const formatUpdate = (text: string, run: View, pull?: string, studio?: string) =
 
 export function proposeQuestion(before: View | undefined, run: View, t: IssueWithPull, runs: View[], studio?: string) {
   const reason = formatReason(run);
+  const rejected = run.status === 'stopped' && reason === loginRejected;
   if (
-    run.status !== 'waiting' ||
+    (!rejected && run.status !== 'waiting') ||
     reason === undefined ||
-    (findRunStatus(run, runs, true) !== 'needs-answer' && !(run.waiting && 'why' in run.waiting)) ||
-    (before?.status === 'waiting' && formatReason(before) === reason)
+    (!rejected && findRunStatus(run, runs, true) !== 'needs-answer' && !(run.waiting && 'why' in run.waiting)) ||
+    (before?.status === run.status && formatReason(before) === reason)
   )
     return [];
   const events = getEvents(t).filter(m => m.trusted && !m.bot);
   const pull = (t.pull ?? (t.issue.pull ? t.issue : undefined))?.url;
   const who = events.toSorted((a, b) => a.at.localeCompare(b.at)).at(-1)?.actor ?? t.issue.author;
   const act = (verb: string, tail = '') => `run \`agi ${verb} ${verb === 'resume' ? run.id : run.subject.id}\`${tail}`;
-  const hint =
-    run.waiting && 'why' in run.waiting
+  const hint = rejected
+    ? reason
+    : run.waiting && 'why' in run.waiting
       ? `${reason}\n\nTo end the run, ${act('stop')}.`
       : run.waiting
         ? `Paused on an agentgraph problem, not this change. To retry, ${act('resume')}.`
@@ -124,7 +127,11 @@ export const formatStatusHeader = (
     [
       r.workflow,
       r.step,
-      r.waiting && 'why' in r.waiting ? `waiting: ${r.waiting.why}` : r.status,
+      r.waiting && 'why' in r.waiting
+        ? `waiting: ${r.waiting.why}`
+        : r.status === 'stopped' && r.reason === loginRejected
+          ? `stopped: ${loginRejected}`
+          : r.status,
       `${formatSpend(spend(r))}${r.costNote ? ` ${r.costNote}` : ''}`,
       (r.checkout && links.pull) ?? '',
       links.studio ? `[${r.id}](${makeStudioRunUrl(links.studio, r.id)})` : r.id,
@@ -285,7 +292,10 @@ export const writeIssueStatus = async (
             )
           );
         for (const k of on === n ? [on] : [on, n])
-          yield* tracker.setHeader(k, { header: k === on ? header : '', ...(k === n && { runs: kept }) });
+          yield* tracker.setHeader(k, {
+            header: k === on || (run.status === 'stopped' && run.reason === loginRejected) ? header : '',
+            ...(k === n && { runs: kept }),
+          });
       })
     );
   });

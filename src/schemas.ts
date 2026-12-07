@@ -126,6 +126,7 @@ export const SessionEvent = Schema.Union([
 export type SessionEvent = typeof SessionEvent.Type;
 
 export const StopReason = Schema.Literals(['timeout', 'stalled', 'budget', 'provider', 'login', 'human', 'sandbox']);
+export const loginRejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
 export class SessionStop extends Data.TaggedError('SessionStop')<{
   reason: typeof StopReason.Type;

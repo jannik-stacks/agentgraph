@@ -24,11 +24,9 @@ import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run } from '../record.ts';
-import { type SessionStop } from '../schemas.ts';
+import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
-
-const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
 export const runSteps = (
   w: Workflow,
@@ -173,7 +171,7 @@ export const runSteps = (
       if (e._tag === 'SessionStop' && e.reason === 'human')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));
       if (e._tag === 'SessionStop' && e.reason === 'login')
-        return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
+        return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: loginRejected }), 'login');
       if (e._tag === 'SessionStop' && e.reason === 'budget' && !admitted)
         return Effect.flatMap(admit(), acted => (acted ? Effect.void : halt(e, true)));
       if ('reason' in e && e.reason === 'timeout' && !admitted)
