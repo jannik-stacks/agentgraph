@@ -117,6 +117,7 @@ const failLoopLock = (error: unknown): never => {
 export const start = (
   one: {
     graph: string;
+    loaded?: Effect.Success<ReturnType<typeof readConfiguredGraph>>;
     issue: number | 'all';
     data: string;
     instruction?: Instruction;
@@ -136,9 +137,8 @@ export const start = (
 ): Promise<RunRecord[]> => {
   const program = Effect.gen(function* () {
     const scope = one.setup;
-    const graph = yield* readConfiguredGraph(one.graph, scope.settings, one.instance, {
-      ...(one.base !== undefined && { base: one.base }),
-    });
+    const overrides = one.base === undefined ? {} : { base: one.base };
+    const graph = one.loaded ?? (yield* readConfiguredGraph(one.graph, scope.settings, one.instance, overrides));
     const config = makeEnvProvider({
       AGENTGRAPH_REPO: graph.repo,
       AGENTGRAPH_DIR: one.graph,
