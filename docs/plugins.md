@@ -318,13 +318,36 @@ const { revision } = await call(engine.setWatch, {
     comparison: 'atLeast',
     value: 40,
   },
-  action: { command: 'session.wait', why: 'Run budget reached' },
+  action: { kind: 'command', command: 'session.wait', why: 'Run budget reached' },
 });
 await call(engine.removeWatch, { id: run.id, instance: run.instance, key: 'run-budget', revision });
 ```
 
 The authenticated caller owns its keys. Replacement is atomic; an identical retry keeps its revision. Removal with an older revision returns `removed: false`. Other owners and keys remain independent. Gates survive restart in the run's `watches.json`; they do not capture credentials or grant permission to bypass other admission checks. A policy wait preserves the step, feedback and retry count. Clearing it rechecks the remaining gates and human waits. <!-- code: src/run/policy.ts#writeWatch src/run/settle.ts#runAdmission -->
 
-Missing `last`, `min` or `max` measurements hold admission. An empty recorded sum or count starts at zero. Delayed usage reports can overshoot a cap; concurrent sessions have no spending reservation. Handler notifications, their debounce settings and cross-run daily or weekly aggregates are separate work. The current action is only a saved policy wait, not an arbitrary engine command. <!-- code: src/run/policy.ts#readPolicyWait -->
+Missing `last`, `min` or `max` measurements hold admission. An empty recorded sum or count starts at zero. Delayed usage reports can overshoot a cap; concurrent sessions have no spending reservation. Cross-run daily or weekly aggregates are separate work. The current action is only a saved policy wait, not an arbitrary engine command. <!-- code: src/run/policy.ts#readPolicyWait -->
 
 The first implementation keeps registrations beside each run to avoid changing active run checkpoints from an RPC callback. Follow-up simplification should combine duplicate legacy live-watch evaluation once policy notifications replace it, and share the registration read across gates selecting the same measure. Keep one saved policy owner; neither follow-up requires a second event store.
+
+
+### Match notifications
+
+`PolicyWatch` in src/result.ts also accepts a request action. Declare its payload with an `input` field for your own data and `match: PolicyMatch`, then use `makeWatchAction` to check the pair and send its request tag, schema digest and JSON input. This uses the existing plugin handler declaration. <!-- code: src/result.ts#PolicyWatch src/result.ts#PolicyMatch src/define.ts#makeWatchAction -->
+
+```ts
+const budgetReached = Rpc.make('budget.reached', {
+  payload: { input: Schema.Struct({ cap: Schema.Finite }), match: PolicyMatch },
+});
+const action = makeWatchAction(budgetReached, { cap: 40 }, {
+  waitMs: 100,
+  maxWaitMs: 500,
+});
+await call(engine.setWatch, { id: run.id, instance: run.instance, key: 'budget-note',
+  when: { measure: spendMeasures.usd, comparison: 'atLeast', value: 40 }, action });
+```
+
+The initial matched value creates a notice. Further notices require clearing and matching again. Optional debounce waits for quiet, bounded by `maxWaitMs`: the deadline is the earlier of the latest measurement change plus `waitMs`, or the first pending crossing plus `maxWaitMs`. Both default to zero; max wait must be at least quiet wait. This delays handler delivery only. Direct waits and admission stay immediate. Unchanged values and unrelated trace rows do not restart the quiet period. <!-- code: src/run/policy.ts#readPolicyWait -->
+
+A notice contains its instance and run, registration revision, first crossing, latest value and match state, crossing count, stable ID and delivery sequence. A transient crossing remains visible even if the latest value clears. Timestamps use UTC RFC 3339. Failed delivery retries the saved ID and sequence; handlers must tolerate repeats. If observations advance during delivery, another delivery carries the newer sequence. Replacement and removal cancel queued old-revision notices. A handler notification grants no authority to target a later session; use direct policy gates for safety. <!-- code: src/run/policy.ts#startPolicyNotices -->
+
+Pending notices share `watches.json` with the registration. After an engine or plugin restart, repeat the registration to reconnect its handler; an identical registration retains its revision and pending notice. Configured plugin initialization must finish before work is admitted. No functions or process credentials are saved in the registry. <!-- code: src/run/policy.ts#startPolicyNotices -->

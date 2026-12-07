@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { makeNextValue, PolicyWatch } from '../result.ts';
+import { makeNextValue, PolicyMatch, PolicyWatch } from '../result.ts';
 import { parseJson, readRecordSync } from '../read.ts';
-import { Store, StoreError, writeFileAtomic } from '../store.ts';
+import { Store, StoreError, startTraceWatch, writeFileAtomic } from '../store.ts';
 import { SessionStop } from '../schemas.ts';
+import type { RequestHost } from '../requests.ts';
 import { readTotal } from './totals.ts';
 
 const Registration = PolicyWatch.mapFields(fields => ({
@@ -12,8 +13,18 @@ const Registration = PolicyWatch.mapFields(fields => ({
   key: Schema.NonEmptyString,
   owner: Schema.NonEmptyString,
   revision: Schema.NonEmptyString,
+  scope: Schema.optionalKey(Schema.Struct({ instance: Schema.NonEmptyString, run: Schema.NonEmptyString })),
+  observed: Schema.optionalKey(
+    Schema.Struct({ position: Schema.String, matched: Schema.Boolean, value: Schema.Finite })
+  ),
+  notice: Schema.optionalKey(PolicyMatch),
 }));
 const Registrations = Schema.Array(Registration);
+const deliveries = new Map<
+  string,
+  { send: NonNullable<RequestHost['send']>; timer?: ReturnType<typeof setTimeout>; active: boolean }
+>();
+const getDeliveryKey = (dir: string, revision: string) => JSON.stringify([dir, revision]);
 const changes = new Map<string, { version: number; wake: Set<() => void> }>();
 const getSignal = (dir: string) => {
   const signal = changes.get(dir) ?? { version: 0, wake: new Set<() => void>() };
@@ -21,8 +32,9 @@ const getSignal = (dir: string) => {
   return signal;
 };
 const getWatchPath = (dir: string) => join(dir, 'watches.json');
-const readWatches = (dir: string) =>
-  parseJson(Registrations, readRecordSync(getWatchPath(dir)) || '[]', getWatchPath(dir));
+const readWatches = (dir: string) => [
+  ...parseJson(Registrations, readRecordSync(getWatchPath(dir)) || '[]', getWatchPath(dir)),
+];
 
 export const writeWatch = (
   dir: string,
@@ -39,6 +51,11 @@ export const writeWatch = (
     JSON.stringify({ when: before.when, action: before.action }) === JSON.stringify(input)
   )
     return before.revision;
+  if (before) {
+    const delivery = deliveries.get(getDeliveryKey(dir, before.revision));
+    clearTimeout(delivery?.timer);
+    deliveries.delete(getDeliveryKey(dir, before.revision));
+  }
   const revision = randomUUID();
   const next = saved.filter(watch => watch !== before);
   if ('when' in input) next.push({ owner, key, revision, ...input });
@@ -75,15 +92,58 @@ export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
             (value, line) => makeNextValue(value, line, { value: when.measure }),
             total.value
           ).value ?? (['sum', 'count'].includes(when.measure.op) ? 0 : undefined);
-        if (typeof value !== 'number' || !Number.isFinite(value))
-          waits.push(`${watch.owner}/${watch.key}: measurement unavailable`);
-        else if (comparisons[when.comparison](value, when.value)) waits.push(watch.action.why);
+        const known = typeof value === 'number' && Number.isFinite(value);
+        const matched = known && comparisons[when.comparison](value, when.value);
+        if ('command' in watch.action) {
+          if (!known) waits.push(`${watch.owner}/${watch.key}: measurement unavailable`);
+          else if (matched) waits.push(watch.action.why);
+        } else if (known && watch.scope) {
+          const position = JSON.stringify([total.read, pending.length]);
+          if (position !== watch.observed?.position && value !== watch.observed?.value) {
+            const current = readWatches(dir);
+            const at = current.findIndex(item => item.revision === watch.revision);
+            if (at >= 0) {
+              const record = current[at]!;
+              const now = new Date().toISOString();
+              const crossing = matched && !record.observed?.matched;
+              const notice =
+                record.notice ??
+                (crossing
+                  ? {
+                      ...watch.scope,
+                      id: randomUUID(),
+                      sequence: 0,
+                      key: watch.key,
+                      revision: watch.revision,
+                      first: { at: now, value },
+                      latest: { at: now, value, matched },
+                      crossings: 0,
+                    }
+                  : undefined);
+              current[at] = {
+                ...record,
+                observed: { position, matched, value },
+                ...(notice && {
+                  notice: {
+                    ...notice,
+                    sequence: notice.sequence + 1,
+                    latest: { at: now, value, matched },
+                    crossings: notice.crossings + Number(crossing),
+                  },
+                }),
+              };
+              writeFileAtomic(getWatchPath(dir), current);
+            }
+          }
+          scheduleNotice(dir, watch.revision);
+        }
       }
       const current = yield* Effect.try({
         try: () => readWatches(dir),
         catch: cause => new StoreError({ path: dir, cause }),
       });
-      if (JSON.stringify(saved) === JSON.stringify(current)) return waits.length ? waits.join('; ') : undefined;
+      if (saved.map(w => w.revision).join() === current.map(w => w.revision).join())
+        return waits.length ? waits.join('; ') : undefined;
     }
   });
 
@@ -117,4 +177,78 @@ export const startPolicyWatch = (id: string, pending: readonly unknown[] = []) =
     });
     yield* check;
     return { check, until, isCurrent: () => checked === signal.version };
+  });
+
+const scheduleNotice = (dir: string, revision: string, retryMs?: number) => {
+  const delivery = deliveries.get(getDeliveryKey(dir, revision));
+  const watch = readWatches(dir).find(watch => watch.revision === revision);
+  if (!delivery || delivery.active || !watch?.notice || !('request' in watch.action)) return;
+  clearTimeout(delivery.timer);
+  const debounce = watch.action.debounce ?? { waitMs: 0, maxWaitMs: 0 };
+  const due = Math.min(
+    Date.parse(watch.notice.latest.at) + debounce.waitMs,
+    Date.parse(watch.notice.first.at) + debounce.maxWaitMs
+  );
+  delivery.timer = setTimeout(
+    async () => {
+      delivery.active = true;
+      try {
+        const current = readWatches(dir).find(watch => watch.revision === revision);
+        if (!current?.notice || !('request' in current.action)) {
+          delivery.active = false;
+          return;
+        }
+        const notice = current.notice;
+        await delivery.send(
+          current.action.request,
+          current.action.digest,
+          { input: current.action.input, match: notice },
+          new AbortController().signal
+        );
+        const saved = readWatches(dir);
+        const at = saved.findIndex(watch => watch.revision === revision);
+        if (at >= 0 && saved[at]!.notice?.sequence === notice.sequence) {
+          const { notice: _, ...record } = saved[at]!;
+          saved[at] = record;
+          writeFileAtomic(getWatchPath(dir), saved);
+        }
+        delivery.active = false;
+        scheduleNotice(dir, revision);
+      } catch (error) {
+        delivery.active = false;
+        console.error(`policy notification ${revision}: ${String(error)}`);
+        scheduleNotice(dir, revision, 1000);
+      }
+    },
+    retryMs ?? Math.max(0, due - Date.now())
+  );
+  delivery.timer.unref();
+};
+
+export const startPolicyNotices = (id: string, dir: string, revision: string, host: RequestHost, instance: string) =>
+  Effect.gen(function* () {
+    if (!host.send) return;
+    const saved = readWatches(dir);
+    const at = saved.findIndex(watch => watch.revision === revision);
+    if (at >= 0) {
+      saved[at] = { ...saved[at]!, scope: { instance, run: id } };
+      writeFileAtomic(getWatchPath(dir), saved);
+    }
+    const key = getDeliveryKey(dir, revision);
+    const delivery = deliveries.get(key) ?? { send: host.send, active: false };
+    delivery.send = host.send;
+    deliveries.set(key, delivery);
+    const store = yield* Store;
+    startTraceWatch(
+      dir,
+      () =>
+        readPolicyWait(id).pipe(
+          Effect.provideService(Store, store),
+          Effect.asVoid,
+          Effect.catch(error => Effect.logWarning('policy observation failed', error))
+        ),
+      'policy'
+    );
+    yield* readPolicyWait(id);
+    scheduleNotice(dir, revision);
   });

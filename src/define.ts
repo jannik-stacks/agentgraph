@@ -6,7 +6,8 @@ import type { Rpc } from 'effect/rpc';
 import type { KeyClaim, KeyLocation } from './keys.ts';
 import type { PageHost } from './page.ts';
 import type { Subjects } from './subjects.ts';
-import { ownerPattern } from './meta.ts';
+import type { PolicyMatch, PolicyWatch } from './result.ts';
+import { type JsonValue, ownerPattern } from './meta.ts';
 import { keyLocations, wrapping } from './keys.ts';
 import {
   CallTool,
@@ -161,6 +162,18 @@ export const makeJsonSchema = (schema: Schema.Top) => {
 const describeRequest = (request: PluginRequest) => ({
   digest: readDigest(request),
   ...(readRequest(request).stream && { stream: true as const }),
+});
+
+export const makeWatchAction = <R extends PluginRequest>(
+  request: R,
+  input: Rpc.Payload<R> extends { input: infer I; match: typeof PolicyMatch.Type } ? I & typeof JsonValue.Type : never,
+  debounce?: Extract<typeof PolicyWatch.Type.action, { request: string }>['debounce']
+) => ({
+  kind: 'request' as const,
+  request: request._tag,
+  digest: readDigest(request),
+  input,
+  ...(debounce && { debounce }),
 });
 
 export const makeHandler = <R extends PluginRequest>(

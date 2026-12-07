@@ -1,8 +1,13 @@
-import { Effect, Exit, Stream } from 'effect';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Effect, Exit, Schema, Stream } from 'effect';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Trace } from '../src/record.ts';
+import { Rpc } from 'effect/rpc';
+import { definePlugin, makeHandler, makeWatchAction, readPlugins } from '../src/plugin.ts';
 import { engine } from '../src/requests.ts';
-import { spendMeasures, type PolicyWatch } from '../src/result.ts';
+import { PolicyMatch, spendMeasures, type PolicyWatch } from '../src/result.ts';
 import { Store } from '../src/store.ts';
 import { Session } from '../src/session.ts';
 import { runSession } from '../src/run/execute.ts';
@@ -36,7 +41,7 @@ const setup = async () => {
       instance,
       key,
       when: { measure: spendMeasures.usd, comparison, value },
-      action: { command: 'session.wait', why: key },
+      action: { kind: 'command', command: 'session.wait', why: key },
     });
   const usage = (usd: number) =>
     context.run(
@@ -165,7 +170,7 @@ describe('registered policy watches', () => {
       instance: test.instance,
       key: 'cap',
       when: { measure: spendMeasures.usd, comparison: 'atLeast', value: 0 },
-      action: { command: 'session.wait', why: 'other cap' },
+      action: { kind: 'command', command: 'session.wait', why: 'other cap' },
     });
     expect(
       await other(engine.removeWatch, { id: 'run-7', instance: test.instance, key: 'cap', revision: first.revision })
@@ -197,7 +202,7 @@ describe('registered policy watches', () => {
       instance: test.instance,
       key: 'unknown',
       when: { measure: { op: 'last', of: ['missing'] }, comparison: 'atLeast', value: 0 },
-      action: { command: 'session.wait', why: 'unknown' },
+      action: { kind: 'command', command: 'session.wait', why: 'unknown' },
     });
     expect((await test.run(runAdmission(graph, fresh()))).why).toContain('measurement unavailable');
     await expect(test.set('bad', Infinity)).rejects.toThrow();
@@ -286,5 +291,170 @@ describe('registered policy watches', () => {
     expect(
       readTrace(test.where.data, 'run-7').filter(line => 'session' in line && line.session.ended === 'budget')
     ).toHaveLength(1);
+  });
+});
+
+const MatchedBudget = Rpc.make('budget.matched', {
+  payload: { input: Schema.Struct({ cap: Schema.Finite }), match: PolicyMatch },
+});
+const observe = async () => {
+  const test = await setup();
+  const notices: (typeof MatchedBudget.payloadSchema.Type)[] = [];
+  let failures = 0;
+  const registry = await readPlugins([
+    definePlugin({
+      name: 'observer',
+      handlers: makeHandler(MatchedBudget, async notice => {
+        if (failures-- > 0) throw new Error('delivery interrupted');
+        notices.push(notice);
+      }),
+    }),
+  ]);
+  const host = registry.openRequests('observer', { data: test.where.data, env: {} });
+  const register = (debounce?: { waitMs: number; maxWaitMs: number }) =>
+    host.call(engine.setWatch, {
+      id: 'run-7',
+      instance: test.instance,
+      key: 'note',
+      when: { measure: { op: 'last', of: ['data.spent'] }, comparison: 'atLeast', value: 1 },
+      action: makeWatchAction(MatchedBudget, { cap: 1 }, debounce),
+    });
+  const sample = (spent: number) =>
+    test.run(
+      Effect.flatMap(Store, store =>
+        store.trace('run-7', {
+          at: new Date().toISOString(),
+          step: 'triage',
+          plugin: 'fixture',
+          data: { spent },
+        })
+      )
+    );
+  return {
+    ...test,
+    notices,
+    register,
+    sample,
+    host,
+    fail: () => {
+      failures = 1;
+    },
+  };
+};
+
+describe('registered policy notifications', () => {
+  it('delivers an initial match once, rearms, and leaves admission unblocked', async () => {
+    const test = await observe();
+    await test.sample(1);
+    const first = await test.register();
+    await vi.waitFor(() => expect(test.notices).toHaveLength(1));
+    expect(await test.register()).toEqual(first);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toBeUndefined();
+    await test.sample(2);
+    expect(test.notices).toHaveLength(1);
+    await test.sample(0);
+    await test.sample(1);
+    await vi.waitFor(() => expect(test.notices).toHaveLength(2));
+    expect(test.notices[1]!.match.id).not.toBe(test.notices[0]!.match.id);
+  });
+
+  it('waits for quiet while retaining a short crossing and latest cleared value', async () => {
+    const test = await observe();
+    await test.register({ waitMs: 100, maxWaitMs: 500 });
+    await test.sample(1);
+    await test.sample(0);
+    expect(test.notices).toHaveLength(0);
+    await vi.waitFor(() => expect(test.notices).toHaveLength(1));
+    expect(test.notices[0]!.match).toMatchObject({
+      first: { value: 1 },
+      latest: { value: 0, matched: false },
+      crossings: 1,
+    });
+  });
+
+  it('bounds continuous updates with maxWait and cancels replaced revisions', async () => {
+    const test = await observe();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const first = await test.register({ waitMs: 120, maxWaitMs: 180 });
+    await test.sample(1);
+    const counts: number[] = [];
+    for (let value = 2; value <= 4; value++) {
+      await vi.advanceTimersByTimeAsync(50);
+      await test.sample(value);
+      counts.push(test.notices.length);
+    }
+    expect(counts).toEqual([0, 0, 0]);
+    await vi.advanceTimersByTimeAsync(29);
+    expect(test.notices).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.notices).toHaveLength(1);
+    await test.sample(0);
+    await test.sample(1);
+    await test.host.call(engine.removeWatch, {
+      id: 'run-7',
+      instance: test.instance,
+      key: 'note',
+      revision: first.revision,
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(test.notices).toHaveLength(1);
+  });
+
+  it('reconnects a saved pending notice after an engine process restart', async () => {
+    const test = await setup();
+    const output = join(test.where.root, 'notice.json');
+    const script = `
+      import { writeFileSync } from 'node:fs';
+      import { Schema } from 'effect';
+      import { Rpc } from 'effect/rpc';
+      import { definePlugin, makeHandler, makeWatchAction, readPlugins } from './src/plugin.ts';
+      import { engine } from './src/requests.ts';
+      import { PolicyMatch } from './src/result.ts';
+      import { serving } from './src/run/served.ts';
+      const [data, output, phase] = process.argv.slice(1);
+      const request = Rpc.make('budget.matched', { payload: { input: Schema.Struct({ cap: Schema.Finite }), match: PolicyMatch } });
+      const plugins = await readPlugins([definePlugin({ name: 'observer', handlers: makeHandler(request, async notice => {
+        writeFileSync(output, JSON.stringify(notice));
+        setTimeout(() => process.exit(0), 10);
+      }) })]);
+      serving.set('restart', { name: 'restart', data, graph: {}, tracker: 'folder', drive: async () => [] });
+      const { call } = plugins.openRequests('observer', { data, env: {} });
+      await call(engine.setWatch, { id: 'run-7', instance: 'restart', key: 'note',
+        when: { measure: { op: 'last', of: ['data.spent'] }, comparison: 'atLeast', value: 1 },
+        action: makeWatchAction(request, { cap: 1 }, { waitMs: 100, maxWaitMs: 500 }) });
+      if (phase === 'accept') {
+        await call(engine.writeTrace, { id: 'run-7', instance: 'restart', data: { spent: 1 } });
+        process.exit(0);
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      process.exit(2);
+    `;
+    const execute = (phase: string) =>
+      execFileSync(process.execPath, ['--input-type=module', '-e', script, test.where.data, output, phase], {
+        cwd: process.cwd(),
+        env: { ...process.env, NODE_OPTIONS: '' },
+        timeout: 10000,
+      });
+    execute('accept');
+    const saved = JSON.parse(readFileSync(join(test.where.data, 'run-7', 'watches.json'), 'utf8'));
+    execute('recover');
+    expect(JSON.parse(readFileSync(output, 'utf8')).match.id).toBe(saved[0].notice.id);
+  });
+
+  it('retries the saved match identity after failure', async () => {
+    const test = await observe();
+    test.fail();
+    await test.register();
+    await test.sample(1);
+    await vi.waitFor(() => expect(test.notices).toHaveLength(1), { timeout: 2500 });
+    expect(test.notices[0]!.match.sequence).toBe(1);
+  });
+
+  it('refuses invalid debounce bounds', async () => {
+    const test = await observe();
+    await expect(test.register({ waitMs: 100, maxWaitMs: 50 })).rejects.toThrow('maxWaitMs');
   });
 });

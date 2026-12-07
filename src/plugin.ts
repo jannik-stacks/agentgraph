@@ -53,7 +53,7 @@ export const readPluginHost = (env: Record<string, readonly string[]>) =>
 
 export { PositiveInt } from './event.ts';
 export type { PluginContext, PluginFiles, RunnerHost, CliHost, CliVerb } from './define.ts';
-export { type RequestContext, type RequestHost, definePlugin, makeHandler } from './define.ts';
+export { type RequestContext, type RequestHost, definePlugin, makeHandler, makeWatchAction } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
 export { ReadEvents } from './plugins/requests.ts';
 export {
@@ -72,7 +72,7 @@ export type { Event, EventCall, Move, Issue };
 type Trigger = { settingsSchema: KeyClaim['schema'] };
 export { PageData, type PageHost, type PageView } from './page.ts';
 export { sumHumanInteractions } from './plugins/interactions.ts';
-export { spendMeasures } from './result.ts';
+export { PolicyMatch, PolicyWatch, spendMeasures } from './result.ts';
 export { pickReadyEvents, pollEach, pollEvery, repeatPass, takeEachOnce } from './plugins/poll.ts';
 
 export type AuthRequest = Pick<IncomingMessage, 'headers'> & { url: URL; form?: URLSearchParams };
