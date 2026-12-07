@@ -640,7 +640,7 @@ The target already has `session.finish`'s rejected reason, stopped state with `w
 | A copy received by GitHub or another plugin | That plugin chooses where to put it, whether to retain it and how to retry its own later publication. |
 | Run trace and check records | Durable engine data, separate from runner files. Transfer metadata in a trace does not promise that the original file bytes remain available. |
 
-**Example.** A screenshot lives in the runner as `empty-login.png`. The GitHub plugin needs its bytes for a comment. The engine routes them if needed; once the plugin has received them, it can release its transfer copy. The runner's original and any plugin copy follow their respective owners' policies.
+**Example.** A screenshot lives in the runner as `empty-login.png`. The GitHub plugin needs its bytes for a comment. The engine routes them if needed; once the plugin has received them, the engine releases its transfer copy. The runner's original and any plugin copy follow their respective owners' policies.
 
 ```ts
 const screenshotBytes = await readScreenshotFromWorkspace(workspace, 'empty-login.png');
