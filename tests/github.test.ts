@@ -347,7 +347,7 @@ const readForkToken = (token: string) =>
 const readForkTracker = (forkName: string) =>
   withEnv({ AGENTGRAPH_APP_ID: app.id, AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_FORK: forkName }, () =>
     github()
-      .handles!['tracker.read']!.hook(undefined, { repo: 'o/r', env: {} } as never)
+      .handles!['tracker.read']!.hook(undefined, { repo: 'o/r', env: {}, files: { dir: tmp('github-fork') } } as never)
       .catch((e: Error) => e.message)
   );
 
@@ -737,6 +737,40 @@ describe('githubTracker', () => {
     expect(reads.every(c => c.headers.get('authorization') === 'Bearer tok')).toBe(true);
   });
 
+  it('signs with App B from the instance file while App A is in the shell', async () => {
+    const shell = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const dir = tmp('github-app-pairs');
+    const key = join(dir, 'app.pem');
+    const file = join(dir, 'app.env');
+    writeFileSync(key, privateKey);
+    writeFileSync(file, `AGENTGRAPH_APP_ID=42003\nAGENTGRAPH_APP_KEY_FILE=${key}\n`);
+    const f = fake({});
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    try {
+      await withEnv({ AGENTGRAPH_APP_ID: '42004', AGENTGRAPH_APP_KEY: shell.privateKey }, () =>
+        github().handles!['checkout.token']!.hook(undefined, {
+          repo: 'o/r',
+          env: { AGENTGRAPH_APP_ENV: Redacted.make(file) },
+        } as never)
+      );
+      const jwt = f.calls
+        .find(c => c.path.endsWith('/access_tokens'))!
+        .headers.get('authorization')!
+        .slice(7);
+      const [header, claims, signature] = jwt.split('.') as [string, string, string];
+      expect(JSON.parse(Buffer.from(claims, 'base64url').toString()).iss).toBe('42003');
+      expect(verify('sha256', Buffer.from(`${header}.${claims}`), publicKey, Buffer.from(signature, 'base64url'))).toBe(
+        true
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('keeps tokens and conditional reads across passes, renewed session credentials and setups', async () => {
     let served = 0;
     const f = fake({
@@ -746,7 +780,7 @@ describe('githubTracker', () => {
           : { body: [issue(++served)], headers: { etag: '"v1"' } },
     });
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
-    vi.stubEnv('AGENTGRAPH_APP_ID', app.id);
+    vi.stubEnv('AGENTGRAPH_APP_ID', '42001');
     vi.stubEnv('AGENTGRAPH_APP_KEY', privateKey);
     try {
       const make = makeProductionLayers();
@@ -757,7 +791,7 @@ describe('githubTracker', () => {
             ConfigProvider.fromEnv({
               env: Object.fromEntries([
                 ['AGENTGRAPH_REPO', app.repo],
-                ['AGENTGRAPH_APP_ID', app.id],
+                ['AGENTGRAPH_APP_ID', '42001'],
                 ['AGENTGRAPH_APP_KEY', privateKey],
                 ['AGENTGRAPH_TRUST', 'alice'],
                 ['AGENTGRAPH_DATA', tmp('github-layers')],
@@ -774,7 +808,7 @@ describe('githubTracker', () => {
       const second = await Effect.runPromise(
         Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }, registry))
       );
-      vi.stubEnv('AGENTGRAPH_APP_ID', '43');
+      vi.stubEnv('AGENTGRAPH_APP_ID', '42002');
       await Effect.runPromise(Effect.provide(list, make(configured, registry)));
       await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured, registry)));
       expect(second).toEqual(first);

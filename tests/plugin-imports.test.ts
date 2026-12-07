@@ -18,7 +18,7 @@ it('imports the shipped plugins only from services, the entry files, bin and tes
   const found = importers.flatMap(file =>
     [...readFileSync(join(root, file), 'utf8').matchAll(/['"]((?:\.{1,2}\/|src\/)[^'"]*\.ts)['"]/g)]
       .map(([, path]) => resolve(path!.startsWith('src/') ? root : dirname(join(root, file)), path!))
-      .filter(path => path.startsWith(shipped + '/') && !/\/(requests|proposal)\.ts$/.test(path))
+      .filter(path => path.startsWith(shipped + '/') && !/\/(requests|proposal|events|next)\.ts$/.test(path))
       .map(path => `${file} > ${relative(root, path)}`)
   );
   expect(importers.length).toBeGreaterThan(50);

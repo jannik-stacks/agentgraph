@@ -133,13 +133,15 @@ const formatFiledIssues = (listing: readonly Issue[], source: number) => {
     : undefined;
 };
 
-const formatRemark = (m: Event) =>
-  m.comment?.path
+const formatRemark = (m: Event) => {
+  const key = formatEventKey(m.on ?? m.issue, m.comment?.id || m.id);
+  return m.comment?.path
     ? formatEventLine({
         ...m,
-        comment: { ...m.comment, under: formatEventKey(m.on ?? m.issue, m.comment?.id || m.id) },
+        comment: { ...m.comment, under: key },
       })
-    : `id ${formatEventKey(m.on ?? m.issue, m.comment?.id || m.id)}, ${formatEventLine(m)}`;
+    : `id ${key}, ${formatEventLine(m)}`;
+};
 
 type Gain = NonNullable<Rpc.Payload<typeof ReadContext>['gain']>;
 

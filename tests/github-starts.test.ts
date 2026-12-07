@@ -502,9 +502,16 @@ describe('github starts', () => {
     const host = { data: tmp('github-labels-data'), env: {} };
     const data = tmp('github-labels-instance');
     const file = join(data, 'app.env');
+    const keyFile = join(data, 'app.pem');
+    const secretFile = join(data, 'secret');
+    writeFileSync(keyFile, privateKey);
+    writeFileSync(secretFile, secret);
+    vi.stubEnv('AGENTGRAPH_APP_ID', '41');
+    vi.stubEnv('AGENTGRAPH_APP_KEY', 'shell-app-key');
+    vi.stubEnv('AGENTGRAPH_APP_WEBHOOK_SECRET', 'shell-app-secret');
     writeFileSync(
       file,
-      `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY="${privateKey}"\nAGENTGRAPH_APP_WEBHOOK_SECRET=${secret}\n`
+      `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY_FILE=${keyFile}\nAGENTGRAPH_APP_WEBHOOK_SECRET_FILE=${secretFile}\n`
     );
     await registry
       .openRequests('engine', { data, repo: 'o/r', env: { AGENTGRAPH_APP_ENV: file }, tracker: { plugin: 'github' } })
@@ -518,6 +525,8 @@ describe('github starts', () => {
     const labeled = () => github.calls.findIndex(c => c.includes('/issues/5/labels'));
     await vi.waitFor(() => expect(labeled()).toBeGreaterThan(-1), { timeout: 4000 });
     expect(github.calls.indexOf('GET /repos/o/r/issues/events')).toBeLessThan(labeled());
+    expect(await sendWebhook(Number(env.AGENTGRAPH_TEST_LISTEN), 'o/r')).toBe(202);
+    expect(await sendWebhook(Number(env.AGENTGRAPH_TEST_LISTEN), 'o/r', 'shell-app-secret')).toBe(401);
   });
 
   it.each([

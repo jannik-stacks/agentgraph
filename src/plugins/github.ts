@@ -1517,14 +1517,12 @@ const readAppFile = ({ data, env }: AppHost) =>
       : undefined;
 
 const readOwnEnv = (file = process.env.AGENTGRAPH_APP_ENV) => {
-  const vars: Record<string, string | undefined> = {
-    ...process.env,
-    ...(file && parseEnv(readOnce(file))),
-  };
+  const vars = file ? parseEnv(readOnce(file)) : {};
   return Object.fromEntries(
     ownEnv.flatMap(name => {
-      const file = vars[`${name}_FILE`];
-      const value = vars[name] || (file && readOnce(file));
+      const path = vars[`${name}_FILE`];
+      const fallback = process.env[`${name}_FILE`];
+      const value = vars[name] || (path && readOnce(path)) || process.env[name] || (fallback && readOnce(fallback));
       return value ? [[name, Redacted.make(value)]] : [];
     })
   );

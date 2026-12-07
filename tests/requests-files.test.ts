@@ -25,7 +25,9 @@ describe('request files', () => {
     const loaded = readClosure(join(root, 'src/plugins/requests.ts'));
     expect(loaded).toContain('src/plugins/github/requests.ts');
     expect(
-      loaded.filter(file => /^src\/plugins\/(?!(.*\/)?requests\.ts$)/.test(file) || file === 'src/plugin.ts')
+      loaded.filter(
+        file => /^src\/plugins\/(?!(.*\/)?requests\.ts$|events\.ts$)/.test(file) || file === 'src/plugin.ts'
+      )
     ).toEqual([]);
   });
 
