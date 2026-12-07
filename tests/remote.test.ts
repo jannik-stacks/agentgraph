@@ -153,6 +153,15 @@ describe('remote sandbox', () => {
     expect(exit).toEqual(Exit.succeed(['one', 'two', 'three', { code: 3 }]));
   });
 
+  it.each([{ memory: '8g' }, { cpus: 4 }])('refuses command limits the box cannot enforce: %j', async limits => {
+    const before = server.runs.length;
+    const exit = await use(layer(), s =>
+      Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'true', { limits })))
+    );
+    expect(JSON.stringify(exit)).toContain('a box cannot enforce memory or cpus limits');
+    expect(server.runs.slice(before)).toEqual([]);
+  });
+
   it('brings the session home, the graph and the input to the box, on the network of its graph', async () => {
     const graph = tmp('graph');
     writeFileSync(join(graph, 'rules.md'), 'rules\n');

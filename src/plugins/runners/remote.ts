@@ -182,6 +182,8 @@ export const makeBoxRunner = (
           const lines = (c: SandboxCommand): Stream.Stream<string | Pick<CommandExit, 'code'>, SandboxError> =>
             Stream.unwrap(
               Effect.gen(function* () {
+                if (c.limits?.memory !== undefined || c.limits?.cpus !== undefined)
+                  return yield* makeInfraError('a box cannot enforce memory or cpus limits');
                 const path = c.home;
                 const home = path
                   ? yield* Effect.gen(function* () {
