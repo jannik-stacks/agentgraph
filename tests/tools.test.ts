@@ -5,7 +5,9 @@ import { readLocalHttp } from './doubles/http.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { rmSync } from 'node:fs';
 import { Effect, Schema } from 'effect';
-import { serveTestTool, tmp } from './kit.ts';
+import { makeIssueSubject, makeRun, serveTestTool, tmp } from './kit.ts';
+import { readPlugins } from '../src/plugin.ts';
+import { makeProcessArgs } from '../src/serve.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { startTools } from '../src/tools.ts';
 
@@ -492,6 +494,119 @@ it('uploads binary files through the authenticated session route and reads copie
       },
     }),
   ]);
+});
+
+it('delivers an uploaded image to a served tool before recording its receipt', async () => {
+  const dir = tmp('served-file');
+  directories.push(dir);
+  const registry = await readPlugins(
+    [],
+    { './tooled.ts': { container: true } },
+    {
+      dir: new URL('./fixtures/remote/', import.meta.url).pathname,
+      launch: makeProcessArgs,
+      data: dir,
+    }
+  );
+  const trace: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
+  let rejectReceipt = false;
+  const endpoint = await startTools(
+    { image: registry.tools['tooled.image']! },
+    {
+      run: { id: 'r1' },
+      open: (plugin, operation, signal) => {
+        const host = registry.openRequests(plugin, { data: dir, env: {} }, signal, undefined, operation);
+        return {
+          ...host,
+          send: (tag, digest, input, signal) =>
+            tag === 'run.read'
+              ? Promise.resolve({ run: makeRun({ id: 'r1', subject: makeIssueSubject(7) }) })
+              : host.send!(tag, digest, input, signal),
+        };
+      },
+    },
+    event => {
+      if (rejectReceipt && event.name === 'file_read') throw new Error('receipt unavailable');
+      trace.push(event);
+    },
+    {
+      save: (bytes, signal) =>
+        Effect.runPromise(
+          Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(dir)))
+        ),
+      session: 's1',
+    }
+  );
+  endpoints.push(endpoint);
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+  const put = await readLocalHttp(`${endpoint.url}/files`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${endpoint.secret}` },
+    body: bytes,
+  });
+  const ref = await put.text();
+  const response = await readLocalHttp(endpoint.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${endpoint.secret}`,
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'image', arguments: { query: ref } },
+    }),
+  });
+  expect(await response.json()).toMatchObject({
+    result: { isError: false, content: [{ text: JSON.stringify({ type: 'image/png', bytes: [...bytes] }) }] },
+  });
+  expect(trace.filter(event => event.name.startsWith('file_')).map(event => event.name)).toEqual([
+    'file_put',
+    'file_read',
+  ]);
+  rejectReceipt = true;
+  const second = await readLocalHttp(`${endpoint.url}/files`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${endpoint.secret}` },
+    body: bytes,
+  });
+  const failedRef = await second.text();
+  const failed = await readLocalHttp(endpoint.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${endpoint.secret}`,
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'image', arguments: { query: failedRef } },
+    }),
+  });
+  expect(await failed.json()).toMatchObject({ result: { isError: true } });
+  expect(trace.filter(event => event.name === 'file_read')).toHaveLength(1);
+  rejectReceipt = false;
+  const retry = await readLocalHttp(endpoint.url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${endpoint.secret}`,
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'image', arguments: { query: failedRef } },
+    }),
+  });
+  expect(await retry.json()).toMatchObject({
+    result: { isError: true, content: [{ text: expect.stringContaining('unknown, expired or outside this session') }] },
+  });
 });
 
 it('counts binary chunks before a lying Content-Length finishes', async () => {

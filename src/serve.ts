@@ -292,7 +292,13 @@ type GroupSpec = {
   stopMs: number;
 };
 
-export const callRoutes = { call: {}, 'call.stream': { stream: true }, claim: {} } as const;
+export const callRoutes = {
+  call: {},
+  'call.stream': { stream: true },
+  claim: {},
+  'file.read': {},
+  'file.received': {},
+} as const;
 
 const openGroup = async (
   spec: GroupSpec,
@@ -360,6 +366,7 @@ const openGroup = async (
     );
     const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
     const calls = new Map<string, RequestHost>();
+    const transfers = new Map<string, Map<string, { received: () => Promise<void>; discard: () => void }>>();
     const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
       const { plugin, tag, digest, input } = payload as Record<'plugin' | 'tag' | 'digest', string> & {
         input: unknown;
@@ -373,12 +380,48 @@ const openGroup = async (
       const { at, name, key, step } = payload as Record<'name' | 'key', string> & { at: KeyLocation; step?: string };
       return calls.get(headers[callHeader] ?? '')?.claim?.(at, name, key, step);
     };
-    const called = makeWireHandler({ call: { run }, 'call.stream': { stream: true, run }, claim: { run: claim } });
+    const read = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const call = headers[callHeader] ?? '';
+      const host = calls.get(call);
+      const prepare = (
+        host?.readFile as
+          | (NonNullable<RequestHost['readFile']> & {
+              prepare?: (
+                ref: string
+              ) => Promise<{ bytes: Uint8Array; type: string; received: () => Promise<void>; discard: () => void }>;
+            })
+          | undefined
+      )?.prepare;
+      if (!prepare || typeof payload !== 'string') throw new Error('file read is unavailable');
+      const file = await prepare(payload);
+      if (!calls.has(call)) {
+        file.discard();
+        throw new Error('file call ended');
+      }
+      const held = transfers.get(call) ?? new Map();
+      transfers.set(call, held);
+      held.set(payload, file);
+      return { type: file.type, base64: Buffer.from(file.bytes).toString('base64') };
+    };
+    const received = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const held = transfers.get(headers[callHeader] ?? '');
+      const file = typeof payload === 'string' ? held?.get(payload) : undefined;
+      if (!file) throw new Error('unknown file transfer');
+      await file.received();
+      held!.delete(payload as string);
+    };
+    const called = makeWireHandler({
+      call: { run },
+      'call.stream': { stream: true, run },
+      claim: { run: claim },
+      'file.read': { run: read },
+      'file.received': { run: received },
+    });
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
     const crashed = exited.then(() => running.has(sockets));
     void exited.then(() => (server.close(), close()));
-    return { descriptions, calls, call: plugin.call, crashed };
+    return { descriptions, calls, transfers, call: plugin.call, crashed };
   } catch (error) {
     await close();
     throw error;
@@ -408,7 +451,11 @@ const makeServedPlugin = (
         key: host.key,
       };
       const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
-      return group.call(`${name}/${tag}`, payload, headers, host.signal, () => group.calls.delete(call));
+      return group.call(`${name}/${tag}`, payload, headers, host.signal, () => {
+        group.calls.delete(call);
+        for (const file of group.transfers.get(call)?.values() ?? []) file.discard();
+        group.transfers.delete(call);
+      });
     };
   const on = Record.fromEntries(
     Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
