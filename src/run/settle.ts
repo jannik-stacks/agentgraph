@@ -116,12 +116,9 @@ export const getOperationKey = (run: Run, issue: number, proposal: typeof Draft.
   );
 
 const writeApplied = (run: Run, issue: number, key: string, applied: Applied) =>
-  Effect.flatMap(Store, store => {
+  Effect.flatMap(Store, s => {
     const recorded = { ...applied, operation: key, issue };
-    return Effect.as(
-      store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied: recorded }),
-      recorded
-    );
+    return Effect.as(s.trace(run.id, { at: new Date().toISOString(), step: run.step, applied: recorded }), recorded);
   });
 
 export const readApplied = (run: Run) =>
@@ -170,12 +167,13 @@ export const writeProposals = (
     let thrown: TrackerError | undefined;
     for (const [i, p] of pushes.entries()) {
       const key = getOperationKey(run, n, p, `land:${i}`, checkout?.tree);
-      const write = Effect.catchTag(writeOnce(run, n, key, writeSubject(n, p, checkout?.work)), 'TrackerError', e => {
+      const write = writeSubject(run.subject, p, checkout?.work);
+      const sent = Effect.catchTag(writeOnce(run, n, key, write), 'TrackerError', e => {
         thrown = e;
         return Effect.succeed<Applied>({ proposal: p, ok: false, reason: e.message });
       });
       pushed.push(
-        pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* write
+        pushed.some(a => !a.ok) ? { proposal: p, ok: false, reason: 'push failed; not applied' } : yield* sent
       );
     }
     const writes = plan.map((w, i) => ({
@@ -196,7 +194,7 @@ export const writeProposals = (
     const link = (yield* currentRunLinkRef) ?? { run: run.id, step: run.step };
     const sent =
       writes.length > 0
-        ? yield* runSubjectRequest(SettleSubject, n, {
+        ? yield* runSubjectRequest(SettleSubject, run.subject, {
             writes,
             traced,
             link,

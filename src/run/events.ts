@@ -1,6 +1,6 @@
 import type { Rpc } from 'effect/rpc';
 import { Effect, Option, Schema, Stream, Struct } from 'effect';
-import { formatEventKey, readIssueNumber, type VerbCall } from '../event.ts';
+import { formatEventKey, makeSubject, readIssueNumber, type VerbCall } from '../event.ts';
 import { type Issue, type Event, findBranchPull } from '../plugins/events.ts';
 import { type RequestHost, readPluginHost } from '../plugin.ts';
 import { type Requests, SessionResult } from '../requests.ts';
@@ -159,7 +159,7 @@ export const readHooks = (graph: Graph) =>
     const runPromise = Effect.runPromiseWith(yield* Effect.context<Subjects | Store>());
     const write = (run: Run, issue: number, proposal: typeof Draft.Type) =>
       Effect.gen(function* () {
-        const applied = yield* writeSubject(issue, proposal);
+        const applied = yield* writeSubject(makeSubject(run.subject, issue), proposal);
         yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
         return applied;
       }).pipe(

@@ -30,9 +30,8 @@ export const moveSavedWork = (made: Checkout, own: string, run: Run) =>
   Effect.gen(function* () {
     const saved = yield* (yield* Sandbox).readSavedWork({ work: made });
     if (!saved) return run;
-    const n = readIssueNumber(run.subject);
     const applied = yield* writeSubject(
-      n,
+      run.subject,
       { kind: 'rebase', branch: own, from: saved.from, onto: made.head ?? made.base, head: saved.head },
       made
     );
@@ -97,9 +96,9 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       title: p.title,
       body: p.body.replace(/^Stacks on #\d+\.?\s*/gim, to.pull === undefined ? '' : `Stacks on #${to.pull}\n\n`),
     }));
-    const done = yield* Effect.forEach([...rebase, ...retarget], p =>
-      writeSubject(readIssueNumber(run.subject), p, work)
-    ).pipe(useRunLink(run));
+    const done = yield* Effect.forEach([...rebase, ...retarget], p => writeSubject(run.subject, p, work)).pipe(
+      useRunLink(run)
+    );
     yield* writeAppliedTrace(run.id, run.step, done);
     if (landed && done.some(a => !a.ok)) return;
     const failed = done.find(a => !a.ok && a.proposal.kind === 'rebase');
@@ -193,7 +192,7 @@ const follow = (w: Workflow, given: Run, graph: Graph, pull: NonNullable<Issue['
       const applied: Applied =
         files.length > 0
           ? { proposal, ok: false, reason: `conflicts in ${files.join(', ')}` }
-          : yield* writeSubject(readIssueNumber(run.subject), proposal, work);
+          : yield* writeSubject(run.subject, proposal, work);
       yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
       if (!applied.ok && tried === 0 && handled) {
         const why = [

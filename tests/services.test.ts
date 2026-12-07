@@ -13,12 +13,21 @@ import {
   readHostSettings,
   settings,
 } from '../src/services.ts';
-import { findSubjects, ReadSubject, Subjects } from '../src/subjects.ts';
+import {
+  findSubjects,
+  ReadSubject,
+  Subjects,
+  makeSubjectsLayer,
+  SettleSubject,
+  WriteSubject,
+} from '../src/subjects.ts';
 import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
 import { fileStore } from '../src/store.ts';
-import { readIssueWithPull } from '../src/run/events.ts';
-import { fresh, w, world } from './world.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { writeProposals } from '../src/run/settle.ts';
+import { readHooks, readIssueWithPull } from '../src/run/events.ts';
+import { fresh, graph, w, world } from './world.ts';
 import { git, makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
@@ -304,4 +313,49 @@ it('sends tracker writes and instances.changed to the git group settings.yaml na
   const setup = await makeTrackerSetup(s);
   expect(countServedGit()).toBe(before + 1);
   await setup.instancesChanged.git!({ instances: [] });
+});
+
+it.each(['hook', 'push', 'settle'])('refuses a %s write after switching trackers', async mode => {
+  const where = world();
+  const write = vi.fn(async () => {
+    throw new Error('reached the new tracker');
+  });
+  const registry = await readPlugins([
+    definePlugin({ name: 'observer', hooks: { 'status.changed': async () => undefined } }),
+    definePlugin({
+      name: 'current',
+      handles: [ReadSubject, WriteSubject, SettleSubject],
+      hooks: { 'subject.read': write, 'subject.write': write, 'subject.settle': write },
+    }),
+  ]);
+  const run = { ...fresh(), subject: { plugin: 'previous', id: '7' } };
+  const proposal = { kind: 'comment', body: 'hello' } as const;
+  const layer = Layer.merge(
+    fileStore(where.data),
+    makeSubjectsLayer(
+      { plugin: 'current' },
+      (subject, operation) =>
+        registry.openRequests('engine', { data: where.data, env: {} }, undefined, subject, operation),
+      request => registry.handlers.has(request._tag)
+    )
+  );
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      if (mode === 'hook') {
+        const [hook] = yield* readHooks({ ...graph, registry });
+        return yield* Effect.promise(() =>
+          hook!.context(run, new AbortController().signal, [8], {}).write(8, proposal)
+        );
+      }
+      return yield* Effect.flip(
+        writeProposals(
+          run,
+          mode === 'push' ? [{ kind: 'push', branch: 'topic', message: 'hello' }] : [],
+          mode === 'settle' ? [{ proposal }] : []
+        )
+      );
+    }).pipe(Effect.provide(layer))
+  );
+  expect(JSON.stringify(result)).toContain('subject owned by plugin previous, which plugin current does not own');
+  expect(write).not.toHaveBeenCalled();
 });

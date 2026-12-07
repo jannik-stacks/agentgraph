@@ -232,10 +232,13 @@ export const makeSubjectsLayer = (
 
 export const runSubjectRequest = <R extends PluginRequest>(
   request: R,
-  issue: number,
+  n: Subject | number,
   payload: Rpc.Payload<R>,
   operation?: string
-) => Effect.flatMap(Subjects, s => s.send(request, payload, makeSubject(s.tracker, issue), operation));
+) =>
+  Effect.flatMap(Subjects, s =>
+    s.send(request, payload, typeof n === 'number' ? makeSubject(s.tracker, n) : n, operation)
+  );
 
 export const readContext = (subject: Subject, payload: Rpc.Payload<typeof ReadContext>) =>
   Effect.flatMap(Subjects, s => s.send(ReadContext, payload, subject));
@@ -282,7 +285,7 @@ export const makeOpenListing = (landed: Effect.Effect<void> = Effect.void) =>
     return { listing, cached };
   });
 
-export const writeSubject = (issue: number, proposal: typeof Draft.Type, work?: Checkout) =>
+export const writeSubject = (issue: Subject | number, proposal: typeof Draft.Type, work?: Checkout) =>
   Effect.flatMap(currentRunLinkRef, link => {
     const write = Effect.map(
       runSubjectRequest(WriteSubject, issue, {

@@ -8,7 +8,7 @@ import {
   writeSubject,
   type TrackerError,
 } from '../subjects.ts';
-import { type VerbCall, isRunOn, isSameSubject, formatEventKey } from '../event.ts';
+import { type VerbCall, isRunOn, isSameSubject, formatEventKey, makeSubject } from '../event.ts';
 import { findBranchPull } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store, readLockedRun, type StoreError } from '../store.ts';
@@ -141,7 +141,7 @@ const writeRefusals = (run: Run, comments: readonly VerbCall[], why: string) =>
       const place = m.on ?? m.issue ?? 0;
       const op = getReplyKey(run.id, formatEventKey(place, m.input.comment || m.id), 'refuse');
       const refusal = { kind: 'refuse', why, ...(m.input.comment && { comment: m.input.comment }) };
-      const posted = yield* writeOnce(run, place, op, writeSubject(place, refusal)).pipe(
+      const posted = yield* writeOnce(run, place, op, writeSubject(makeSubject(run.subject, place), refusal)).pipe(
         useRunLink(run),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logWarning(`refusal for run ${run.id}`, e), undefined))
       );
