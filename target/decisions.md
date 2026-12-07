@@ -407,13 +407,43 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 ### D8. How does a plugin pause a run and let it go again?
 
-**Status.** Direction approved: plugins own policy; the engine evaluates measurements and applies a matched gate.
+**Decision.** Plugins register numeric comparisons; the engine evaluates them. Each owned key can be replaced or removed without changing another plugin's gates. Comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`.
 
-**Built.** The first gate packet is integrated at `8e67aaf2`; 53 focused tests cover it.
+**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Matched handler delivery now retains crossings across batched records and restart, with stable retry identities. The first gate packet passed the full combined check; notification replay has 29 focused tests and is undergoing combined validation.
 
-**In progress.** Handler debounce and delivery-replay work is underway, not built. D21's budget plugin and shared cross-run observation seams are also in progress.
+The runtime uses existing measure selectors. A plugin can install this immediate gate through its authenticated request context:
 
-**Still open.** Exact public names and the full combined runtime proof. Delivery replay and D21 aggregation must not be described as built. [D56](#d56) remains a separate handler-declaration choice.
+```ts
+const spending = { op: 'sum', of: ['sessionEvent.usd', 'usd'] } as const;
+const when = { measure: spending, comparison: 'atLeast', value: 40 } as const;
+
+const gate = await call(engine.setWatch, {
+  id: runId,
+  key: 'budget',
+  when,
+  action: { kind: 'command', command: 'session.wait', why: 'Run budget reached' },
+});
+```
+
+A separate reporting handler can debounce its notifications. `budgetReached` is an ordinary registered plugin request; `makeWatchAction` supplies its validated request identity.
+
+```ts
+await call(engine.setWatch, {
+  id: runId,
+  key: 'budget-notice',
+  when,
+  action: makeWatchAction(budgetReached, { cap: 40 }, {
+    waitMs: 100,
+    maxWaitMs: 1000,
+  }),
+});
+
+await call(engine.removeWatch, { id: runId, key: 'budget', revision: gate.revision });
+```
+
+The quiet period restarts on updates, but delivery cannot move beyond the maximum wait from the first crossing. Brief crossings retain their evidence. Gate evaluation and direct waits are never debounced. Removing a gate clears only that owner's key; admission still checks all other gates and human waits. Callbacks run outside the run lock and must tolerate retry.
+
+**Remaining.** Instance-wide published measures and daily/weekly budgets are being implemented under [D21](#d21). Those are not proved by the per-run packet. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
 
 ---
 
@@ -570,7 +600,7 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 **Built.** Served-byte delivery, temporary retention and receiver receipts are integrated at `f91ae9b9`. The focused suites report 88 delivery tests and 43 receipt checks.
 
-**Remaining.** Combined runtime validation is running at `54c5cf79` and is not green. Keep the receiver's retained copy and the runner's original separate from the engine's temporary transfer bytes.
+**Validation.** The combined check at `54c5cf79` passed: 3,359 tests, static checks and the Studio build. The receiver's retained copy and runner's original remain separate from temporary engine transfer bytes.
 
 ---
 
@@ -977,20 +1007,26 @@ yield* store.lock(String(p.issue), 'issues').pipe(
 
 ### Move 5. Links and setup come from the integration
 
-**Status.** Decided, no feature changes.
+**Decision.** Integrations own item interpretation, link parsing and setup. The engine may store generic display facts on a run; Studio renders labels, values and optional links without understanding GitHub.
 
-**The situation.** Studio shows a link for each run's item, and lets someone paste a GitHub comment link to find its run. The CLI has a GitHub App setup command. All of that only makes sense for GitHub.
-
-**Today.** Studio itself knows the shape of GitHub comment links. [studio/src/runs/locate.ts:11-12](../studio/src/runs/locate.ts#L11) GitHub App setup lives in the engine's CLI. [bin/setup-app.ts:58](../bin/setup-app.ts#L58)
+**Built.** `engine.setRunMetadata` replaces the authenticated caller's display namespace in `run.json`. Other plugins' entries stay unchanged. Values are bounded plain text with optional HTTP(S) links. Studio's run page renders them generically. The focused dispatch, persistence and namespace-isolation test passes; combined validation is running.
 
 ```ts
-const { gh } = yield* Schema.decodeUnknownEffect(Query)(input);
-const id = /(?:#discussion_r|#issuecomment-|#r|^)(\d+)$/.exec(gh)?.[1];
+await call(engine.setRunMetadata, {
+  id: runId,
+  metadata: {
+    issue: {
+      label: 'Issue',
+      value: '#32',
+      url: 'https://github.com/example/project/issues/32',
+    },
+  },
+});
 ```
 
-**Example.** A reviewer pastes `https://github.com/acme/mono/pull/12#discussion_r42` into Studio. Studio asks the plugins whether one of them knows this link. The GitHub plugin answers with run 31 and step `review`. With the folder tracker, a pasted path `issues/7` works the same way.
+Here `issue` is a GitHub plugin's private display key. Engine behavior never reads it. Ownership and parent relationships remain explicit fields; retries, receipts and other private state stay with the plugin. A busy run refuses the metadata update so the plugin can retry.
 
-**Decision.** Each integration supplies the title and link of its items, reads its own links, and brings its own setup command (D6). Studio and the CLI contain no GitHub knowledge.
+**Remaining.** Plugins still need to publish their own display entries. GitHub link parsing in Studio and App setup in the CLI still need moving behind the integration; generic metadata alone does not complete that migration. [Current metadata API](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/runs.md#caller-data).
 
 ---
 
