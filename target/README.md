@@ -304,6 +304,7 @@ An engine-managed Studio could use the existing process or container transport a
 | Decided ([U7](unsures.md#execution-and-storage)) | Workspace | The original runner handles commands, file access and close. A reader resumes output after its last saved position and receives one exit. Close uses a fresh cleanup signal after success, failure or cancellation. |
 | Decided ([D9](decisions.md#d9)) | Recovery after acceptance | Plugins choose external policy and save their handoff. The engine saves accepted input, work identity, progress and completed transitions before effects or acknowledgement. After a crash it resumes or safely retries that work. A checks-only request never becomes another agent attempt. |
 | Decided, verification pending ([D10](decisions.md#d10)) | Workspace without Git | The engine owns workspace lifecycle and execution. Plugins prepare and preserve their own inputs, outputs and version state. Plain files, Git and another VCS must prove recovery through the runner seams. |
+| Decided ([D18](decisions.md#d18)) | Workflow version | Save the starting definition and its hash while a run needs them. Recovery uses that definition. Workflow edits require a full process restart; no hot reload. A manual restart can deliberately adopt a new version. |
 
 <a id="read-the-examples"></a>
 

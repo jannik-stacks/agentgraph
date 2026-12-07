@@ -1495,7 +1495,7 @@ A version identifies the graph used to produce a check entry. The engine saves t
 { version: string }
 ```
 
-Pinning a workflow would require a recoverable identity for its original files.
+[D18](decisions.md#d18) requires a saved starting definition and content hash that remain recoverable after process restart. A check's version field alone is not that saved definition; the target run pin still needs to be represented.
 
 Today [src/record.ts:202](../src/record.ts#L202). Target **changes**.
 

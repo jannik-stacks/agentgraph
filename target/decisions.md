@@ -662,23 +662,17 @@ These descriptive functions illustrate the flow, not accepted SDK exports. Deliv
 
 ### D18. A workflow changes while a run waits. Which version does the run follow?
 
-**Status.** Decided by you: a run follows the workflow it started with.
+**Status.** Decided by you: a run keeps the definition it started with, including after an engine restart. Workflow edits require a full process restart; no workflow hot reload.
 
-**The situation.** Runs can wait for days for a review. Meanwhile, someone edits the workflow, for example to change where a requested change sends the run.
+**Today.** The runtime saves workflow files as a Git tree when work first opens its workspace, but never reads that saved tree to drive the run. The loop reloads the current graph on later passes. [saved graph](../src/run/steps.ts#L106), [current loading](../bin/run.ts)
 
-**Today.** When a run first starts work, it saves a copy of the workflow files. [src/run/steps.ts:106-119](../src/run/steps.ts#L106) But nothing ever reads that copy back: when the engine picks the run's next step, it uses the workflow as it is loaded now. [src/folder.ts:413](../src/folder.ts#L413)
+**Example.** Run 31 waits for review. Its saved workflow sends requested changes back to `build`. The operator edits that route to `draft` and restarts the engine. Run 31 still returns to `build`; new runs use `draft`. A deliberate manual restart can adopt the new definition, but ordinary recovery never does so silently.
 
-```ts
-export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
-  run.minutes === undefined ? graph : { ...graph, limits: { ...graph.limits, minutes: run.minutes } };
-```
+**Decision.** Load the configured graph once per process. When accepting a new run, save its workflow definition and a content hash, then reference that saved version throughout the run. Keep the saved content in engine data while runs need it, or use an immutable source that can retrieve exactly that content. Git can supply it, but is optional under [D10](#d10). A hash identifies the content; it cannot recover files that were edited or deleted.
 
-**Example.** Run 31 waits for review on pull request 12. Its workflow says `changes_requested: back` to the `build` step. The author changes the workflow so that changes go back to a new `draft` step. Then the reviewer writes "Please fix the empty case". Today run 31 goes to `draft`, a step that did not exist when it started. With the decision, it goes back to `build`, and only runs started after the edit use `draft`.
+The snapshot must include workflow-owned inputs needed to interpret it, such as routes, checks and referenced agent instructions. Otherwise old steps could silently run new prompts. The exact boundary for referenced scripts still needs to be specified. This is not a snapshot of installed plugin binaries or the whole execution environment. Credentials and current admission rules still apply; saving a definition never preserves permission to bypass them.
 
-**Decision.** A run follows the copy of the workflow it saved when it started. To move a run to the new version, the operator restarts it.
-
-**Left to build.** Use the saved copy when picking the next step, and decide what runs that started before copies existed should follow.
-
+**Left to build.** Read and use the saved definition, record its hash with the run and stop automatic graph reload. The current target run schema does not yet carry that pin. Keep storage simple; no new cache registry is required. Manual version selection is not yet represented by the restart request. Missing old snapshots need an explicit migration or failure, not a silent fallback to the current graph. Verify old routes and instructions after edits and process restart, even if the original files are gone. No runtime change has been made.
 ---
 
 <a id="pick-d20"></a>
@@ -687,7 +681,7 @@ export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
 
 ### D20. Can a new session start when spending is exactly at the limit?
 
-**Status.** Decided, simpler option: no. At the limit, the run waits.
+**Status.** Decided by you: consider the maximum reached at equality, especially before a new session.
 
 **The situation.** The limits plugin stops new agent sessions once a run has spent its budget. Its check has to say what happens when spending is exactly at the limit.
 
@@ -700,7 +694,7 @@ if (typeof value === 'number' && type.maximum !== undefined && value > type.maxi
 
 **Example.** Run 31 has spent exactly $20 with a $20 limit. Today it starts another session, which can cost a few more dollars before the next spend report arrives.
 
-**Decision.** Reaching the limit is enough to wait.
+**Decision.** Reaching the limit is enough to wait: usage at or above the maximum blocks a new session. Keep the comparison simple; this adds no exact live-billing guarantee.
 
 **Why.** It is the same amount of code either way. "At most $20" should not mean "a bit more than $20".
 
