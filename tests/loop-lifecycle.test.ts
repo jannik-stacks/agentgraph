@@ -121,6 +121,42 @@ it('serves the instances to an instances.changed hook in loop --once, then stops
   ]).toEqual([0, [expect.objectContaining({ name: 'once', data: w.instances[0]!.data, on: {} })], 'true']);
 });
 
+it('keeps startup settings and graph while source polling continues, then reads changes on restart', async () => {
+  const dir = tmp('loop-fixed-config');
+  const plugin = join(dir, 'poll.ts');
+  writeFileSync(
+    plugin,
+    `import { appendFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { definePlugin, repeatPass } from ${JSON.stringify(new URL('../src/plugin.ts', import.meta.url).href)};
+export default definePlugin({ name: 'poll', hooks: { 'instances.changed': async ({ instances }, { files }) => {
+  mkdirSync(files.dir, { recursive: true });
+  await repeatPass(files.dir, instances.length > 0, async () => {
+    appendFileSync(join(files.dir, 'ticks'), JSON.stringify(instances.map(i => i.every)) + '\\n');
+    return 100;
+  });
+} } });`
+  );
+  const w = await makeLoops(['fixed'], false, [plugin]);
+  const instance = w.instances[0]!;
+  const ticks = join(instance.data, 'plugins', 'poll', 'ticks');
+  writeFileSync(join(w.root, '..', 'model.env'), 'ANTHROPIC_API_KEY=scoped\nAGENTGRAPH_EVERY=0.01\n');
+  const loop = w.spawnAgi('loop', '--instance', 'fixed');
+  stopAfter(loop.child);
+  await vi.waitFor(() => expect(existsSync(ticks)).toBe(true), { timeout: 20_000 });
+  writeFileSync(join(w.root, '..', 'model.env'), 'AGENTGRAPH_EVERY=broken\n');
+  writeFileSync(join(w.root, '..', 'graph-fixed', 'settings.yaml'), 'invalid: [');
+  await vi.waitFor(() => expect(readFileSync(ticks, 'utf8').trim().split('\n').length).toBeGreaterThan(25), {
+    timeout: 10_000,
+  });
+  expect(new Set(readFileSync(ticks, 'utf8').trim().split('\n'))).toEqual(new Set(['[0.01]']));
+  expect(loop.output()).not.toContain('settings.yaml');
+  loop.child.kill('SIGINT');
+  expect((await loop.closed).code).toBe(0);
+  const restarted = w.agi('loop', '--once', '--instance', 'fixed');
+  expect(restarted.status).not.toBe(0);
+});
+
 it('exits non-zero with the reason in loop --once when a plugin cannot serve the instance', async () => {
   const dir = tmp('loop-unserved');
   const plugin = join(dir, 'refuse.ts');
@@ -137,9 +173,15 @@ export default definePlugin({
 });
 `
   );
-  const w = await makeLoops(['once'], false, [plugin]);
+  const w = await makeLoops(['once'], false, [join(import.meta.dirname, 'fixtures/remote/ticker.ts'), plugin]);
   const result = w.agi('loop', '--once', '--instance', 'once');
-  expect([result.status, result.stderr]).toEqual([1, expect.stringContaining('could not give back its runs: broken')]);
+  const instance = w.instances[0]!;
+  expect([result.status, result.stderr, readLoopHolder(instance.checkout)]).toEqual([
+    1,
+    expect.stringContaining('could not give back its runs: broken'),
+    undefined,
+  ]);
+  expect(readFileSync(join(instance.data, 'plugins', 'ticker', 'stopped'), 'utf8')).toBe('true');
 });
 
 it('refuses a second loop on one checkout, from another instance or the same process', async () => {
