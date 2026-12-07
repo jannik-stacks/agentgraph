@@ -1,14 +1,12 @@
 # Migration plan
 
-Tasks in the same wave can run in parallel after their listed prerequisites. A pick is an owner decision that blocks that task. Sizes and verification steps are estimates (inferred). The D8 direction is approved and its first vertical is in progress; the remaining tasks are proposed.
+Tasks in the same wave can run in parallel after their listed prerequisites. A pick is an owner decision that blocks that task. Sizes and verification steps are estimates (inferred). The D8 direction is approved; the remaining tasks are proposed.
 
 ## Policy implementation
 
-The approved [D8](decisions.md#d8) direction enters the pipeline now. Exact API spellings remain open; the separate [D56](decisions.md#d56) declaration choice does not block the first vertical. None of these stages is yet built.
+Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin has a separate implementation commit awaiting integration and combined validation. [D56](decisions.md#d56) remains a separate handler-declaration choice.
 
-1. In progress: owner-scoped replacement and removal using existing run-local measure selectors, immediate comparison and admission, and a live policy wait. Prove equality, independent blockers, trusted raises, stale revisions and stale sessions.
-2. Queue bounded trailing handler debounce, retry, replay and restart. Prove short crossings survive, continuous samples do not postpone delivery, and callbacks cannot act on replacement sessions.
-3. Implement [D21](decisions.md#d21) cross-run daily and weekly aggregation separately after replayable usage and policy admission exist. Prove deduplication, rollover and concurrent runs.
+The full check at `12fe8420` had one debounce timing test failure. A deterministic test correction is integrated; rerun the combined check before claiming a green tip.
 
 ---
 
@@ -117,7 +115,6 @@ Ideas that are wanted but not needed by any decision yet. Each starts once a rea
 
 | Idea | Why it waits | Comes from |
 | --- | --- | --- |
-| A daily budget plugin that adds up spending across runs, keeping its own counts. | No one has asked for a daily budget yet (D21 decides only who owns it). | [D21](decisions.md#d21) |
 | A source check that reports imports from outside the SDK and file system use outside `files.dir`. | Nice to have; no plugin has broken this way yet. | [D7](decisions.md#d7) |
 | Plugins read or search a run's trace, for example from the end to find the last reply in a thread. | Today every reply goes through the tracker as a tool call, so the tracker already knows (D3). | [D3](decisions.md#d3) |
 

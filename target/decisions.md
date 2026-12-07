@@ -409,7 +409,7 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 **Decision.** Plugins register numeric comparisons; the engine evaluates them. Each owned key can be replaced or removed without changing another plugin's gates. Comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`.
 
-**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Matched handler delivery now retains crossings across batched records and restart, with stable retry identities. The first gate packet passed the full combined check; notification replay has 29 focused tests and is undergoing combined validation.
+**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The first gate packet passed the full combined check. The later combined run had one debounce test failure; a deterministic test correction is integrated and the full check is pending.
 
 The runtime uses existing measure selectors. A plugin can install this immediate gate through its authenticated request context:
 
@@ -443,7 +443,7 @@ await call(engine.removeWatch, { id: runId, key: 'budget', revision: gate.revisi
 
 The quiet period restarts on updates, but delivery cannot move beyond the maximum wait from the first crossing. Brief crossings retain their evidence. Gate evaluation and direct waits are never debounced. Removing a gate clears only that owner's key; admission still checks all other gates and human waits. Callbacks run outside the run lock and must tolerate retry.
 
-**Remaining.** Instance-wide published measures and daily/weekly budgets are being implemented under [D21](#d21). Those are not proved by the per-run packet. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
+**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin has a separate implementation commit awaiting integration and combined validation. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
 
 ---
 
@@ -576,6 +576,8 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 **Decision.** Each plugin chooses how and where to keep its own metadata. Do not add benchmark, tuning or other caller-specific fields to the engine's run record. Callable tools remain one way a plugin exposes actions; they are not the name for Bench or Tune themselves.
 
+**Built.** The engine stores bounded display facts under the calling plugin's owner key and exposes them in run views. Bench and Tune still need to publish and read their own facts through that boundary; their existing private formats remain their own.
+
 ---
 
 <a id="d13"></a>
@@ -616,7 +618,7 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 Missing snapshots produce an explicit error when execution needs them; unrelated legacy runs remain readable. Focused acceptance, source-edit and restart regressions pass. Compatibility fixtures and catch-up/recovery fixes are integrated.
 
-**Remaining.** Combined runtime validation is in progress; the previous combined run had four catch-up failures, now covered by focused fixes. Explicit manual restart adopting a newer definition is deferred. The capture excludes plugin binaries, secrets and the full execution environment; arbitrary external script dependencies are not captured.
+**Validation.** The combined check at `54c5cf79` passed after catch-up and recovery fixes. Explicit manual restart adopting a newer definition is deferred. The capture excludes plugin binaries, secrets and the full execution environment; arbitrary external script dependencies are not captured.
 
 ---
 
@@ -638,9 +640,9 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided: the budget plugin aggregates usage across runs. Its plugin and shared observation seams are in progress, not built; D8 admission is partially integrated and its delivery worker remains in progress.
+**Status.** Decided: the budget plugin aggregates usage across runs. Replayable usage and leased instance measures are integrated; a budget plugin implementation is committed separately and awaits integration and combined validation.
 
-**Today.** Saved usage measures and live watches operate per run. The target offers `run.list`, `run.history` and admission usage, but no replayable live usage observation across runs. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
+**Today.** `engine.readUsage` replays timestamped trace and check usage across runs with a per-run cursor. A plugin publishes a leased instance measure for direct admission gates. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
 **Example.** A budget plugin for `demo` permits $100 per day and $500 per week across all its runs. Once today's measured spending reaches $100, every new session in that instance waits, including sessions in existing runs. The plugin also reacts to usage from active sessions and interrupts them through the chosen D8 mechanism. Tomorrow's daily window can clear while the weekly budget still blocks.
 
@@ -656,7 +658,7 @@ settings: {
 }
 ```
 
-**Small primitive composition.** The plugin reads saved usage, maintains its own totals and observation cursor, checks admission, and reacts to new measurements. The missing shared seam is a way to observe timestamped usage with stable run, session and sample identity, then read or replay anything missed. Existing trace/history storage can supply the saved side; this does not require another event store or a generic rule language in the engine.
+**Small primitive composition.** The plugin reads saved usage, maintains its own totals and observation cursor, checks admission, and reacts to new measurements. The runtime provides timestamped usage replay with stable run and record positions; the plugin maintains its aggregate and cursor together. Existing trace/history storage can supply the saved side; this does not require another event store or a generic rule language in the engine.
 
 ```ts
 async function observeUsage(sample) {
@@ -682,7 +684,7 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 **Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
 
-**In progress.** Specify the smallest usage read/observation contract with stable identity and replay position, then prove two concurrent runs, a repeated sample, a missed update, a day boundary and restart. Keep the aggregate in plugin state, not the engine's run schema.
+**Remaining.** Integrate and validate the budget plugin, including concurrent runs, duplicate replay, rollover and restart. Published-measure notification callbacks are not part of the first packet. Keep the aggregate in plugin state, not the engine's run schema.
 
 ---
 
@@ -802,7 +804,9 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **Decision.** The SDK exports what the example plugins and known outside plugins really import, and nothing else. A check fails the build when an example imports something outside the SDK. The [SDK section](README.md#sdk) has the list.
 
-**Left to build.** The import scan over the examples and known outside plugins, and the check. Outside plugins could not be scanned yet.
+**Built.** A packed-package test compiles a basic external consumer. A separate fix passes strict declaration checking without `skipLibCheck`; it awaits integration and combined validation.
+
+**Left to build.** Scan the examples and known outside plugins, check the supported imports and complete host retirement. Outside plugins have not been scanned yet.
 
 ---
 
@@ -1038,11 +1042,11 @@ Here `issue` is a GitHub plugin's private display key. Engine behavior never rea
 
 **Status.** Decided: call it `run.input`. It accepts text for an active or waiting run; it is not limited to answering a human question.
 
-**Today.** The legacy `run.tell` treats text as an answer, refuses a busy run, and can reopen an ended run with a human-wait step. This is existing behavior, not the target contract. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
+**Today.** The first `run.input` packet durably queues keyed input and retains the legacy answer path. A separate test proves a source-bound input reaches a reconstructed run through `syncIssue` once on replay; that proof awaits integration. Live-session delivery, check-time routing and general delivery outcomes remain unproved. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
 
 **Target.** A plugin may steer an active session or queue input for a later session. A stopped run is not automatically restarted. D2 leaves that delivery choice with the plugin.
 
-**Still open.** The request shape, how acceptance differs from delivery, delivery failure outcomes, and durable input acceptance remain to be designed and proved. D9 covers the crash boundary. No runtime API change is made by this decision.
+**Still open.** The delivery contract, active-session and check-time routing, and failure outcomes remain to be designed and proved. D9 covers the crash boundary; a queued input is not proof of delivery.
 
 ---
 
