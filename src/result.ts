@@ -58,7 +58,10 @@ export type Watch = typeof Watch.Type;
 
 export const PolicyWatch = Schema.Struct({
   when: Schema.Struct({
-    measure: Measure,
+    measure: Schema.Union([
+      Measure,
+      Schema.Struct({ op: Schema.Literal('published'), plugin: Schema.NonEmptyString, key: Schema.NonEmptyString }),
+    ]),
     comparison: Schema.Literals(['above', 'atLeast', 'below', 'atMost', 'equal', 'notEqual']),
     value: Schema.Finite,
   }),
@@ -249,4 +252,16 @@ export const PolicyMatch = Schema.Struct({
   first: Schema.Struct({ at: Schema.String, value: Schema.Finite }),
   latest: Schema.Struct({ at: Schema.String, value: Schema.Finite, matched: Schema.Boolean }),
   crossings: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+
+const UsageOffset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const UsageCursor = Schema.Record(Schema.String, Schema.Struct({ trace: UsageOffset, checks: UsageOffset }));
+export const UsageSample = Schema.Struct({
+  run: Schema.String,
+  record: Schema.Literals(['trace', 'checks']),
+  offset: Schema.Int.check(Schema.isGreaterThan(0)),
+  at: Schema.String,
+  session: OptionalText,
+  usd: Schema.Finite,
+  unpriced: OptionalText,
 });

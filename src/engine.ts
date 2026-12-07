@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, Schedule, Semaphore, Stream, Struct } from 'effect';
-import { startPolicyNotices, writeWatch } from './run/policy.ts';
+import { readOwnedWatches, startPolicyNotices, writeMeasure, writeWatch } from './run/policy.ts';
+import { readUsageSamples } from './run/usage.ts';
 import { makeHandler } from './define.ts';
 import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
@@ -223,20 +224,48 @@ const change = (request: PluginRequest, verb: string) =>
     return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
   });
 export const engineHandles = {
+  ...makeHandler(engine.listWatches, async ({ id, instance }, { caller }) => {
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    return readOwnedWatches(id === undefined ? i.data : readStore(i).getRunDir(id), caller);
+  }),
+  ...makeHandler(engine.readUsage, async ({ instance, after }) => {
+    const i = findInstance(instance);
+    return Effect.runPromise(readUsageSamples(after).pipe(Effect.provideService(Store, readStore(i)))).catch(error => {
+      throw new Refused({ reason: String(error) });
+    });
+  }),
+  ...makeHandler(engine.setMeasure, async ({ instance, ...input }, { caller }) => {
+    const i = findInstance(instance);
+    try {
+      await Effect.runPromise(readUsageSamples(input.through).pipe(Effect.provideService(Store, readStore(i))));
+      const { revision, changed } = writeMeasure(i.data, caller, input);
+      if (changed) i.poke?.();
+      return { revision };
+    } catch (error) {
+      throw new Refused({ reason: String(error) });
+    }
+  }),
   ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, host) => {
-    const { i } = await findRun({ id, instance });
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    if (id === undefined && (watch.when.measure.op !== 'published' || watch.action.kind !== 'command'))
+      throw new Refused({ reason: 'instance watches require a published measure and policy-wait action' });
     const store = readStore(i);
-    const dir = store.getRunDir(id);
+    const dir = id === undefined ? i.data : store.getRunDir(id);
+    const before = readOwnedWatches(dir, host.caller).find(watch => watch.key === key)?.revision;
     const revision = writeWatch(dir, host.caller, key, watch) as string;
-    if ('request' in watch.action)
+    if ('request' in watch.action && id !== undefined)
       await Effect.runPromise(
         startPolicyNotices(id, dir, revision, host, i.name).pipe(Effect.provideService(Store, store))
       );
+    if (before !== revision) i.poke?.();
     return { revision };
   }),
   ...makeHandler(engine.removeWatch, async ({ id, instance, key, revision }, { caller }) => {
-    const { i } = await findRun({ id, instance });
-    return { removed: writeWatch(readStore(i).getRunDir(id), caller, key, { revision }) === true };
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    const removed =
+      writeWatch(id === undefined ? i.data : readStore(i).getRunDir(id), caller, key, { revision }) === true;
+    if (removed) i.poke?.();
+    return { removed };
   }),
   ...makeHandler(engine.readInstances, async () => getServed().map(readOn)),
   ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {

@@ -159,6 +159,6 @@ export const startSessionWatch = (graph: Graph, id: string) =>
         yield* askHooks(graph, id, services);
       })
     );
-    yield* policy.check;
+    yield* policy.admit;
     return { ...policy, check: Effect.andThen(check, policy.check) };
   });

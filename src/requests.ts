@@ -6,7 +6,7 @@ import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
-import { PolicyWatch, Watch } from './result.ts';
+import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
 import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
 import { Checkout } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
@@ -173,6 +173,16 @@ export const SessionResult = Schema.UndefinedOr(
 );
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
+const PolicyScope = { id: OptionalText, instance: OptionalText };
+const makePolicyScope = <F extends Schema.Struct.Fields>(fields: F) =>
+  Schema.Struct({ ...PolicyScope, ...fields }).check(
+    Schema.makeFilter(
+      scope => ('id' in scope && !!scope.id) || ('instance' in scope && !!scope.instance) || 'name a run or instance',
+      {
+        representation: { id: 'policy-scope', payload: {} },
+      }
+    )
+  );
 
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
@@ -234,13 +244,34 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   });
 
 export const engine = {
+  listWatches: Rpc.make('watch.list', {
+    payload: makePolicyScope({}),
+    success: Schema.Array(Schema.Struct({ key: Schema.String, revision: Schema.String })),
+    error: Refused,
+  }),
+  readUsage: Rpc.make('usage.read', {
+    payload: { instance: Schema.String, after: Schema.optionalKey(UsageCursor) },
+    success: Schema.Struct({ samples: Schema.Array(UsageSample), through: UsageCursor }),
+    error: Refused,
+  }),
+  setMeasure: Rpc.make('measure.set', {
+    payload: {
+      instance: Schema.String,
+      key: Schema.NonEmptyString,
+      value: Schema.Finite,
+      through: UsageCursor,
+      validForMs: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 86400000 })),
+    },
+    success: Schema.Struct({ revision: Schema.NonEmptyString }),
+    error: Refused,
+  }),
   setWatch: Rpc.make('watch.set', {
-    payload: { ...RunId, key: Schema.NonEmptyString, ...PolicyWatch.fields },
+    payload: makePolicyScope({ key: Schema.NonEmptyString, ...PolicyWatch.fields }),
     success: Schema.Struct({ revision: Schema.NonEmptyString }),
     error: Refused,
   }),
   removeWatch: Rpc.make('watch.remove', {
-    payload: { ...RunId, key: Schema.NonEmptyString, revision: Schema.NonEmptyString },
+    payload: makePolicyScope({ key: Schema.NonEmptyString, revision: Schema.NonEmptyString }),
     success: Schema.Struct({ removed: Schema.Boolean }),
     error: Refused,
   }),

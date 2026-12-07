@@ -220,11 +220,12 @@ type SessionFacts = Pick<Rpc.Payload<Requests['session.checked']>, 'labels' | 'e
 export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
   Effect.gen(function* () {
     const current: Run = Struct.omit(run, ['minutes', 'costNote']);
-    const { name: instance } = yield* findRunInstance(graph, run.id);
+    const served = yield* findRunInstance(graph, run.id);
+    const instance = served.name;
     const spend = yield* readRunSpend(run.id);
     const hookInput = { ...input, spend, minutes: graph.limits.minutes, run: { id: run.id, instance } };
     let call: NonNullable<NonNullable<typeof SessionResult.Type>['call']> | undefined;
-    const waits: string[] = [];
+    const waits: string[] = served.initializing ? ['Plugins are initializing'] : [];
     const watches: Record<string, Watch> = {};
     for (const hook of yield* readHooks(graph)) {
       if (

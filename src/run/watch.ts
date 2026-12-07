@@ -38,6 +38,7 @@ export const makeWatchHost = () => {
   };
   return {
     serve: async (i: ServedInstance) => {
+      i.initializing = true;
       serving.set(i.name, i);
       mine.add(i);
       if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
@@ -48,7 +49,9 @@ export const makeWatchHost = () => {
         await unserve(i);
         throw e;
       });
+      delete i.initializing;
       delete i.unready;
+      i.poke?.();
       return () => unserve(i);
     },
     stop: () => Promise.race([unserve(), sleep(10_000)]),

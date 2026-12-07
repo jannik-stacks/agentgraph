@@ -8,7 +8,8 @@ import { Rpc } from 'effect/rpc';
 import { definePlugin, makeHandler, makeWatchAction, readPlugins } from '../src/plugin.ts';
 import { engine } from '../src/requests.ts';
 import { PolicyMatch, spendMeasures, type PolicyWatch } from '../src/result.ts';
-import { Store } from '../src/store.ts';
+import { Store, writeFileAtomic } from '../src/store.ts';
+import { SessionStop } from '../src/schemas.ts';
 import { Session } from '../src/session.ts';
 import { runSession } from '../src/run/execute.ts';
 import { runAdmission } from '../src/run/settle.ts';
@@ -22,7 +23,10 @@ const setup = async () => {
   const where = world();
   const hosted = makeWatchHost();
   const instance = `policy-${sequence++}`;
-  const context = services(where, [[start('one'), reply({ kind: 'ask', question: 'Which greeting?' })]]);
+  const context = services(where, [
+    [start('triage'), reply({ kind: 'comment', body: 'Brief' })],
+    [start('implement'), reply({ kind: 'ask', question: 'Which greeting?' })],
+  ]);
   await hosted.serve({
     name: instance,
     repo: graph.repo,
@@ -531,4 +535,322 @@ describe('registered policy notifications', () => {
     const test = await observe();
     await expect(test.register({ waitMs: 2147483648, maxWaitMs: 2147483648 })).rejects.toThrow();
   });
+});
+
+const instanceGate = (test: Awaited<ReturnType<typeof setup>>, key = 'daily', owner = test.call) =>
+  owner(engine.setWatch, {
+    instance: test.instance,
+    key,
+    when: { measure: { op: 'published', plugin: 'budget', key }, comparison: 'atLeast', value: 10 },
+    action: { kind: 'command', command: 'session.wait', why: key },
+  });
+const publish = async (test: Awaited<ReturnType<typeof setup>>, value: number, leaseMs = 30000) => {
+  const { through } = await test.call(engine.readUsage, { instance: test.instance });
+  return test.call(engine.setMeasure, { instance: test.instance, key: 'daily', value, through, validForMs: leaseMs });
+};
+
+describe('instance published policy measures', () => {
+  it('replays trace and check prices across runs without counting session summaries twice', async () => {
+    const test = await setup();
+    await test.run(
+      Effect.flatMap(Store, store => store.put({ ...fresh(), id: 'run-8', archived: '2026-12-01T00:00:00Z' }))
+    );
+    await test.usage(2);
+    await test.run(
+      Effect.flatMap(Store, store =>
+        store.trace(
+          'run-8',
+          {
+            at: '2026-12-07T10:00:00Z',
+            step: 'triage',
+            key: 'one',
+            sessionEvent: { type: 'usage', input: 1, output: 1, unpriced: 'Unknown model' },
+          },
+          {
+            at: '2026-12-07T10:00:01Z',
+            step: 'triage',
+            session: { resumed: false, ended: 'stop', usd: 99 },
+          }
+        )
+      )
+    );
+    await test.run(
+      Effect.flatMap(Store, store =>
+        store.addChecks('run-8', {
+          at: '2026-12-07T10:00:02Z',
+          step: 'triage',
+          version: 'one',
+          usd: 3,
+          check: { check: 'review', pass: true, ms: 1 },
+        })
+      )
+    );
+    const first = await test.call(engine.readUsage, { instance: test.instance });
+    expect(first.samples.map(sample => [sample.run, sample.record, sample.usd, sample.unpriced])).toEqual([
+      ['run-7', 'trace', 2, undefined],
+      ['run-8', 'trace', 0, 'Unknown model'],
+      ['run-8', 'checks', 3, undefined],
+    ]);
+    expect((await test.call(engine.readUsage, { instance: test.instance, after: first.through })).samples).toEqual([]);
+    await expect(
+      test.call(engine.readUsage, { instance: test.instance, after: { 'run-7': { trace: 9999, checks: 0 } } })
+    ).rejects.toThrow('ahead');
+  });
+
+  it('holds missing and stale publication, while current instance gates affect every run', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toContain('measurement unavailable');
+    await publish(test, 2);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toBeUndefined();
+    await test.usage(1);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toContain('measurement unavailable');
+    await publish(test, 10);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toBe('daily');
+    await test.run(Effect.flatMap(Store, store => store.put({ ...fresh(), id: 'run-8' })));
+    expect((await test.run(runAdmission(graph, { ...fresh(), id: 'run-8' }))).why).toBe('daily');
+  });
+
+  it('renews without an old expiry clearing the replacement', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await publish(test, 1, 100);
+    await vi.advanceTimersByTimeAsync(50);
+    await publish(test, 1, 100);
+    await vi.advanceTimersByTimeAsync(51);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(50);
+    expect((await test.run(runAdmission(graph, fresh()))).why).toContain('measurement unavailable');
+  });
+
+  it('keeps a live multi-event session running through ordinary replay lag, then stops at the published cap', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    await publish(test, 1);
+    let opened!: () => void;
+    const opening = new Promise<void>(resolve => {
+      opened = resolve;
+    });
+    let closed = false;
+    const session = Session.of({
+      open: () =>
+        Stream.fromEffect(Effect.sync(opened)).pipe(
+          Stream.flatMap(() => Stream.never),
+          Stream.ensuring(
+            Effect.sync(() => {
+              closed = true;
+            })
+          )
+        ),
+    });
+    const spec = {
+      harness: 'opencode',
+      system: '',
+      prompt: '',
+      dir: test.where.root,
+      tools: [],
+      agent: 'implementor',
+      minutes: 1,
+    };
+    const active = test.run(
+      runSession(graph, 'run-7', 'triage', spec).pipe(Effect.provideService(Session, session), Effect.exit)
+    );
+    await opening;
+    await test.usage(1);
+    await test.usage(1);
+    expect(closed).toBe(false);
+    await publish(test, 10);
+    expect(Exit.isFailure(await active)).toBe(true);
+    expect(closed).toBe(true);
+  });
+
+  it('interrupts a quiet active session when monitoring expires', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await publish(test, 1, 100);
+    let opened!: () => void;
+    const opening = new Promise<void>(resolve => {
+      opened = resolve;
+    });
+    const session = Session.of({
+      open: () => Stream.fromEffect(Effect.sync(opened)).pipe(Stream.flatMap(() => Stream.never)),
+    });
+    const spec = {
+      harness: 'opencode',
+      system: '',
+      prompt: '',
+      dir: test.where.root,
+      tools: [],
+      agent: 'implementor',
+      minutes: 1,
+    };
+    const active = test.run(
+      runSession(graph, 'run-7', 'triage', spec).pipe(Effect.provideService(Session, session), Effect.exit)
+    );
+    await opening;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(Exit.isFailure(await active)).toBe(true);
+  });
+
+  it('lists only the caller registrations and permits crash-safe cleanup by revision', async () => {
+    const test = await setup();
+    const first = await instanceGate(test);
+    await instanceGate(test, 'other', callAs('other'));
+    expect(await test.call(engine.listWatches, { instance: test.instance })).toEqual([
+      { key: 'daily', revision: first.revision },
+    ]);
+    expect(
+      await test.call(engine.removeWatch, { instance: test.instance, key: 'daily', revision: first.revision })
+    ).toEqual({ removed: true });
+    expect(await test.call(engine.listWatches, { instance: test.instance })).toEqual([]);
+  });
+
+  it('starts a stale-boundary waiting run after a fresh publication pokes the existing scheduler', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    await publish(test, 1);
+    await test.usage(1);
+    const waiting = (await test.run(runAdmission(graph, fresh()))).run;
+    expect(waiting.status).toBe('waiting');
+    const hosted = makeWatchHost();
+    let driven: Promise<unknown> | undefined;
+    let opened = 0;
+    const session = Session.of({
+      open: () => {
+        opened++;
+        return Stream.make(start('awakened')).pipe(Stream.concat(Stream.fail(new SessionStop({ reason: 'human' }))));
+      },
+    });
+    await hosted.serve({
+      name: test.instance,
+      data: test.where.data,
+      graph,
+      repo: graph.repo,
+      tracker: 'folder',
+      every: 5,
+      drive: async () => [],
+      poke: () => {
+        driven = test.run(driveStored(w, waiting, graph).pipe(Effect.provideService(Session, session)));
+      },
+    });
+    onTestFinished(() => hosted.stop());
+    await driven;
+    await publish(test, 1);
+    await driven;
+    expect(opened).toBe(1);
+  });
+
+  it('treats a saved scalar as unknown after a real process restart', async () => {
+    const test = await setup();
+    await instanceGate(test);
+    await publish(test, 1);
+    const script = `import {Effect} from 'effect'; import {fileStore} from './src/store.ts';
+      import {readPolicyWait} from './src/run/policy.ts';
+      console.log(JSON.stringify(await Effect.runPromise(readPolicyWait('run-7').pipe(Effect.provide(fileStore(process.argv[1]))))));`;
+    const reason = execFileSync(process.execPath, ['--input-type=module', '-e', script, test.where.data], {
+      cwd: process.cwd(),
+      env: { ...process.env, NODE_OPTIONS: '' },
+      encoding: 'utf8',
+    });
+    expect(JSON.parse(reason)).toContain('measurement unavailable');
+  });
+});
+
+it('keeps charged work waiting until every configured plugin finishes initialization', async () => {
+  const test = await setup();
+  const hosted = makeWatchHost();
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let waiting = fresh();
+  let driven: Promise<unknown> | undefined;
+  let opened = 0;
+  const session = Session.of({
+    open: () => {
+      opened++;
+      return Stream.make(start('initialized')).pipe(Stream.concat(Stream.fail(new SessionStop({ reason: 'human' }))));
+    },
+  });
+  const serving = hosted.serve({
+    name: test.instance,
+    repo: graph.repo,
+    data: test.where.data,
+    graph,
+    every: 5,
+    tracker: 'folder',
+    instancesChanged: {
+      required: async () => {
+        await blocked;
+      },
+    },
+    drive: async () => [],
+    poke: () => {
+      driven = test.run(driveStored(w, waiting, graph).pipe(Effect.provideService(Session, session)));
+    },
+  });
+  onTestFinished(() => hosted.stop());
+  waiting = (await test.run(runAdmission(graph, fresh()))).run;
+  expect(waiting).toMatchObject({ status: 'waiting', waiting: { why: 'Plugins are initializing' } });
+  expect(test.specs).toHaveLength(0);
+  release();
+  await serving;
+  await driven;
+  expect(opened).toBe(1);
+});
+
+it('rejects future and regressing publication positions and missing saved trace data', async () => {
+  const test = await setup();
+  const empty = (await test.call(engine.readUsage, { instance: test.instance })).through;
+  await expect(
+    test.call(engine.setMeasure, {
+      instance: test.instance,
+      key: 'daily',
+      value: 1,
+      through: { 'run-7': { trace: 9999, checks: 0 } },
+      validForMs: 30000,
+    })
+  ).rejects.toThrow('ahead');
+  await test.usage(1);
+  await publish(test, 1);
+  await expect(
+    test.call(engine.setMeasure, { instance: test.instance, key: 'daily', value: 0, through: empty, validForMs: 30000 })
+  ).rejects.toThrow('backwards');
+  writeFileAtomic(join(test.where.data, 'run-7', 'trace.jsonl'), '');
+  await expect(test.call(engine.readUsage, { instance: test.instance })).rejects.toThrow('trace is missing');
+});
+
+it('renews identical policy publications without poking an idle scheduler', async () => {
+  const test = await setup();
+  await instanceGate(test);
+  await publish(test, 1);
+  let pokes = 0;
+  const hosted = makeWatchHost();
+  await hosted.serve({
+    name: test.instance,
+    repo: graph.repo,
+    data: test.where.data,
+    graph,
+    every: 5,
+    tracker: 'folder',
+    drive: async () => [],
+    poke: () => {
+      pokes++;
+    },
+  });
+  onTestFinished(() => hosted.stop());
+  pokes = 0;
+  await instanceGate(test);
+  await publish(test, 1);
+  expect(pokes).toBe(0);
+  await publish(test, 2);
+  expect(pokes).toBe(1);
 });

@@ -1,11 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Effect, Schema } from 'effect';
-import { makeNextValue, PolicyMatch, PolicyWatch } from '../result.ts';
+import { makeNextValue, PolicyMatch, PolicyWatch, UsageCursor } from '../result.ts';
 import { parseJson, readRecordSync } from '../read.ts';
 import { Store, StoreError, startTraceWatch, writeFileAtomic } from '../store.ts';
 import { SessionStop } from '../schemas.ts';
 import type { RequestHost } from '../requests.ts';
+import { readUsageSamples } from './usage.ts';
 import { readTotal, readTotalTail, Total } from './totals.ts';
 
 const Registration = PolicyWatch.mapFields(fields => ({
@@ -25,6 +27,61 @@ const deliveries = new Map<
   { send: NonNullable<RequestHost['send']>; timer?: ReturnType<typeof setTimeout>; active: boolean }
 >();
 const getDeliveryKey = (dir: string, revision: string) => JSON.stringify([dir, revision]);
+const Published = Schema.Struct({
+  owner: Schema.String,
+  key: Schema.String,
+  value: Schema.Finite,
+  through: UsageCursor,
+  revision: Schema.String,
+});
+const published = new Map<
+  string,
+  { revision: string; generation: string; expires: number; timer: ReturnType<typeof setTimeout> }
+>();
+const getMeasurePath = (data: string) => join(data, 'measures.json');
+const readMeasures = (data: string) => [
+  ...parseJson(Schema.Array(Published), readRecordSync(getMeasurePath(data)) || '[]', getMeasurePath(data)),
+];
+const wakePolicies = (dir: string) => {
+  for (const [path, signal] of changes)
+    if (path === dir || dirname(path) === dir) {
+      signal.version++;
+      for (const wake of signal.wake) wake();
+    }
+};
+export const writeMeasure = (
+  data: string,
+  owner: string,
+  input: Pick<typeof Published.Type, 'key' | 'value' | 'through'> & { validForMs: number }
+) => {
+  const current = readMeasures(data);
+  const before = current.find(value => value.owner === owner && value.key === input.key);
+  for (const [run, at] of Object.entries(before?.through ?? {}))
+    if (at.trace > (input.through[run]?.trace ?? 0) || at.checks > (input.through[run]?.checks ?? 0))
+      throw new Error('published usage position cannot move backwards');
+  const identical = before && before.value === input.value && isDeepStrictEqual(before.through, input.through);
+  const revision = identical ? before.revision : randomUUID();
+  const key = JSON.stringify([data, owner, input.key]);
+  const previous = published.get(key);
+  const changed = !identical || previous?.revision !== revision || previous.expires <= performance.now();
+  if (!identical)
+    writeFileAtomic(getMeasurePath(data), [
+      ...current.filter(value => value !== before),
+      { owner, key: input.key, value: input.value, through: input.through, revision },
+    ]);
+  clearTimeout(previous?.timer);
+  const generation = randomUUID();
+  const timer = setTimeout(() => {
+    if (published.get(key)?.generation !== generation) return;
+    published.delete(key);
+    wakePolicies(data);
+  }, input.validForMs);
+  timer.unref();
+  published.set(key, { revision, generation, expires: performance.now() + input.validForMs, timer });
+  if (changed) wakePolicies(data);
+  return { revision, changed };
+};
+
 const changes = new Map<string, { version: number; wake: Set<() => void> }>();
 const getSignal = (dir: string) => {
   const signal = changes.get(dir) ?? { version: 0, wake: new Set<() => void>() };
@@ -35,6 +92,11 @@ const getWatchPath = (dir: string) => join(dir, 'watches.json');
 const readWatches = (dir: string) => [
   ...parseJson(Registrations, readRecordSync(getWatchPath(dir)) || '[]', getWatchPath(dir)),
 ];
+
+export const readOwnedWatches = (dir: string, owner: string) =>
+  readWatches(dir)
+    .filter(watch => watch.owner === owner)
+    .map(({ key, revision }) => ({ key, revision }));
 
 export const writeWatch = (
   dir: string,
@@ -60,9 +122,8 @@ export const writeWatch = (
   const next = saved.filter(watch => watch !== before);
   if ('when' in input) next.push({ owner, key, revision, ...input });
   writeFileAtomic(getWatchPath(dir), next);
-  const signal = getSignal(dir);
-  signal.version++;
-  for (const wake of signal.wake) wake();
+  getSignal(dir);
+  wakePolicies(dir);
   return 'when' in input ? revision : true;
 };
 
@@ -75,29 +136,52 @@ const comparisons = {
   notEqual: (value: number, threshold: number) => value !== threshold,
 };
 
-export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
+export const readPolicyWait = (id: string, pending: readonly unknown[] = [], fresh = true) =>
   Effect.gen(function* () {
     const dir = (yield* Store).getRunDir(id);
     retry: for (;;) {
+      const data = dirname(dir);
       const saved = yield* Effect.try({
-        try: () => readWatches(dir),
+        try: () => [...readWatches(dir), ...readWatches(data)],
         catch: cause => new StoreError({ path: dir, cause }),
       });
       const waits: string[] = [];
+      const boundary =
+        fresh && saved.some(watch => watch.when.measure.op === 'published')
+          ? (yield* readUsageSamples()).through
+          : undefined;
       for (const watch of saved) {
         const { when } = watch;
-        const total = yield* readTotal(dir, { value: when.measure });
-        const value =
-          pending.reduce<Record<string, unknown>>(
-            (value, line) => makeNextValue(value, line, { value: when.measure }),
-            total.value
-          ).value ?? (['sum', 'count'].includes(when.measure.op) ? 0 : undefined);
-        const known = typeof value === 'number' && Number.isFinite(value);
+        let raw: unknown;
+        let total: Total | undefined;
+        if (when.measure.op === 'published') {
+          const { plugin, key } = when.measure;
+          const record = readMeasures(data).find(value => value.owner === plugin && value.key === key);
+          const ready = published.get(JSON.stringify([data, plugin, key]));
+          const caught =
+            !boundary ||
+            Object.entries(boundary).every(
+              ([run, at]) =>
+                at.trace <= (record?.through[run]?.trace ?? 0) && at.checks <= (record?.through[run]?.checks ?? 0)
+            );
+          if (record && ready?.revision === record.revision && ready.expires > performance.now() && caught)
+            raw = record.value;
+        } else {
+          const measure = when.measure;
+          total = yield* readTotal(dir, { value: measure });
+          raw =
+            pending.reduce<Record<string, unknown>>(
+              (value, line) => makeNextValue(value, line, { value: measure }),
+              total.value
+            ).value ?? (['sum', 'count'].includes(measure.op) ? 0 : undefined);
+        }
+        const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+        const known = value !== undefined;
         const matched = known && comparisons[when.comparison](value, when.value);
         if ('command' in watch.action) {
           if (!known) waits.push(`${watch.owner}/${watch.key}: measurement unavailable`);
           else if (matched) waits.push(watch.action.why);
-        } else if (watch.scope) {
+        } else if (watch.scope && when.measure.op !== 'published' && total) {
           const samples: Record<string, unknown>[] = [];
           const next = watch.observed
             ? yield* readTotalTail(dir, watch.observed.total, sample => samples.push(sample))
@@ -149,7 +233,7 @@ export const readPolicyWait = (id: string, pending: readonly unknown[] = []) =>
         }
       }
       const current = yield* Effect.try({
-        try: () => readWatches(dir),
+        try: () => [...readWatches(dir), ...readWatches(data)],
         catch: cause => new StoreError({ path: dir, cause }),
       });
       if (saved.map(w => w.revision).join() === current.map(w => w.revision).join())
@@ -161,20 +245,21 @@ export const startPolicyWatch = (id: string, pending: readonly unknown[] = []) =
   Effect.gen(function* () {
     const signal = getSignal((yield* Store).getRunDir(id));
     let checked = -1;
-    const check = Effect.gen(function* () {
-      for (;;) {
-        const version = signal.version;
-        const why = yield* readPolicyWait(id, pending);
-        if (version !== signal.version) continue;
-        if (why !== undefined) return yield* new SessionStop({ reason: 'budget', detail: why });
-        checked = version;
-        return;
-      }
-    });
+    const check = (fresh = false) =>
+      Effect.gen(function* () {
+        for (;;) {
+          const version = signal.version;
+          const why = yield* readPolicyWait(id, pending, fresh);
+          if (version !== signal.version) continue;
+          if (why !== undefined) return yield* new SessionStop({ reason: 'budget', detail: why });
+          checked = version;
+          return;
+        }
+      });
     const until = Effect.gen(function* () {
       for (;;) {
         const version = signal.version;
-        yield* check;
+        yield* check();
         yield* Effect.callback<void>(resume => {
           const wake = () => resume(Effect.void);
           if (version !== signal.version) wake();
@@ -185,8 +270,8 @@ export const startPolicyWatch = (id: string, pending: readonly unknown[] = []) =
         });
       }
     });
-    yield* check;
-    return { check, until, isCurrent: () => checked === signal.version };
+    yield* check(true);
+    return { check: check(), admit: check(true), until, isCurrent: () => checked === signal.version };
   });
 
 const scheduleNotice = (dir: string, revision: string, retryMs?: number) => {

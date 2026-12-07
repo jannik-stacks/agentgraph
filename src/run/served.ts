@@ -16,6 +16,8 @@ export type ServedInstance = {
   instancesChanged?: Record<string, (more: Rpc.Payload<Requests['instances.changed']>) => Promise<unknown>>;
   tracker: string;
   unready?: string;
+  initializing?: true;
+  poke?: () => void;
   graph: Pick<Graph, 'workflows' | 'commands' | 'trust' | 'agents' | 'stacks'>;
   data: string;
   drive: (instruction: Instruction) => Promise<RunRecord[]>;
