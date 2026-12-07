@@ -69,8 +69,11 @@ const executionError = S.Union([
 
 export const runner = {
   open: Rpc.make('workspace.open', {
-    payload: { ...run, requirements: WorkspaceRequirements, readonly: S.Boolean },
-    success: S.Struct({ ...dir.fields, relay: text }),
+    payload: S.Union([
+      S.Struct({ instance: run.instance, requirements: WorkspaceRequirements, checkOnly: S.Literal(true) }),
+      S.Struct({ ...run, requirements: WorkspaceRequirements, readonly: S.Boolean }),
+    ]),
+    success: S.Union([S.Struct({ checked: S.Literal(true) }), S.Struct({ ...dir.fields, relay: text })]),
     error: executionError,
   }),
   close: Rpc.make('workspace.close', { payload: dir, error: executionError }),

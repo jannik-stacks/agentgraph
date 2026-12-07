@@ -441,6 +441,10 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | [sessions](#name-sessions) | field | new |
 | [offlineCommands](#name-offlinecommands) | field | new |
 | [SDK](#name-sdk) | public imports | new |
+| [checkOnly](#name-checkonly) | field | new |
+| [checked](#name-checked) | field | new |
+| ~~[whyRefused](#name-whyrefused)~~ | runner interface | removed |
+| ~~[Replay](#name-box-tool-replay)~~ | runner interface | removed |
 | [WorkspaceRequirements](#name-workspace-requirements) | schema | new |
 | [relay](#name-relay) | field | new |
 | [workspace.open](#name-workspace-open) | request | changes |
@@ -3724,7 +3728,7 @@ Selects the last consumed offset for replay. The engine and workspace runner exc
 
 A reconnect after offset seven requests later chunks.
 
-Closest current operation [src/runner.ts:20](../src/runner.ts#L20). Target **new**.
+Closest current operation [streamed process output](../src/plugins/runners/serve.ts#L27). Target **new**.
 
 <a id="name-args"></a>
 
@@ -3973,7 +3977,7 @@ Reads command output after a saved offset. The engine calls the runner that open
 
 After reconnecting the engine asks for output after the last stored line.
 
-Closest current operation [src/runner.ts:20](../src/runner.ts#L20). Target **new**. [Target declaration](requests.ts#L78).
+Closest current operation [streamed process output](../src/plugins/runners/serve.ts#L27). Target **new**. [Target declaration](requests.ts#L81).
 
 <a id="name-command-run"></a>
 
@@ -3987,7 +3991,7 @@ The engine asks the sandbox runner that opened the workspace to execute one proc
 
 The runner streams test lines followed by the exit code and resource use.
 
-Today [src/requests.ts:294](../src/requests.ts#L294). Target **changes**. [Target declaration](requests.ts#L77).
+Today [src/requests.ts:294](../src/requests.ts#L294). Target **changes**. [Target declaration](requests.ts#L80).
 
 <a id="name-command-tools"></a>
 
@@ -4155,7 +4159,7 @@ Resolves a credential reference to a redacted secret. The runner asks a credenti
 
 A runner resolves an environment credential before launching a command.
 
-Today [src/requests.ts:330](../src/requests.ts#L330). Target **changes**. [Target declaration](requests.ts#L88).
+Today [src/requests.ts:330](../src/requests.ts#L330). Target **changes**. [Target declaration](requests.ts#L91).
 
 <a id="name-credentials"></a>
 
@@ -4281,7 +4285,7 @@ Returns workspace file bytes encoded as base64 text. The engine calls the runner
 
 The engine reads result.txt from a remote runner.
 
-Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L84).
+Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L87).
 
 <a id="name-file-write"></a>
 
@@ -4295,7 +4299,7 @@ Writes base64-encoded bytes to a workspace path. The engine calls the runner tha
 
 The engine transfers input.txt before the remote command starts.
 
-Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L85).
+Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L88).
 
 <a id="name-flags"></a>
 
@@ -4447,7 +4451,7 @@ This is the TypeScript member for [session.finish](#name-session-finish). Interp
 
 A harness turns a rejected credential into a reason the run cannot proceed.
 
-Today [src/run/execute.ts:378](../src/run/execute.ts#L378). Target **changes**. [Target declaration](requests.ts#L125).
+Today [src/run/execute.ts:378](../src/run/execute.ts#L378). Target **changes**. [Target declaration](requests.ts#L128).
 
 <a id="name-harness-prepare"></a>
 
@@ -4461,7 +4465,7 @@ This is the TypeScript member for [session.prepare](#name-session-prepare). Buil
 
 The builder's harness prepares its argument list before the runner launches it.
 
-Today [src/run/execute.ts:326](../src/run/execute.ts#L326). Target **changes**. [Target declaration](requests.ts#L120).
+Today [src/run/execute.ts:326](../src/run/execute.ts#L326). Target **changes**. [Target declaration](requests.ts#L123).
 
 <a id="name-head"></a>
 
@@ -4627,7 +4631,7 @@ Decides whether to admit a Studio visitor, display login or refuse access. Studi
 
 The access plugin checks the authorization header and returns the user or a reason.
 
-Today [src/requests.ts:336](../src/requests.ts#L336). Target **changes**. [Target declaration](requests.ts#L93).
+Today [src/requests.ts:336](../src/requests.ts#L336). Target **changes**. [Target declaration](requests.ts#L96).
 
 <a id="name-memorybytes"></a>
 
@@ -4711,7 +4715,7 @@ Invokes a command supplied by the named plugin. The CLI asks the named command p
 
 The counts command prints the number of runs and exits successfully.
 
-Today [src/define.ts:35](../src/define.ts#L35). Target **changes**. [Target declaration](requests.ts#L113).
+Today [src/define.ts:35](../src/define.ts#L35). Target **changes**. [Target declaration](requests.ts#L116).
 
 <a id="name-type-owner-page-read"></a>
 
@@ -4725,7 +4729,7 @@ Reads one plugin's page for the selected instance, with its registered name in p
 
 The counts page displays the selected project's run count.
 
-Today [src/define.ts:178](../src/define.ts#L178). Target **changes**. [Target declaration](requests.ts#L99).
+Today [src/define.ts:178](../src/define.ts#L178). Target **changes**. [Target declaration](requests.ts#L102).
 
 <a id="name-path"></a>
 
@@ -5025,7 +5029,7 @@ This is the TypeScript member for [workspace.close](#name-workspace-close). Rele
 
 After a canceled command the engine asks the opener to clean up.
 
-Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Target declaration](requests.ts#L76).
+Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Target declaration](requests.ts#L79).
 
 <a id="name-runner-exec"></a>
 
@@ -5039,7 +5043,7 @@ This is the TypeScript member for [command.run](#name-command-run). The engine a
 
 The runner streams test lines followed by the exit code and resource use.
 
-Today [src/requests.ts:294](../src/requests.ts#L294). Target **changes**. [Target declaration](requests.ts#L77).
+Today [src/requests.ts:294](../src/requests.ts#L294). Target **changes**. [Target declaration](requests.ts#L80).
 
 <a id="name-runner-open"></a>
 
@@ -5051,7 +5055,7 @@ This is the TypeScript member for [workspace.open](#name-workspace-open). The en
 (input: Rpc.Payload<typeof runner.open>) => Promise<Rpc.Success<typeof runner.open>>
 ```
 
-The Docker runner opens a writable workspace for the builder.
+At startup a check-only call returns `{ checked: true }` or raises `Refused` without allocating a workspace. A real open returns `{ dir, relay }` (inferred).
 
 Today [src/requests.ts:322](../src/requests.ts#L322). Target **changes**. [Target declaration](requests.ts#L71).
 
@@ -5067,7 +5071,7 @@ This is the TypeScript member for [file.read](#name-file-read). Returns workspac
 
 The engine reads result.txt from a remote runner.
 
-Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L84).
+Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L87).
 
 <a id="name-runner-replay"></a>
 
@@ -5081,7 +5085,7 @@ This is the TypeScript member for [command.replay](#name-command-replay). Reads 
 
 After reconnecting the engine asks for output after the last stored line.
 
-Closest current operation [src/runner.ts:20](../src/runner.ts#L20). Target **new**. [Target declaration](requests.ts#L78).
+Closest current operation [streamed process output](../src/plugins/runners/serve.ts#L27). Target **new**. [Target declaration](requests.ts#L81).
 
 <a id="name-runner-write"></a>
 
@@ -5095,7 +5099,7 @@ This is the TypeScript member for [file.write](#name-file-write). Writes base64-
 
 The engine transfers input.txt before the remote command starts.
 
-Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L85).
+Closest current operation [src/runner.ts:28](../src/runner.ts#L28). Target **new**. [Target declaration](requests.ts#L88).
 
 <a id="name-saved"></a>
 
@@ -5123,7 +5127,7 @@ Interprets a process exit and output as a result, a question or a rejection. The
 
 A harness turns a rejected credential into a reason the run cannot proceed.
 
-Today [src/harnesses.ts:34](../src/harnesses.ts#L34). Target **changes**. [Target declaration](requests.ts#L125).
+Today [src/harnesses.ts:34](../src/harnesses.ts#L34). Target **changes**. [Target declaration](requests.ts#L128).
 
 <a id="name-session-prepare"></a>
 
@@ -5137,7 +5141,7 @@ Builds the command, environment and credential references for an agent session. 
 
 The builder's harness prepares its argument list before the runner launches it.
 
-Today [src/harnesses.ts:30](../src/harnesses.ts#L30). Target **changes**. [Target declaration](requests.ts#L120).
+Today [src/harnesses.ts:30](../src/harnesses.ts#L30). Target **changes**. [Target declaration](requests.ts#L123).
 
 <a id="name-skipped"></a>
 
@@ -5515,7 +5519,7 @@ Releases a directory through its original runner. The engine calls the runner th
 
 After a canceled command the engine asks the opener to clean up.
 
-Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Target declaration](requests.ts#L76).
+Today [src/requests.ts:328](../src/requests.ts#L328). Target **changes**. [Target declaration](requests.ts#L79).
 
 <a id="name-requirements"></a>
 
@@ -5541,6 +5545,30 @@ Whether any command needs to run with network access blocked. See [WorkspaceRequ
 
 The software development kit provides the schemas, types and helpers a plugin author imports. See the [package boundary](README.md#sdk) and its [exports](sdk.ts) (inferred).
 
+<a id="name-checkonly"></a>
+
+### checkOnly
+
+On a startup open, the engine sets this flag to ask whether the runner can serve the graph before allocating a workspace. See [where commands run](README.md#where-commands-run) (inferred).
+
+<a id="name-checked"></a>
+
+### checked
+
+A runner returns this flag after a successful check-only open. See [where commands run](README.md#where-commands-run) (inferred).
+
+<a id="name-whyrefused"></a>
+
+### whyRefused
+
+The direct startup check returns a reason when the runner cannot serve the graph. The proposal moves refusal to workspace.open. See [where commands run](README.md#where-commands-run) (inferred).
+
+<a id="name-box-tool-replay"></a>
+
+### Replay
+
+The box runner uses this interface to collect tool calls from a reply and execute them after the session. The proposal requires a reachable relay instead. See [where commands run](README.md#where-commands-run) (inferred).
+
 <a id="name-workspace-requirements"></a>
 
 ### WorkspaceRequirements
@@ -5563,6 +5591,6 @@ The engine asks the selected runner for a workspace. The reply gives its directo
 (input: Rpc.Payload<typeof runner.open>) => Promise<Rpc.Success<typeof runner.open>>
 ```
 
-The Docker runner opens a writable workspace for the builder.
+At startup a check-only call returns `{ checked: true }` or raises `Refused` without allocating a workspace. A real open returns `{ dir, relay }` (inferred).
 
 Today [src/requests.ts:322](../src/requests.ts#L322). Target **changes**. [Target declaration](requests.ts#L71).

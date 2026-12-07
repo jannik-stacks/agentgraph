@@ -188,7 +188,7 @@ The [SDK](names.md#name-sdk) is the import boundary for a plugin author (inferre
 
 Today the package exports its root, `./plugins`, `./trackers` and `./runners`. The Modal example imports `makeBoxRunner` from the runners entry. The folder tracker and its CLI still import engine files by relative path, including dispatch and label parsing. <!-- code: package.json examples/plugins/modal/modal.ts examples/plugins/trackers/folder.ts examples/plugins/trackers/folder-cli.ts -->
 
-[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) sets the test for an export. Inventory real plugin imports, move each caller onto a supported entry or into its own plugin, then compile the examples against the packed package. Check the export list and reject imports into engine files. Start with a sub-export so engine and schemas ship together. A separate SDK package would let authors install and version it independently. The [package choice](unsures.md#plugin-contracts) remains open (inferred).
+[D41](decisions.md#d41-which-plugin-api-types-should-stay-public) sets the test for an export. Inventory real plugin imports, move each caller onto a supported entry or into its own plugin, then compile the examples against the packed package. Check the export list and reject imports into engine files. The SDK has no test-only hooks. Tests use the same requests and hooks as shipped plugins. Start with a sub-export so engine and schemas ship together. A separate SDK package would let authors install and version it independently. The [package choice](unsures.md#plugin-contracts) remains open (inferred).
 
 #### Where commands run
 
@@ -197,6 +197,12 @@ A sandbox runner can be an ordinary plugin (inferred). The engine calls three ha
 1. [workspace.open](names.md#name-workspace-open) takes the run, its workspace requirements and a read-only flag. The runner returns `{ dir, relay }` or a typed [Refused](names.md#name-type-refused) with a reason. The engine keeps the opener with the directory reference. The relay is the address the workspace uses to call tools.
 2. [command.run](names.md#name-command-run) takes the directory, session, argument list, environment, credential references, network policy and timeout. It can include limits and a tool endpoint. The runner streams numbered lines and one exit with resource use.
 3. [workspace.close](names.md#name-workspace-close) takes the directory. The engine calls the opener with a fresh cleanup signal after success, failure or cancellation. The reply confirms release.
+
+**Startup check.** Today the engine asks `whyRefused(graph)` before starting the loop. The local runner accepts the graph. A box refuses a graph that picks its own image or sets memory or CPU limits. Modal also refuses sessions without model network access, offline commands beside those sessions, or a gateway the box cannot reach over public HTTPS. <!-- code: bin/run.ts src/services.ts src/plugins/runners/remote.ts examples/plugins/modal/modal.ts -->
+
+In the proposed startup check (inferred), the engine sends `{ instance, requirements, checkOnly: true }` to `workspace.open`. The plugin returns `{ checked: true }` without allocating anything, or raises `Refused` with the unsupported requirement. The alternative skips the startup call and reports that same reason on the first real open. U21 recommends the startup check so the operator finds a bad graph before work starts.
+
+**Tool calls.** Today a remote box cannot reach the relay. The agent puts calls in a fenced tools block at the end of its reply. The engine executes those calls after the session. In the target every runner must supply a reachable relay. Retire the fallback when a remote session can call a real tool, see a refusal and settle an allowed write on pass (inferred). Reading saved process output through [command.replay](names.md#name-command-replay) remains a separate operation. <!-- code: src/plugins/runners/replay.ts src/plugins/runners/remote.ts src/run/execute.ts src/run/attempt.ts -->
 
 Today `command.run` already streams through the request registry. Opening a runner still calls its factory's `open` in a scope. The open workspace and command handler share an in-memory lookup. Scope exit releases the workspace. <!-- code: src/define.ts src/runner.ts src/sandbox.ts src/services.ts src/plugins/runners/serve.ts -->
 
@@ -218,20 +224,22 @@ The runner plugin owns two parts of preparing a workspace (inferred).
 | plugins > tracker > reviews | [keep review and merge inside the tracker](names.md#name-pull-merge) | [RPC, payload -> reply](types.ts#L17) | [pull.read](names.md#name-pull-read), [pull.review](names.md#name-pull-review), [pull.merge](names.md#name-pull-merge), [pull.export](names.md#name-pull-export) | same |
 | plugins > tracker > board | [observe a saved run](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [github.setField](names.md#name-github-setfield) | changes |
 | plugins > tracker > status | [publish from the observer](names.md#name-status-changed) | [run view, key -> void](requests.ts#L40) | [subject.status](names.md#name-subject-status), [subject.setHeader](names.md#name-subject-setheader), [subject.setStatus](names.md#name-subject-setstatus) | changes |
-| plugins > tracker > access | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | [checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite) | changes |
+| plugins > tracker > access | [keep credentials, notes and write receipts in the provider](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L91) | [checkout.token](names.md#name-checkout-token), [tracker.notes](names.md#name-tracker-notes), [subject.findWrite](names.md#name-subject-findwrite) | changes |
 | plugins > git | [git-owned requests](names.md#name-git-owned-requests) | [RPC, payload -> reply](types.ts#L17), workspace carries a directory | [checkout.base](names.md#name-checkout-base) and saved versions | changes |
-| where commands run: sandbox runner | [workspace.open](names.md#name-workspace-open) | [run, requirements, readonly -> dir, relay](requests.ts#L71) | scoped runner factory | changes |
-| plugins > sandbox > close | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L76), through opener | close the checkout | changes |
-| plugins > sandbox > process | [command.run (sandbox: execute one process)](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L77) | execute one process | changes |
-| plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L78) | live session output | new |
-| plugins > sandbox > files | [file.read](names.md#name-file-read) | [dir, path -> base64](requests.ts#L84) | checkout operations | new |
-| plugins > sandbox > files | [file.write](names.md#name-file-write) | [dir, path, base64 -> void](requests.ts#L85) | checkout operations | new |
-| plugins > harness > prepare | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L120) | command and environment | changes |
-| plugins > harness > finish | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L125) | parse output | changes |
-| plugins > credentials | [credential.read](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L88) | credential lookup | changes |
-| plugins > Studio > login | [login.check](names.md#name-login-check) | [url, headers, form? -> user, login or refusal](requests.ts#L93) | Studio sign-in | changes |
-| plugins > pages | [OWNER.page.read](names.md#name-type-owner-page-read) | [instance -> views](requests.ts#L98) | pages | changes |
-| plugins > CLI | [OWNER.cli.run](names.md#name-type-owner-cli-run) | [instance, command, args, flags -> exit, text](requests.ts#L112) | plugin commands get a host | changes |
+| where commands run: sandbox runner | [workspace.open](names.md#name-workspace-open) | [run and requirements -> dir, relay, or check only -> checked](requests.ts#L71) | scoped runner factory | changes |
+| ~~Runner refusal hook~~ | [workspace.open](names.md#name-workspace-open) | Real and check-only opens can return `Refused`. | ~~whyRefused~~ | removed |
+| ~~Box tool-call replay~~ | [Tool relay](names.md#name-relay) | A session calls tools directly. | ~~Replay of fenced tool calls~~ | removed |
+| plugins > sandbox > close | [workspace.close](names.md#name-workspace-close) | [dir -> void](requests.ts#L79), through opener | close the checkout | changes |
+| plugins > sandbox > process | [command.run (sandbox: execute one process)](names.md#name-command-run) | [command -> stream of offset and line or exit](requests.ts#L80) | execute one process | changes |
+| plugins > sandbox > replay | [command.replay](names.md#name-command-replay) | [dir, session, after -> chunk stream](requests.ts#L81) | live session output | new |
+| plugins > sandbox > files | [file.read](names.md#name-file-read) | [dir, path -> base64](requests.ts#L87) | checkout operations | new |
+| plugins > sandbox > files | [file.write](names.md#name-file-write) | [dir, path, base64 -> void](requests.ts#L88) | checkout operations | new |
+| plugins > harness > prepare | [session.prepare](names.md#name-session-prepare) | [run view, session, input, output -> argv, env, credentials](requests.ts#L123) | command and environment | changes |
+| plugins > harness > finish | [session.finish](names.md#name-session-finish) | [run view, session, exit, output -> result, question or rejection](requests.ts#L128) | parse output | changes |
+| plugins > credentials | [credential.read](names.md#name-credential-read) | [reference -> redacted secret](requests.ts#L91) | credential lookup | changes |
+| plugins > Studio > login | [login.check](names.md#name-login-check) | [url, headers, form? -> user, login or refusal](requests.ts#L96) | Studio sign-in | changes |
+| plugins > pages | [OWNER.page.read](names.md#name-type-owner-page-read) | [instance -> views](requests.ts#L101) | pages | changes |
+| plugins > CLI | [OWNER.cli.run](names.md#name-type-owner-cli-run) | [instance, command, args, flags -> exit, text](requests.ts#L115) | plugin commands get a host | changes |
 | plugins > bench | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), bench stores association | bench.json associates a case and arm | same |
 | plugins > tune | [run.start](names.md#name-run-start) | [instance, workflow, key, text -> RunView](requests.ts#L16), tune stores association | variant.json identifies the variant | same |
 
@@ -280,7 +288,7 @@ An engine-managed Studio could use the existing process or container transport a
 - **Admission (D8).** A plugin returns a wait reason. The engine saves it and rechecks under the run lock before opening a checkout or starting a session, including an aside. Failure to check blocks admission with a reason. A live breach interrupts the session and triggers a recheck. Once clear, continue the same step with its feedback, tries and rounds. Human answers carry text. Child completion carries a result. <!-- code: src/run/events.ts src/run/steps.ts src/run/sync.ts -->
 - **Owner files (D12).** The engine owns start.json, run.json, trace.jsonl, checks.jsonl and run inputs. A caller cannot add metadata to a run. Bench and tune write bench.json and variant.json beside their runs. Plugins keep their state under files.dir and can append evidence with engine.writeTrace. <!-- code: bench/runs.ts tune/runs.ts src/store.ts -->
 - **Reply placement (D3).** The tracker saves where to reply and looks up the destination on delivery. The current checkpoint can identify a comment. Its thread placement belongs to the tracker. If placement is missing, refuse the post visibly. A keyed start or answer can be replayed after a crash between the call and its receipt. Reusing the key with different input fails. <!-- code: src/plugins/replies.ts src/plugins/posts.ts src/record.ts -->
-- **Execution.** Bind the workspace to its opener for command, replay, file transfer and close. Resume after the last stored output offset and require one terminal exit. Close with a fresh cleanup signal after success, failure or cancellation. The harness interprets login failures. Git owns saved versions, branch selection and publication.
+- **Execution.** Bind the workspace to its opener for commands, output reads, file transfer and close. Resume after the last stored output offset and require one terminal exit. Close with a fresh cleanup signal after success, failure or cancellation. The harness interprets login failures. Git owns saved versions, branch selection and publication.
 - **Recovery.** Save a checks-only continuation before rerunning checks after a base change. A restart can finish it without another agent attempt. Deliver durable status and check results with a stable key so the observer can checkpoint its own effects.
 
 ## Read the examples
