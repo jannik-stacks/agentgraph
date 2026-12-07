@@ -4,7 +4,7 @@ Tasks in the same wave can run in parallel after their listed prerequisites. A p
 
 ## Policy implementation
 
-Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin has a separate implementation commit awaiting integration and combined validation. [D56](decisions.md#d56) remains a separate handler-declaration choice.
+Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin and its focused tests are integrated; combined validation is running. [D56](decisions.md#d56) remains a separate handler-declaration choice.
 
 The full check at `12fe8420` had one debounce timing test failure. A deterministic test correction is integrated; rerun the combined check before claiming a green tip.
 

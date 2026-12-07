@@ -443,7 +443,7 @@ await call(engine.removeWatch, { id: runId, key: 'budget', revision: gate.revisi
 
 The quiet period restarts on updates, but delivery cannot move beyond the maximum wait from the first crossing. Brief crossings retain their evidence. Gate evaluation and direct waits are never debounced. Removing a gate clears only that owner's key; admission still checks all other gates and human waits. Callbacks run outside the run lock and must tolerate retry.
 
-**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin has a separate implementation commit awaiting integration and combined validation. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
+**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin and its focused tests are integrated; combined validation is running. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
 
 ---
 
@@ -640,7 +640,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided: the budget plugin aggregates usage across runs. Replayable usage and leased instance measures are integrated; a budget plugin implementation is committed separately and awaits integration and combined validation.
+**Status.** Decided: the budget plugin aggregates usage across runs. Replayable usage, leased instance measures and the budget plugin are integrated with focused tests; combined validation is running.
 
 **Today.** `engine.readUsage` replays timestamped trace and check usage across runs with a per-run cursor. A plugin publishes a leased instance measure for direct admission gates. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
@@ -684,7 +684,7 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 **Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
 
-**Remaining.** Integrate and validate the budget plugin, including concurrent runs, duplicate replay, rollover and restart. Published-measure notification callbacks are not part of the first packet. Keep the aggregate in plugin state, not the engine's run schema.
+**Remaining.** Complete combined validation of the integrated budget plugin. Focused tests cover concurrent runs, duplicate replay, rollover and restart. Published-measure notification callbacks are not part of the first packet. Keep the aggregate in plugin state, not the engine's run schema.
 
 ---
 
@@ -804,7 +804,7 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **Decision.** The SDK exports what the example plugins and known outside plugins really import, and nothing else. A check fails the build when an example imports something outside the SDK. The [SDK section](README.md#sdk) has the list.
 
-**Built.** A packed-package test compiles a basic external consumer. A separate fix passes strict declaration checking without `skipLibCheck`; it awaits integration and combined validation.
+**Built.** A packed-package test compiles a basic external consumer. The integrated declaration fix passes strict checking without `skipLibCheck`; combined validation is running.
 
 **Left to build.** Scan the examples and known outside plugins, check the supported imports and complete host retirement. Outside plugins have not been scanned yet.
 
@@ -1042,7 +1042,7 @@ Here `issue` is a GitHub plugin's private display key. Engine behavior never rea
 
 **Status.** Decided: call it `run.input`. It accepts text for an active or waiting run; it is not limited to answering a human question.
 
-**Today.** The first `run.input` packet durably queues keyed input and retains the legacy answer path. A separate test proves a source-bound input reaches a reconstructed run through `syncIssue` once on replay; that proof awaits integration. Live-session delivery, check-time routing and general delivery outcomes remain unproved. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
+**Today.** The first `run.input` packet durably queues keyed input and retains the legacy answer path. An integrated test proves a source-bound input reaches a reconstructed run through `syncIssue` once on replay. Live-session delivery, check-time routing and general delivery outcomes remain unproved. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
 
 **Target.** A plugin may steer an active session or queue input for a later session. A stopped run is not automatically restarted. D2 leaves that delivery choice with the plugin.
 
