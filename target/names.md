@@ -4,9 +4,378 @@ Read a request as a conversation. The caller supplies the input in parentheses. 
 
 Source locations refer to `ff52b895`. For a new name the location identifies its closest existing operation. Status compares the named contract with the target. An example illustrates a flow, including proposed flows for new contracts. Shapes show the relevant fields. In TypeScript, `?` marks an optional field, `Pick` selects fields and `typeof` refers to an existing declaration. Effect supplies runtime schemas. In generic signatures, R stands for the request declaration and S for the settings type or schema. A property followed by square brackets selects its value type. The RPC helpers extract the input (Payload), reply (Success) or stream item (SuccessChunk) from a declaration.
 
-[Engine core](#engine-core) | [Requests and hooks](#requests-and-hooks) | [Plugin kinds](#plugin-kinds)
+[Engine core index](#engine-core-index) | [Requests and hooks index](#requests-and-hooks-index) | [Plugin kinds index](#plugin-kinds-index)
 
 <!-- code: src/requests.ts src/define.ts src/record.ts src/workflow.ts src/subjects.ts -->
+
+## Name index
+
+### Engine core index
+
+| Name | Kind | Target |
+| --- | --- | --- |
+| [agent](#name-agent) | field | same |
+| [answerReview](#name-answerreview) | function | new |
+| [Applied](#name-type-applied) | type | changes |
+| [ask](#name-ask) | field | changes |
+| [back](#name-back) | field | changes |
+| [checkout](#name-checkout) | field | changes |
+| [Checkout](#name-type-checkout) | type | changes |
+| [Checkpoint](#name-type-checkpoint) | type | changes |
+| [CheckResult](#name-type-checkresult) | schema | changes |
+| [CheckResult.status](#name-type-checkresult-status) | field | changes |
+| [checks](#name-checks) | field | changes |
+| [child](#name-child) | field | changes |
+| [Comment](#name-type-comment) | type | removed |
+| [continuation](#name-continuation) | field | new |
+| [does](#name-does) | field | changes |
+| [endChecks](#name-endchecks) | field | changes |
+| [Event](#name-type-event) | type | changes |
+| [feedback](#name-feedback) | field | changes |
+| [fix](#name-fix) | workflow example | new |
+| [Graph](#name-type-graph) | type | changes |
+| [id](#name-id) | field | same |
+| [instance](#name-instance) | field | changes |
+| [issue](#name-issue) | field | removed |
+| [Issue](#name-type-issue) | type | removed |
+| [judge](#name-judge) | field | changes |
+| [kind](#name-kind) | field | changes |
+| [measures](#name-measures) | field | changes |
+| [meta](#name-meta) | field | removed |
+| [name](#name-name) | field | changes |
+| [needed](#name-needed) | field | changes |
+| [needs](#name-needs) | field | changes |
+| [note](#name-note) | workflow example | new |
+| [on](#name-on) | field | changes |
+| [origin](#name-origin) | field | changes |
+| [outcome](#name-outcome) | field | same |
+| [Outcome](#name-type-outcome) | type | changes |
+| [parent](#name-parent) | field | changes |
+| [pendingChecks](#name-pendingchecks) | field | changes |
+| [pendingStart](#name-pendingstart) | field | changes |
+| [question](#name-question) | field | same |
+| [readable](#name-readable) | workflow example | new |
+| [repair](#name-repair) | workflow example | new |
+| [replyTo](#name-replyto) | field | changes |
+| [result](#name-result) | field | changes |
+| [review](#name-review) | workflow example | new |
+| [rounds](#name-rounds) | field | same |
+| [Run](#name-type-run) | type | changes |
+| [run lock](#name-run-lock) | lock | changes |
+| [RunRecord](#name-type-runrecord) | schema | changes |
+| [RunRecord.state](#name-type-runrecord-state) | field | changes |
+| [RunView](#name-type-runview) | schema | changes |
+| [RunView.tries](#name-type-runview-tries) | field | same |
+| [scope](#name-scope) | field | changes |
+| [skill](#name-skill) | field | same |
+| [startKey](#name-startkey) | field | changes |
+| [state](#name-state) | field | changes |
+| [State](#name-type-state) | type | changes |
+| [status](#name-status) | field | changes |
+| [step](#name-step) | field | same |
+| [StepFile](#name-type-stepfile) | schema | changes |
+| [steps](#name-steps) | field | changes |
+| [subject](#name-subject) | field | changes |
+| [Subject](#name-type-subject) | type | changes |
+| [tests](#name-tests) | workflow example | new |
+| [to](#name-to) | field | same |
+| [transition](#name-transition) | function | changes |
+| [tries](#name-tries) | field | same |
+| [updates](#name-updates) | field | new |
+| [value](#name-value) | field | changes |
+| [VerbCall](#name-type-verbcall) | type | changes |
+| [version](#name-version) | field | changes |
+| [why](#name-why) | field | same |
+| [workflow](#name-workflow) | field | same |
+| [Workflow](#name-type-workflow) | type | changes |
+| [Workflow.checks](#name-type-workflow-checks) | field | changes |
+| [Workflow.steps](#name-type-workflow-steps) | field | changes |
+
+### Requests and hooks index
+
+| Name | Kind | Target |
+| --- | --- | --- |
+| [AbortSignal](#name-type-abortsignal) | type | same |
+| [archived](#name-archived) | field | changes |
+| [AsyncIterable](#name-type-asynciterable) | type | same |
+| [at](#name-at) | field | changes |
+| [authorization](#name-authorization) | field | same |
+| [AuthRequest](#name-type-authrequest) | type | removed |
+| [AuthResult](#name-type-authresult) | type | removed |
+| [Awaited](#name-type-awaited) | type | same |
+| [busy](#name-busy) | field | same |
+| [bytes](#name-bytes) | field | same |
+| [call](#name-call) | method | same |
+| [call.list](#name-call-list) | request | removed |
+| [caller](#name-caller) | field | same |
+| [change](#name-change) | request fields | changes |
+| [changed](#name-changed) | reply declaration | same |
+| [check](#name-check) | field | changes |
+| [cli](#name-cli) | field | changes |
+| [CliHost](#name-type-clihost) | type | removed |
+| [context](#name-context) | parameter | changes |
+| [costNote](#name-costnote) | field | removed |
+| [count](#name-count) | field | new |
+| [ctx](#name-ctx) | parameter | same |
+| [data](#name-data) | field | changes |
+| [definePlugin](#name-defineplugin) | declaration helper | changes |
+| [definePlugin.settings](#name-defineplugin-settings) | field | changes |
+| [definePlugin.tools](#name-defineplugin-tools) | field | changes |
+| [description](#name-description) | field | same |
+| [dict](#name-dict) | schema | changes |
+| [digest](#name-digest) | field | same |
+| [drafts.freeze](#name-drafts-freeze) | hook | removed |
+| [due](#name-due) | field | same |
+| [ended](#name-ended) | field | changes |
+| [engine](#name-engine) | request group | changes |
+| [engine.archiveRun](#name-engine-archiverun) | request | changes |
+| [engine.checkRun](#name-engine-checkrun) | request | new |
+| [engine.endSession](#name-engine-endsession) | request | changes |
+| [engine.listRuns](#name-engine-listruns) | request | changes |
+| [engine.moveRun](#name-engine-moverun) | request | changes |
+| [engine.readHistory](#name-engine-readhistory) | request | new |
+| [engine.readInstances](#name-engine-readinstances) | request | removed |
+| [engine.readRun](#name-engine-readrun) | request | changes |
+| [engine.restartRun](#name-engine-restartrun) | request | changes |
+| [engine.resumeRun](#name-engine-resumerun) | request | changes |
+| [engine.startRun](#name-engine-startrun) | request | changes |
+| [engine.stopRun](#name-engine-stoprun) | request | changes |
+| [engine.tellRun](#name-engine-tellrun) | request | changes |
+| [engine.writeTrace](#name-engine-writetrace) | request | changes |
+| [entry](#name-entry) | field | changes |
+| [env](#name-env) | field | changes |
+| [error](#name-error) | field | same |
+| [files](#name-files) | field | same |
+| [files.dir](#name-files-dir) | field | same |
+| [handle](#name-handle) | function | new |
+| [hash](#name-hash) | field | changes |
+| [HookContext](#name-type-hookcontext) | type | removed |
+| [input](#name-input) | field | changes |
+| [instances.changed](#name-instances-changed) | hook | changes |
+| [instances.read](#name-instances-read) | request | removed |
+| [key](#name-key) | field | changes |
+| [keys](#name-keys) | field | changes |
+| [log](#name-log) | method | same |
+| [makeErrorClass](#name-makeerrorclass) | function | same |
+| [maximum](#name-maximum) | field | changes |
+| [minutes](#name-minutes) | field | changes |
+| [mode](#name-mode) | field | new |
+| [move](#name-move) | field | same |
+| [next](#name-next) | continuation | new |
+| [NoInfer](#name-type-noinfer) | type | new |
+| [notices](#name-notices) | request group | changes |
+| [notices.changed](#name-notices-changed) | hook | changes |
+| [notices.checked](#name-notices-checked) | hook | changes |
+| [notices.result](#name-notices-result) | hook | new |
+| [notices.sync](#name-notices-sync) | hook | changes |
+| [on.comment](#name-on-comment) | setting | changes |
+| [operation](#name-operation) | field | same |
+| [output](#name-output) | field | changes |
+| [page](#name-page) | field | changes |
+| [payload](#name-payload) | field | same |
+| [plugin](#name-plugin) | field | changes |
+| [PluginContext](#name-type-plugincontext) | type | removed |
+| [PluginRequest](#name-type-pluginrequest) | type | same |
+| [Promise](#name-type-promise) | type | same |
+| [readFile](#name-readfile) | method | changes |
+| [Readonly](#name-type-readonly) | type | same |
+| [reads](#name-reads) | field | changes |
+| [reason](#name-reason) | field | changes |
+| [Record](#name-type-record) | type | same |
+| [Redacted.Redacted](#name-type-redacted-redacted) | type | same |
+| [ref](#name-ref) | field | changes |
+| [Refused](#name-type-refused) | error class | changes |
+| [registered](#name-registered) | symbol field | new |
+| [Reply](#name-type-reply) | type | same |
+| [request](#name-request) | field | new |
+| [RequestContext](#name-type-requestcontext) | type | changes |
+| [RequestContext.call](#name-type-requestcontext-call) | method | changes |
+| [RequestContext.files](#name-type-requestcontext-files) | field | same |
+| [RequestContext.signal](#name-type-requestcontext-signal) | field | same |
+| [result.changed](#name-result-changed) | hook | new |
+| [Rpc](#name-type-rpc) | library | same |
+| [Rpc.AnyWithProps](#name-type-rpc-anywithprops) | type | same |
+| [Rpc.Payload](#name-type-rpc-payload) | type | same |
+| [Rpc.Success](#name-type-rpc-success) | type | same |
+| [Rpc.SuccessChunk](#name-type-rpc-successchunk) | type | same |
+| [run](#name-run) | field | changes |
+| [run.archive](#name-run-archive) | request | changes |
+| [run.check](#name-run-check) | request | new |
+| [run.history](#name-run-history) | request | new |
+| [run.list](#name-run-list) | request | changes |
+| [run.move](#name-run-move) | request | changes |
+| [run.read](#name-run-read) | request | changes |
+| [run.restart](#name-run-restart) | request | changes |
+| [run.resume](#name-run-resume) | request | changes |
+| [run.start](#name-run-start) | request | changes |
+| [run.stop](#name-run-stop) | request | changes |
+| [run.tell](#name-run-tell) | request | changes |
+| [run.unarchive](#name-run-unarchive) | request | removed |
+| [RunnerHost](#name-type-runnerhost) | type | removed |
+| [runs.restore](#name-runs-restore) | request | removed |
+| [schema](#name-schema) | field | changes |
+| [Schema](#name-type-schema) | library | same |
+| [Schema.Top](#name-type-schema-top) | type | same |
+| [Schema.Undefined](#name-type-schema-undefined) | schema | new |
+| [session](#name-session) | field | changes |
+| [session.checked](#name-session-checked) | hook | changes |
+| [session.end](#name-session-end) | request | changes |
+| [SessionHook](#name-type-sessionhook) | type | removed |
+| [settings](#name-settings) | field | changes |
+| [setup](#name-setup) | function | new |
+| [signal](#name-signal) | field | same |
+| [status.changed](#name-status-changed) | hook | changes |
+| [stream](#name-stream) | field | same |
+| [strings](#name-strings) | schema | changes |
+| [Struct](#name-type-struct) | library | same |
+| [success](#name-success) | field | same |
+| [tag](#name-tag) | field | same |
+| [text](#name-text) | field | changes |
+| [title](#name-title) | field | same |
+| [token](#name-token) | function | same |
+| [tools](#name-tools) | field | changes |
+| [trace](#name-trace) | field | changes |
+| [trace.write](#name-trace-write) | request | changes |
+| [Type](#name-type-type) | type projection | same |
+| [upload](#name-upload) | function | changes |
+| [usage](#name-usage) | field | changes |
+| [usd](#name-usd) | field | same |
+| [wait](#name-wait) | field | same |
+| [watch](#name-watch) | field | same |
+| [what](#name-what) | field | same |
+
+### Plugin kinds index
+
+| Name | Kind | Target |
+| --- | --- | --- |
+| [after](#name-after) | field | new |
+| [args](#name-args) | field | changes |
+| [argv](#name-argv) | field | same |
+| [auth](#name-auth) | plugin example | changes |
+| [base](#name-base) | field | changes |
+| [base64](#name-base64) | field | new |
+| [body](#name-body) | field | changes |
+| [branch](#name-branch) | field | changes |
+| [call.place](#name-call-place) | request | removed |
+| [checkLogin](#name-checklogin) | request | changes |
+| [checkout.base](#name-checkout-base) | request | changes |
+| [checkout.token](#name-checkout-token) | request | changes |
+| [chunk](#name-chunk) | schema | changes |
+| [command](#name-command) | field | changes |
+| [command inputs](#name-command-inputs) | type | changes |
+| [command.env](#name-command-env) | field | same |
+| [command.replay](#name-command-replay) | request | new |
+| [command.run](#name-command-run) | request | changes |
+| [command.tools](#name-command-tools) | field | changes |
+| [comment](#name-comment) | field | changes |
+| [container](#name-container) | field | changes |
+| [containers](#name-containers) | request group | new |
+| [countRuns](#name-countruns) | function | new |
+| [counts](#name-counts) | plugin example | new |
+| [counts.cli.run](#name-counts-cli-run) | request | changes |
+| [counts.page.read](#name-counts-page-read) | request | changes |
+| [counts.read](#name-counts-read) | request | new |
+| [cpus](#name-cpus) | field | same |
+| [credential](#name-credential) | field | new |
+| [credential.read](#name-credential-read) | request | changes |
+| [credentials](#name-credentials) | field | same |
+| [defineSandbox](#name-definesandbox) | factory | removed |
+| [detail](#name-detail) | field | same |
+| [dir](#name-dir) | field | changes |
+| [docker](#name-docker) | plugin example | changes |
+| [executionError](#name-executionerror) | schema | changes |
+| [exit](#name-exit) | field | changes |
+| [failure](#name-failure) | field | changes |
+| [file.read](#name-file-read) | request | new |
+| [file.write](#name-file-write) | request | new |
+| [flags](#name-flags) | field | changes |
+| [folder](#name-folder) | plugin example | changes |
+| [form](#name-form) | field | same |
+| [git-owned requests](#name-git-owned-requests) | request group | changes |
+| [git.readHead](#name-git-readhead) | request | same |
+| [github](#name-github) | plugin example | changes |
+| [github.setField](#name-github-setfield) | request | changes |
+| [group](#name-group) | field | changes |
+| [harness](#name-harness) | request group | changes |
+| [harness input](#name-harness-input) | type | changes |
+| [harness.finish](#name-harness-finish) | request | changes |
+| [harness.prepare](#name-harness-prepare) | request | changes |
+| [head](#name-head) | field | changes |
+| [headers](#name-headers) | field | changes |
+| [image](#name-image) | field | changes |
+| [inbox](#name-inbox) | field | new |
+| [IssueStatus](#name-type-issuestatus) | schema | changes |
+| [label](#name-label) | field | changes |
+| [limits](#name-limits) | field | changes |
+| [limits plugin](#name-limits-plugin) | plugin example | changes |
+| [limits.usd](#name-limits-usd) | field | changes |
+| [line](#name-line) | field | changes |
+| [login](#name-login) | field | changes |
+| [login.check](#name-login-check) | request | changes |
+| [memoryBytes](#name-memorybytes) | field | changes |
+| [network](#name-network) | field | same |
+| [nextDelivery](#name-nextdelivery) | function | new |
+| [offset](#name-offset) | field | new |
+| [owner](#name-owner) | function | changes |
+| [OWNER.cli.run](#name-type-owner-cli-run) | request | changes |
+| [OWNER.page.read](#name-type-owner-page-read) | request | changes |
+| [path](#name-path) | field | new |
+| [prepare](#name-prepare) | field | changes |
+| [provider](#name-provider) | field | changes |
+| [pull.export](#name-pull-export) | request | same |
+| [pull.merge](#name-pull-merge) | request | same |
+| [pull.read](#name-pull-read) | request | same |
+| [pull.review](#name-pull-review) | request | same |
+| [readCount](#name-readcount) | function | new |
+| [readCredential](#name-readcredential) | function | changes |
+| [readonly](#name-readonly) | field | changes |
+| [readPage](#name-readpage) | function | changes |
+| [ready](#name-ready) | probe | changes |
+| [receipt](#name-receipt) | delivery record | new |
+| [recordDelivery](#name-recorddelivery) | function | new |
+| [reference](#name-reference) | field | same |
+| [refuse](#name-refuse) | field | changes |
+| [rejected](#name-rejected) | field | changes |
+| [rows](#name-rows) | field | changes |
+| [runCli](#name-runcli) | function | changes |
+| [runner](#name-runner) | request group | changes |
+| [runner.close](#name-runner-close) | request | changes |
+| [runner.exec](#name-runner-exec) | request | changes |
+| [runner.open](#name-runner-open) | request | changes |
+| [runner.read](#name-runner-read) | request | new |
+| [runner.replay](#name-runner-replay) | request | new |
+| [runner.write](#name-runner-write) | request | new |
+| [saved](#name-saved) | field | changes |
+| [session.finish](#name-session-finish) | request | changes |
+| [session.prepare](#name-session-prepare) | request | changes |
+| [skipped](#name-skipped) | field | new |
+| [subject.close](#name-subject-close) | request | removed |
+| [subject.context](#name-subject-context) | request | removed |
+| [subject.findWrite](#name-subject-findwrite) | request | changes |
+| [subject.read](#name-subject-read) | request | removed |
+| [subject.say](#name-subject-say) | request | removed |
+| [subject.setHeader](#name-subject-setheader) | request | changes |
+| [subject.setStatus](#name-subject-setstatus) | request | changes |
+| [subject.settle](#name-subject-settle) | request | removed |
+| [subject.start](#name-subject-start) | request | removed |
+| [subject.status](#name-subject-status) | request | changes |
+| [subject.view](#name-subject-view) | request | removed |
+| [subject.write](#name-subject-write) | request | removed |
+| [subjects.events](#name-subjects-events) | request | removed |
+| [subjects.find](#name-subjects-find) | request | removed |
+| [thread](#name-thread) | field | changes |
+| [timeoutMs](#name-timeoutms) | field | same |
+| [tool.call](#name-tool-call) | request | changes |
+| [tracker](#name-tracker) | field | changes |
+| [tracker.notes](#name-tracker-notes) | request | changes |
+| [tracker.read](#name-tracker-read) | request | removed |
+| [trusted](#name-trusted) | field | changes |
+| [url](#name-url) | field | same |
+| [user](#name-user) | field | same |
+| [verifyToken](#name-verifytoken) | function | new |
+| [views](#name-views) | field | changes |
+| [workspace.close](#name-workspace-close) | request | changes |
+| [workspace.open](#name-workspace-open) | request | changes |
 
 ## Engine core
 
@@ -3785,6 +4154,18 @@ typeof import('../src/plugins/git/requests.ts').saveWorkspace
 The owner can save a version before rebasing a pull branch.
 
 Today [src/plugins/git/requests.ts:25](../src/plugins/git/requests.ts#L25). Target **changes**.
+
+<a id="name-git-readhead"></a>
+
+### git.readHead
+
+The git plugin resolves a reference to its commit. A watcher could compare the saved base head with this reply before asking for checks (inferred).
+
+```ts
+(input: { ref: string }) => Promise<string>
+```
+
+Today [src/plugins/git/requests.ts](../src/plugins/git/requests.ts). Target **same** as a private operation under [git-owned requests](#name-git-owned-requests) (inferred).
 
 <a id="name-github"></a>
 
