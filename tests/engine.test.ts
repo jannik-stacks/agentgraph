@@ -2,7 +2,15 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { getBenchSlot, makeBenchAttempt, makeEngineHost, readBenchInput, readBenchSlots } from '../bench/runs.ts';
+import {
+  getBenchSlot,
+  makeBenchAttempt,
+  makeEngineHost,
+  readBenchInput,
+  readBenchRows,
+  readBenchSlots,
+} from '../bench/runs.ts';
+import { tuneRows } from '../bin/tune.ts';
 import { readTestSetup, seeded } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 import { removeAfter, world } from './world.ts';
@@ -36,6 +44,13 @@ it('reads only registered stores and keeps bench input in its own file', async (
   expect(stored!.labels).toEqual({ tag: 'x' });
   expect(stored!.run).not.toHaveProperty('meta');
   expect(readBenchInput(stored!.data, stored!.run.id)).toEqual({ case: 'c', arm: 'human', repeat: 1 });
+  const tune = { repo: 'acme/mono', cases: { c: 'fit' } };
+  writeFileSync(join(root, 'tune.json'), JSON.stringify(tune));
+  const restarted = makeEngineHost(configs);
+  expect(readBenchInput(stored!.data, stored!.run.id)).toEqual(bench.input);
+  expect(readBenchRows(restarted)).toMatchObject([{ case: 'c', repeat: 1, labels: { arm: 'human' } }]);
+  expect(tuneRows(root).tune).toEqual(tune);
+  expect(restarted.readRuns('a')[0]!.run).not.toHaveProperty('meta');
   expect(readBenchInput(stored!.data, 'ordinary')).toBeUndefined();
   writeFileSync(join(stored!.data, stored!.run.id, 'bench.json'), '{"case":"invalid"}');
   expect(() => readBenchInput(stored!.data, stored!.run.id)).toThrow('bench.json');
