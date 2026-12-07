@@ -2,12 +2,44 @@ import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { type AddressInfo, createServer } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
 import { studioDir } from './studio.ts';
 
 const watchers: ChildProcess[] = [];
 afterEach(() => {
   for (const watcher of watchers.splice(0)) watcher.kill();
+});
+
+it.each([false, true])('keeps the port strict with flag override %s (otherwise uses env)', async flagged => {
+  const server = createServer();
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  const port = (server.address() as AddressInfo).port;
+  const dir = mkdtempSync(join(tmpdir(), 'agentgraph-studio-port-'));
+  try {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        join(studioDir, 'dev.ts'),
+        '--dir',
+        join(studioDir, '../examples/sandbox'),
+        '--data',
+        dir,
+        ...(flagged ? ['--host', '127.0.0.1', '--port', String(port)] : []),
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 20_000,
+        env: { ...process.env, AGI_HOST: flagged ? '192.0.2.1' : '127.0.0.1', AGI_PORT: flagged ? '1' : String(port) },
+      }
+    );
+    expect([status, stderr]).toEqual([
+      1,
+      expect.stringContaining(`Port ${port} is already in use; pick another port with --port`),
+    ]);
+  } finally {
+    await new Promise<void>((done, fail) => server.close(error => (error ? fail(error) : done())));
+  }
 });
 
 it('exits with the studio status when the studio fails to start', () => {
