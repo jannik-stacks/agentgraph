@@ -91,6 +91,38 @@ Tracker calls use [run.start](names.md#name-run-start), [run.tell](names.md#name
 
 <!-- code: src/run/start.ts src/run/scan.ts src/run/steps.ts src/run/attempt.ts src/engine.ts src/plugins/git/requests.ts -->
 
+## Scheduler
+
+| Today | Engine behavior |
+| --- | --- |
+| Issue sweep | Each loop reads open issues and saved runs. It scans issue numbers held by unfinished runs or pending checks or calls first, then other open issues. It skips pull requests in the open listing. The loop sleeps for the configured interval between scans. |
+| Ready work | For each issue, finish pending starts, process calls, wake parents and follow moved bases. A run with a known workflow can drive its current step when running. The engine revisits waits with a policy reason to check admission. Eligible waiting or finished runs can catch up to a moved base. Pending end checks also get a turn. |
+| Capacity | The graph defaults to two concurrent issue scans and two harness sessions. The parallel limit also caps checkout and shell operations. A continuous loop can share a `--parallel` cap across instances. A run waiting on a slot can still have an active driver. The router bypasses ranked slots. |
+| Order | Within an issue, the engine offers ready runs oldest first. When a slot is contested, later workflow steps go first, then the earlier run start. A request can enter when its instance and shared limits allow it. An early step has no promised maximum wait (inferred). |
+| Locks | One loop holds the checkout lock. Within the loop, one scan at a time holds the gate for an issue number. Starts also lock that issue in the store. The pool starts at most one driver per run ID. The driver takes the [run lock](names.md#name-run-lock) and rereads the saved state before changing it. |
+| Wake-ups | A human response can satisfy a wait. A child result can wake its parent. A cleared policy can admit a run. Engine-error retries start after ten minutes, double the delay and stop after five automatic retries. A GitHub rate limit delays API calls until the retry or reset time. The plugin then tries the call again. |
+| Restart | The loop rebuilds its pool and gates. Its next scan reads saved runs, pending starts, calls and checks. If the run store is empty or a restore was interrupted, the tracker can supply saved records through [runs.restore](names.md#name-runs-restore). The engine fills missing records and verifies them before clearing its restore marker. |
+
+<!-- code: bin/run.ts src/run/pool.ts src/run/scan.ts src/run/sync.ts src/run/steps.ts src/run/execute.ts src/schemas.ts src/engine.ts src/plugins/github.ts -->
+
+The target [scheduler](names.md#name-scheduler) keeps locks, capacity, saved waits and recovery in the engine. A plugin finds external work, chooses when to call the engine and keeps its delivery cursor (inferred).
+
+```text
+[engine timer] --instances.changed(instance)--> [plugin checks its source]
+               <---------- { due? } -----------
+[plugin] --run.start / run.tell / run.check--> [engine]
+                                                  |
+                                                  v
+                                        [lock and read saved run]
+                                                  |
+                                                  v
+                                          [drive ready work]
+```
+
+The proposed [instances.changed](names.md#name-instances-changed) handler has the shape `(input: { instance: string }) => Promise<{ due?: number }>`. The plugin can return the next time it needs attention. [R1](rulings.md#work-intake-and-recovery) keeps a narrowed timer while the [base-move question](unsures.md#issue-sweep) is open. A base can move after a run finishes without generating an intake event. Removing the sweep depends on proving that one check is scheduled across a restart and that cleanup still runs.
+
+## Engine seams
+
 Open the [primitives map](../primitives/primitives.json) with the global Claude skill `primitives-map`. From the repo root, run `NODE_OPTIONS= command node ~/.claude/skills/primitives-map/viewer/vite.config.ts . --port 5199`. Choose a target label to find the corresponding owners and their files. Status compares the named boundary at the stack tip with the target. "New" rows name the closest current primitive in the Today column and a fileless target primitive in parentheses. For a removed boundary, the link shows what takes its place. Private plugin operations stay behind their owner's boundary.
 
 The core table compares storage responsibilities. The public run projection and the admission payload both change shape, as their name entries show.

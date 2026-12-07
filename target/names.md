@@ -15,6 +15,7 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 | Name | Kind | Target |
 | --- | --- | --- |
 | [attempt](#name-attempt) | run field | same |
+| [scheduler](#name-scheduler) | engine work | changes |
 | [source](#name-source) | plugin role | same |
 | [agent](#name-agent) | field | same |
 | [answerReview](#name-answerreview) | function | new |
@@ -406,6 +407,12 @@ Source locations refer to `ff52b895`. The run input and cancellation rules below
 One try at a workflow step. The engine records its ID in `run.attempt`. Agent work may open or resume harness sessions. A command or a human wait can finish without one.
 
 <!-- code: src/run/attempt.ts src/run/steps.ts src/engine.ts -->
+
+<a id="name-scheduler"></a>
+
+### Scheduler
+
+The engine work that checks which saved runs can move, admits work within the limits and revisits waits. See [order, locks and wake-ups](README.md#scheduler).
 
 <a id="name-source"></a>
 
