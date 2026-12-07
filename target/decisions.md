@@ -1016,7 +1016,7 @@ const id = /(?:#discussion_r|#issuecomment-|#r|^)(\d+)$/.exec(gh)?.[1];
 
 ### D47. Which names change?
 
-**Status.** Partly decided. D46 uses `run.input`; the work-item and caller-key rows below are clarified. The session type name remains open.
+**Status.** Engine-request names are accepted for this iteration, with `run.input` from D46. The work-item and caller-key rows are clarified. The session type name remains open.
 
 **The situation.** Plugin authors learn what the engine does from its names. Some names hide what they act on. For example, `session.end` stops the current try of a step, even when the step runs a shell script and no agent session exists.
 
@@ -1028,7 +1028,7 @@ stopRun: changeRun('run.stop', Why),
 moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
 ```
 
-**How to read this table.** Approved rows are stated directly. `AgentSession` and `HarnessSession` remain alternatives; other recommendations remain open unless marked decided. D46's request name is settled separately.
+**How to read this table.** The engine-request recommendations below are accepted for now. `AgentSession` and `HarnessSession` remain alternatives; recommendations in the other tables remain open unless marked decided.
 
 ---
 
@@ -1056,6 +1056,8 @@ One row per word or request. "Keep" means no change. "Remove" means the request 
 ---
 
 ### Engine requests
+
+**Decided.** Use these names for this iteration. A row marked for removal still needs its replacement behavior proved before the old path is retired. The discovery tick still needs a name.
 
 | Today | What it does | Recommended | Why |
 | --- | --- | --- | --- |
