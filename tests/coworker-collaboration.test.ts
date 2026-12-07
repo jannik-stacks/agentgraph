@@ -42,7 +42,10 @@ import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 describe('coworker', () => {
   const small = makeTestGraph('graph', { types: { run: '! grep -q TODO hello.txt' } });
   const flow = small.workflows.issue!;
-  const begun = () => begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+  const begun = () => ({
+    ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+    definition: small.definition!,
+  });
 
   it('prompts a fresh session with the issue, its pull request and its checks', async () => {
     const where = world();
@@ -550,6 +553,7 @@ describe('coworker', () => {
     const answers = [{ question: 'Which greeting?', answer: 'hi' }];
     const parked = {
       ...begin(two.workflows.issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+      definition: two.definition!,
       step: 'polish',
       status: 'waiting' as const,
       waiting: { on: 'engine' as const },

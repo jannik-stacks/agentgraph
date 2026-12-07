@@ -24,6 +24,7 @@ describe('restart after a closed pull request', () => {
     writeFileSync(path, readFileSync(path, 'utf8').replace('state: open', 'state: closed'));
     const first = {
       ...begin(issue, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+      definition: unchecked.definition!,
       status: 'done' as const,
       checkout: { base: 'main', branch: 'agentgraph/7' },
     };

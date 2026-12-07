@@ -393,6 +393,7 @@ describe('a tell to a run parked by an engine error', () => {
   const engineRetry = 'Tried again after an engine error. Go on from where the run was.';
   const parked: Run = {
     ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: minutesAgo(120) }),
+    definition: small.definition!,
     status: 'waiting',
     waiting: { on: 'engine' },
     retried: true,
