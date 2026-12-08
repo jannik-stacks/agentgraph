@@ -18,7 +18,7 @@ import { fakeCall, findStatus, issuePath, makeIssueSubject, tmp, writeIssueAt } 
 import { bodies, closing, say, services, takeStarts, world, driveStored } from './world.ts';
 
 const small = makeTestGraph('graph');
-type Watched = { name: string; on: Record<string, Record<string, unknown>>; dir: string };
+type Watched = { name: string; on: Record<string, Record<string, unknown>>; dir: string; tracker?: { plugin: string } };
 const pass = (engine: RequestHost['call'], i: Watched, events: Event[], since = '2026-10-16T00:00:00.000Z') =>
   startOnClose(engine, i, events, { dir: i.dir, since, self: async () => 'agentgraph[bot]' });
 const readTaken = (i: Watched) => JSON.parse(readFileSync(join(i.dir, 'closed', 'taken.json'), 'utf8'));
@@ -79,7 +79,12 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
       return made!;
     },
   });
-  const instance: Watched = { name: 'a', on: { issue: {}, retro: { closed: {} } }, dir: tmp('closed') };
+  const instance: Watched = {
+    name: 'a',
+    on: { issue: {}, retro: { closed: {} } },
+    dir: tmp('closed'),
+    tracker: { plugin: 'folder' },
+  };
   await pass(engine, instance, [shut]);
   expect(started).toEqual([]);
   await run(Effect.flatMap(Store, s => s.put({ ...work, status: 'done', ended: '2026-10-16T00:00:03.000Z' })));
@@ -137,11 +142,38 @@ const watched = (name = 'a'): Watched => ({
   name,
   on: { issue: {}, retro: { closed: {} } },
   dir: tmp(`closed-${name}`),
+  tracker: { plugin: 'folder' },
 });
 
 it('starts nothing on a close whose worked run belongs to another instance', async () => {
   const { engine, started } = makeClosedEngine({ a: [], b: [worked('2026-10-16T00:00:01.000Z')] });
   await pass(engine, watched(), [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect(started).toEqual([]);
+});
+
+it('does not start a close workflow from another source owner', async () => {
+  const foreign = { ...worked('2026-10-16T00:00:01.000Z'), subject: { plugin: 'other', id: '7' } };
+  const { engine, started } = makeClosedEngine({ a: [foreign] });
+  await pass(engine, watched(), [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect(started).toEqual([]);
+});
+
+it('does not let another source owner block a close workflow', async () => {
+  const foreign = {
+    ...worked('2026-10-16T00:00:01.000Z'),
+    id: 'foreign',
+    subject: { plugin: 'other', id: '7' },
+    status: 'running' as const,
+  };
+  const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z'), foreign] });
+  await pass(engine, watched(), [closing(7, '2026-10-16T00:00:03.000Z')]);
+  expect(started).toEqual(['a retro #7']);
+});
+
+it('does not inspect or start a close workflow without a configured source owner', async () => {
+  const { engine, started } = makeClosedEngine({ a: [worked('2026-10-16T00:00:01.000Z')] });
+  const { tracker: _tracker, ...unknown } = watched();
+  await pass(engine, unknown, [closing(7, '2026-10-16T00:00:03.000Z')]);
   expect(started).toEqual([]);
 });
 

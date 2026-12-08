@@ -12,12 +12,12 @@ export const closedTrigger = { at: ['on'] as const, schema: Schema.NullOr(Schema
  */
 export const startOnClose = async (
   call: RequestContext<unknown>['call'],
-  { name, on }: { name: string; on: Record<string, Record<string, unknown>> },
+  { name, on, tracker }: { name: string; on: Record<string, Record<string, unknown>>; tracker?: { plugin: string } },
   events: readonly Event[],
   { dir, since, self }: { dir: string; since: string; self: () => Promise<string> }
 ) => {
   const workflows = Object.keys(on).filter(w => on[w]!.closed !== undefined);
-  if (workflows.length === 0) return;
+  if (workflows.length === 0 || !tracker) return;
   const isCloseOnly = (w: string) => Object.keys(on[w] ?? {}).join() === 'closed';
   const own = await self();
   const closes = events
@@ -28,7 +28,9 @@ export const startOnClose = async (
     key: c => `${c.close.id}/${c.workflow}`,
     take: async ({ close: m, workflow }, tried) => {
       const subject = String(m.issue);
-      const runs = await call(engine.listRuns, { instance: name, subject });
+      const runs = (await call(engine.listRuns, { instance: name, subject })).filter(
+        run => run.subject?.plugin === tracker.plugin
+      );
       const started = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
       if (started) return started.id;
       const work = runs.reduce<(typeof runs)[number] | undefined>(
