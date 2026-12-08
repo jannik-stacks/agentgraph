@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Effect, Exit, Fiber, type Layer, Redacted, type Scope, Stream } from 'effect';
+import { Effect, Exit, Fiber, type Layer, Redacted, Schema, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeBoxRunner, makeRemoteRunner } from '../src/plugins/runners/remote.ts';
@@ -13,7 +14,9 @@ import { Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
-import { git, serveSandbox, tmp } from './kit.ts';
+import { git, serveSandbox, serveTestTool, tmp } from './kit.ts';
+import { startTools } from '../src/tools.ts';
+import { getHostReach } from '../examples/deploy/cloudflare/gateway.ts';
 import { makeInfraError, type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
@@ -431,6 +434,309 @@ describe('remote sandbox', () => {
     dead.closeAllConnections();
     dead.close();
     expect(JSON.stringify(exit)).toContain('timed out');
+  });
+});
+
+describe('live remote tools', () => {
+  const client = `
+    const http = require('node:http');
+    const outgoing = http.request(process.env.AGENTGRAPH_TOOL_PROXY, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + process.env.AGENTGRAPH_TOOL_SECRET,
+        'x-agentgraph-tool-url': process.env.AGENTGRAPH_TOOL_URL,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+    }, response => {
+      let body = '';
+      response.on('data', chunk => body += chunk);
+      response.on('end', () => {
+        if (response.statusCode !== 200) {
+          console.log('HTTP ' + response.statusCode);
+          process.exitCode = 8;
+          return;
+        }
+        const result = JSON.parse(body).result;
+        console.log(result.content[0].text);
+        console.log('received before exit');
+        process.exitCode = result.isError ? 7 : 0;
+      });
+    });
+    outgoing.on('error', () => { process.exitCode = 9; });
+    outgoing.end(JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'tool', arguments:JSON.parse(process.env.TOOL_INPUT || '{}')}}));
+  `;
+
+  it.each([false, true])(
+    'delivers live response/refusal before process exit (refused=%s), without replay',
+    async refused => {
+      const server = await startBoxServer(tmp('boxes'), { live: true });
+      const calls: string[] = [];
+      const served = await serveTestTool(Schema.Struct({}), async () => {
+        calls.push('called');
+        if (refused) throw new Error('write refused');
+        return 'live response';
+      });
+      const endpoint = await startTools({ tool: served.entry }, served.context, () => {}, { session: 'live' });
+      try {
+        const exit = await use(remote(server.url), s =>
+          Effect.gen(function* () {
+            const work = yield* s.checkout({ from: 'main' });
+            const replay = yield* s.replay!(work.dir);
+            const route = yield* s.tools!(work.dir);
+            const out = yield* s.exec({
+              ...sh(work.dir, ''),
+              cmd: process.execPath,
+              args: ['-e', client],
+              tools: { url: endpoint.url, host: endpoint.host },
+              env: { AGENTGRAPH_TOOL_URL: endpoint.url },
+              secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(endpoint.secret) },
+            });
+            return { out, replay: !!replay, route };
+          })
+        );
+        expect(exit).toEqual(
+          Exit.succeed({
+            out: {
+              code: refused ? 7 : 0,
+              output: expect.stringContaining(`${refused ? 'write refused' : 'live response'}\nreceived before exit\n`),
+            },
+            replay: false,
+            route: { host: '127.0.0.1', subnet: '127.0.0.0/8' },
+          })
+        );
+        expect(calls).toEqual(['called']);
+        expect(server.runs.map(run => run.network)).toEqual(['none']);
+        expect(getHostReach(new Map([['none', 1]]), [], 'example.com')).toBe('none');
+        expect(JSON.stringify(server.runs)).not.toContain(endpoint.secret);
+      } finally {
+        await endpoint.close();
+        await server.close();
+      }
+    }
+  );
+
+  it('keeps concurrent commands on the same tool session isolated', async () => {
+    const server = await startBoxServer(tmp('boxes'), { live: true });
+    const called: string[] = [];
+    const served = await serveTestTool(Schema.Struct({ query: Schema.String }), async ({ query }) => {
+      called.push(query);
+      return query;
+    });
+    const endpoint = await startTools({ tool: served.entry }, served.context, () => {}, { session: 'parallel' });
+    try {
+      const exit = await use(remote(server.url), s =>
+        Effect.gen(function* () {
+          const work = yield* s.checkout({ from: 'main' });
+          return yield* Effect.all(
+            ['first', 'second'].map(query =>
+              s.exec({
+                ...sh(work.dir, ''),
+                cmd: process.execPath,
+                args: ['-e', client],
+                tools: { url: endpoint.url, host: endpoint.host },
+                env: { AGENTGRAPH_TOOL_URL: endpoint.url, TOOL_INPUT: JSON.stringify({ query }) },
+                secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(endpoint.secret) },
+              })
+            ),
+            { concurrency: 2 }
+          );
+        })
+      );
+      expect(exit).toEqual(
+        Exit.succeed([
+          { code: 0, output: 'first\nreceived before exit\n' },
+          { code: 0, output: 'second\nreceived before exit\n' },
+        ])
+      );
+      expect(called.toSorted()).toEqual(['first', 'second']);
+    } finally {
+      await endpoint.close();
+      await server.close();
+    }
+  });
+
+  it('preserves session MCP authentication behind the command capability', async () => {
+    const server = await startBoxServer(tmp('boxes'), { live: true });
+    const calls: string[] = [];
+    const served = await serveTestTool(Schema.Struct({}), async () => {
+      calls.push('called');
+      return 'unexpected';
+    });
+    const endpoint = await startTools({ tool: served.entry }, served.context, () => {}, { session: 'auth' });
+    try {
+      const exit = await use(remote(server.url), s =>
+        Effect.gen(function* () {
+          const work = yield* s.checkout({ from: 'main' });
+          return yield* s.exec({
+            ...sh(work.dir, ''),
+            cmd: process.execPath,
+            args: ['-e', client],
+            tools: { url: endpoint.url, host: endpoint.host },
+            env: { AGENTGRAPH_TOOL_URL: endpoint.url },
+            secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make('wrong-session-bearer') },
+          });
+        })
+      );
+      expect(exit).toEqual(Exit.succeed({ code: 8, output: 'HTTP 401\n' }));
+      expect(server.events).toContain('tool claimed');
+      expect(calls).toEqual([]);
+    } finally {
+      await endpoint.close();
+      await server.close();
+    }
+  });
+
+  it('retains replay for an unsupported provider and refuses an explicit live command', async () => {
+    const server = await startBoxServer(tmp('boxes'));
+    try {
+      const exit = await use(remote(server.url), s =>
+        Effect.gen(function* () {
+          const work = yield* s.checkout({ from: 'main' });
+          const replay = yield* s.replay!(work.dir);
+          const out = yield* Effect.result(
+            s.exec(
+              sh(work.dir, 'true', {
+                tools: { url: 'http://tools-session.internal:1/session', host: '127.0.0.1' },
+              })
+            )
+          );
+          return { replay: !!replay, error: JSON.stringify(out) };
+        })
+      );
+      expect(exit).toEqual(
+        Exit.succeed({ replay: true, error: expect.stringContaining('does not support live tools') })
+      );
+      expect(server.runs).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('cancels the host request and releases the pending caller when a running command is interrupted', async () => {
+    const server = await startBoxServer(tmp('boxes'), { live: true });
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const signals: AbortSignal[] = [];
+    const served = await serveTestTool(Schema.Struct({}), async (_input, context) => {
+      signals.push(context.signal);
+      started();
+      return new Promise((_resolve, reject) =>
+        context.signal.addEventListener('abort', () => reject(new Error('closed')), { once: true })
+      );
+    });
+    const endpoint = await startTools({ tool: served.entry }, served.context, () => {}, { session: 'cancel' });
+    try {
+      const exit = await use(remote(server.url), s =>
+        Effect.gen(function* () {
+          const work = yield* s.checkout({ from: 'main' });
+          const command = yield* Effect.forkChild(
+            s.exec({
+              ...sh(work.dir, ''),
+              cmd: process.execPath,
+              args: ['-e', client],
+              tools: { url: endpoint.url, host: endpoint.host },
+              env: { AGENTGRAPH_TOOL_URL: endpoint.url },
+              secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(endpoint.secret) },
+            })
+          );
+          yield* Effect.raceFirst(
+            Effect.promise(() => waiting),
+            Fiber.join(command).pipe(Effect.andThen(Effect.fail(makeInfraError('command exited before tool call'))))
+          );
+          yield* Fiber.interrupt(command);
+          return yield* s.exec(sh(work.dir, 'echo usable'));
+        })
+      );
+      await vi.waitFor(() => expect(signals[0]?.aborted).toBe(true));
+      expect(exit).toEqual(Exit.succeed({ code: 0, output: 'usable\n' }));
+      expect(signals).toHaveLength(1);
+    } finally {
+      await endpoint.close();
+      await server.close();
+    }
+  });
+
+  it('authenticates and isolates commands, claims each request once, bounds bodies and revokes waiters over HTTP', async () => {
+    const server = await startBoxServer(tmp('boxes'), { live: true });
+    const base = `${server.url}/auth`;
+    const first = {
+      id: randomUUID(),
+      client: randomUUID(),
+      pump: randomUUID(),
+      url: 'http://tools-first.internal:1/first',
+    };
+    const second = {
+      id: randomUUID(),
+      client: randomUUID(),
+      pump: randomUUID(),
+      url: 'http://tools-second.internal:1/second',
+    };
+    const control = (command: typeof first, method: string, body?: unknown, secret: string = command.pump) =>
+      fetch(`${base}/relay?id=${command.id}`, {
+        method,
+        headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(5000),
+      });
+    const forward = (command: typeof first, body: string, secret: string = command.client) =>
+      fetch(`${base}/tool`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${secret}`, 'x-agentgraph-tool-url': command.url },
+        body,
+        signal: AbortSignal.timeout(5000),
+      });
+    try {
+      const capability = await use(remote(server.url), s =>
+        Effect.gen(function* () {
+          const work = yield* s.checkout({ from: 'main' });
+          return !!(yield* s.replay!(work.dir));
+        })
+      );
+      expect(capability).toEqual(Exit.succeed(false));
+      expect((await control(first, 'PUT', { url: first.url, client: first.client, pump: first.pump })).status).toBe(
+        204
+      );
+      expect((await control(second, 'PUT', { url: second.url, client: second.client, pump: second.pump })).status).toBe(
+        204
+      );
+      expect((await control(first, 'GET', undefined, second.pump)).status).toBe(401);
+      expect((await forward(first, '{}', 'wrong')).status).toBe(401);
+      expect((await forward(first, '{}', second.client)).status).toBe(401);
+      expect((await forward(first, 'x'.repeat(65537))).status).toBe(413);
+      const waiting = forward(first, 'request one');
+      let pending: { id: string; body: string } | undefined;
+      await vi.waitFor(async () => {
+        const polled = await control(first, 'GET');
+        if (polled.status === 200) pending = (await polled.json()) as typeof pending;
+        expect(pending).toBeDefined();
+      });
+      expect(pending?.body).toBe('request one');
+      expect((await control(second, 'GET')).status).toBe(204);
+      expect((await control(first, 'GET')).status).toBe(204);
+      const result = { id: pending!.id, status: 403, type: 'application/json', body: '{"isError":true}' };
+      expect((await control(first, 'POST', result)).status).toBe(204);
+      expect((await control(first, 'POST', result)).status).toBe(204);
+      const answer = await waiting;
+      expect([answer.status, await answer.text()]).toEqual([403, '{"isError":true}']);
+      const left = forward(second, 'pending');
+      await vi.waitFor(async () => expect((await control(second, 'GET')).status).toBe(200));
+      expect((await control(second, 'DELETE')).status).toBe(204);
+      expect((await left).status).toBe(410);
+      expect((await forward(second, '{}')).status).toBe(401);
+      expect((await control(second, 'GET')).status).toBe(410);
+      const restarted = forward(first, 'pending before restart');
+      await vi.waitFor(async () => expect((await control(first, 'GET')).status).toBe(200));
+      server.relays.get('auth')!.clear();
+      expect((await restarted).status).toBe(410);
+      expect((await control(first, 'POST', result)).status).toBe(410);
+      expect((await forward(first, '{}')).status).toBe(401);
+    } finally {
+      server.relays.get('auth')?.clear();
+      await server.close();
+    }
   });
 });
 

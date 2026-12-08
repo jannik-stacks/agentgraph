@@ -3,6 +3,7 @@ import allowlist from '../../../infra/local/egress/allowlist';
 import boxScript from './box.sh';
 import { forwardToGateway } from '../gateway/forward.ts';
 import { type Network, networks, getHostReach } from './gateway.ts';
+import { makeToolRelay } from './tools.ts';
 
 export { ContainerProxy };
 
@@ -18,6 +19,7 @@ type Env = {
   AGENTGRAPH_PROXY_KEYS?: string;
   AGENTGRAPH_SESSION_ENV?: string;
   AGENTGRAPH_PROXY_URL?: string;
+  AGENTGRAPH_LIVE_TOOLS?: string;
 };
 
 const egress = allowlist
@@ -105,14 +107,23 @@ export class Box extends Container<Env> {
   requests = 0;
   stopped = new Set<string>();
   launches = new Map<string, Promise<unknown>>();
+  tools = makeToolRelay();
   static {
     this.outbound = async (request: Request, env: Env, ctx: OutboundHandlerContext) => {
       const host = new URL(request.url).hostname;
-      const reach = await env.BOX.get(env.BOX.idFromString(ctx.containerId)).reach(host);
+      const box = env.BOX.get(env.BOX.idFromString(ctx.containerId));
+      if (/^tools-[\w-]+\.internal$/.test(host)) return box.forwardTools(request);
+      const reach = await box.reach(host);
       if (reach === 'gateway') return gateway(request, env);
       if (reach === 'pass') return fetch(request);
       return new Response(`agentgraph: ${host} is not reachable from this command\n`, { status: 403 });
     };
+  }
+
+  forwardTools(request: Request) {
+    return this.env.AGENTGRAPH_LIVE_TOOLS === 'relay-v1'
+      ? this.tools.forward(request)
+      : Promise.resolve(new Response(null, { status: 403 }));
   }
 
   reach(host: string) {
@@ -127,6 +138,7 @@ export class Box extends Container<Env> {
     if (dirty && !(await this.keep(dirty).catch(() => false))) return this.renewActivityTimeout();
     if (this.requests !== seen) return this.renewActivityTimeout();
     await this.ctx.storage.delete('dirty');
+    this.tools.clear();
     await this.destroy();
   }
 
@@ -153,19 +165,29 @@ export class Box extends Container<Env> {
 
   override async fetch(request: Request) {
     this.requests++;
-    if (request.method === 'DELETE') {
+    const url = new URL(request.url);
+    const op = url.pathname.split('/')[2] ?? '';
+    if (request.method === 'DELETE' && !op) {
+      this.tools.clear();
       await this.ctx.storage.delete('dirty');
       if (this.ctx.container?.running) await this.destroy();
       return new Response(null, { status: 204 });
     }
-    const url = new URL(request.url);
-    const op = url.pathname.split('/')[2] ?? '';
     const fresh = !this.ctx.container?.running;
-    const headers: HeadersInit = fresh ? { 'agentgraph-box-fresh': '1' } : {};
+    const headers: Record<string, string> = fresh ? { 'agentgraph-box-fresh': '1' } : {};
+    if (op === 'init' && this.env.AGENTGRAPH_LIVE_TOOLS === 'relay-v1') headers['agentgraph-box-tools'] = 'relay-v1';
     try {
-      if (fresh) await this.ctx.storage.delete('dirty');
+      if (fresh) {
+        this.tools.clear();
+        await this.ctx.storage.delete('dirty');
+      }
       await this.start();
       this.renewActivityTimeout();
+      if (op === 'relay') {
+        if (fresh) return new Response(null, { status: 410, headers });
+        if (this.env.AGENTGRAPH_LIVE_TOOLS !== 'relay-v1') return new Response(null, { status: 404 });
+        return this.tools.control(request);
+      }
       if (op === 'run') {
         if (fresh) return new Response(null, { headers });
         const network = url.searchParams.get('network');
@@ -176,6 +198,7 @@ export class Box extends Container<Env> {
       }
       if (op === 'stop') {
         const id = url.searchParams.get('arg') ?? '';
+        this.tools.close(id);
         this.stopped.add(id);
         await this.launches.get(id);
         await this.reap(id);
@@ -202,9 +225,13 @@ export class Box extends Container<Env> {
   }
 
   async run(id: string, network: Network, argv: string[], secrets: Record<string, string>, headers: HeadersInit) {
-    if (this.stopped.delete(id)) return new Response(frame(137), { headers });
+    if (this.stopped.delete(id)) {
+      this.tools.close(id);
+      return new Response(frame(137), { headers });
+    }
     this.running.set(network, (this.running.get(network) ?? 0) + 1);
     const done = () => {
+      this.tools.close(id);
       this.running.set(network, (this.running.get(network) ?? 1) - 1);
       this.launches.delete(id);
     };
@@ -220,11 +247,19 @@ export class Box extends Container<Env> {
       started.catch(() => undefined)
     );
     const child = await started;
-    void child.exitCode.then(() => this.reap(id)).catch(() => undefined);
+    void child.exitCode
+      .then(() => {
+        this.tools.close(id);
+        return this.reap(id);
+      })
+      .catch(() => undefined);
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     const pump = async () => {
       const writer = writable.getWriter();
-      writer.closed.catch(() => this.reap(id));
+      writer.closed.catch(() => {
+        this.tools.close(id);
+        return this.reap(id);
+      });
       let last = 10;
       try {
         for await (const chunk of child.stdout as ReadableStream<Uint8Array>) {

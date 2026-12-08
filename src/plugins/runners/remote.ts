@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { request } from 'node:http';
+import { Readable } from 'node:stream';
 import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -11,6 +13,8 @@ import { getCachePath, useIndexLock } from '../git.ts';
 import { hostGit, makeHostEnv } from '../../git.ts';
 import type { SandboxGraph, SandboxRunner } from '../../runner.ts';
 import { Checkout } from '../../types.ts';
+import { parseJson } from '../../read.ts';
+import { readRequestBody } from '../../tools.ts';
 import { sandboxPaths } from '../../sandbox.ts';
 import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../exec.ts';
 
@@ -40,6 +44,11 @@ export const makeBoxRunner = (
         args: string[],
         body?: Uint8Array
       ) => Effect.Effect<Uint8Array, SandboxError>;
+      relay?: (
+        id: string,
+        endpoint: NonNullable<SandboxCommand['tools']>,
+        secret: string
+      ) => Effect.Effect<{ secret: string; pump: Effect.Effect<never, SandboxError> }, SandboxError, Scope.Scope>;
       run: (
         argv: string[],
         secrets: Record<string, string>,
@@ -193,6 +202,7 @@ export const makeBoxRunner = (
               Effect.gen(function* () {
                 if (c.limits?.memory !== undefined || c.limits?.cpus !== undefined)
                   return yield* makeInfraError('a box cannot enforce memory or cpus limits');
+                if (c.tools && !box.relay) return yield* makeInfraError('this box does not support live tools');
                 const path = c.home;
                 const home = path
                   ? yield* Effect.gen(function* () {
@@ -218,6 +228,13 @@ export const makeBoxRunner = (
                 );
                 const env = makeSandboxEnv(c, home?.box ?? sandboxPaths.tmp);
                 const secrets = readSecretValues(c.secrets);
+                const id = randomUUID();
+                if (c.tools && !secrets.AGENTGRAPH_TOOL_SECRET)
+                  return yield* makeInfraError('live tools need a session bearer');
+                const relay = c.tools
+                  ? yield* Effect.timeoutOrElse(box.relay!(id, c.tools, secrets.AGENTGRAPH_TOOL_SECRET!), bounded)
+                  : undefined;
+                if (relay) secrets.AGENTGRAPH_TOOL_SECRET = relay.secret;
                 const argv = [
                   String(c.minutes),
                   c.readonly ? 'ro' : 'rw',
@@ -225,7 +242,6 @@ export const makeBoxRunner = (
                   c.cmd,
                   ...c.args,
                 ];
-                const id = randomUUID();
                 let code: number | undefined;
                 let pulled = false;
                 yield* Effect.addFinalizer(() =>
@@ -252,6 +268,7 @@ export const makeBoxRunner = (
                     return code === undefined;
                   }),
                   Stream.concat(Stream.fromEffect(ended)),
+                  stream => (relay ? Stream.interruptWhen(stream, relay.pump) : stream),
                   Stream.interruptWhen(Effect.andThen(Effect.sleep(Duration.minutes(c.minutes)), Effect.fail(late())))
                 );
               })
@@ -303,7 +320,12 @@ export const makeBoxRunner = (
               yield* provision;
             }
           }
-          return { lines, replay: makeBlockReplay() };
+          return {
+            lines,
+            ...(box.relay
+              ? { tools: () => Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' }) }
+              : { replay: makeBlockReplay() }),
+          };
         }),
     };
   });
@@ -313,7 +335,15 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
     try: async signal => {
       const response = await fetch(url, { signal, ...init });
       markFresh(response.headers.has(freshHeader));
-      if (!response.ok) throw new Error(`${response.status} ${(await response.text()).trim().slice(-2000)}`);
+      if (!response.ok) {
+        const detail = response.body
+          ? await readRequestBody(
+              Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0], { signal }),
+              2000
+            )
+          : '';
+        throw new Error(`${response.status} ${detail?.trim() ?? 'error response exceeds 2000 bytes'}`);
+      }
       return response;
     },
     catch: e => makeInfraError(`box ${init.method ?? 'GET'} ${url}: ${(e as Error).message}`),
@@ -321,6 +351,52 @@ const call = (url: string, init: RequestInit, markFresh: (fresh: boolean) => voi
     Effect.timeoutOrElse({
       duration: '5 minutes',
       orElse: () => Effect.fail(makeInfraError(`box ${init.method ?? 'GET'} ${url} timed out`)),
+    })
+  );
+
+const RelayRequest = Schema.Struct({
+  id: Schema.String,
+  body: Schema.String,
+  headers: Schema.Record(Schema.String, Schema.String),
+});
+
+const forwardTool = (
+  endpoint: NonNullable<SandboxCommand['tools']>,
+  secret: string,
+  pending: typeof RelayRequest.Type
+) =>
+  Effect.tryPromise({
+    try: signal =>
+      new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
+        const url = new URL(endpoint.url);
+        const outgoing = request({
+          host: endpoint.host,
+          port: url.port,
+          path: url.pathname,
+          method: 'POST',
+          headers: {
+            Host: url.host,
+            Authorization: `Bearer ${secret}`,
+            'Content-Type': pending.headers['content-type'] ?? 'application/json',
+            Accept: pending.headers.accept ?? 'application/json, text/event-stream',
+          },
+          signal,
+        });
+        outgoing.once('error', reject);
+        outgoing.once('response', incoming => {
+          void readRequestBody(incoming).then(body => {
+            if (body === undefined) return reject(new Error('tool response exceeds 65536 bytes'));
+            if (incoming.statusCode === undefined) return reject(new Error('missing tool response status'));
+            resolve({ status: incoming.statusCode, type: incoming.headers['content-type'] ?? '', body });
+          }, reject);
+        });
+        outgoing.end(pending.body);
+      }),
+    catch: () => makeInfraError('live tool forwarding failed'),
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: '30 seconds',
+      orElse: () => Effect.fail(makeInfraError('live tool forwarding timed out')),
     })
   );
 
@@ -338,7 +414,76 @@ export const makeRemoteRunner = (o: { url: string; data: string }): Effect.Effec
           )
         )
       );
+      const initialized = yield* call(`${url}/init`, { method: 'POST' }, markFresh);
+      const capability = initialized.headers.get('agentgraph-box-tools');
+      if (capability !== null && capability !== 'relay-v1')
+        return yield* makeInfraError(`unknown box tools capability ${capability}`);
+      const relay =
+        capability === 'relay-v1'
+          ? (id: string, endpoint: NonNullable<SandboxCommand['tools']>, secret: string) =>
+              Effect.gen(function* () {
+                const client = randomUUID();
+                const pump = randomUUID();
+                const path = `${url}/relay?id=${encodeURIComponent(id)}`;
+                const headers = { Authorization: `Bearer ${pump}`, 'Content-Type': 'application/json' };
+                const close = call(path, { method: 'DELETE', headers }, markFresh).pipe(
+                  Effect.asVoid,
+                  Effect.timeout('5 seconds'),
+                  Effect.ignore
+                );
+                yield* Effect.addFinalizer(() => close);
+                yield* call(
+                  path,
+                  {
+                    method: 'PUT',
+                    headers,
+                    body: JSON.stringify({ url: endpoint.url, client, pump }),
+                  },
+                  markFresh
+                );
+                const next = Effect.gen(function* () {
+                  const response = yield* call(path, { method: 'GET', headers }, markFresh);
+                  if (response.status === 204) return yield* Effect.sleep('100 millis');
+                  const pending = yield* Effect.tryPromise({
+                    try: async signal => {
+                      if (!response.body) throw new Error('missing live tool body');
+                      const body = await readRequestBody(
+                        Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0], { signal }),
+                        7 * 65_536
+                      );
+                      if (body === undefined) throw new Error('live tool envelope exceeds limit');
+                      const pending = parseJson(RelayRequest, body, 'live tool request');
+                      if (Buffer.byteLength(pending.body) > 65_536) throw new Error('live tool body exceeds limit');
+                      return pending;
+                    },
+                    catch: () => makeInfraError('invalid live tool request'),
+                  });
+                  const result = yield* forwardTool(endpoint, secret, pending);
+                  yield* call(
+                    path,
+                    {
+                      method: 'POST',
+                      headers,
+                      body: JSON.stringify({ id: pending.id, ...result }),
+                    },
+                    markFresh
+                  );
+                });
+                return {
+                  secret: client,
+                  pump: Effect.forever(
+                    next.pipe(
+                      Effect.timeoutOrElse({
+                        duration: '35 seconds',
+                        orElse: () => Effect.fail(makeInfraError('live tool relay timed out')),
+                      })
+                    )
+                  ).pipe(Effect.onError(() => close)),
+                };
+              })
+          : undefined;
       return {
+        ...(relay && { relay }),
         op: (name, args, body) =>
           Effect.gen(function* () {
             const response = yield* call(
