@@ -2,11 +2,12 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { CliHost } from '../src/plugin.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { getServed } from '../src/run/served.ts';
 
-import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
+import { verbs, writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
@@ -15,6 +16,90 @@ import { type SessionEvent } from '../src/schemas.ts';
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
 describe('the human verbs on a tracker folder', () => {
+  it.each([
+    ['open', ['New issue'], {}, 'Nothing was filed.'],
+    ['say', ['1', 'Hello'], { label: ['extra'] }, 'Nothing was posted.'],
+    ['say', ['1', 'Hello'], { line: ['hello.txt:1'] }, 'Nothing was posted.'],
+    ['review', ['1', 'changes', 'Revise'], {}, 'Nothing was posted.'],
+  ])('refuses %s before source writes when preparation fails', async (verb, args, flags, message) => {
+    const w = world();
+    const other = world();
+    await w.tracker('init', w.seed);
+    await other.tracker('init', other.seed);
+    await w.tracker('issue', 'Existing');
+    await other.tracker('issue', 'Other');
+    const before = [await w.tracker('show', '1'), await other.tracker('show', '1')];
+    const prepare = vi.fn(async () => {
+      throw new Error('provider unavailable');
+    });
+    const drive = vi.fn(async () => {});
+    const host: CliHost = {
+      instance: { data: w.data, dir: w.root, checkout: w.seed, owner: 'morgan' },
+      layer: trust => makeFolderLayer(w.dir, 'morgan', trust),
+      sync: async () => {},
+      prepare,
+      drive,
+      report: async () => {},
+      fail: message => {
+        throw new Error(message);
+      },
+    };
+    await expect(verbs[verb]!.run({ args, flags }, host)).rejects.toThrow('provider unavailable');
+    expect(prepare).toHaveBeenCalledWith(message);
+    expect(drive).not.toHaveBeenCalled();
+    expect([await w.tracker('show', '1'), await other.tracker('show', '1')]).toEqual(before);
+    expect(await w.tracker('show')).toBe('#1 open Existing');
+  });
+
+  it('approves on the selected tracker after sync without preparing or driving', async () => {
+    const w = world();
+    await w.tracker('init', w.seed);
+    await w.tracker('issue', 'Existing');
+    await w.tracker('label', '1', 'agent:ready');
+    await w.run([
+      [
+        start('i'),
+        wrote('hello.txt', 'hello\n'),
+        reply(
+          { kind: 'push', branch: 'agentgraph/1', message: 'feat: hello' },
+          { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Hello', body: 'Hello' }
+        ),
+      ],
+      [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
+    ]);
+    const other = world();
+    await other.tracker('init', other.seed);
+    await other.tracker('issue', 'Other');
+    const before = await other.tracker('show', '1');
+    const sync = vi.fn(async () => {
+      expect(await w.tracker('show', '2')).not.toContain('approved');
+    });
+    const prepare = vi.fn(async () => {
+      throw new Error('provider unavailable');
+    });
+    const drive = vi.fn(async () => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const host: CliHost = {
+      instance: { data: w.data, dir: w.root, checkout: w.seed, owner: 'morgan' },
+      layer: trust => makeFolderLayer(w.dir, 'morgan', trust),
+      sync,
+      prepare,
+      drive,
+      report: async () => {},
+      fail: message => {
+        throw new Error(message);
+      },
+    };
+    await verbs.review!.run({ args: ['2', 'approve', 'Looks good'], flags: {} }, host);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(drive).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('approved #2');
+    expect(await w.tracker('show', '2')).toContain('Looks good');
+    expect(await other.tracker('show', '1')).toBe(before);
+    log.mockRestore();
+  });
+
   it('files an issue, runs it to a pull request, sends it back from the pull request, and merges', async () => {
     const w = world();
     await w.tracker('init', w.seed);
