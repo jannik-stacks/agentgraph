@@ -2,6 +2,7 @@ import { Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { writeReplyTarget } from '../src/plugins/replies.ts';
+import { readThreadLedger } from '../src/plugins/thread-ledger.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
@@ -83,6 +84,32 @@ it('refuses a draft that is not a proposal the tracker writes, before the tracke
   );
   expect(failed.message).toContain('comment is not a proposal this tracker writes');
   expect(seenDrafts).toEqual([]);
+});
+
+it('saves a thread reply operation before the source posts it', async () => {
+  const dir = makePluginFiles(files, 'memo').dir;
+  const seen: unknown[] = [];
+  const layer = makeTracker(({ proposal: p }) =>
+    Effect.promise(async () => {
+      seen.push((await readThreadLedger(dir, 'ledger-run')).attempts);
+      return { proposal: p, ok: true };
+    })
+  );
+  await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: [
+        {
+          proposal: { kind: 'comment', body: 'Done' },
+          on: { issue: 8, under: 'line' },
+          answers: '8:c1',
+          operation: 'ledger-op',
+        },
+      ],
+      traced: [],
+      link: { run: 'ledger-run', step: 'work' },
+    }).pipe(Effect.provide(layer))
+  );
+  expect(seen).toEqual([[{ issue: 8, under: 'line', operation: 'ledger-op' }]]);
 });
 
 it('renders a refuse draft as the comment it looks up and writes', async () => {

@@ -15,6 +15,7 @@ import { unmarkedNote } from './context.ts';
 import { IssueTrigger } from './defaults.ts';
 import { takeEachOnce } from './poll.ts';
 import { readReplyTarget, removeReplyTarget, writeReplyTarget } from './replies.ts';
+import { writeThreadTargets } from './thread-ledger.ts';
 
 export const settledLookbackMs = 86_400_000;
 
@@ -243,7 +244,7 @@ const isOffered = (m: Event) =>
 export const takeStartEvents = (
   starts: Starts,
   events: readonly Event[],
-  { dir, since }: { dir: string; since: string }
+  { dir, since, targetDir = dirname(dir) }: { dir: string; since: string; targetDir?: string }
 ) =>
   takeEachOnce(
     join(dir, 'starts'),
@@ -286,7 +287,15 @@ export const takeStartEvents = (
       },
       take: async m => {
         await writeReplyTarget(dirname(dir), m);
-        return takeEvent(starts, m, events);
+        if (targetDir !== dirname(dir)) await writeReplyTarget(targetDir, m);
+        const taken = await takeEvent(starts, m, events);
+        if (typeof taken === 'string' && m.comment) {
+          const target = await readReplyTarget(targetDir, m.issue, m.comment.id);
+          await writeThreadTargets(targetDir, taken, [
+            { issue: m.issue, id: m.comment.id, at: m.comment.at ?? m.at, ...target },
+          ]);
+        }
+        return taken;
       },
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));

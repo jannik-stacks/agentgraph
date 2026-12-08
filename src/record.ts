@@ -82,6 +82,7 @@ export const Checkpoint = Schema.Struct({
   startCommit: OptionalText,
   pendingChecks: Schema.optionalKey(Strings),
   pendingCalls: Flag,
+  pendingStatus: Flag,
   started: Schema.String,
   ended: OptionalText,
 });

@@ -75,7 +75,7 @@ export const runStatusHooks = (
     const runDir = (yield* Store).getRunDir(run.id);
     const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
-    let sourceDelivered = !isRunDone(run) || !run.pendingReplies?.length || !run.subject;
+    let sourceDelivered = !isRunDone(run) || (!run.pendingReplies?.length && !run.pendingStatus) || !run.subject;
     watched.set(runDir, held);
     if (only === undefined) failed.delete(runDir);
     for (const hook of yield* readHooks(graph)) {
@@ -120,18 +120,18 @@ export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
       !r.checkRequest &&
       !!graph.workflows[r.workflow] &&
       (failed.has(store.getRunDir(r.id)) ||
-        (isRunDone(r) && !!r.pendingReplies?.length) ||
+        (isRunDone(r) && (!!r.pendingReplies?.length || !!r.pendingStatus)) ||
         (!isRunDone(r) && !watched.has(store.getRunDir(r.id))));
     return Effect.forEach(runs.filter(isUnasked), listed =>
       Effect.flatMap(store.get(listed.id), r =>
         !r || !isUnasked(r)
           ? Effect.void
-          : isRunDone(r) && r.pendingReplies?.length
+          : isRunDone(r) && (r.pendingReplies?.length || r.pendingStatus)
             ? Effect.scoped(
                 Effect.flatMap(readLockedRun(r.id), locked =>
-                  locked && isRunDone(locked) && locked.pendingReplies?.length
+                  locked && isRunDone(locked) && (locked.pendingReplies?.length || locked.pendingStatus)
                     ? Effect.flatMap(runStatusHooks(graph, locked, { status: locked.status, step: locked.step }), ok =>
-                        ok ? store.put(Struct.omit(locked, ['pendingReplies'])) : Effect.void
+                        ok ? store.put(Struct.omit(locked, ['pendingReplies', 'pendingStatus'])) : Effect.void
                       )
                     : Effect.void
                 )

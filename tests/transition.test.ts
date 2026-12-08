@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { VerbCall } from '../src/event.ts';
 import type { Event } from '../src/plugins/events.ts';
 import type { Graph } from '../src/folder.ts';
-import { begin, makeRunWithFreshRound, makePendingReplies, transition } from '../src/workflow.ts';
+import { begin, makeRunWithFreshRound, removeReplyTargets, transition } from '../src/workflow.ts';
 import { getCallOutcome, isCommand, mergeOutcomes, pickVerbTarget as pickCommandTarget } from '../src/verbs.ts';
 import { pickCallOutcome } from '../src/run/events.ts';
 import { fixture, makeCommentCall } from './fixtures.ts';
@@ -32,18 +32,10 @@ it('retains unresolved reply identities after a landed response', () => {
       { issue: 8, id: 'r1' },
       { issue: 8, id: 'r2' },
     ],
-    pendingReplies: [
-      { issue: 8, id: 'r1' },
-      { issue: 7, id: 'c1' },
-    ],
   });
-  const retained = makePendingReplies(run, ['8:r1']);
-  expect(retained.pendingReplies).toEqual([
-    { issue: 8, id: 'r1', answered: true },
-    { issue: 7, id: 'c1' },
-    { issue: 8, id: 'r2' },
-  ]);
-  expect(retained.replyTo).toEqual([{ issue: 8 }]);
+  const kept = removeReplyTargets(run);
+  expect(kept.replyTo).toEqual([{ issue: 8 }]);
+  expect(kept.pendingReplies).toBeUndefined();
 });
 
 describe('begin', () => {

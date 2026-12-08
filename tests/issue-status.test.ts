@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import { type StatusTracker, runThreadNotices, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import { takeThreadDelivery, writeThreadAttempt, writeThreadTargets } from '../src/plugins/thread-ledger.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { loginRejected } from '../src/schemas.ts';
@@ -53,6 +54,70 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it('continues other source queues when a saved target is unavailable', async () => {
+    const ended = view('good-run', { status: 'done' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, 'bad-run', [{ issue: 8, id: 'bad', under: null }]);
+    await writeThreadTargets(state.dir, 'good-run', [{ issue: 8, id: 'good', under: 'line' }]);
+    const call = (async (_request: unknown, input: { id: string }) => ({ run: { ...ended, id: input.id } })) as never;
+    await expect(runThreadNotices(state.dir, 'app', state.tracker, call)).rejects.toThrow('target is missing');
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('waits for an in-flight reply before deciding a thread was skipped', async () => {
+    const ended = view('locked-run', { status: 'done' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'one', under: 'line' }]);
+    const release = await takeThreadDelivery(state.dir, ended.id);
+    const polling = runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(state.sent).toEqual([]);
+    release();
+    await polling;
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('keeps same-named runs in separate source data directories', async () => {
+    const ended = view('same-run', { status: 'done' });
+    const left = fake(() => [ended]);
+    const right = fake(() => [ended]);
+    await writeThreadTargets(left.dir, ended.id, [{ issue: 8, id: 'one', under: 'left' }]);
+    await writeThreadTargets(right.dir, ended.id, [{ issue: 8, id: 'two', under: 'right' }]);
+    const call = (async () => ({ run: ended })) as never;
+    await runThreadNotices(left.dir, 'left', left.tracker, call);
+    await runThreadNotices(right.dir, 'right', right.tracker, call);
+    expect(left.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    expect(right.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('replays a source-owned terminal queue after the notice lands without its receipt', async () => {
+    const ended = view('private-run', { status: 'done' });
+    const posts = new Map<string, unknown>();
+    let crash = true;
+    const state = fake(() => [ended], {
+      findWrite: (_, __, operation) =>
+        Effect.succeed(operation === 'answer-op' ? { proposal: { kind: 'comment' }, ok: true } : undefined),
+      write: (_, proposal, link) =>
+        Effect.gen(function* () {
+          posts.set(link.operation, proposal);
+          if (crash) {
+            crash = false;
+            return yield* Effect.fail(new TrackerError({ message: 'lost receipt' }));
+          }
+          return undefined;
+        }),
+    });
+    await writeThreadTargets(state.dir, ended.id, [
+      { issue: 8, id: 'one', under: 'r1' },
+      { issue: 8, id: 'two', under: 'r1' },
+      { issue: 8, id: 'three', under: 'r2' },
+    ]);
+    await writeThreadAttempt(state.dir, ended.id, { issue: 8, under: 'r1', operation: 'answer-op' });
+    const call = (async () => ({ run: ended })) as never;
+    await expect(runThreadNotices(state.dir, 'app', state.tracker, call)).rejects.toThrow('lost receipt');
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect([...posts.values()]).toEqual([
+      { kind: 'comment', under: 'r2', body: 'This run ended without answering this thread.' },
+    ]);
+  });
   it.each(['done', 'stopped'] as const)(
     'notices skipped threads once after %s, including a lost receipt',
     async status => {
@@ -66,7 +131,7 @@ describe('writeIssueStatus', () => {
       });
       const posts = new Map<string, unknown>();
       let failed = false;
-      const { write, dir } = fake(() => [ended], {
+      const { write, dir, tracker } = fake(() => [ended], {
         write: (_, proposal, link) =>
           Effect.gen(function* () {
             if (!posts.has(link.operation)) posts.set(link.operation, proposal);
@@ -80,8 +145,11 @@ describe('writeIssueStatus', () => {
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'answered', under: 'r1' } });
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'same-thread', under: 'r1' } });
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'skipped', under: 'r2' } });
-      await expect(write(ended)).rejects.toThrow('receipt lost');
       await write(ended);
+      const { pendingReplies: _migrated, ...settled } = ended;
+      const call = (async () => ({ run: settled })) as never;
+      await expect(runThreadNotices(dir, 'app', tracker, call)).rejects.toThrow('receipt lost');
+      await runThreadNotices(dir, 'app', tracker, call);
       expect([...posts.values()]).toEqual([
         { kind: 'comment', under: 'r2', body: expect.stringContaining('without answering this thread') },
       ]);

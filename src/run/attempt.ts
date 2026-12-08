@@ -11,7 +11,7 @@ import {
   getStepTools,
   getStepsTogether,
   isQuiet,
-  makePendingReplies,
+  removeReplyTargets,
   formatParagraphs,
 } from '../workflow.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
@@ -271,18 +271,7 @@ export const runAttempt = (
           Effect.catchTag('TrackerError', failure => Effect.succeed({ failure }))
         );
         if ('failure' in landed) return { failure: landed.failure, run: { ...tried, ...(passed && { passed }) }, tree };
-        if (landed.some(a => a.ok)) {
-          const answered = world.plan.flatMap((item, i) => {
-            const key = getOperationKey(
-              tried,
-              Number(tried.subject.id),
-              item.proposal,
-              `land:${world.pushes.length + i}`
-            );
-            return item.answers && landed.some(a => a.ok && a.operation === key) ? [item.answers] : [];
-          });
-          tried = makePendingReplies(tried, answered);
-        }
+        if (landed.some(a => a.ok)) tried = removeReplyTargets(tried);
         if (tried.onto && landed.some(a => a.ok && a.proposal.kind === 'push')) {
           const { onto: _landed, ...rest } = tried;
           tried = rest;

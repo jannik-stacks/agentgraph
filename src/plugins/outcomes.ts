@@ -11,6 +11,7 @@ import { engine, type FreezeDrafts, Refused, type RunView } from '../requests.ts
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { pickCommentPlaces } from './posts.ts';
 import { findAnswered, readReplyTarget, type Replies } from './replies.ts';
+import { writeThreadTargets } from './thread-ledger.ts';
 import { takeDrafts, writeDraft } from './drafts.ts';
 import { deepest } from './subjects.ts';
 import { type Open, findTracker, type StatusTracker, StatusSettings } from './status.ts';
@@ -343,6 +344,8 @@ export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>,
   const replyTo = await Promise.all(
     (run.replyTo ?? []).map(async s => ({ ...s, ...(await readReplyTarget(c.files.dir, s.issue, s.id)) }))
   );
+  if (replyTo.length && run.status !== 'done' && run.status !== 'stopped')
+    await writeThreadTargets(c.files.dir, run.id, replyTo);
   return {
     drafts,
     verdict: pickVerdict(input, drafts, { marks, pull }),

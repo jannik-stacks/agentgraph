@@ -242,8 +242,8 @@ one without that check.
   workspace requirements as capabilities, replacing their current checkout-only refusal.
   <!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
 
-- **Terminal reply recovery adds 48 engine lines and two tracker-word lines:**
-  The engine saves pending reply targets before notifying the source and retries delivery until acknowledged.
+- **Terminal reply recovery adds 27 engine lines:**
+  The engine retries generic terminal status while the source owns reply targets and delivery receipts.
   Follow up by sharing the saved notification boundary with other terminal publications.
   <!-- code: src/run/live.ts#runStatusHooks src/run/settle.ts#writeRun -->
 
