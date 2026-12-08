@@ -87,7 +87,7 @@ are refused. The reply is one of:
 
 A saved handoff, answer or successful handled receipt proves delivery. For an input receiver session, the engine saves
 the selected input IDs before opening the session, so draft placement can resolve its destination before completion.
-A handoff remains visible across interruption and does not mark the input handled. Refusal requires an explicit receiver refusal. Delivery means consumption, not a reply or an answered
+A handoff remains visible across interruption and does not mark the input handled. An explicit refusal in the latest handled receipt takes precedence over an earlier handoff or saved answer. Delivery means consumption, not a reply or an answered
 source thread. An input still queued when a run ends stays queued in this view; the source owns any late-input policy.
 Acceptance is saved before acknowledgment. After releasing the call lock, acceptance and a keyed retry wake the existing
 run waiter and instance scheduler. No new status store is created.

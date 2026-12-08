@@ -254,10 +254,10 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
-- **Input handoff adds 18 engine lines:**
+- **Input handoff adds 19 engine lines:**
   Before a receiver opens a session for native input, the existing trace saves the selected call IDs.
   Draft placement can observe consumption before completion without treating it as a source reply.
-  The same trace deduplicates replayed handoffs; no second status store is introduced.
+  The same trace deduplicates replayed handoffs; a later explicit refusal takes precedence. No second status store is introduced.
   Follow up by folding delivery reads with the existing trace reader when profiling warrants it.
   <!-- code: src/run/events.ts#writeDelivered src/run/aside.ts#runAside src/engine.ts#engineHandles -->
 

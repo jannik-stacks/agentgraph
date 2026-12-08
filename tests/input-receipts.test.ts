@@ -135,6 +135,17 @@ it('observes handled-only delivery and refusal without exposing foreign or non-i
     id: delivered.id,
     status: 'delivered',
   });
+  const before = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(test.record.id))));
+  await test.run(
+    writeDelivered(
+      test.record,
+      before.flatMap(line => ('call' in line && line.call.id === accepted.id ? [line.call] : []))
+    )
+  );
+  expect(await test.call(engine.readInput, { ...test.target, call: accepted.id })).toEqual({
+    id: accepted.id,
+    status: 'delivered',
+  });
   await test.run(writeHandled(test.record, [{ id: accepted.id }], 'The receiver declined this input.'));
   expect(await test.call(engine.readInput, { ...test.target, call: accepted.id })).toEqual({
     id: accepted.id,
