@@ -733,7 +733,8 @@ describe('engine commands', () => {
     await end('run-7');
     const archived = await call(engine.archiveRun, { id: 'run-7' });
     const again = await call(engine.archiveRun, { id: 'run-7' });
-    const retros = async () => (await call(engine.listRuns, { workflow: 'retro' })).map(r => r.subject.id);
+    const retros = async () =>
+      (await call(engine.listRuns, { workflow: 'retro' })).filter(isOnSubject).map(r => r.subject.id);
     const once = await retros();
     const refused = await Promise.all([
       call(engine.tellRun, { id: 'run-7', text: 'why?' }).catch(reason),

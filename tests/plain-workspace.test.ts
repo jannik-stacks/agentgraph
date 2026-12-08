@@ -1,14 +1,14 @@
-import { execFile } from 'node:child_process';
+import { makePlainRunner } from './fixtures/plain-runner.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream, Struct, type Scope } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { readPlugins } from '../src/plugin.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
-import type { SandboxError, SandboxCommand } from '../src/exec.ts';
+import type { SandboxCommand } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
 import { startHeartbeat } from '../src/owner.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -25,35 +25,7 @@ const setup = async () => {
   const data = tmp('plain-workspace');
   onTestFinished(() => rmSync(data, { recursive: true, force: true }));
   const commands: SandboxCommand[] = [];
-  const process = definePlugin({
-    name: 'process',
-    runner: () =>
-      Effect.succeed({
-        open: () =>
-          Effect.succeed({
-            lines: command => {
-              commands.push(command);
-              return Stream.unwrap(
-                Effect.promise(
-                  () =>
-                    new Promise<Stream.Stream<string | { code: number }, SandboxError>>(resolve => {
-                      execFile(
-                        command.cmd,
-                        command.args,
-                        { cwd: command.dir, env: command.env, timeout: command.minutes * 60000 },
-                        (error, stdout, stderr) => {
-                          const code =
-                            error && 'code' in error && typeof error.code === 'number' ? error.code : error ? 1 : 0;
-                          resolve(Stream.fromIterable([...`${stdout}${stderr}`.trimEnd().split('\n'), { code }]));
-                        }
-                      );
-                    })
-                )
-              );
-            },
-          }),
-      }),
-  });
+  const process = makePlainRunner(command => commands.push(command));
   const registry = await readPlugins([workspacePlugin, process], undefined, { picks: { 'command.run': 'process' } });
   const host = { data, env: {} };
   const call = (signal?: AbortSignal) => registry.openRequests('engine', host, signal).call;
@@ -225,6 +197,9 @@ describe('plain workspaces', () => {
     expect(first).toMatchObject({ status: 'done', reported: { write: 'Tests passed\n' } });
     expect(first).not.toHaveProperty('subject');
     expect(first).not.toHaveProperty('parent');
+    expect(await call(engine.listRuns, { instance: input.instance, workflow: 'plain' })).toMatchObject([
+      { id: first.id },
+    ]);
     expect((await call(engine.readRun, { instance: input.instance, id: first.id })).run).toMatchObject({
       reported: first.reported,
     });

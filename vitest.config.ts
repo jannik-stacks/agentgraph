@@ -22,6 +22,7 @@ const toolTests = [
   'tests/checkout-served.test.ts',
   'tests/cleanup.test.ts',
   'tests/cli.test.ts',
+  'tests/plain-cli.test.ts',
   'tests/commands.test.ts',
   'tests/coworker-stacks.test.ts',
   'tests/coworker-collaboration.test.ts',

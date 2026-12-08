@@ -34,7 +34,7 @@ export const getServed = () => {
   );
 };
 
-const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
+export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
   const known = [...serving.values()].find(s => s.data === i.data && !unserved.has(s));
   if (known) return known;
   const local: ServedInstance = {

@@ -341,7 +341,7 @@ export const engine = {
       workflow: Schema.optionalKey(Schema.String),
       live: Schema.optionalKey(Schema.Boolean),
     },
-    success: Schema.Array(RunView),
+    success: Schema.Array(RunRecordView),
     error: Refused,
   }),
 };

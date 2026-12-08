@@ -402,8 +402,8 @@ export const engineHandles = {
       await Promise.all(
         listNamed(instance).map(async i =>
           Promise.all(
-            (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))
-              .filter(r => subject === undefined || r.subject.id === subject)
+            (await Effect.runPromise(readStore(i).listRecords(workflow ? { workflow } : {})))
+              .filter(r => subject === undefined || r.subject?.id === subject)
               .filter(r => live === undefined || live !== isRunDone(r))
               .map(r => view(i, r))
           )

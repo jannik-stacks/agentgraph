@@ -218,7 +218,9 @@ const readIssueState = async (given: View, open: Open) => {
   if (!opened || isQuiet(given)) return undefined;
   const { instance, tracker } = opened;
   const { call } = open;
-  const listed = await call(engine.listRuns, { instance: instance.name, subject: given.subject.id });
+  const listed = (await call(engine.listRuns, { instance: instance.name, subject: given.subject.id }))
+    .filter(isOnSubject)
+    .filter(run => run.subject.plugin === given.subject.plugin);
   const run = listed.find(r => r.id === given.id) ?? given;
   const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
   const calls = await call(engine.listCalls, { id: run.id, instance: instance.name }).catch(() => []);

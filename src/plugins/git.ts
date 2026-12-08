@@ -24,7 +24,7 @@ import { makePluginFiles } from '../plugin.ts';
 import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts';
 import type { Sandbox } from '../sandbox.ts';
 import { engine, Refused } from '../requests.ts';
-import { type Run } from '../record.ts';
+import { isOnSubject, type Run } from '../record.ts';
 import { type Checkout } from '../types.ts';
 import { type SandboxError, makeInfraError } from '../exec.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
@@ -879,7 +879,9 @@ export default definePlugin({
           await Promise.all(
             instances.filter(i => i.repo === repo).map(i => context.call(engine.listRuns, { instance: i.name }))
           )
-        ).flat();
+        )
+          .flat()
+          .filter(isOnSubject);
       await runGit(
         removeIdleMirrorBranches({
           ...calls,
