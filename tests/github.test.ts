@@ -2187,6 +2187,22 @@ describe('githubTracker', () => {
     });
   });
 
+  it('finds a filed issue beyond the first page after a lost receipt', async () => {
+    const f = fake({
+      'GET /repos/o/r/issues': () => ({
+        body: [{ id: 1, number: 13, html_url: 'u13', body: 'Another issue.' }],
+        headers: { link: '<https://api.github.com/repos/o/r/issues?page=2>; rel="next"' },
+      }),
+      'GET /repos/o/r/issues?page=2': [
+        { id: 2, number: 12, html_url: 'u12', body: 'Part.\n\n<!-- agentgraph run=r operation=cc at=t -->' },
+      ],
+    });
+    const proposal: Proposal = { kind: 'issue', title: 'Part', body: 'Part.' };
+    const found = await run(f, runSubjectRequest(FindWrite, 7, { proposal }, 'cc'));
+    expect(found).toMatchObject({ ok: true, id: '12', url: 'u12' });
+    expect(f.calls.some(c => c.path === '/repos/o/r/issues?page=2')).toBe(true);
+  });
+
   it('links a found child to its parent when the engine stopped between filing and linking it', async () => {
     let parent: { number: number; repository_url: string } | undefined;
     const f = fake({
