@@ -24,6 +24,7 @@ const Ledger = Schema.Struct({
   targets: Schema.Array(Target),
   attempts: Schema.Array(Attempt),
   done: Schema.optionalKey(Schema.Literal(true)),
+  terminal: Schema.optionalKey(Schema.String),
 });
 type Target = typeof Target.Type;
 type Attempt = typeof Attempt.Type;
@@ -42,7 +43,7 @@ const change = async (dir: string, run: string, edit: (ledger: typeof Ledger.Typ
   }
 };
 
-export const writeThreadTargets = (dir: string, run: string, targets: readonly Target[]) =>
+export const writeThreadTargets = (dir: string, run: string, targets: readonly Target[], terminal?: string) =>
   change(dir, run, ledger => {
     const indexed = new Map(ledger.targets.map(t => [targetKey(t), t]));
     for (const target of targets)
@@ -59,9 +60,10 @@ export const writeThreadTargets = (dir: string, run: string, targets: readonly T
         });
       }
     const merged = [...indexed.values()];
-    if (JSON.stringify(merged) === JSON.stringify(ledger.targets)) return ledger;
+    if (JSON.stringify(merged) === JSON.stringify(ledger.targets) && (!terminal || terminal === ledger.terminal))
+      return ledger;
     const { done: _done, ...rest } = ledger;
-    return { ...rest, targets: merged };
+    return { ...rest, targets: merged, ...(terminal && { terminal }) };
   });
 
 export const writeThreadAttempt = (dir: string, run: string, attempt: Attempt) =>

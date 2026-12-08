@@ -60,6 +60,25 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it.each([true, false])(
+    'delivers source notices after capture while another hook remains pending (reply present: %s)',
+    async present => {
+      const ended = view('pending-status', {
+        status: 'stopped',
+        ended: '2026-10-16T00:00:04.000Z',
+        pendingStatus: true,
+        ...(present && { replyTo: [{ issue: 8, id: 'remark' }] }),
+      });
+      const state = fake(() => [ended]);
+      await writeReplyTarget(state.dir, { issue: 8, comment: { id: 'remark', under: 'line' } });
+      await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'remark', under: 'line' }]);
+      await runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+      expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(0);
+      await state.write(ended);
+      await runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+      expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    }
+  );
   it('keeps an accepted thread when a later move carrying the same comment is refused', async () => {
     const ended = view('two-moves', { status: 'stopped' });
     const state = fake(() => [ended]);

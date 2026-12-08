@@ -247,14 +247,14 @@ export const writeIssueStatus = async (
 ) => {
   if (!isOnSubject(given)) return;
   const replies = [...(given.replyTo ?? []), ...(given.pendingReplies ?? [])].filter(reply => reply.id);
-  if (given.subject.plugin === context.plugin && replies.length) {
+  if (given.subject.plugin === context.plugin && (replies.length || (isDone(given) && given.ended))) {
     const targets = await Promise.all(
       replies.map(async reply => ({
         ...reply,
         ...(await readReplyTarget(context.files.dir, reply.issue, reply.id)),
       }))
     );
-    await writeThreadTargets(context.files.dir, given.id, targets);
+    await writeThreadTargets(context.files.dir, given.id, targets, isDone(given) ? given.ended : undefined);
   }
   const n = Number(given.subject.id);
   await runLocked(`${join(context.files.dir, given.instance ?? '')}#${n}`, async () => {
@@ -334,7 +334,12 @@ export const runThreadNotices = async (dir: string, instance: string, tracker: S
         const ledger = await readThreadLedger(dir, listed.run);
         if (ledger.done || !ledger.targets.length) continue;
         const { run } = await call(engine.readRun, { id: ledger.run, instance });
-        if (!isDone(run) || run.pendingCalls || run.pendingStatus || run.pendingReplies?.length || !isOnSubject(run))
+        if (
+          !isDone(run) ||
+          run.pendingCalls ||
+          ((run.pendingStatus || run.pendingReplies?.length) && (!run.ended || ledger.terminal !== run.ended)) ||
+          !isOnSubject(run)
+        )
           continue;
         const calls = ledger.targets.some(target => target.trigger)
           ? await call(engine.listCalls, { id: run.id, instance })
