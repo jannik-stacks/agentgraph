@@ -290,10 +290,9 @@ Studio checks requests and live connections with one auth plugin. Selection uses
 export const PageData = Schema.Struct({ at: Schema.optionalKey(Schema.String), views: Schema.Array(PageView) });
 export type PageData = typeof PageData.Type;
 
-export type PageHost = {
+export type PageHost = Pick<RequestContext<unknown>, 'call'> & {
   readRuns: () => Promise<RunRecord[]>;
   readRun: (run: string) => Promise<{ checks: CheckEntry[]; trace: Trace[] }>;
-  readEvents: (since: string) => Promise<Event[]>;
 };
 ```
 
@@ -303,7 +302,7 @@ export type PageHost = {
 | `days`   | `title`, `note`, `total` and rows with `day`, `series` and `value`. Select `counter`, `bar`, `line` or `table`. Each counter bar segment shows its series name and total on hover. Optional fields set USD units, series tones and a skipped count with a reason. |
 | `action` | A button with `text`. It submits `input` to the Studio `say` or `label` action with the current user's permissions.                                                                                                                                               |
 
-A plugin declares `page: { title, schema, read }`. The engine encodes the reply with the page schema. Studio checks it against `PageData` and renders it at `/<instance>/plugins/<name>`. The header shows the snapshot time (`at` or the current time) and “Days use UTC.” Page reads can request runs, checks, traces and events from that instance. Without a run data folder, Studio lists the page and shows “No instance with run data is served.” <!-- code: src/page.ts#PageData src/page.ts#PageHost src/plugin.ts#readPlugins studio/plugins.ts#makePageHost studio/plugins.ts#readDataPages studio/src/DataPage.tsx#DataPage src/engine.ts#makeActionWebHandler -->
+A plugin declares `page: { title, schema, read }`. The engine encodes the reply with the page schema. Studio checks it against `PageData` and renders it at `/<instance>/plugins/<name>`. The header shows the snapshot time (`at` or the current time) and “Days use UTC.” Page reads use `call(ReadEvents, { cursor })` for typed `subjects.events` requests against the served instance. This read-only dispatcher refuses other request tags and trigger filters. Run, check and trace reads still use `readRuns` and `readRun`. Without a run data folder, Studio lists the page and shows “No instance with run data is served.” <!-- code: src/page.ts#PageData src/page.ts#PageHost src/plugin.ts#readPlugins studio/plugins.ts#makePageHost studio/plugins.ts#readDataPages studio/src/DataPage.tsx#DataPage src/engine.ts#makeActionWebHandler -->
 
 `GET /api/plugins/<name>/data` accepts an instance query and serves up to 16 MiB. A failed refresh keeps the last snapshot and shows the error. The default watch covers run data in the instance folder. In the plugin, `page: { watch: ['notes'] }` adds `<data>/plugins/<name>/notes` to this page's watch. Each entry must be a plain relative path inside the plugin's own files folder. An invalid path or a symlink prevents Studio from starting. <!-- code: studio/plugins.ts#makeStudioPagesPlugin studio/plugins.ts#readPageFolders studio/served.ts#startWatch src/read.ts#findPathUnder studio/src/state.ts#makeLiveJsonAtom -->
 

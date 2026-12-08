@@ -8,7 +8,7 @@ import { ConfigProvider, Effect, Redacted, Schema } from 'effect';
 import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, PageData, readPlugins, type RunnerHost } from '../src/plugin.ts';
+import { definePlugin, PageData, ReadEvents, readPlugins, type RunnerHost } from '../src/plugin.ts';
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { git, github } from '../src/plugins/index.ts';
@@ -18,6 +18,8 @@ import { makeProcessArgs } from '../src/serve.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
 import { makeRun } from './kit.ts';
+import { makeInstanceHost } from '../src/engine.ts';
+import { makePageHost } from '../studio/plugins.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
@@ -150,10 +152,10 @@ describe('listed plugins', () => {
       page: {
         title: 'Count',
         schema: PageData,
-        read: async ({ settings, readRuns, readRun, readEvents }): Promise<typeof PageData.Type> => {
+        read: async ({ settings, readRuns, readRun, call }): Promise<typeof PageData.Type> => {
           const runs = await readRuns();
           const { trace } = await readRun(runs[0]!.id);
-          const events = await readEvents('2026');
+          const events = await call(ReadEvents, { cursor: '2026' });
           return {
             views: [
               { view: 'text', text: `${settings.label} ${runs.length} ${trace.length} ${events.length}` },
@@ -164,12 +166,13 @@ describe('listed plugins', () => {
       },
     });
     const { pages } = await readCheckedPlugins([count], { count: { label: 'runs' } });
+    const host = makeInstanceHost({ data: await mkdtemp(join(tmpdir(), 'page-')) });
     const data = await pages.count!.read({
-      data: await mkdtemp(join(tmpdir(), 'page-')),
+      data: host.data,
       env: {},
       readRuns: async () => [makeRun({ id: 'r1' })],
       readRun: async () => ({ checks: [], trace: [] }),
-      readEvents: async since => (since === '2026' ? [] : Promise.reject(new Error(since))),
+      call: makePageHost({ ...host, tracker: { readEvents: () => Effect.succeed([]) } }, 'count').call,
     });
     expect({ title: pages.count!.title, data }).toEqual({
       title: 'Count',

@@ -1,7 +1,7 @@
 import { appendFileSync, cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { Schema } from 'effect';
+import { dirname, join } from 'node:path';
+import { Effect, Schema } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startStudioServer } from './studio.ts';
 import { seeded } from './fixtures.ts';
@@ -34,7 +34,7 @@ const readFirstWidgetRows = (data: PageData) =>
     .rows.filter(row => row.value)
     .map(row => row.series);
 const read = (settings: typeof DashboardSettings.Type, host: Parameters<typeof makePageHost>[0] & { data: string }) =>
-  readDashboard(settings, { ...makePageHost(host), files: { dir: host.data } }, now);
+  readDashboard(settings, { ...makePageHost(host, 'dashboard'), files: { dir: host.data } }, now);
 const makeSettings = () =>
   Schema.decodeUnknownSync(DashboardSettings)({
     widgets: [
@@ -160,9 +160,13 @@ it('aggregates current run cohorts and dated events, with missing cost counted',
 it('reads the tracker once per window while its last read is fresh', async () => {
   const host = makeInstanceHost({ data: makeData() });
   const cursors: string[] = [];
-  const readEvents = async (cursor: string) => (cursors.push(cursor), []);
+  const tracker = { readEvents: (cursor: string) => Effect.sync(() => (cursors.push(cursor), [])) };
   const readTwice = () =>
-    readDashboard(makeSettings(), { ...makePageHost(host), readEvents, files: { dir: host.data } }, now);
+    readDashboard(
+      makeSettings(),
+      { ...makePageHost({ ...host, tracker }, 'dashboard'), files: { dir: host.data } },
+      now
+    );
   await readTwice();
   await readTwice();
   expect(cursors).toEqual(['2026-11-07T00:00:00.000Z']);
@@ -170,7 +174,7 @@ it('reads the tracker once per window while its last read is fresh', async () =>
 
 it('serves the example page, reuses settings and reads a changed run', async () => {
   const data = makeData();
-  const host = { ...makePageHost(makeInstanceHost({ data })), data, env: {} };
+  const host = { ...makePageHost(makeInstanceHost({ data }), 'dashboard'), data, env: {} };
   const { pages } = await readPlugins([dashboard], {
     dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] },
   });
@@ -295,10 +299,20 @@ it('skips a malformed run and issues without a tracker', async () => {
 it('serves the example page and refreshes it through the existing change path', async () => {
   const graph = makeData();
   const data = makeData();
+  const tracker = await makeTracker([{ kind: 'comment', at: new Date().toISOString() }]);
   mkdirSync(join(data, 'r1'), { recursive: true });
   writeFileSync(
     join(graph, 'settings.yaml'),
-    JSON.stringify({ plugins: { dashboard: { widgets: [{ title: 'runs', type: 'table', source: 'runs', days: 2 }] } } })
+    JSON.stringify({
+      plugins: {
+        dashboard: {
+          widgets: [
+            { title: 'runs', type: 'table', source: 'runs', days: 2 },
+            { title: 'issues', type: 'table', source: 'issues', days: 2 },
+          ],
+        },
+      },
+    })
   );
   const writeRun = (status: RunRecord['status']) =>
     writeFileSync(
@@ -308,6 +322,7 @@ it('serves the example page and refreshes it through the existing change path', 
   writeRun('waiting');
   vi.stubEnv('AGI_STUDIO_DIR', graph);
   vi.stubEnv('AGI_STUDIO_DATA', data);
+  vi.stubEnv('AGI_STUDIO_TRACKER', dirname(tracker.origin.origin));
   vi.stubEnv('AGENTGRAPH_CONFIG', examplesConfig);
   const { server, base } = await startStudioServer();
   try {
@@ -318,6 +333,12 @@ it('serves the example page and refreshes it through the existing change path', 
     const readPage = async () =>
       Schema.decodeUnknownSync(PageData)(await (await fetch(`${base}/api/plugins/dashboard/data`)).json());
     const before = await readPage();
+    expect(
+      readWidgets(before)[1]!
+        .rows.filter(row => row.value)
+        .map(row => [row.series, row.value])
+    ).toEqual([['comment', 1]]);
+    expect(readWidgets(before)[1]!.skipped).toBeUndefined();
     const sent = vi.spyOn(server.ws, 'send');
     writeRun('done');
     await vi.waitFor(() =>

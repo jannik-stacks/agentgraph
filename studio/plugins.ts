@@ -3,6 +3,9 @@ import type { Plugin } from 'vite';
 import { Effect, Schema, Stream } from 'effect';
 import { JsonValue } from '../src/meta.ts';
 import { PageData } from '../src/page.ts';
+import { TrackerError } from '../src/subjects.ts';
+import { makeDispatch } from '../src/dispatch.ts';
+import { makeHandler, makePluginFiles, ReadEvents } from '../src/plugin.ts';
 import type { InstanceHost } from '../src/store.ts';
 import type * as PluginModule from '../src/plugin.ts';
 import type { PageHost } from '../src/plugin.ts';
@@ -78,17 +81,36 @@ const readBenchPages = async (one: ServedGraph): Promise<StudioPage[]> => {
   ];
 };
 
-export const makePageHost = ({ store, tracker }: Pick<InstanceHost, 'store' | 'tracker'>): PageHost => ({
-  readRuns: () => Effect.runPromise(store.listRecords()),
-  readRun: run =>
-    Effect.runPromise(
-      Effect.all({
-        checks: store.readChecks(run),
-        trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
-      })
-    ),
-  readEvents: since => Effect.runPromise(tracker.readEvents(since)),
-});
+export const makePageHost = (
+  { store, tracker, data }: Pick<InstanceHost, 'store' | 'tracker' | 'data'>,
+  caller: string
+): PageHost => {
+  const handles = makeHandler(ReadEvents, ({ cursor, on }) => {
+    if (on !== undefined) throw new TrackerError({ message: 'page event reads do not accept trigger filters' });
+    return Effect.runPromise(tracker.readEvents(cursor));
+  });
+  const requests = makeDispatch(
+    { handlers: new Map(Object.entries(handles).map(([tag, handle]) => [tag, { ...handle, plugin: 'engine' }])) },
+    plugin => ({
+      settings: undefined,
+      env: {},
+      files: makePluginFiles(data, plugin),
+      log: console.error,
+      signal: new AbortController().signal,
+    })
+  )(caller, { caller: 'engine', subject: undefined, operation: caller });
+  return {
+    call: requests.call,
+    readRuns: () => Effect.runPromise(store.listRecords()),
+    readRun: run =>
+      Effect.runPromise(
+        Effect.all({
+          checks: store.readChecks(run),
+          trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
+        })
+      ),
+  };
+};
 
 const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };
 
@@ -107,20 +129,22 @@ const readPageFolders = async (name: string, data: string, watch: readonly strin
 const readDataPages = async ({ graph, host }: ServedGraph): Promise<StudioPage[]> => {
   if (!graph) return [];
   const { readPluginHost } = await readModule<typeof PluginModule>('src/plugin.ts');
-  const pageHost = host && {
+  const context = host && {
     ...(await Effect.runPromise(readPluginHost(graph.registry.env))),
-    ...makePageHost(host),
     data: host.data,
   };
   return Promise.all(
-    Object.entries(graph.registry.pages).map(async ([name, page]) => ({
-      name,
-      title: page.title,
-      view: 'data' as const,
-      schema: PageData as Schema.Codec<unknown, unknown>,
-      watch: host ? await readPageFolders(name, host.data, page.watch) : [],
-      read: async () => (pageHost ? page.read(pageHost) : unserved),
-    }))
+    Object.entries(graph.registry.pages).map(async ([name, page]) => {
+      const pageHost = host && context && { ...context, ...makePageHost(host, name) };
+      return {
+        name,
+        title: page.title,
+        view: 'data' as const,
+        schema: PageData as Schema.Codec<unknown, unknown>,
+        watch: host ? await readPageFolders(name, host.data, page.watch) : [],
+        read: async () => (pageHost ? page.read(pageHost) : unserved),
+      };
+    })
   );
 };
 
