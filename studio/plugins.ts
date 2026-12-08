@@ -166,8 +166,12 @@ export const makePageHost = (
           if (error.code === 'ENOENT') return [];
           throw error;
         });
-        const runs = await Promise.all(
-          entries.filter(entry => entry.isDirectory()).map(entry => readPageRun(data, entry.name, false))
+        const runs = await Effect.runPromise(
+          Effect.forEach(
+            entries.filter(entry => entry.isDirectory()),
+            entry => Effect.promise(() => readPageRun(data, entry.name, false)),
+            { concurrency: 8 }
+          )
         );
         return runs.flatMap(result =>
           result ? [Struct.pick(result.run, ['id', 'workflow', 'step', 'status', 'started', 'ended'])] : []
