@@ -39,6 +39,7 @@ describe('the human verbs on a tracker folder', () => {
     await seedPull(w);
     await seedPull(other);
     const before = [await w.tracker('show', '1'), await other.tracker('show', '1')];
+    const listings = [await w.tracker('show'), await other.tracker('show')];
     const timelines = [w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'));
     const prepare = vi.fn(async () => {
       throw new Error('provider unavailable');
@@ -60,7 +61,7 @@ describe('the human verbs on a tracker folder', () => {
     expect(drive).not.toHaveBeenCalled();
     expect([await w.tracker('show', '1'), await other.tracker('show', '1')]).toEqual(before);
     expect([w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'))).toEqual(timelines);
-    expect(await w.tracker('show')).toContain('#1 open Existing\n#2 open Change');
+    expect([await w.tracker('show'), await other.tracker('show')]).toEqual(listings);
   });
 
   it.each([0, 1])('approves on the selected tracker after sync without preparing or driving', async selected => {
