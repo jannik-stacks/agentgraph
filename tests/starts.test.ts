@@ -121,7 +121,12 @@ describe('a tracker poll that takes what it reads', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -231,6 +236,7 @@ describe('pull request moves', () => {
       call,
       log: () => {},
       instance: {
+        tracker: { plugin: 'folder' },
         name: 'a',
         data,
         on: { issue: on, router: {} } as Record<string, Record<string, unknown>>,
@@ -331,7 +337,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'b' } }) as never,
       self: async () => 'agentgraph[bot]',
@@ -356,7 +367,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -391,7 +407,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: {}, review: { issues: { label: 'approved' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: {}, review: { issues: { label: 'approved' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -438,6 +459,17 @@ describe('pull request moves', () => {
     expect(
       (await takeMoves([event('approved', { issue: 8 })], { issue: { pull: { branch: 'other' } } })).calls
     ).toEqual([]);
+  });
+
+  it('does not move another source owner run on the same pull request branch', async () => {
+    const foreign = {
+      ...begin(small.workflows.issue!, { id: 'foreign', subject: { plugin: 'other', id: '7' }, started: ago(60_000) }),
+      status: 'waiting' as const,
+      branch: 'agentgraph/7',
+    };
+    expect((await takeMoves([event('approved', { issue: 8 })], { others: [foreign] })).calls).toEqual([
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
+    ]);
   });
 
   it.each([
