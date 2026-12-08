@@ -15,6 +15,7 @@ import { makeCliCall, reply, result, start } from './fixtures.ts';
 import { fresh, graph, readChecks, readTrace, services, w, world, driveStored } from './world.ts';
 import type { SessionSpec } from '../src/schemas.ts';
 import { makeIssueSubject } from './kit.ts';
+import { getSha } from '../src/hash.ts';
 
 const ask = (question: string) => ({ kind: 'ask', question });
 
@@ -163,6 +164,31 @@ describe('session input and output', () => {
       })
     );
     expect(started.filter(r => r !== undefined)).toHaveLength(1);
+  });
+
+  it('keeps starts and named writes separate for owners with the same issue number', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const foreign = {
+      ...begin(w, { id: 'foreign-run', subject: { plugin: 'other', id: '7' }, started: '2026-11-04T10:00:00.000Z' }),
+      definition: graph.definition!,
+      startKey: 'same-key',
+    };
+    await run(Effect.flatMap(Store, s => s.put(foreign)));
+    const call = makeCliCall('start', { id: 'same-key', issue: 7, workflow: 'issue' });
+    const [started] = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.flatMap(Store, s => s.lock(getSha(JSON.stringify(foreign.subject)), 'issues'));
+          return yield* runInstruction(graph, call);
+        })
+      )
+    );
+    expect(started?.subject).toEqual(makeIssueSubject(7));
+    expect(started?.id).not.toBe(foreign.id);
+    const refusal = await run(Effect.flip(runInstruction(graph, makeCliCall('stop', { run: foreign.id, issue: 7 }))));
+    expect(refusal.message).toContain('belongs to another subject owner');
+    expect(await run(Effect.flatMap(Store, s => s.get(foreign.id)))).toEqual(foreign);
   });
 
   it('finishes a start that crashed before its setup from the saved setup, on a retry or a sync', async () => {
@@ -404,7 +430,7 @@ describe('session input and output', () => {
         Effect.gen(function* () {
           const store = yield* Store;
           yield* store.lock('issue-7');
-          yield* store.lock('7', 'issues');
+          yield* store.lock(getSha(JSON.stringify(makeIssueSubject(7))), 'issues');
           return yield* Effect.flip(runInstruction(graph, makeCliCall('start', { issue: 7, workflow: 'issue' })));
         })
       )

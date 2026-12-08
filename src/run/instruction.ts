@@ -1,5 +1,5 @@
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
-import { makeOpenListing, TrackerError } from '../subjects.ts';
+import { makeOpenListing, Subjects, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
 import { readLockedRun, Store, type StoreError } from '../store.ts';
@@ -65,7 +65,8 @@ const startVerbRun = (graph: Graph, call: VerbCall) =>
       return yield* refuse(`start files are over ${maxPluginFileBytes} bytes`);
     const { text, comment } = call.input;
     const w = graph.workflows[call.workflow];
-    const runs = yield* Effect.flatMap(Store, s => s.list());
+    const owner = (yield* Subjects).tracker.plugin;
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.subject.plugin === owner);
     const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
@@ -113,7 +114,11 @@ const tellRun = (graph: Graph, call: VerbCall) =>
 const findAcceptedRun = (call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const listed = call.issue === undefined ? [] : (yield* store.list()).filter(r => isRunOn(r, call.issue));
+    const owner = (yield* Subjects).tracker.plugin;
+    const listed =
+      call.issue === undefined
+        ? []
+        : (yield* store.list()).filter(r => r.subject.plugin === owner && isRunOn(r, call.issue));
     for (const r of call.run === undefined ? listed : [yield* store.get(call.run)])
       if (r && (yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;
     return undefined;
@@ -126,6 +131,11 @@ const dispatchInstruction = (
   placed?: Run
 ): Effect.Effect<RunRecord[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
+    if ('verb' in call && call.run) {
+      const named = yield* Effect.flatMap(Store, store => store.getRecord(call.run!));
+      if (named && isOnSubject(named) && named.subject.plugin !== (yield* Subjects).tracker.plugin)
+        return yield* refuse(`run ${call.run} belongs to another subject owner`);
+    }
     const prior =
       'verb' in call && call.verb === 'restart' && call.run
         ? yield* Effect.flatMap(Store, store => store.get(call.run!))
@@ -135,8 +145,9 @@ const dispatchInstruction = (
       const { checks, kind: _kind, issue, ...where } = call;
       const unknown = checks.filter(name => !(name in graph.checks));
       if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
+      const owner = (yield* Subjects).tracker.plugin;
       const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
-        r => isRunDone(r) && isRunOn(r, issue) && !r.archived
+        r => isOnSubject(r) && r.subject.plugin === owner && isRunDone(r) && isRunOn(r, issue) && !r.archived
       );
       const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
         concurrency: graph.limits.parallel,
@@ -151,7 +162,10 @@ const dispatchInstruction = (
       return yield* refuse(`run ${call.run} is archived`);
     if (call.verb === 'resume' && call.run !== undefined) return [yield* resumeRun(graph, call.run, call)];
     if (call.verb === 'resume' && call.issue === undefined) {
-      const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(r => verbTable.resume.apply(r));
+      const owner = (yield* Subjects).tracker.plugin;
+      const parked = (yield* Effect.flatMap(Store, s => s.list())).filter(
+        r => r.subject.plugin === owner && verbTable.resume.apply(r)
+      );
       return yield* Effect.forEach(parked, r => resumeRun(graph, r.id));
     }
     if (call.verb === 'start') return yield* startVerbRun(graph, call);
