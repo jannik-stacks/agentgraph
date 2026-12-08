@@ -73,7 +73,24 @@ Tracker checkpoints restore run identity and position. They do not contain workf
 
 Plugins can call `engine.setRunMetadata` to replace their own display facts on a run. The engine chooses the namespace from the caller. Each fact has a short single-line label and value and an optional HTTP or HTTPS URL; a plugin may send up to 32 facts and 16 KiB at once. The request refuses a busy run. Studio displays these facts on the run page. They do not determine run ownership or behavior. Plugins keep private receipts and retry data in their own files folder. Old `meta` fields on disk are ignored. <!-- code: src/record.ts#RunRecord src/requests.ts#engine src/engine.ts#engineHandles src/plugin.ts#makePluginFiles -->
 
-`engine.inputRun` queues text under a caller-scoped key. It addresses the saved run by ID and optional instance, so the queue accepts opaque subject IDs and source-less run records. Saved input stays separate from tracker comments and reply-thread addresses. Input selection at a human wait or source-free workflow question needs no source service. Retrying that key and text returns the same call; reusing the key with other text is refused. Queued input waits for a human wait or source-free workflow question and does not interrupt an active step. Delivery preserves a human wait; answering a workflow question resumes its step after admission checks. Live steering is not supported. Input still queued when a run ends stays in its call history; the engine does not restart the run to deliver it. <!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/verbs.ts#getCallOutcome -->
+`engine.inputRun` queues text under a caller-scoped key. It addresses the saved run by ID and optional instance, so the queue accepts opaque subject IDs and source-less run records. Saved input stays separate from tracker comments and reply-thread addresses. Input selection at a human wait or question from a workflow using a generic workspace needs no source service. Retrying that key and text returns the same call; reusing the key with other text is refused. Queued input waits for a human wait or question from a workflow using a generic workspace and does not interrupt an active step. Delivery preserves a human wait; answering a workflow question resumes its step after admission checks. Live steering is not supported. Input still queued when a run ends stays in its call history; the engine does not restart the run to deliver it. <!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/verbs.ts#getCallOutcome -->
+
+`engine.readInput({ id, instance, call })` reads the accepted input ID returned by `inputRun`. The authenticated caller
+can inspect its own input IDs; engine-internal readers can inspect all of them. Unknown, foreign and non-input call IDs
+are refused. The reply is one of:
+
+```ts
+{ id, status: 'queued' }
+{ id, status: 'delivered' }
+{ id, status: 'refused', why }
+```
+
+A saved answer or successful handled receipt proves delivery, including an interruption after saving the answer but
+before its receipt. Refusal requires an explicit receiver refusal. Delivery means consumption, not a reply or an answered
+source thread. An input still queued when a run ends stays queued in this view; the source owns any late-input policy.
+Acceptance is saved before acknowledgment. After releasing the call lock, acceptance and a keyed retry wake the existing
+run waiter and instance scheduler. No new status store is created.
+<!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/run/events.ts#queueVerbCall src/run/events.ts#runCallWaiters -->
 
 ## Run labels
 

@@ -254,6 +254,13 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Input delivery observation adds 25 engine lines:**
+  The existing accepted call, saved answer and handled receipt expose caller-owned queued/delivered/refused status.
+  Queue acceptance wakes existing waiters after durable saving and lock release; no operation or notification store is
+  added. Delivery does not claim a source reply. Follow up by folding status reads through existing trace offsets if
+  long-history profiling warrants it.
+  <!-- code: src/engine.ts#engineHandles src/requests.ts#engine src/run/events.ts#queueVerbCall -->
+
 - **Explicit workspace ownership adds 28 engine lines:**
   A startup-derived loader fact distinguishes an explicitly configured opener from the automatic default. The shared
   workspace path can serve a source-bound run without treating its subject as a VCS choice, while existing Git defaults

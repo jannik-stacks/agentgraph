@@ -312,6 +312,14 @@ export const engine = {
     success: Schema.Struct({ id: Schema.String, status: Schema.Literal('queued') }),
     error: Refused,
   }),
+  readInput: Rpc.make('run.input.read', {
+    payload: { ...RunId, call: Schema.NonEmptyString },
+    success: Schema.Union([
+      Schema.Struct({ id: Schema.String, status: Schema.Literals(['queued', 'delivered']) }),
+      Schema.Struct({ id: Schema.String, status: Schema.Literal('refused'), why: Schema.String }),
+    ]),
+    error: Refused,
+  }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
