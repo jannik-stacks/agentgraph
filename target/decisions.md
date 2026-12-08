@@ -20,6 +20,10 @@ Every section starts with a status:
 
 A reviewer asks “Why this check?” while an agent is editing files. They may want a short side answer, an ongoing discussion, or a new conversation starting at an earlier message. The workflow may also need to queue an update or steer its active agent. These are different actions, and a conversation fork does not make a file snapshot.
 
+The YAML keys below are illustrative configuration fields for selecting a workflow, workspace and conversation mode. They do not settle final field names. They are separate from receipt keys used to recognize retries.
+
+Continuing an existing session adds to its main history. A side branch leaves its parent unchanged unless its result is explicitly returned or promoted. Keeping or discarding a branch is separate from workspace files: discarding conversation context does not undo file changes.
+
 A **workspace** names files. A **session** holds conversation history. A **run** executes a pinned workflow. A **container** is an execution environment. Related runs can use the same workspace only through an authorized opaque work handle scoped to the instance and the source's account or repository binding. The source keeps external thread identities and maps them to opaque conversation or run keys; the engine does not need those identities.
 
 **A. Several sessions on one run.** The run owns each discussion and presents one timeline. Independent scheduling, cancellation and recovery must be added within the run.
@@ -309,7 +313,7 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 ### D6. Do plugin commands and pages keep everything they can do today?
 
-**Status.** Decided: nothing is lost. The command shape is yours: each CLI command calls a typed request, and its schema checks the arguments. Plugins pair requests with functions in the list chosen in [D56](#d56).
+**Status.** Decided: nothing is lost. The command shape is yours: each CLI command calls a typed request, and its schema checks the arguments. The declaration form is being clarified in [D56](#d56).
 
 **The situation.** A plugin can add a CLI command (such as `agi review 12 changes`) and a Studio page (such as a table of runs). Today both get a `host` object from the engine with helper methods. In the target, that object goes away and commands and pages become ordinary requests to the engine, like every other plugin call. The question is whether anything a command or page can do today gets lost on the way.
 
@@ -382,7 +386,7 @@ The generic `OWNER.cli.run` request, which carried a command name and raw string
 
 ### D56. How does a plugin say which requests it answers?
 
-**Status.** Decided: use a list of typed `handle(request, fn)` pairs. The runnable implementation remains to be built.
+**Status.** Your call. An earlier review was interpreted as choosing B, but the selected text pointed at A. The intended choice needs confirmation.
 
 **The situation.** Every plugin answers some requests: a sync notice, its CLI commands, its tools. The plugin has to pair each request with the function that answers it. The engine needs that list to route requests, and the types should check each function against its request.
 
@@ -441,7 +445,7 @@ definePlugin({
 
 **Recommendation.** B. It is one list, every pair is typed, and the plugin stays plain data like the rest of `definePlugin`.
 
-**Decision.** B. Each plugin declares one list of typed request and handler pairs. The user accepted this recommendation in the December 7 Claude review; the earlier setup draft remains to be updated.
+**Review note.** The earlier assistant interpreted the response as accepting B, while the selected text pointed at A. Neither interpretation is confirmed. Please choose the intended form before implementation.
 
 ---
 
@@ -511,7 +515,7 @@ await call(engine.removeWatch, { id: runId, key: 'budget', revision: gate.revisi
 
 The quiet period restarts on updates, but delivery cannot move beyond the maximum wait from the first crossing. Brief crossings retain their evidence. Gate evaluation and direct waits are never debounced. Removing a gate clears only that owner's key; admission still checks all other gates and human waits. Callbacks run outside the run lock and must tolerate retry.
 
-**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin and its focused tests passed the full check at `4221ae98`. [D56](#d56) is a separate, decided handler-declaration migration. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
+**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin and its focused tests passed the full check at `4221ae98`. [D56](#d56) is a separate handler-declaration choice awaiting clarification. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
 
 ---
 
