@@ -67,7 +67,7 @@ import { folder, makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 import { engine } from '@jannik-stacks/agi';
 const runner: SandboxRunner = { open: () => Effect.succeed({ lines: () => Stream.make('hello', { code: 0 }) }) };
 const plugin = definePlugin({ name: 'consumer', runner: (_host: RunnerHost) => Effect.succeed(runner) });
-const opened = await Effect.runPromise(Effect.scoped(runner.open({ dir: '.', base: '', git: { GIT_DIR: '', GIT_WORK_TREE: '.' }, input: '.' })));
+const opened = await Effect.runPromise(Effect.scoped(runner.open({ dir: '.', input: '.' })));
 const lines = await Effect.runPromise(Effect.scoped(Stream.runCollect(opened.lines({ cmd: 'unused', args: [], dir: '.', env: {}, network: 'none', minutes: 1 }))));
 console.log(JSON.stringify([plugin.name, [...lines], typeof RunCommand, typeof SandboxError, typeof folder, typeof makeSubjectHandlers, typeof engine]));
 `

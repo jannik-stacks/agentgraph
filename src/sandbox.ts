@@ -4,7 +4,7 @@ import type { RequestHost } from './define.ts';
 import type { SandboxRunner, RunnerCheckout, Replay } from './runner.ts';
 import { type RunCommandCall, readCommandLines, makeRequestError } from './command.ts';
 import * as git from './plugins/git/requests.ts';
-import { OpenCheckout, CloseCheckout } from './plugins/git/workspace.ts';
+import { OpenCheckout, CloseCheckout } from './plugins/git/checkout/requests.ts';
 import { startHeartbeat } from './owner.ts';
 import { Store, StoreError } from './store.ts';
 import type { Graph } from './folder.ts';
