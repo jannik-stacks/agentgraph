@@ -176,9 +176,9 @@ on: { schedule: { every: 48h, issue: 12 } }
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
 
-The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin.
+The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin. Agent steps need their configured harness, but do not require a source or Git repository.
 It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
-path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. It currently refuses agents, check fan-out, custom tools and workflow Git settings.
+path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. It currently refuses check fan-out, custom plugin tools, trace-reading agents, parallel steps, agent back steps and workflow Git settings.
 The public start command accepts an omitted subject, and stored-run discovery drives accepted source-free work. The [plain-folder CLI](local.md#plain-workflows) uses these same start and discovery paths. Queued input does not imply passing a human gate;
 a workflow or plugin must resolve that outcome.
 <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
@@ -215,3 +215,14 @@ Git snapshot or run setup again. Manual `check --runs` uses the saved workflow a
 Recovery after acceptance retries unfinished checks; recovery after a saved result drains its checkpoint without
 executing or saving that result twice. External effects before a result is saved can repeat, so checks must tolerate reruns.
 <!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runLaterChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
+
+Plain agent steps use the existing session execution path, limits, usage trace and policy watches. The engine saves the session
+identity when the harness starts, so a policy wait retains it for resume along with the same workspace and step.
+Accepted start input, workflow and skill text, previous reports and delivered answers form the prompt. A blocking script
+check retries through that saved session. The existing stop command wakes the running session and receives its normal
+queued-call receipt. Provider calls and filesystem effects before their checkpoints can repeat after interruption.
+<!-- code: src/run/execute.ts#runAgentStep src/run/execute.ts#runSession src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
+
+A restart submitted while the driver still holds the parent lock is refused as busy. Stop the active run first, then
+restart it; queuing active restart intent is a separate lifecycle step.
+<!-- code: src/run/restart.ts#runStoredRestart -->

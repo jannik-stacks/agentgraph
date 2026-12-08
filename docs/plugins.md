@@ -381,7 +381,7 @@ Engine storage retains trace and check history; pruning output logs does not rem
 
 Omitting `subject` in `startRun` creates an independent run without a source binding. The same saved start key and
 input hash govern retries, and `readRun` exposes its retained output and answers. Such runs currently execute plain
-script and human-wait steps with script checks; agents, check fan-out and custom tools remain unsupported. Stop, cancel and explicit human-step
+script, agent and human-wait steps with script checks. Agents use their configured harness without a source binding. Check fan-out, custom plugin tools, trace-reading agents, parallel steps and agent back steps remain unsupported. Stop, cancel and explicit human-step
 moves use the existing commands. Source-free archive and unarchive use the shared pending-start recovery path. Restart uses a durable queued call and a keyed child start, preserving the saved workflow definition. The plain-folder CLI entry point uses the same commands; see [plain workflows](local.md#plain-workflows).
 <!-- code: src/engine.ts#engineHandles src/run/start.ts#startRecordRun src/run/instruction.ts#runInstruction src/requests.ts#engine -->
 

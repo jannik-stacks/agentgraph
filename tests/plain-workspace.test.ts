@@ -1,9 +1,10 @@
-import { addTestHook } from './fixtures.ts';
+import { replaySession } from './doubles/session.ts';
+import { addTestHook, start as startSession, wrote } from './fixtures.ts';
 import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Layer, Stream, Struct, type Scope } from 'effect';
+import { Deferred, Effect, Layer, Stream, Struct, type Scope } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
@@ -19,7 +20,8 @@ import { callAs, tmp } from './kit.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { scanStoredRuns } from '../src/run/scan.ts';
 import { runSteps } from '../src/run/steps.ts';
-import type { Check } from '../src/schemas.ts';
+import { Session } from '../src/session.ts';
+import type { Agent, Check } from '../src/schemas.ts';
 import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
@@ -48,7 +50,8 @@ const setup = async () => {
   const load = async (
     steps: Record<string, typeof StepFile.Type>,
     checks: Record<string, Partial<Check>> = {},
-    ending: string[] = []
+    ending: string[] = [],
+    agents: Record<string, Partial<Agent>> = {}
   ) => {
     const dir = join(data, 'workflow');
     mkdirSync(join(dir, 'workflows'), { recursive: true });
@@ -61,6 +64,12 @@ const setup = async () => {
       writeFileSync(
         join(dir, 'workflows', 'checkable.md'),
         `---\n${JSON.stringify({ on: {}, steps: { inspect: { run: 'true', checks: Object.keys(checks) } } })}\n---\n`
+      );
+    mkdirSync(join(dir, 'agents'), { recursive: true });
+    for (const [name, agent] of Object.entries(agents))
+      writeFileSync(
+        join(dir, 'agents', `${name}.md`),
+        `---\n${JSON.stringify({ harness: 'claude', ...agent })}\n---\nWork only in this folder.`
       );
     mkdirSync(join(dir, 'checks'), { recursive: true });
     for (const [name, check] of Object.entries(checks))
@@ -224,6 +233,195 @@ describe('plain workspaces', () => {
       { readonly: true },
     ]);
     expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+  });
+
+  it('runs an agent with local files, saved session identity and script checks without Git or a source', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { work: { agent: 'worker', checks: ['verify'] }, review: { wait: 'human' } },
+      { verify: { run: 'test "$(cat result.txt)" = written', mode: 'block' } },
+      [],
+      { worker: { session: 'same' } }
+    );
+    const sessions = replaySession([
+      [startSession('plain-session'), wrote('result.txt', 'written'), { type: 'text', text: 'Finished local work.' }],
+    ]);
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-agent',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: { text: 'Write the local result.' },
+      }).pipe(Effect.provide(sessions))
+    );
+    expect(result).toMatchObject({
+      status: 'waiting',
+      step: 'review',
+      sessions: { work: { id: 'plain-session', same: true } },
+      reported: { work: 'Finished local work.' },
+    });
+    expect(result).not.toHaveProperty('subject');
+    expect(readFileSync(join(result!.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    expect(existsSync(join(result!.workspace!.dir, '.git'))).toBe(false);
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(result!.id))));
+    expect(lines.flatMap(line => ('prompt' in line ? [line.prompt] : []))).toMatchObject([
+      { system: 'Work only in this folder.', prompt: expect.stringContaining('Write the local result.') },
+    ]);
+    expect(await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)))).toMatchObject([
+      { check: { check: 'verify', pass: true } },
+    ]);
+  });
+
+  it('resumes the saved agent session after a blocking script check without a source', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { work: { agent: 'worker', checks: ['verify'], tries: 2 } },
+      { verify: { run: 'test "$(cat result.txt)" = good', mode: 'block' } },
+      [],
+      { worker: { session: 'same' } }
+    );
+    const sessions = replaySession([
+      [startSession('same-session'), wrote('result.txt', 'bad')],
+      [startSession('same-session'), wrote('result.txt', 'good'), { type: 'text', text: 'Corrected.' }],
+    ]);
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-retry',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(sessions))
+    );
+    expect(result).toMatchObject({
+      status: 'done',
+      sessions: { work: { id: 'same-session' } },
+      reported: { work: 'Corrected.' },
+    });
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(result!.id))));
+    expect(lines.flatMap(line => ('prompt' in line ? [line.prompt.resume?.id] : []))).toEqual([
+      undefined,
+      'same-session',
+    ]);
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)))).map(entry => entry.check.pass)
+    ).toEqual([false, true]);
+  });
+
+  it('interrupts an active plain agent through the existing stop command and call wakeup', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: {} });
+    const opened = Deferred.makeUnsafe<void>();
+    const session = Layer.succeed(Session, {
+      open: () =>
+        Stream.concat(
+          Stream.make(startSession('active-session')).pipe(Stream.tap(() => Deferred.succeed(opened, undefined))),
+          Stream.never
+        ),
+    });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-live',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction, true)),
+    });
+    onTestFinished(() => watching.stop());
+    const working = test.run(
+      runInstruction(configured, {
+        id: 'plain-active',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(session))
+    );
+    await Effect.runPromise(Deferred.await(opened));
+    const record = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    await callAs('operator')(engine.stopRun, { instance: 'plain-live', id: record.id, why: 'Stop now' });
+    const [stopped] = await working;
+    expect(stopped).toMatchObject({ status: 'stopped', step: 'work', sessions: { work: { id: 'active-session' } } });
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(record.id))));
+    const stops = lines.flatMap(line => ('call' in line && line.call.verb === 'stop' ? [line.call.id] : []));
+    expect(stops).toHaveLength(1);
+    expect(lines.flatMap(line => ('handled' in line ? line.handled.events : []))).toEqual(stops);
+    expect(lines.filter(line => 'prompt' in line)).toHaveLength(1);
+  });
+
+  it('preserves the live agent session and workspace through a native policy wait and recheck', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: { session: 'same' } });
+    const opened = Deferred.makeUnsafe<void>();
+    const session = Layer.succeed(Session, {
+      open: () =>
+        Stream.concat(
+          Stream.make(startSession('policy-session')).pipe(Stream.tap(() => Deferred.succeed(opened, undefined))),
+          Stream.never
+        ),
+    });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-budget',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: async () => [],
+    });
+    onTestFinished(() => watching.stop());
+    const working = test.run(
+      runInstruction(configured, {
+        id: 'plain-budgeted',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(session))
+    );
+    await Effect.runPromise(Deferred.await(opened));
+    const record = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    const cap = {
+      id: record.id,
+      instance: 'plain-budget',
+      key: 'output',
+      when: { measure: spendMeasures.usd, comparison: 'atLeast' as const, value: 0 },
+      action: { kind: 'command' as const, command: 'session.wait' as const, why: 'cap' },
+    };
+    await callAs('capper')(engine.setWatch, cap);
+    const [blocked] = await working;
+    expect(blocked).toMatchObject({
+      status: 'waiting',
+      step: 'work',
+      waiting: { why: 'cap' },
+      sessions: { work: { id: 'policy-session' } },
+    });
+    await callAs('capper')(engine.setWatch, { ...cap, when: { ...cap.when, value: 1 } });
+    const completed = await test.run(
+      runSteps(configured.workflows.plain!, blocked!, configured).pipe(
+        Effect.provide(replaySession([[startSession('policy-session'), { type: 'text', text: 'Continued.' }]]))
+      )
+    );
+    expect(completed.run).toMatchObject({
+      status: 'done',
+      workspace: blocked!.workspace,
+      reported: { work: 'Continued.' },
+    });
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(record.id))));
+    expect(lines.flatMap(line => ('prompt' in line ? [line.prompt.resume?.id] : []))).toEqual([
+      undefined,
+      'policy-session',
+    ]);
   });
 
   it('drives a script into a human wait without a source or harness service', async () => {

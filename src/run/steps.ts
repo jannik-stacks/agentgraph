@@ -18,7 +18,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeHandled, findRouter, readCallOutcome } from './events.ts';
-import { formatFailure, slotRankRef, waitForSlot, runSessionEffect } from './execute.ts';
+import { formatFailure, slotRankRef, waitForSlot, runSessionEffect, runAgentStep } from './execute.ts';
 import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
@@ -170,10 +170,20 @@ const driveSteps = (
             if (
               w.branch !== undefined ||
               w.base !== undefined ||
-              w.steps.some(step => 'agent' in step.does || ('run' in step.does && step.does.tools.length))
+              w.steps.some(
+                step =>
+                  step.each ||
+                  step.beside?.length ||
+                  ('run' in step.does
+                    ? step.does.tools.length
+                    : 'agent' in step.does &&
+                      (step.back ||
+                        graph.agents[step.does.agent]?.reads ||
+                        graph.agents[step.does.agent]?.tools.some(name => Object.hasOwn(graph.registry.tools, name))))
+              )
             )
               return yield* makeInfraError(
-                'plain workflows currently support script and wait steps without Git settings or tools'
+                'plain workflows do not yet support Git settings, custom tools, trace-reading agents, fan-out, parallel or agent back steps'
               );
             const work = yield* sandbox.open({ run: current.id }, graph);
             current = (yield* store.getRecord(current.id)) ?? current;
@@ -201,27 +211,37 @@ const driveSteps = (
               const step = w.steps.find(step => step.name === current.step)!;
               if ('wait' in step.does)
                 return { run: current, outcome: { kind: 'ask' as const, question: `${step.name} waits for a human` } };
-              if (!('run' in step.does))
-                return yield* makeInfraError('plain workspaces do not support agent steps yet');
-              const { result, reply } = yield* runScriptStep(
-                { ...step, does: step.does },
-                current,
-                makeRunGraph(graph, current),
-                work
-              );
-              const checked = result.pass
-                ? yield* runStepChecks(
-                    step,
-                    {
-                      ...work,
-                      run: current.id,
-                      context: formatParagraphs([current.title, current.body]),
-                      reply,
-                      answers: current.answers,
-                    },
-                    makeRunGraph(graph, current)
-                  )
-                : { outcome: { kind: 'failed' as const, checks: [result], proposals: [], problems: [] } };
+              const performed =
+                'run' in step.does
+                  ? yield* Effect.map(
+                      runScriptStep({ ...step, does: step.does }, current, makeRunGraph(graph, current), work),
+                      ({ result, ...output }) => ({
+                        ...output,
+                        run: current,
+                        checks: result.pass ? [] : [result],
+                        failure: undefined,
+                      })
+                    )
+                  : yield* runAgentStep({ ...step, does: step.does }, current, makeRunGraph(graph, current), work);
+              current = performed.run;
+              if (performed.failure) return yield* performed.failure;
+              if ('cut' in performed && performed.cut) return { run: current, outcome: performed.cut.outcome };
+              const { reply, refused } = performed;
+              const failed = performed.checks;
+              const checked =
+                failed.length || refused.length
+                  ? { outcome: { kind: 'failed' as const, checks: failed, proposals: [], problems: [...refused] } }
+                  : yield* runStepChecks(
+                      step,
+                      {
+                        ...work,
+                        run: current.id,
+                        context: formatParagraphs([current.title, current.body]),
+                        reply,
+                        answers: current.answers,
+                      },
+                      makeRunGraph(graph, current)
+                    );
               const outcome: Outcome =
                 checked.outcome.kind === 'pass'
                   ? { ...checked.outcome, reported: { [step.name]: reply } }

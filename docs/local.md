@@ -40,7 +40,7 @@ import { local } from '@jannik-stacks/agi/runners';
 export default { harnesses: [], plugins: [local()] };
 ```
 
-This uses the Docker runner. Plain execution currently supports script steps and human waits. Give each command the
+This uses the Docker runner. Plain execution supports script steps, script checks, agent steps and human waits. The configuration above needs no harness for scripts; add the selected harness for agent steps. Give each command the
 same `--dir`, `--config` and `--data`; the data path is this workflow's run store.
 
 ```sh

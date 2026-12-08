@@ -236,7 +236,7 @@ one without that check.
   <!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns -->
 
 - **Plain script checks add 58 engine lines:**
-  Step and end checks share their existing result executor with plain workspaces. End checks reopen the saved owner
+  Step and end checks share their existing result handling with plain workspaces. End checks reopen the saved owner
   and ask the runner for read-only commands; accepted manual checks retain their checkpoints through status publication.
   The existing check selector serves both source-bound and independent runs. Follow up by expressing agent and fan-out
   workspace requirements as capabilities, replacing their current checkout-only refusal.
@@ -246,6 +246,13 @@ one without that check.
   The engine saves pending reply targets before notifying the source and retries delivery until acknowledged.
   Follow up by sharing the saved notification boundary with other terminal publications.
   <!-- code: src/run/live.ts#runStatusHooks src/run/settle.ts#writeRun -->
+
+- **Source-free agent steps add 115 engine lines:**
+  The existing stored-run loop calls the shared session execution path. Its owner saves the normal session checkpoint on
+  start and retains it through policy waits; the existing queued-call wakeup handles active stops. No source or Git
+  service is constructed. Follow up by sharing the small source and independent-session interrupt readers and giving
+  custom tools an optional source binding instead of adding another execution path.
+  <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
 ## Commits
 

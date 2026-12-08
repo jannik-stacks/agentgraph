@@ -339,6 +339,7 @@ const runRecordInstruction = (
     )
       return yield* refuse(`${named.verb} does not apply to run ${run.id} while it is ${run.status}`);
     yield* queueVerbCall(run, named);
+    runCallWaiters(store.getRunDir(run.id));
     if (queue) return [run];
     return [(yield* runSteps(w, run, saved)).run];
   });
