@@ -819,7 +819,7 @@ describe('engine commands', () => {
     const where = world();
     const { run } = services(where, []);
     const graph = makeArchivedGraph(['retro']);
-    const subject = { plugin: 'notes', id: 'q3/plan' };
+    const subject = { plugin: 'folder', id: 'q3/plan' };
     const ended = { ...begin(merging.workflows.issue, { id: 'run-n', subject, started: '2026-10-16T00:00:01.000Z' }) };
     await run(Effect.flatMap(Store, s => s.put({ ...ended, status: 'stopped', reason: 'out of time' })));
     await run(runInstruction(graph, makeRunCall('archive', { run: 'run-n' })));
@@ -831,6 +831,19 @@ describe('engine commands', () => {
       subject,
       [['Run run-n of issue was archived. It ended stopped: out of time.', undefined]],
     ]);
+  });
+
+  it('refuses to archive a run owned by another source', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const subject = { plugin: 'notes', id: 'q3/plan' };
+    const ended = begin(merging.workflows.issue, { id: 'run-n', subject, started: '2026-10-16T00:00:01.000Z' });
+    await run(Effect.flatMap(Store, s => s.put({ ...ended, status: 'stopped' })));
+    const refused = await run(
+      Effect.flip(runInstruction(makeArchivedGraph(['retro']), makeRunCall('archive', { run: 'run-n' })))
+    );
+    expect(refused.message).toBe('run run-n belongs to another subject owner');
+    expect((await run(Effect.flatMap(Store, s => s.get('run-n'))))?.archived).toBeUndefined();
   });
 
   it('calls the status hooks for a run an archive starts', async () => {

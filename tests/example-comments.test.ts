@@ -375,7 +375,10 @@ describe('resumeRun', () => {
     const sent = await callAs('comments')(engine.startRun, { ...asked, actor: 'ann' });
     await watching.stop();
     const started = await run(Effect.flatMap(Store, s => s.get(sent.id)));
-    expect([started?.id, started?.replyTo]).toEqual(['issue-7-20261016000005000', [{ issue: 7, id: 'c1' }]]);
+    expect([started?.id, started?.replyTo]).toEqual([
+      'issue-7-20261016000005000-034a00624882',
+      [{ issue: 7, id: 'c1' }],
+    ]);
   });
 });
 
@@ -388,7 +391,7 @@ describe('the comments example on a backlog', () => {
     await run(syncIssue(graph, { issue: 7, marked: true, fork: () => Effect.void }));
     const runs = await run(Effect.flatMap(Store, s => s.list()));
     expect(runs.map(r => [r.id, r.started, r.status])).toEqual([
-      ['issue-7-20261016000000000', '2026-10-16T00:00:00.000Z', 'stopped'],
+      ['issue-7-20261016000000000-034a00624882', '2026-10-16T00:00:00.000Z', 'stopped'],
     ]);
   });
 });

@@ -579,8 +579,8 @@ await runLocked(dir, async () => {
     );
     expect(said).toEqual([
       [1, 'no live run on #1 to stop'],
-      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-1-\d+$/)],
-      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-2-\d+$/)],
+      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-1-\d+-034a00624882$/)],
+      [0, expect.stringMatching(/takes restart on its next sync; queued on triage-2-\d+-034a00624882$/)],
     ]);
     const started = (await list()).filter(r => r.status === 'running');
     expect(started.map(r => r.workflow)).toEqual(['triage', 'triage']);
