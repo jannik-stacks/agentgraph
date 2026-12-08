@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { Schema } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readArgs } from '../bin/cli.ts';
+import openList from '../examples/plugins/open-list.ts';
 import { verbs } from '../examples/plugins/trackers/folder-cli.ts';
+import { PluginFile } from '../src/define.ts';
 import { git, tmp } from './kit.ts';
 
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
@@ -21,6 +24,26 @@ const listVerbs = (help: string) =>
   ['open', 'say', 'review', 'merge', 'export', 'close'].filter(v => help.includes(`  ${v} `));
 
 describe('agi arguments', () => {
+  it.each([
+    ['open', 'opens an issue on the folder tracker and drives it until it waits or ends'],
+    ['open-list', 'print the open issues, one per line'],
+  ])('prints the existing %s plugin help description', async (name, description) => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await readArgs([name, '--help'], '1.2.3', { ...verbs, ...openList.cli })).toBe(0);
+    expect(
+      output.mock.calls
+        .map(([text]) => String(text))
+        .join('')
+        .replace(/\s+/g, ' ')
+    ).toContain(description);
+  });
+
+  it('accepts description and rejects the old what field in the plugin schema', () => {
+    const run = verbs.close!.run;
+    expect(Schema.is(PluginFile)({ name: 'example', cli: { hello: { description: 'say hello', run } } })).toBe(true);
+    expect(Schema.is(PluginFile)({ name: 'example', cli: { hello: { what: 'say hello', run } } })).toBe(false);
+  });
+
   it.each([
     [['merge', '3'], { verb: 'merge', rest: ['3'], values: { data: undefined } }],
     [['merge', '3', '--data', '/d', '--read-only'], { verb: 'merge', values: { data: '/d', 'read-only': true } }],

@@ -75,7 +75,7 @@ const local: Record<string, CliVerb> = {
   open: {
     args: 'text',
     flags: ['workflow', 'label', 'run-label'],
-    what: 'opens an issue on the folder tracker and drives it until it waits or ends',
+    description: 'opens an issue on the folder tracker and drives it until it waits or ends',
     run: async ({ args, flags }, host) => {
       const { instance: i } = host;
       const text = args.join(' ').trim();
@@ -107,7 +107,7 @@ const local: Record<string, CliVerb> = {
   say: {
     args: 'n text',
     flags: ['line', 'label'],
-    what: 'a comment to the agent on issue n, then drives it',
+    description: 'a comment to the agent on issue n, then drives it',
     run: async ({ args, flags }, host) => {
       const n = readNumber('say', args, host);
       const text = args.slice(1).join(' ').trim();
@@ -131,7 +131,7 @@ const local: Record<string, CliVerb> = {
   },
   review: {
     args: 'n approve|changes text',
-    what: "a review of issue n's pull request; changes drives it",
+    description: "a review of issue n's pull request; changes drives it",
     run: async ({ args }, host) => {
       const verdict = ({ approve: 'approved', changes: 'changes_requested' } as const)[
         args[1] as 'approve' | 'changes'
@@ -149,7 +149,7 @@ const local: Record<string, CliVerb> = {
   },
   merge: {
     args: 'n',
-    what: "merges issue n's pull request and closes the issue",
+    description: "merges issue n's pull request and closes the issue",
     run: async ({ args }, host) => {
       const n = readNumber('merge', args, host);
       await host.sync();
@@ -161,7 +161,7 @@ const local: Record<string, CliVerb> = {
   export: {
     args: 'n',
     flags: ['as', 'patch'],
-    what: "writes issue n's branch into your repo again",
+    description: "writes issue n's branch into your repo again",
     run: async ({ args, flags }, host) => {
       const n = readNumber('export', args, host);
       const as = flags.as?.at(-1);
@@ -182,7 +182,7 @@ const local: Record<string, CliVerb> = {
   },
   close: {
     args: 'n',
-    what: 'closes issue n',
+    description: 'closes issue n',
     run: async ({ args }, host) => {
       const n = readNumber('close', args, host);
       const closed = await send(host, writeClosedIssue(host.instance.data, n));
