@@ -6,7 +6,7 @@ Tasks in the same wave can run in parallel after their listed prerequisites. A p
 
 Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin and its focused tests are integrated. [D56](decisions.md#d56) remains a separate handler-declaration choice.
 
-The full build and check at `e4096947` passed: 3,395 tests passed and 13 were skipped. Later integration includes keyed start identity, subject-owner isolation and a plain-workspace prerequisite; the later combined check at `8505dc37` failed with 17 tests failing across 11 files. At `0511c8f8`, all 11 previously failing test files passed (338 tests), but the full check found 26 failures in source intake tests. Those failures are being diagnosed. Source-free starts, folder CLI, archive recovery and restart recovery are integrated. Script-to-wait handling is integrated but not yet fully validated. These slices do not complete the broader tasks below or establish automatic delivery of arbitrary run input.
+The full build and check at `dc605819` passed: 3,414 tests passed and 13 were skipped. Later integration adds recoverable plain-workspace checks and terminal notices for unanswered threads; a full check at `7b474c6c` is running. Source-free starts, folder CLI, archive and restart recovery are integrated. These slices do not complete the broader tasks below or establish automatic delivery of arbitrary run input.
 
 ---
 

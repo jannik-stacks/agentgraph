@@ -20,7 +20,7 @@ Every section starts with a status:
 
 **The situation.** A plugin starts a run with [run.start](names.md#name-run-start). Sometimes the same start arrives a second time. GitHub can deliver the same webhook twice. A tracker can also crash right after asking the engine to start a run, before it saved the answer, and then ask again after its restart. Without a guard, one request would make two runs that work on the same issue.
 
-**Built on the integration branch.** A keyed retry checks the saved start identity after setup as well as during setup. Matching requests return the existing run; conflicting input is refused. Starts are also scoped to their subject owner, so another source cannot reuse a subject's start identity. These focused changes are integrated after the last fully checked checkpoint; the combined check at `8505dc37` failed; the previously failing files passed at `0511c8f8`, but its full check found 26 source intake failures.
+**Built on the integration branch.** A keyed retry checks the saved start identity after setup as well as during setup. Matching requests return the existing run; conflicting input is refused. Starts are also scoped to their subject owner, so another source cannot reuse a subject's start identity. These focused changes passed the full check at `dc605819`.
 
 **Example.** A chat plugin starts a run with key `chat-9921` and retries after a lost reply. Matching input returns the same run. Reusing the key with different text or files is refused.
 
@@ -126,7 +126,9 @@ What is missing: a thread the agent did not answer gets nothing. The reviewer on
 
 **Why.** Only the tracker knows what a thread is (a line comment on GitHub, a reply file in the folder tracker). It already sees every draft, so it knows which threads were answered without asking the engine.
 
-**Left to build.** The note for skipped threads in the GitHub plugin, also when a run stops or fails. The queue, steer and cancel choice depends on the message request from D2.
+**Built on the integration branch.** A terminal run saves pending reply targets, and its source posts a short note for unanswered threads with a stable delivery identity. Failed delivery is retried. This is a terminal-run slice, not proof of notices at every step boundary. The saved engine targets differ from the target ownership rule above and need reconciliation. The later full check is running.
+
+**Left to build.** Verify step-end behavior and the full source ownership boundary. The queue, steer and cancel choice depends on the message request from D2.
 
 **Deferred.** Plugins reading or searching a run's trace, for example from the end to find a reply. D3 does not need it, because every comment tool call already goes through the tracker. It will likely be needed later, so it is listed under [later](plan.md#later) in the plan.
 
@@ -401,7 +403,7 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 **Decision.** Plugins register numeric comparisons; the engine evaluates them. Each owned key can be replaced or removed without changing another plugin's gates. Comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`.
 
-**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `e4096947` passed with 3,395 tests passed and 13 skipped. The combined check at `8505dc37` failed after later integration changes; the previous failure set passed at `0511c8f8`, but its full check found 26 source intake failures.
+**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `dc605819` passed with 3,414 tests passed and 13 skipped. A later full check is running.
 
 The runtime uses existing measure selectors. A plugin can install this immediate gate through its authenticated request context:
 
@@ -495,7 +497,7 @@ The second part of the snippet names a proposed record, not current code. A key 
 
 **The situation.** Most coding runs use Git, but a workflow may process plain files or use another version-control system. The engine needs somewhere to execute work and a way to recover it. Neither requirement gives it a reason to interpret branches, commits or publishing.
 
-**Built on the integration branch.** The runtime can retain a plain workspace and its saved opener identity. This is a prerequisite for the plain-file flow, not proof of the complete workflow. Script-to-wait handling, source-free starts, folder CLI and archive recovery are integrated. Broader recovery and other VCS cases remain to be proved. The previous failure set passed at `0511c8f8`; its full check found 26 source intake failures. Git-specific snapshot and restore paths still need their own migration.
+**Built on the integration branch.** The runtime can retain a plain workspace and its saved opener identity. This is a prerequisite for the plain-file flow, not proof of the complete workflow. Script-to-wait handling, source-free starts, folder CLI and archive recovery are integrated. Recoverable script checks are integrated after the green `dc605819` checkpoint. Broader recovery and other VCS cases remain to be proved. Git-specific snapshot and restore paths still need their own migration.
 
 **What the target seams already express.** The runner opens a workspace with capability requirements, executes commands, reads and writes files, replays output and closes the workspace. Its reply is `{ dir, relay }`, with no Git field. The engine remembers the opener so later commands and cleanup reach the same runner. These are target declarations, not proof that the runtime supports work without Git. [runner requests](requests.ts#L70), [requirements](types.ts#L120), [runner lifecycle](README.md#where-commands-run)
 
@@ -812,7 +814,7 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **The situation.** Most runs belong to an issue, so their answer is posted there. Some runs have no issue: a nightly run started by a timer, for example. Its answer has nowhere to be posted.
 
-**Built on the integration branch.** Runs without a source can start, be discovered and be inspected through the plain-folder CLI. Archive recovery also handles source-free runs. The previous failure set passed at `0511c8f8`; its full check found 26 source intake failures. Source-free restart recovery is integrated after that checked snapshot, and this work does not yet prove every result-delivery path.
+**Built on the integration branch.** Runs without a source can start, be discovered and be inspected through the plain-folder CLI. Archive recovery also handles source-free runs. Source-free restart recovery passed the full check at `dc605819`, and this work does not yet prove every result-delivery path.
 
 **Example.** A schedule plugin starts a nightly test run, `nightly-07`. It ends with "Tests passed". There is no issue, so nothing is posted. The text is the run's result: Studio shows it, `agi show nightly-07` prints it, and the schedule plugin can read it from the run's history.
 
