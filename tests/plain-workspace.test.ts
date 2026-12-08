@@ -107,14 +107,17 @@ describe('plain workspaces', () => {
           owner: 'workspace',
           dir: work.dir,
         });
-        const output = yield* (yield* Sandbox).exec({
-          cmd: 'sh',
-          args: ['-c', 'printf plain > result.txt; cat result.txt'],
-          dir: work.dir,
-          env: {},
-          network: 'none',
-          minutes: 1,
-        });
+        const output = yield* (yield* Sandbox).exec(
+          {
+            cmd: 'sh',
+            args: ['-c', 'printf plain > result.txt; cat result.txt'],
+            dir: work.dir,
+            env: {},
+            network: 'none',
+            minutes: 1,
+          },
+          work
+        );
         return { work, output };
       })
     );

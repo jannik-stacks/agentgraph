@@ -161,14 +161,17 @@ describe('a cancelled session', () => {
             Effect.flatMap(Sandbox, s =>
               Effect.flatMap(s.checkout({}), work => {
                 dir = work.dir;
-                return s.exec({
-                  cmd: 'sh',
-                  args: ['-c', `echo $$ > ${pidFile}; exec sleep 30`],
-                  dir: work.dir,
-                  env: {},
-                  network: 'none',
-                  minutes: 1,
-                });
+                return s.exec(
+                  {
+                    cmd: 'sh',
+                    args: ['-c', `echo $$ > ${pidFile}; exec sleep 30`],
+                    dir: work.dir,
+                    env: {},
+                    network: 'none',
+                    minutes: 1,
+                  },
+                  work
+                );
               })
             )
           )

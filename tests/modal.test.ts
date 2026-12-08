@@ -24,13 +24,17 @@ const origin = () => {
 const gateway: { urls: string[]; direct: string[] } = { urls: ['https://localhost/v1'], direct: [] };
 const use = <A, E>(
   network: 'models' | undefined,
-  f: (s: Sandbox['Service'], dir: string) => Effect.Effect<A, E, Scope.Scope>
+  f: (
+    s: Sandbox['Service'],
+    dir: string,
+    work: Effect.Success<ReturnType<Sandbox['Service']['checkout']>>
+  ) => Effect.Effect<A, E, Scope.Scope>
 ) => {
   const data = tmp('data');
   return Effect.runPromiseExit(
     Sandbox.pipe(
       Effect.flatMap(s =>
-        Effect.flatMap(s.checkout({ from: 'main' }, { ...(network && { network }) }), work => f(s, work.dir))
+        Effect.flatMap(s.checkout({ from: 'main' }, { ...(network && { network }) }), work => f(s, work.dir, work))
       ),
       Effect.scoped,
       Effect.provide(
@@ -54,16 +58,18 @@ const sh = (dir: string, script: string, network: SandboxCommand['network']): Sa
 
 describe('the Modal runner', () => {
   it('blocks the network of a box whose graph has no model network, and lets the box go with its scope', async () => {
-    const exit = await use(undefined, (s, dir) => Effect.map(s.exec(sh(dir, 'echo ok', 'none')), out => out.output));
+    const exit = await use(undefined, (s, dir, work) =>
+      Effect.map(s.exec(sh(dir, 'echo ok', 'none'), work), out => out.output)
+    );
     expect(exit).toEqual(Exit.succeed('ok\n'));
     expect(fake.boxes.at(-1)).toMatchObject({ params: { blockNetwork: true }, terminated: true });
   });
 
   it('lets a models box reach only the gateway, and runs no command without network there', async () => {
-    const exit = await use('models', (s, dir) =>
+    const exit = await use('models', (s, dir, work) =>
       Effect.gen(function* () {
-        const session = yield* s.exec(sh(dir, 'echo ok', 'proxy'));
-        const quiet = yield* Effect.exit(s.exec(sh(dir, 'echo ok', 'none')));
+        const session = yield* s.exec(sh(dir, 'echo ok', 'proxy'), work);
+        const quiet = yield* Effect.exit(s.exec(sh(dir, 'echo ok', 'none'), work));
         return { session: session.output, quiet: JSON.stringify(quiet) };
       })
     );
@@ -175,7 +181,7 @@ describe('the Modal runner', () => {
       const exit = await Effect.runPromiseExit(
         Sandbox.pipe(
           Effect.flatMap(s =>
-            Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'cat a.txt', 'none')))
+            Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'cat a.txt', 'none'), work))
           ),
           Effect.scoped,
           Effect.provide(layer)

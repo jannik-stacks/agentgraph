@@ -50,6 +50,15 @@ import {
 
 describe('docker with a stand-in docker client', () => {
   const { log, layer, logged } = makeDockerClient();
+
+  it('refuses a managed checkout command when its workspace receipt is omitted', async () => {
+    const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
+      Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(command(work.dir)))
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain('no live workspace receipt');
+  });
+
   it.each([
     [{}, '4g', '1.5'],
     [{ memory: '8g' }, '8g', '1.5'],
@@ -105,7 +114,8 @@ describe('docker with a stand-in docker client', () => {
             command(checkout.dir, {
               network: 'proxy',
               tools: { url: 'http://tools-session.internal:4321/session', host: '127.0.0.1' },
-            })
+            }),
+            checkout
           );
         })
       );
@@ -420,7 +430,7 @@ describe('docker with a stand-in docker client', () => {
       Effect.gen(function* () {
         const work = yield* s.checkout({ from: 'main' });
         writeFileSync(join(work.dir, '.git'), 'gitdir: /tmp/x\n');
-        yield* s.exec(command(work.dir));
+        yield* s.exec(command(work.dir), work);
         return logged().filter(a => a.startsWith('type=bind'));
       })
     );
@@ -448,7 +458,7 @@ describe('docker with a stand-in docker client', () => {
         const second = yield* s.checkout(ref ? { from: ref } : {});
         scratch = join(data, 'cache', 'scratch', basename(first.dir));
         writeFileSync(join(scratch, 'capture.png'), 'pixels');
-        yield* s.exec(command(first.dir, { readonly: true }));
+        yield* s.exec(command(first.dir, { readonly: true }), first);
         const mounts = logged().filter(a => a.startsWith('type=bind'));
         const result = {
           mount: mounts.find(m => m.endsWith('dst=/scratch')),
@@ -482,7 +492,7 @@ describe('docker with a stand-in docker client', () => {
             setup: 'withdeps',
           }
         );
-        yield* s.exec(command(work.dir, { network: 'proxy' }));
+        yield* s.exec(command(work.dir, { network: 'proxy' }), work);
         return logged();
       })
     );
@@ -501,7 +511,7 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
         const work = yield* s.checkout(ref ? { from: ref } : {}, { image: 'custom:1' });
-        yield* s.exec(command(work.dir));
+        yield* s.exec(command(work.dir), work);
         return logged();
       })
     );
@@ -541,7 +551,7 @@ describe('docker with a stand-in docker client', () => {
       Effect.gen(function* () {
         for (const repo of ['acme/one', 'acme/one', 'acme/two']) {
           const work = yield* s.checkout({ from: 'main' }, { repo, toolchain: 'true' });
-          yield* s.exec(command(work.dir));
+          yield* s.exec(command(work.dir), work);
         }
       })
     );
@@ -903,29 +913,36 @@ describe.runIf(process.env.AGENTGRAPH_DOCKER === '1')('docker for real', () => {
 
 describe.runIf(process.env.AGENTGRAPH_LIVE === '1')('opencode for real', () => {
   it('answers, is denied a read outside the allowlist, and resumes', async () => {
-    const dir = tmp('work');
-    writeFileSync(join(dir, 'note.txt'), 'the word is kumquat\n');
+    const sandbox = dockerSandbox({ data: tmp('data'), origin: '/nowhere' });
     const layer = harnessSession({
       data: tmp('data'),
       proxy: { url: 'http://litellm:4000/v1', keys: Redacted.make(process.env.AGENTGRAPH_PROXY_KEYS ?? '') },
       prices: join(import.meta.dirname, '../infra/local/prices.json'),
       harnesses,
-    }).pipe(Layer.provide(dockerSandbox({ data: tmp('data'), origin: '/nowhere' })));
+    }).pipe(Layer.provideMerge(sandbox));
     const open = (prompt: string, resume?: { id: string; home: string }) =>
       Effect.runPromise(
         Session.pipe(
           Effect.flatMap(s =>
-            Stream.runCollect(
-              s.open({
-                harness: 'opencode',
-                agent: 'implementor',
-                model: process.env.AGENTGRAPH_LIVE_MODEL ?? 'fast',
-                system: 'You are a terse assistant. Use tools when asked.',
-                prompt,
-                dir,
-                tools: ['read', 'bash(git status*)'],
-                minutes: 5,
-                ...(resume && { resume }),
+            Effect.flatMap(Sandbox, sandbox =>
+              Effect.flatMap(sandbox.checkout({}), work => {
+                writeFileSync(join(work.dir, 'note.txt'), 'the word is kumquat\n');
+                return Stream.runCollect(
+                  s.open(
+                    {
+                      harness: 'opencode',
+                      agent: 'implementor',
+                      model: process.env.AGENTGRAPH_LIVE_MODEL ?? 'fast',
+                      system: 'You are a terse assistant. Use tools when asked.',
+                      prompt,
+                      dir: work.dir,
+                      tools: ['read', 'bash(git status*)'],
+                      minutes: 5,
+                      ...(resume && { resume }),
+                    },
+                    work
+                  )
+                );
               })
             )
           ),

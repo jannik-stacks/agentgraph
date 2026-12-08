@@ -25,7 +25,7 @@ export const runSetup = (
     const out = yield* runShell(
       graph.setup,
       graph,
-      work.dir,
+      work,
       work.base !== undefined ? { AGENTGRAPH_BASE: work.base } : {},
       'proxy'
     );
@@ -66,7 +66,7 @@ export const findFanOutItems = (
     return from ? Effect.map(readCheckoutDiff(work, false, from, work.base), splitHunks) : Effect.succeed([]);
   }
   return Effect.flatMap(
-    runShell(each, graph, work.dir, env, 'none', undefined, work.readonly ? { readonly: true } : {}),
+    runShell(each, graph, work, env, 'none', undefined, work.readonly ? { readonly: true } : {}),
     out =>
       out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );

@@ -127,9 +127,9 @@ describe('coworker', () => {
       const session = Layer.effect(
         Session,
         Effect.map(Session, s => ({
-          open: (spec: SessionSpec) =>
+          open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
             opened.push(spec) > 1
-              ? s.open(spec)
+              ? s.open(spec, work)
               : Stream.fromEffect(
                   Effect.gen(function* () {
                     expect(/(\S+) holds what is new/.exec(spec.prompt)![1]).toBe('/input/news.md');
@@ -149,7 +149,7 @@ describe('coworker', () => {
                     rmSync(join(spec.dir, '.agentgraph'), { recursive: true });
                     rmSync(join(spec.dir, 'news'));
                   })
-                ).pipe(Stream.flatMap(() => s.open(spec))),
+                ).pipe(Stream.flatMap(() => s.open(spec, work))),
         }))
       ).pipe(Layer.provide(replaySession([turn, turn])));
       const layer = Layer.mergeAll(
@@ -183,12 +183,12 @@ describe('coworker', () => {
     const session = Layer.effect(
       Session,
       Effect.map(Session, s => ({
-        open: (spec: SessionSpec) => {
-          if (specs.push(spec) > 1) return s.open(spec);
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) => {
+          if (specs.push(spec) > 1) return s.open(spec, work);
           const said = Stream.fromEffectDrain(
             typeof m === 'function' ? Effect.promise(m) : Effect.sync(() => say(where, m))
           );
-          if (!cut) return Stream.concat(said, s.open(spec));
+          if (!cut) return Stream.concat(said, s.open(spec, work));
           return Stream.make(start('a')).pipe(Stream.concat(said), Stream.concat(Stream.never));
         },
       }))

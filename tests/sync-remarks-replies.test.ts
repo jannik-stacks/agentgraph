@@ -79,7 +79,7 @@ describe('a plain comment on the pull request of a run', () => {
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     await run(
       Effect.updateService(driveStored(flow, begun, merging), Session, s => ({
-        open: (spec: Parameters<typeof s.open>[0]) => (speak(), s.open(spec)),
+        open: (spec: Parameters<typeof s.open>[0], work: Parameters<typeof s.open>[1]) => (speak(), s.open(spec, work)),
       }))
     );
     await takeStarts(where, run, merging);

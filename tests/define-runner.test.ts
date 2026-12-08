@@ -43,9 +43,9 @@ it.each([false, true])('keeps the newer checkout usable after an older close (re
         const work = yield* sandbox.open({}).pipe(Effect.provideService(Scope.Scope, next));
         yield* Scope.close(old, Exit.void);
         const command = { cmd: 'unused', args: [], dir, env: {}, network: 'none' as const, minutes: 1 };
-        const output = yield* sandbox.exec(command);
+        const output = yield* sandbox.exec(command, work);
         yield* Scope.close(next, Exit.void);
-        const closed = yield* Effect.exit(sandbox.exec(command));
+        const closed = yield* Effect.exit(sandbox.exec(command, work));
         const unregistered = yield* Effect.exit(
           Effect.scoped(Stream.runCollect(readCommandLines(runInProcess, command)))
         );

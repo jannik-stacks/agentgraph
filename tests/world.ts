@@ -100,7 +100,7 @@ export const services = (
   const recording = Layer.effect(
     Session,
     Effect.map(Session, s => ({
-      open: (spec: SessionSpec) => (specs.push(spec), order.push(spec), opened(spec), s.open(spec)),
+      open: (spec, work) => (specs.push(spec), order.push(spec), opened(spec), s.open(spec, work)),
     }))
   ).pipe(Layer.provide(replaySession(turns)));
   const sandbox = Layer.effect(
@@ -109,7 +109,7 @@ export const services = (
       const s = yield* Sandbox;
       return {
         ...s,
-        exec: (c: SandboxCommand) => (commands.push(c), order.push(c), s.exec(c)),
+        exec: (c, work) => (commands.push(c), order.push(c), s.exec(c, work)),
         removeIdleBranches: payload => Effect.orDie(removeIdleIn(s, where.origin, payload)) as Effect.Effect<void>,
       };
     })

@@ -226,21 +226,13 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
       Effect.gen(function* () {
         const env = { ...base, ...(item !== undefined && { AGENTGRAPH_ITEM: item }) };
         const out = check.run
-          ? yield* runShell(
-              check.run,
-              graph,
-              work.dir,
-              env,
-              undefined,
-              undefined,
-              work.readonly ? { readonly: true } : {}
-            )
+          ? yield* runShell(check.run, graph, work, env, undefined, undefined, work.readonly ? { readonly: true } : {})
           : undefined;
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
           if (
             command &&
-            (yield* runShell(`command -v '${command}'`, graph, work.dir, env, undefined, undefined, {
+            (yield* runShell(`command -v '${command}'`, graph, work, env, undefined, undefined, {
               ...(work.readonly && { readonly: true }),
             })).code !== 0
           )
@@ -284,7 +276,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
               ...(judge && { resume: judge }),
               ...(reads && { read: [sandboxPaths.input] }),
             },
-            { item, from: work.input },
+            { item, from: work.input, work },
             prompt
           )
         ).pipe(

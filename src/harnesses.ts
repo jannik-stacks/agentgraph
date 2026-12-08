@@ -259,7 +259,7 @@ export const harnessSession = (
         ? yield* Effect.try(() => readPrices(s.prices)).pipe(Effect.orDie)
         : { table: {}, aliases: {} };
 
-      const open = (spec: SessionSpec) =>
+      const open: Session['Service']['open'] = (spec, work) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const harness = s.harnesses.find(h => h.name === spec.harness);
@@ -380,24 +380,27 @@ export const harnessSession = (
             };
 
             return sandbox
-              .lines({
-                ...wrapped(cmd, args),
-                dir: spec.dir,
-                home,
-                ...(spec.input && { input: spec.input }),
-                ...(spec.output && { output: spec.output }),
-                readonly: !!spec.readonly || !!readonly || classes.every(value => value === 'read'),
-                env: {
-                  ...env,
-                  ...(spec.base && { AGENTGRAPH_BASE: spec.base }),
-                  ...(spec.mcp && { AGENTGRAPH_TOOL_URL: spec.mcp.url }),
+              .lines(
+                {
+                  ...wrapped(cmd, args),
+                  dir: spec.dir,
+                  home,
+                  ...(spec.input && { input: spec.input }),
+                  ...(spec.output && { output: spec.output }),
+                  readonly: !!spec.readonly || !!readonly || classes.every(value => value === 'read'),
+                  env: {
+                    ...env,
+                    ...(spec.base && { AGENTGRAPH_BASE: spec.base }),
+                    ...(spec.mcp && { AGENTGRAPH_TOOL_URL: spec.mcp.url }),
+                  },
+                  secrets,
+                  ...(spec.mcp && { tools: { url: spec.mcp.url, host: spec.mcp.host } }),
+                  network: 'proxy',
+                  minutes: spec.minutes,
+                  ...(spec.limits && { limits: spec.limits }),
                 },
-                secrets,
-                ...(spec.mcp && { tools: { url: spec.mcp.url, host: spec.mcp.host } }),
-                network: 'proxy',
-                minutes: spec.minutes,
-                ...(spec.limits && { limits: spec.limits }),
-              })
+                work
+              )
               .pipe(
                 Stream.mapError(makeSessionStop),
                 Stream.map(step),

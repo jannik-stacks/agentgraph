@@ -326,6 +326,11 @@ one without that check.
   Follow up by sharing accepted-input reads with the remaining prompt builders as those consumers move to generic runs.
   <!-- code: src/store.ts#startRun src/run/start.ts#readRunInput src/run/start.ts#startPendingRun src/run/restart.ts#runStoredRestart -->
 
+- **Workspace execution receipts add 15 engine lines:**
+  Commands retain the live opener's authority separately from serialized session data. The private receipt survives
+  local metadata composition, is revoked on close and refuses stale callers after the same path reopens.
+  <!-- code: src/sandbox.ts#makeSandbox src/session.ts#Session src/run/execute.ts#runSession -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

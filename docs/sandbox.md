@@ -42,6 +42,8 @@ before acknowledging acceptance, including when a source supplies the task. The 
 parent folder. Accepted text, attachments and workflow contents stay pinned.
 <!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox src/run/restart.ts#runStoredRestart src/run/start.ts#startRecordRun -->
 
+Sandbox command admission requires a private live workspace receipt separately from the saved session input. A path or serialized copy does not pass that check. Closing the workspace revokes its receipt; reopening the path within that sandbox refuses older callers. Binding the runner RPC to the same receipt remains separate work. <!-- code: src/sandbox.ts#makeSandbox src/session.ts#Session src/run/execute.ts#runSession -->
+
 The current receipt contains the owner and a host path. Recovery requires that owner and retained folder; portable
 handoff to another runner is not proved. The owning plugin keeps any input or revision receipt private. Git base, branch
 and stack policy still needs extraction from the driver. Source write drafts remain refused on the generic workspace path

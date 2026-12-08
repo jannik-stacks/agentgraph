@@ -435,9 +435,10 @@ describe('hostSandbox', () => {
     const out = await Effect.runPromise(
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
-        const exit = yield* sandbox.exec({ ...command, args: ['-c', 'echo "$WHO"; exit 3'] });
-        const lines = yield* Stream.runCollect(sandbox.lines({ ...command, args: ['-c', 'echo a; echo b'] }));
-        const late = yield* Effect.result(sandbox.exec({ ...command, args: ['-c', 'sleep 5'], minutes: 0.001 }));
+        const work = { dir, input: '' };
+        const exit = yield* sandbox.exec({ ...command, args: ['-c', 'echo "$WHO"; exit 3'] }, work);
+        const lines = yield* Stream.runCollect(sandbox.lines({ ...command, args: ['-c', 'echo a; echo b'] }, work));
+        const late = yield* Effect.result(sandbox.exec({ ...command, args: ['-c', 'sleep 5'], minutes: 0.001 }, work));
         return { exit, lines, late: late._tag === 'Failure' && late.failure.reason };
       }).pipe(Effect.scoped, Effect.provide(hostSandbox(dir)))
     );
@@ -454,9 +455,12 @@ describe('hostSandbox', () => {
     const out = await Effect.runPromise(
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
-        const exec = yield* Effect.flip(sandbox.exec({ ...command, args: ['-c', 'echo $$ > exec; exec sleep 5'] }));
+        const work = { dir, input: '' };
+        const exec = yield* Effect.flip(
+          sandbox.exec({ ...command, args: ['-c', 'echo $$ > exec; exec sleep 5'] }, work)
+        );
         const lines = yield* Effect.flip(
-          Stream.runDrain(sandbox.lines({ ...command, args: ['-c', 'echo $$ > lines; exec sleep 5'] }))
+          Stream.runDrain(sandbox.lines({ ...command, args: ['-c', 'echo $$ > lines; exec sleep 5'] }, work))
         );
         return [exec, lines].map(e => [e.reason, e.detail]);
       }).pipe(Effect.scoped, Effect.provide(hostSandbox(dir)))

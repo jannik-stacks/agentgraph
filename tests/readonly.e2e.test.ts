@@ -36,16 +36,19 @@ const run = (readonly: boolean) => {
       Effect.flatMap(s =>
         Effect.gen(function* () {
           const work = yield* s.checkout({ from: 'main' });
-          const out = yield* s.exec({
-            cmd: 'sh',
-            args: ['-c', tries],
-            dir: work.dir,
-            home,
-            readonly,
-            env: {},
-            network: 'none',
-            minutes: 1,
-          });
+          const out = yield* s.exec(
+            {
+              cmd: 'sh',
+              args: ['-c', tries],
+              dir: work.dir,
+              home,
+              readonly,
+              env: {},
+              network: 'none',
+              minutes: 1,
+            },
+            work
+          );
           return { output: out.output, file: readFileSync(join(work.dir, 'a.txt'), 'utf8') };
         })
       ),

@@ -23,8 +23,10 @@ export const dockerSandbox = (o: GitOrigin & Parameters<typeof makeDockerRunner>
             git: { GIT_DIR: '', GIT_WORK_TREE: '' },
             input: getCheckoutPaths(o.data, '').input,
           };
-          const lines = (c: SandboxCommand) =>
-            dirs.has(c.dir) ? sandbox.lines(c) : Stream.unwrap(Effect.map(runner.open(stray), box => box.lines(c)));
+          const lines: Sandbox['Service']['lines'] = (c, work) =>
+            work || dirs.has(c.dir)
+              ? sandbox.lines(c, work)
+              : Stream.unwrap(Effect.map(runner.open(stray), box => box.lines(c)));
           return {
             ...sandbox,
             checkout: (...args) => Effect.tap(sandbox.checkout(...args), work => Effect.sync(() => dirs.add(work.dir))),
@@ -33,9 +35,9 @@ export const dockerSandbox = (o: GitOrigin & Parameters<typeof makeDockerRunner>
                 ? sandbox.tools!(dir)
                 : Effect.scoped(Effect.flatMap(runner.open(stray), box => box.tools!(dir))),
             lines,
-            exec: c =>
-              dirs.has(c.dir)
-                ? sandbox.exec(c)
+            exec: (c, work) =>
+              work || dirs.has(c.dir)
+                ? sandbox.exec(c, work)
                 : Effect.scoped(
                     Stream.runFold(
                       lines(c),

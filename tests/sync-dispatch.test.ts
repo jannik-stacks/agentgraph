@@ -63,8 +63,8 @@ describe('syncIssue', () => {
         const s = yield* Session;
         let checked = false;
         return {
-          open: (spec: SessionSpec) =>
-            s.open(spec).pipe(
+          open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
+            s.open(spec, work).pipe(
               Stream.tap(event => {
                 if (event.type !== 'start' || checked) return Effect.void;
                 checked = true;
@@ -330,8 +330,8 @@ describe('syncIssue', () => {
         const s = yield* Session;
         let sent = false;
         return {
-          open: (spec: SessionSpec) =>
-            s.open(spec).pipe(
+          open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
+            s.open(spec, work).pipe(
               Stream.tap(event => {
                 if (event.type !== 'start' || sent) return Effect.void;
                 sent = true;

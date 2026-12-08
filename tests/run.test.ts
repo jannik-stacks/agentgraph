@@ -1192,7 +1192,7 @@ describe('setup', () => {
       Effect.map(Sandbox, s => ({
         ...s,
         checkout: (...args: Parameters<typeof s.checkout>) => (graphs.push(args[1]), s.checkout(...args)),
-        exec: (c: SandboxCommand) => (commands.push(c), s.exec(c)),
+        exec: (c: SandboxCommand, work: Parameters<typeof s.exec>[1]) => (commands.push(c), s.exec(c, work)),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(
@@ -1217,7 +1217,8 @@ describe('setup', () => {
       Sandbox,
       Effect.map(Sandbox, s => ({
         ...s,
-        exec: (c: SandboxCommand) => Effect.map(s.exec(c), e => ({ ...e, used })),
+        exec: (c: SandboxCommand, work: Parameters<typeof s.exec>[1]) =>
+          Effect.map(s.exec(c, work), e => ({ ...e, used })),
         lines: () => Stream.fromIterable([{ code: 0, used }]),
       }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));

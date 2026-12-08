@@ -135,7 +135,7 @@ export const runScriptStep = (
           write: line => store.trace(run.id, line),
         });
         const env = makeScriptEnv(work, run.subject);
-        const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
+        const out = yield* runShell(script, graph, work, env, 'none', replay ? undefined : mcp);
         const { refused, reply } =
           replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
         return { out, refused, reply };
@@ -397,6 +397,7 @@ export const runAttempt = (
               ...(resume && { resume }),
             },
             {
+              work,
               item,
               from: work.input,
               until: input => watch(tried, '', input),
