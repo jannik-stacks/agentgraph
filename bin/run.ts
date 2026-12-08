@@ -1087,13 +1087,11 @@ async function showInstances(root: string) {
   const all = findInstances(root);
   if (all.length === 0) console.log(`no instances under ${root}`);
   for (const i of all) {
+    const source = await readInstanceEnv(i, {}, {}, commandEnv)
+      .then(({ settings }) => ({ plugin: settings.tracker, repo: settings.repo }))
+      .catch(() => ({ plugin: '' }));
     const waiting = findRunsWaitingOnPeople(await listRuns(i.data)).flatMap(run =>
-      formatNextSteps(
-        run,
-        { plugin: run.subject.plugin, repo: i.repo },
-        formatInstanceFlags(i.checkout, root, basename(i.dir)),
-        Object.keys(verbs)
-      )
+      formatNextSteps(run, source, formatInstanceFlags(i.checkout, root, basename(i.dir)), Object.keys(verbs))
     );
     console.log(`${i.checkout}${existsSync(i.checkout) ? '' : ' (gone)'}  ${i.dir}`);
     for (const line of waiting) console.log(`  ${line}`);
