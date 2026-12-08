@@ -10,7 +10,7 @@ import { readPlugins } from '../src/plugin.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
-import { fileStore, Store } from '../src/store.ts';
+import { fileStore, Store, StoreError } from '../src/store.ts';
 import type { SandboxCommand } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
 import { startHeartbeat } from '../src/owner.ts';
@@ -358,6 +358,65 @@ describe('plain workspaces', () => {
     expect(lines.filter(line => 'prompt' in line)).toHaveLength(1);
   });
 
+  it('accepts a foreground stop while the existing driver is releasing its session', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: {} });
+    const opened = Deferred.makeUnsafe<void>();
+    const released = Deferred.makeUnsafe<void>();
+    onTestFinished(async () => {
+      await Effect.runPromise(Deferred.succeed(released, undefined));
+    });
+    const session = Layer.succeed(Session, {
+      open: () =>
+        Stream.concat(
+          Stream.make(startSession('foreground-session')).pipe(Stream.tap(() => Deferred.succeed(opened, undefined))),
+          Stream.never
+        ).pipe(Stream.ensuring(Deferred.await(released))),
+    });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-foreground',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction, false)),
+    });
+    onTestFinished(() => watching.stop());
+    const working = test.run(
+      runInstruction(configured, {
+        id: 'plain-foreground-active',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(session))
+    );
+    await Effect.runPromise(Deferred.await(opened));
+    const record = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    const accepted = await callAs('operator')(engine.stopRun, {
+      instance: 'plain-foreground',
+      id: record.id,
+      why: 'Stop now',
+    });
+    expect(accepted).toMatchObject({ id: record.id, status: 'running' });
+    await Effect.runPromise(Deferred.succeed(released, undefined));
+    const [stopped] = await working;
+    expect(stopped).toMatchObject({
+      status: 'stopped',
+      step: 'work',
+      sessions: { work: { id: 'foreground-session' } },
+    });
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(record.id))));
+    const stops = lines.flatMap(line => ('call' in line && line.call.verb === 'stop' ? [line.call.id] : []));
+    expect(stops).toHaveLength(1);
+    expect(lines.flatMap(line => ('handled' in line ? line.handled.events : []))).toEqual(stops);
+    expect(lines.filter(line => 'prompt' in line)).toHaveLength(1);
+  });
+
   it('preserves the live agent session and workspace through a native policy wait and recheck', async () => {
     const test = await setup();
     const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: { session: 'same' } });
@@ -520,6 +579,94 @@ describe('plain workspaces', () => {
       )
     ).toEqual([1, 1, 1]);
     expect((await test.run(runSteps(workflow, resumed.run, configured))).drove).toBe(false);
+  });
+
+  it('returns the accepted keyed start while its driver is active and preserves input and storage errors', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: {} });
+    const opened = Deferred.makeUnsafe<void>();
+    const halted = new AbortController();
+    onTestFinished(() => halted.abort());
+    let sessions = 0;
+    const harness = Layer.succeed(Session, {
+      open: () => {
+        sessions++;
+        return Stream.concat(Stream.make(startSession('one-start')), Stream.never);
+      },
+    });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'active-start',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction =>
+        test.run(
+          runInstruction(configured, instruction).pipe(
+            Effect.provide(harness),
+            Effect.updateService(Store, store => ({
+              ...store,
+              put: record =>
+                Effect.andThen(
+                  store.put(record),
+                  record.sessions.work?.id === 'one-start' ? Deferred.succeed(opened, undefined) : Effect.void
+                ),
+            }))
+          ),
+          halted.signal
+        ),
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('operator');
+    const input = { instance: 'active-start', workflow: 'plain', key: 'one-key', text: 'Original task.' };
+    const first = call(engine.startRun, input);
+    void first.catch(() => {});
+    await Effect.runPromise(Deferred.await(opened));
+    const original = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    expect(await call(engine.startRun, input)).toMatchObject({
+      id: original.id,
+      status: 'running',
+      sessions: { work: { id: 'one-start' } },
+    });
+    await expect(call(engine.startRun, { ...input, text: 'Changed task.' })).rejects.toThrow('other files or text');
+    const retry = {
+      id: input.key,
+      at: new Date().toISOString(),
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+      verb: 'start',
+      workflow: 'plain',
+      input: { text: input.text },
+    };
+    await expect(test.run(runInstruction(configured, { ...retry, files: { 'notes.txt': 'changed' } }))).rejects.toThrow(
+      'other files or text'
+    );
+    await expect(
+      test.run(
+        runInstruction(configured, retry).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            lock: (id, kind) =>
+              id === original.id && kind === undefined
+                ? Effect.fail(new StoreError({ path: id, cause: new Error('disk failed') }))
+                : store.lock(id, kind),
+          }))
+        )
+      )
+    ).rejects.toThrow('disk failed');
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.listRecords()))).filter(run => run.workflow === 'plain')
+    ).toHaveLength(1);
+    expect(sessions).toBe(1);
+    const runDir = await test.run(Effect.map(Store, store => store.getRunDir(original.id)));
+    expect(existsSync(join(runDir, 'files', 'notes.txt'))).toBe(false);
+    expect((await test.run(Effect.flatMap(Store, store => store.getRecord(original.id))))?.startHash).toBe(
+      original.startHash
+    );
+    halted.abort();
+    await first.catch(() => {});
   });
 
   it('starts fresh through the public API and discovers accepted source-free work', async () => {

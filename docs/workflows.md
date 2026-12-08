@@ -193,7 +193,7 @@ input-consumer migration remains separate work.
 
 A start without a subject creates a fresh run and keeps script output in its saved reports and history. Nothing is
 posted to a source. Discovery resumes pending starts using their saved definition before driving them, and leaves
-unchanged human waits alone. A repeated start key returns the saved run; changed text or files are refused.
+unchanged human waits alone. A repeated start key returns the saved run, including while its driver is active; changed text or files are refused.
 <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/main.ts#start -->
 
 Archive and unarchive also apply to source-free runs. Each archive-triggered child uses the shared keyed pending-start
@@ -229,3 +229,8 @@ the parent lock, the driver starts the keyed child and runs it without another p
 when acceptance races with the old driver finishing. Retries keep the first accepted time and input, and the parent
 receipt remains pending until child acceptance succeeds. Archive cannot overtake accepted restart intent.
 <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive src/run/archive.ts#writeArchive -->
+
+For a source-free start or command, an active driver keeps ownership of the run. The caller receives the accepted
+record while that driver applies queued work, instead of a lock error or another session. Input mismatches and other
+storage errors remain failures.
+<!-- code: src/run/instruction.ts#runRecordSteps src/run/instruction.ts#runRecordInstruction -->

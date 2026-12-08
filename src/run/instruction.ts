@@ -293,6 +293,15 @@ const runSubjectInstruction = (
     return runs;
   });
 
+const runRecordSteps = (graph: Graph, run: RunRecord) =>
+  runSteps(graph.workflows[run.workflow]!, run, graph).pipe(
+    Effect.catchIf(
+      cause => cause.cause instanceof LockHeldError,
+      () => Effect.succeed({ run })
+    ),
+    Effect.map(result => result.run)
+  );
+
 const runRecordInstruction = (
   graph: Graph,
   call: VerbCall,
@@ -305,9 +314,7 @@ const runRecordInstruction = (
     if (call.verb === 'start') {
       const started = yield* startRecordCall(graph, call);
       if (queue) return started;
-      return yield* Effect.forEach(started, run =>
-        Effect.map(runSteps(graph.workflows[run.workflow]!, run, graph), result => result.run)
-      );
+      return yield* Effect.forEach(started, run => runRecordSteps(graph, run));
     }
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     const store = yield* Store;
@@ -333,14 +340,7 @@ const runRecordInstruction = (
       if (!child) return [accepted];
       if (queue) return [child];
       const saved = yield* readRunGraph(graph, child);
-      return [
-        (yield* runSteps(saved.workflows[child.workflow]!, child, saved).pipe(
-          Effect.catchIf(
-            error => error.cause instanceof LockHeldError,
-            () => Effect.succeed({ run: child })
-          )
-        )).run,
-      ];
+      return [yield* runRecordSteps(saved, child)];
     }
     if (run.archived) return yield* refuse(`run ${run.id} is archived`);
     const saved = yield* readRunGraph(graph, run);
@@ -356,7 +356,7 @@ const runRecordInstruction = (
     yield* queueVerbCall(run, named);
     runCallWaiters(store.getRunDir(run.id));
     if (queue) return [run];
-    return [(yield* runSteps(w, run, saved)).run];
+    return [yield* runRecordSteps(saved, run)];
   });
 
 export const runInstruction = (...args: Parameters<typeof runSubjectInstruction>) =>

@@ -258,8 +258,8 @@ one without that check.
   The existing calls lock accepts restart intent while the driver owns the run lock. Driver acknowledgement leaves
   that call pending until the existing keyed child start succeeds. The parent lock is released before child work runs;
   a scheduler wake covers acceptance racing with driver exit. No new operation store or run field is introduced.
-  Follow up by sharing the repeated busy-lock result handling across generic commands and profiling the existing
-  pending-call trace reads before choosing a narrower cursor.
+  The generic command driver shares one busy-lock result check across starts, restarts and other commands.
+  Follow up by profiling the existing pending-call trace reads before choosing a narrower cursor.
   <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive -->
 
 ## Commits
