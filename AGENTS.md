@@ -43,6 +43,29 @@ The agentgraph bot, humans and Claude Code meet one bar here: the rules above, t
 - Private notes live in the operator's private repo, not here: UNSURE, CAVEATS and PAPERCUTS files, plans, review
   loops, run data and repo-specific setups.
 
+## Coordinating parallel work
+
+While an authorized queue has actionable work, a finished slice is a handoff, not a stopping point.
+
+- Give each worker a bounded current task and a next independent task before dispatch. Include ownership,
+  acceptance checks and dependencies. Keep the queue, owners, last evidence and next actions in private notes.
+- On every completion, blocker or failed check, immediately inspect the result and dispatch the next action.
+  Queue finished commits for integration; do not leave a worker idle while independent authorized work exists.
+- During active coordination, inspect workers and running checks at least every five minutes. Check actual
+  command output, commits and test results, not just a running status. If evidence has not advanced across
+  two checks, ask for the blocker and diagnose, narrow or reassign the task; do not blindly restart useful work.
+- A blocked worker reports the exact dependency and continues its independent task. A failed gate immediately
+  gets a diagnosis owner; independent implementation continues against a frozen validation snapshot.
+- Run independent checks in parallel. Do not restart a full check merely because another commit arrives.
+  Group fixes, keep the last green commit visible, and never describe a red or untested candidate as complete.
+- Before ending a coordination turn, account for every worker and queued commit. Continue coordinating while
+  actionable work remains; a progress report alone is not completion. Respect user pauses and quota limits.
+- Review avoidable idle time, repeated checks and handoff overhead at each checkpoint. Change assignments
+  or batch boundaries when evidence shows wasted time, without weakening acceptance checks.
+- A scheduled continuation is verified only after unattended delivery resumes the intended session and
+  records a receipt. Never use the user's composer, infer success from queued text, or claim instructions
+  alone provide a running timer. Report any scheduling limitation explicitly.
+
 ## Releasing
 
 The package is `@jannik-stacks/agi` on npm. `npm run build` bundles the CLI into `dist/`, and `npm pack --dry-run`
