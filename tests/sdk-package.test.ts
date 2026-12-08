@@ -61,10 +61,11 @@ it('builds and runs a plugin and runner from the packed public entrypoints outsi
       join(consumer, 'consumer.ts'),
       `
 import { Effect, Schema, Stream } from 'effect';
-import { definePlugin, RunCommand } from '@jannik-stacks/agi/plugins';
+import { definePlugin, RunCommand, type PageHost } from '@jannik-stacks/agi/plugins';
 import { type SandboxRunner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
 import { folder, makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 import { engine } from '@jannik-stacks/agi';
+const readPageRun = ({ call }: Pick<PageHost, 'call'>) => call(engine.readRun, { id: 'r1' });
 const runner: SandboxRunner = { open: () => Effect.succeed({ lines: () => Stream.make('hello', { code: 0 }) }) };
 const plugin = definePlugin({
   name: 'consumer', runner: (_host: RunnerHost) => Effect.succeed(runner),
@@ -79,7 +80,7 @@ const plugin = definePlugin({
 });
 const opened = await Effect.runPromise(Effect.scoped(runner.open({ dir: '.', input: '.' })));
 const lines = await Effect.runPromise(Effect.scoped(Stream.runCollect(opened.lines({ cmd: 'unused', args: [], dir: '.', env: {}, network: 'none', minutes: 1 }))));
-console.log(JSON.stringify([plugin.name, [...lines], typeof RunCommand, typeof SandboxError, typeof folder, typeof makeSubjectHandlers, typeof engine]));
+console.log(JSON.stringify([plugin.name, [...lines], typeof RunCommand, typeof SandboxError, typeof folder, typeof makeSubjectHandlers, typeof engine, typeof readPageRun]));
 `
     );
     execFileSync(
@@ -110,6 +111,7 @@ console.log(JSON.stringify([plugin.name, [...lines], typeof RunCommand, typeof S
       'function',
       'function',
       'object',
+      'function',
     ]);
   } finally {
     rmSync(temp, { recursive: true, force: true });
