@@ -202,7 +202,7 @@ repeated archive calls keep one child per workflow and archive. Existing workspa
 <!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/run/start.ts#startRecordRun -->
 
 A source-free restart records its command before stopping an active parent. It creates a fresh child run from the
-parent's saved definition, then records the parent command's receipt. Discovery resumes an unfinished restart and
+parent's saved definition and original accepted task input and attachments, then records the parent command's receipt. Discovery resumes an unfinished restart and
 reuses any child already accepted under that key. The parent retains its workspace; the child gets a fresh workspace.
 A changed step under the same restart key is refused. Adopting a newer definition explicitly remains separate work.
 External script effects can repeat after interruption within a step; scripts that change other systems must tolerate
@@ -234,3 +234,9 @@ For a source-free start or command, an active driver keeps ownership of the run.
 record while that driver applies queued work, instead of a lock error or another session. Input mismatches and other
 storage errors remain failures.
 <!-- code: src/run/instruction.ts#runRecordSteps src/run/instruction.ts#runRecordInstruction -->
+
+A source-free restart verifies the retained start setup against the run's input hash before accepting the command.
+The original selected start step carries forward unless the command explicitly selects another step. Workspace progress
+and later answers remain in the parent history. A run with missing or mismatched saved start input refuses restart
+without stopping the parent or accepting a new restart call. This includes older runs whose setup was not retained.
+<!-- code: src/run/start.ts#readRunInput src/run/restart.ts#runStoredRestart -->

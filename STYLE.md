@@ -262,6 +262,13 @@ one without that check.
   Follow up by profiling the existing pending-call trace reads before choosing a narrower cursor.
   <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive -->
 
+- **Verified restart input adds 35 engine lines:**
+  Source-free starts retain their existing private setup file and verify its input hash before restart. The creation
+  primitive accepts one before-save effect under its existing run lock, so input persistence precedes the first record
+  and an ID collision cannot overwrite an accepted setup. Source-bound setup cleanup stays unchanged.
+  Follow up by sharing accepted-input reads with the remaining prompt builders as those consumers move to generic runs.
+  <!-- code: src/store.ts#startRun src/run/start.ts#readRunInput src/run/start.ts#startPendingRun src/run/restart.ts#runStoredRestart -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

@@ -1,5 +1,6 @@
 import { replaySession } from './doubles/session.ts';
 import { addTestHook, start as startSession, wrote } from './fixtures.ts';
+import { startRecordRun } from '../src/run/start.ts';
 import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,7 @@ import { runInstruction } from '../src/run/instruction.ts';
 import { scanStoredRuns } from '../src/run/scan.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { Session } from '../src/session.ts';
-import type { Agent, Check } from '../src/schemas.ts';
+import type { Agent, Check, SessionSpec } from '../src/schemas.ts';
 import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
@@ -1065,6 +1066,166 @@ describe('plain workspaces', () => {
     expect(saved).toMatchObject({ status: 'done', parent: original!.id });
     expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
     expect(pokes).toBe(1);
+  });
+
+  it('restarts with the accepted task and attachments after loading a changed workflow', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { skip: { run: 'printf skipped > skipped.txt' }, work: { agent: 'worker' }, review: { wait: 'human' } },
+      {},
+      [],
+      { worker: {} }
+    );
+    const seen: Array<Pick<SessionSpec, 'prompt' | 'system'> & { file: string | undefined }> = [];
+    const harness = Layer.succeed(Session, {
+      open: spec => {
+        const path = join(spec.input!, 'files', 'notes.txt');
+        seen.push({
+          prompt: spec.prompt,
+          system: spec.system,
+          file: existsSync(path) ? readFileSync(path, 'utf8') : undefined,
+        });
+        return Stream.make(startSession(`task-${seen.length}`), {
+          type: 'end',
+          final: 'Finished.',
+          ended: 'stop',
+          exit: 0,
+        });
+      },
+    });
+    const [original] = await test.run(
+      runInstruction(configured, {
+        id: 'original-task',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: { text: 'Keep the original task.', step: 'work' },
+        files: { 'notes.txt': 'accepted attachment' },
+      }).pipe(Effect.provide(harness))
+    );
+    expect(original).toMatchObject({ status: 'waiting', step: 'review' });
+    writeFileSync(join(original!.workspace!.dir, 'progress.txt'), 'parent progress');
+    writeFileSync(
+      join(test.data, 'workflow', 'agents', 'worker.md'),
+      '---\nharness: claude\n---\nChanged instructions.'
+    );
+    const current = await test.load({ changed: { agent: 'worker' } });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'input-restart',
+      repo: current.repo,
+      every: 5,
+      data: test.data,
+      graph: current,
+      drive: instruction => test.run(runInstruction(current, instruction).pipe(Effect.provide(harness))),
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('operator');
+    const request = { instance: 'input-restart', id: original!.id, key: 'carry-input' };
+    const child = await call(engine.restartRun, request);
+    expect(child).toMatchObject({
+      parent: original!.id,
+      status: 'waiting',
+      step: 'review',
+      startHash: original!.startHash,
+    });
+    expect(seen).toMatchObject([
+      { prompt: expect.stringContaining('Keep the original task.'), file: 'accepted attachment' },
+      {
+        prompt: expect.stringContaining('Keep the original task.'),
+        system: 'Work only in this folder.',
+        file: 'accepted attachment',
+      },
+    ]);
+    expect(existsSync(join(child.workspace!.dir, 'skipped.txt'))).toBe(false);
+    expect(existsSync(join(child.workspace!.dir, 'progress.txt'))).toBe(false);
+    expect(readFileSync(join(original!.workspace!.dir, 'progress.txt'), 'utf8')).toBe('parent progress');
+    expect((await call(engine.restartRun, request)).id).toBe(child.id);
+    const selected = await call(engine.restartRun, { ...request, key: 'explicit-step', step: 'review' });
+    expect(selected).toMatchObject({ status: 'waiting', step: 'review' });
+    const selectedDir = await test.run(Effect.map(Store, store => store.getRunDir(selected.id)));
+    expect(readFileSync(join(selectedDir, 'files', 'notes.txt'), 'utf8')).toBe('accepted attachment');
+    expect(selected.startHash).not.toBe(original!.startHash);
+    expect(seen).toHaveLength(2);
+  });
+
+  it.each(['missing', 'changed'])('refuses unverified restart input %s', async mode => {
+    const test = await setup();
+    const configured = await test.load({ review: { wait: 'human' } });
+    const [original] = await test.run(
+      runInstruction(configured, {
+        id: 'verified-input',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: { text: 'Original task.' },
+      })
+    );
+    const dir = await test.run(Effect.map(Store, store => store.getRunDir(original!.id)));
+    if (mode === 'missing') rmSync(join(dir, 'start.json'), { force: true });
+    else writeFileSync(join(dir, 'start.json'), JSON.stringify({ input: { text: 'Tampered task.' } }));
+    await expect(
+      test.run(
+        runInstruction(configured, {
+          id: 'refused-restart',
+          at: new Date().toISOString(),
+          source: { origin: 'cli', actor: 'human', trusted: true },
+          verb: 'restart',
+          run: original!.id,
+          input: {},
+        })
+      )
+    ).rejects.toThrow('saved start input');
+    expect(await test.run(Effect.flatMap(Store, store => store.getRecord(original!.id)))).toMatchObject({
+      status: 'waiting',
+      step: 'review',
+    });
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.listRecords()))).filter(run => run.parent === original!.id)
+    ).toEqual([]);
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(original!.id))));
+    expect(lines.filter(line => 'call' in line && line.call.verb === 'restart')).toEqual([]);
+  });
+
+  it('keeps accepted input when another start collides with its explicit run id', async () => {
+    const test = await setup();
+    const configured = await test.load({ review: { wait: 'human' } });
+    const original = await test.run(
+      startRecordRun(
+        configured,
+        { workflow: 'plain' },
+        { id: 'fixed-input', startKey: 'original' },
+        { input: { text: 'Original task.' }, files: { 'notes.txt': 'original' } }
+      )
+    );
+    expect(
+      await test.run(
+        startRecordRun(
+          configured,
+          { workflow: 'plain' },
+          { id: original!.id, startKey: 'different' },
+          { input: { text: 'Different task.' }, files: { 'notes.txt': 'different' } }
+        )
+      )
+    ).toBeUndefined();
+    const [child] = await test.run(
+      runInstruction(configured, {
+        id: 'collision-restart',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'restart',
+        run: original!.id,
+        input: {},
+      })
+    );
+    const dir = await test.run(Effect.map(Store, store => store.getRunDir(child!.id)));
+    expect(readFileSync(join(dir, 'files', 'notes.txt'), 'utf8')).toBe('original');
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(child!.id))));
+    expect(lines.flatMap(line => ('call' in line && line.call.verb === 'start' ? [line.call.input.text] : []))).toEqual(
+      ['Original task.']
+    );
   });
 
   it('restarts from the saved definition and recovers one pending child', async () => {

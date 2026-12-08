@@ -1,6 +1,6 @@
 import { LockHeldError } from '../owner.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { Effect, Stream } from 'effect';
+import { Effect, Stream, Schema, Result } from 'effect';
 import type { VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
 import { Store } from '../store.ts';
@@ -11,7 +11,7 @@ import { isRunDone, transition } from '../workflow.ts';
 import { readRunGraph } from './definition.ts';
 import { queueVerbCall, writeHandled } from './events.ts';
 import { writeRun } from './settle.ts';
-import { startRecordRun } from './start.ts';
+import { readRunInput, startRecordRun } from './start.ts';
 
 const refuse = (message: string, busy?: true) => new TrackerError({ message, ...(busy && { busy }) });
 
@@ -39,7 +39,11 @@ export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
       findCommandRefusal(graph, call.source.actor, 'restart') ??
       findCommandRefusal(graph, call.source.actor, workflow.name);
     if (denied) return yield* refuse(denied);
-    const step = call.input.step;
+    const selected = Schema.decodeUnknownResult(verbTable.restart.input, { onExcessProperty: 'error' })(call.input);
+    if (Result.isFailure(selected)) return yield* refuse(selected.failure.message);
+    const original = yield* readRunInput(run);
+    const input = { ...original.input, ...selected.success };
+    const step = input.step;
     if (step !== undefined && !workflow.steps.some(candidate => candidate.name === step))
       return yield* refuse(`${workflow.name} has no step ${step}`);
     const lines = yield* Stream.runCollect(store.read(id));
@@ -67,8 +71,9 @@ export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
       },
       {
         inputs: true,
-        input: accepted.input,
-        call: { ...accepted, id: `${accepted.id}-start`, verb: 'start', workflow: workflow.name },
+        input,
+        files: original.files,
+        call: { ...accepted, id: `${accepted.id}-start`, verb: 'start', workflow: workflow.name, input },
       }
     );
     if (!child) return yield* refuse(`could not restart run ${id}`);
