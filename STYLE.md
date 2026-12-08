@@ -207,6 +207,12 @@ one without that check.
   through the common workspace shape, replacing the older checkout-only path as each capability lands.
   <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/requests.ts#RunRecordView src/subjects.ts#runSubjectEffect -->
 
+- **Durable input delivery raises the engine ceiling by 26 lines:**
+  Human waits retain each delivered input's existing call identity in the saved answer. Recovery skips that
+  identity before acknowledging its queued call, preserving the wait and any independently registered gates.
+  Follow up by sharing this receipt boundary with the remaining source-driven input consumers.
+  <!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

@@ -180,3 +180,11 @@ path as Git-backed scripts. Plain execution currently refuses agents, checks, cu
 The public source-bound start and discovery paths remain separate work. Queued input does not imply passing a human gate;
 a workflow or plugin must resolve that outcome.
 <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
+
+The stored-run driver delivers queued `run.input` text when it reaches a human wait. It saves each text in
+`answers` with the input's call identity, then records delivery. Recovery keeps one saved answer per input even
+when interrupted between those writes. Delivery preserves the human wait and its gates; it does not mean pass or back.
+A workflow or plugin must explicitly choose that outcome. Active steps keep queued text for the next human wait;
+live steering remains unsupported. This applies to the shared stored-run driver; the source-driven start and
+input-consumer migration remains separate work.
+<!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord src/engine.ts#engineHandles -->

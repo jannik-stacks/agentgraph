@@ -126,6 +126,79 @@ describe('plain workspaces', () => {
     ]);
   });
 
+  it('delivers queued text once after saved-answer interruption while preserving the human gate', async () => {
+    const test = await setup();
+    const configured = await test.load({
+      write: { run: 'printf written >> result.txt' },
+      review: { wait: 'human' },
+      finish: { run: 'printf finished >> result.txt' },
+    });
+    const workflow = configured.workflows.plain!;
+    const record = { ...test.record, workflow: 'plain', step: 'write', definition: configured.definition! };
+    await test.run(Effect.flatMap(Store, store => store.put(record)));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-input',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: async () => [],
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('sender');
+    const input = { id: record.id, instance: 'plain-input', key: 'first', text: 'Keep the gate closed.' };
+    const accepted = await call(engine.inputRun, input);
+    expect(await call(engine.inputRun, input)).toEqual(accepted);
+    const batched = await call(engine.inputRun, { ...input, key: 'batch', text: 'Also retain this.' });
+    expect((await test.run(Effect.flatMap(Store, store => store.getRecord(record.id))))?.answers).toBeUndefined();
+    const waiting = await test.run(runSteps(workflow, record, configured));
+    expect(waiting.run).toMatchObject({
+      status: 'waiting',
+      step: 'review',
+      answers: [
+        { answer: input.text, call: accepted.id },
+        { answer: 'Also retain this.', call: batched.id },
+      ],
+    });
+    expect(readFileSync(join(waiting.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    const followup = await call(engine.inputRun, { ...input, key: 'second', text: 'Review is still needed.' });
+    await expect(
+      test.run(
+        runSteps(workflow, waiting.run, configured).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: next =>
+              Effect.andThen(
+                store.put(next),
+                next.answers?.some(answer => answer.call === followup.id)
+                  ? Effect.die('after saved answer')
+                  : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved answer');
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(record.id)));
+    expect(saved).toMatchObject({
+      status: 'waiting',
+      step: 'review',
+      answers: [{ call: accepted.id }, { call: batched.id }, { call: followup.id }],
+    });
+    const resumed = await test.run(runSteps(workflow, saved!, configured));
+    expect(resumed.run).toMatchObject({ status: 'waiting', step: 'review' });
+    expect(resumed.run.answers).toHaveLength(3);
+    expect(readFileSync(join(waiting.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(record.id))));
+    expect(lines.filter(line => 'call' in line && line.call.id === accepted.id)).toHaveLength(1);
+    expect(
+      [accepted.id, batched.id, followup.id].map(
+        id => lines.filter(line => 'handled' in line && line.handled.events.includes(id)).length
+      )
+    ).toEqual([1, 1, 1]);
+    expect((await test.run(runSteps(workflow, resumed.run, configured))).drove).toBe(false);
+  });
+
   it('holds a plain script at an inclusive gate and resumes without opening another source', async () => {
     const test = await setup();
     const configured = await test.load({ write: { run: 'printf written > result.txt' } });

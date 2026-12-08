@@ -18,13 +18,13 @@ import {
 import { makeOutcomeLine } from '../trace.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
-import { readQueuedOutcome, writeHandled, findRouter } from './events.ts';
+import { readQueuedOutcome, writeHandled, findRouter, readCallOutcome } from './events.ts';
 import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
 import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt, runScriptStep } from './attempt.ts';
-import { isOnSubject, type Outcome, type Run, type RunRecord } from '../record.ts';
+import { formatReason, isOnSubject, type Outcome, type Run, type RunRecord } from '../record.ts';
 import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
@@ -56,7 +56,26 @@ const driveSteps = (
       Effect.gen(function* () {
         const { t, queued } = yield* readQueuedOutcome(graph, w, current, true);
         if (queued) {
-          const next = transition(w, current, queued.outcome);
+          const inputs = queued.events.filter(
+            call => call.verb === 'input' && !current.answers?.some(answer => answer.call === call.id)
+          );
+          const received = inputs.length
+            ? {
+                ...current,
+                feedback: formatParagraphs([current.feedback, ...inputs.map(call => call.input.text)]),
+                answers: [
+                  ...(current.answers ?? []),
+                  ...inputs.map(call => ({
+                    question: formatReason(current) ?? '',
+                    answer: call.input.text ?? '',
+                    call: call.id,
+                  })),
+                ],
+              }
+            : current;
+          const next = queued.events.every(call => call.verb === 'input')
+            ? received
+            : transition(w, received, queued.outcome);
           yield* settle(queued.outcome, {
             ...Struct.omit(next, ['pendingCalls']),
             ...(isRunDone(next) && { ended: queued.at }),
@@ -270,7 +289,12 @@ const driveSteps = (
       else return { run: yield* writeRun(graph, current), drove: false };
       if (current.status !== 'running') return { run: current, drove: true };
     }
-    if (current.status !== 'running' && !(current.waiting && 'why' in current.waiting) && !current.pendingCalls)
+    if (
+      current.status !== 'running' &&
+      !(current.waiting && 'why' in current.waiting) &&
+      !current.pendingCalls &&
+      !(yield* readCallOutcome(w, current))
+    )
       return { run: current, drove: false };
     yield* deliverCalls();
     while (current.status === 'running')

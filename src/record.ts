@@ -111,7 +111,9 @@ const RunFields = {
   ),
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, retried: Flag })))
+    Schema.mutable(
+      Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, call: OptionalText, retried: Flag }))
+    )
   ),
   reason: OptionalText,
   minutes: Schema.optionalKey(Positive),
