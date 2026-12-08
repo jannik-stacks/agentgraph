@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Record, Stream, type Scope } from 'effect';
+import { Context, Effect, Layer, Record, Stream, Struct, type Scope } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import type { SandboxRunner, RunnerCheckout, Replay } from './runner.ts';
@@ -70,10 +70,10 @@ export const makeSandbox = (o: {
     ) =>
       Effect.gen(function* () {
         const work = yield* Effect.acquireRelease(acquired, work => Effect.orDie(close(work)), { interruptible: true });
-        const { lines: _, tools, replay, ...found } = yield* o.runner.open(work, graph);
-        yield* Effect.addFinalizer(() => Effect.sync(() => opened.delete(work.dir)));
-        opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
-        return Object.assign(work, found);
+        const found = { ...(yield* o.runner.open(work, graph)) };
+        yield* Effect.addFinalizer(() => Effect.sync(() => opened.get(work.dir) === found && opened.delete(work.dir)));
+        opened.set(work.dir, found);
+        return Object.assign(work, Struct.omit(found, ['lines', 'tools', 'replay']));
       });
 
     const find = (dir: string) =>

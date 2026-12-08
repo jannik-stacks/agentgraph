@@ -1,9 +1,65 @@
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Exit, Schema, Scope, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { readCommandLines } from '../src/command.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { RunCommand } from '../src/requests.ts';
-import { tmp } from './kit.ts';
+import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { fileStore } from '../src/store.ts';
+import { runInProcess, tmp } from './kit.ts';
+
+it.each([false, true])('keeps the newer checkout usable after an older close (reused receipt: %s)', async reused => {
+  const dir = tmp('work');
+  let count = 0;
+  const receipt = { lines: () => Stream.make('shared', { code: 0 }) };
+  const runner = makeSharedRunner(
+    Effect.succeed({
+      open: () =>
+        Effect.sync(() => {
+          const number = ++count;
+          return reused ? receipt : { lines: () => Stream.make(String(number), { code: 0 }) };
+        }),
+    })
+  );
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shared = yield* runner;
+        const sandbox = yield* Sandbox.pipe(
+          Effect.provide(
+            makeSandbox({
+              runner: shared,
+              run: runInProcess,
+              openRequests: () => ({
+                call: (async (request: { _tag: string }) =>
+                  request._tag === 'workspace.open' ? { dir, input: '', lease: 'lease' } : undefined) as never,
+              }),
+            })
+          )
+        );
+        const old = yield* Scope.make();
+        const next = yield* Scope.make();
+        yield* sandbox.open({}).pipe(Effect.provideService(Scope.Scope, old));
+        const work = yield* sandbox.open({}).pipe(Effect.provideService(Scope.Scope, next));
+        yield* Scope.close(old, Exit.void);
+        const command = { cmd: 'unused', args: [], dir, env: {}, network: 'none' as const, minutes: 1 };
+        const output = yield* sandbox.exec(command);
+        yield* Scope.close(next, Exit.void);
+        const closed = yield* Effect.exit(sandbox.exec(command));
+        const unregistered = yield* Effect.exit(
+          Effect.scoped(Stream.runCollect(readCommandLines(runInProcess, command)))
+        );
+        return { work, output, closed, unregistered };
+      }).pipe(Effect.provide(fileStore(tmp('data'))))
+    )
+  );
+  expect(result.output).toMatchObject({ code: 0, output: reused ? 'shared\n' : '2\n' });
+  expect(result.work).not.toHaveProperty('lines');
+  expect(result.work).not.toHaveProperty('tools');
+  expect(result.work).not.toHaveProperty('replay');
+  expect(Exit.isFailure(result.closed)).toBe(true);
+  expect(Exit.isFailure(result.unregistered)).toBe(true);
+});
 
 it('composes a scoped runner with settings, streams commands and unregisters closed workspaces', async () => {
   const events: string[] = [];

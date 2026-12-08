@@ -12,8 +12,12 @@ export const makeSharedRunner = <E, R>(factory: Effect.Effect<SandboxRunner, E, 
     open: (...args: Parameters<SandboxRunner['open']>) =>
       Effect.tap(runner.open(...args), ({ lines }) =>
         Effect.acquireRelease(
-          Effect.map(Effect.context(), services => opened.set(args[0].dir, { lines, services })),
-          () => Effect.sync(() => opened.delete(args[0].dir))
+          Effect.map(Effect.context(), services => {
+            const entry = { lines, services };
+            opened.set(args[0].dir, entry);
+            return entry;
+          }),
+          entry => Effect.sync(() => opened.get(args[0].dir) === entry && opened.delete(args[0].dir))
         )
       ),
   }));
