@@ -60,6 +60,18 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it('keeps an accepted thread when a later move carrying the same comment is refused', async () => {
+    const ended = view('two-moves', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'first' }]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'second' }]);
+    await writeThreadRejected(state.dir, ended.id, 'second');
+    const call = (async (request: unknown) =>
+      request === engine.listCalls ? [{ id: 'first', source: { origin: 'folder' } }] : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    expect((await readThreadLedger(state.dir, ended.id)).targets).toHaveLength(2);
+  });
   it.each([true, false])('notices a change-request thread only if its move was accepted: %s', async accepted => {
     const ended = view('move-run', { status: 'stopped' });
     const state = fake(() => [ended]);

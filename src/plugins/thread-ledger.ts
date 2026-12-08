@@ -28,6 +28,7 @@ const Ledger = Schema.Struct({
 type Target = typeof Target.Type;
 type Attempt = typeof Attempt.Type;
 const path = (run: string) => `thread-ledger/${getSha(run)}.json`;
+const targetKey = (target: Target) => JSON.stringify([target.issue, target.id, target.trigger]);
 export const takeThreadDelivery = (dir: string, run: string) => waitForLock(`thread-delivery-${getSha(run)}`, dir);
 
 const change = async (dir: string, run: string, edit: (ledger: typeof Ledger.Type) => typeof Ledger.Type) => {
@@ -43,10 +44,10 @@ const change = async (dir: string, run: string, edit: (ledger: typeof Ledger.Typ
 
 export const writeThreadTargets = (dir: string, run: string, targets: readonly Target[]) =>
   change(dir, run, ledger => {
-    const indexed = new Map(ledger.targets.map(t => [`${t.issue}:${t.id}`, t]));
+    const indexed = new Map(ledger.targets.map(t => [targetKey(t), t]));
     for (const target of targets)
       if (target.id) {
-        const key = `${target.issue}:${target.id}`;
+        const key = targetKey(target);
         const previous = indexed.get(key);
         const { rejected: _rejected, ...retry } = previous ?? {};
         indexed.set(key, {
