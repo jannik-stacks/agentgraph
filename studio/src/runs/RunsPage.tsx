@@ -54,11 +54,21 @@ const Locate = ({ gh }: { gh: string }) => {
 };
 
 const splitRunsByIssue = (runs: ServedRun[]) => {
-  const byIssue = new Map<string, { workflows: Set<string>; title?: string | undefined; body?: string | undefined }>();
+  const byIssue = new Map<
+    string,
+    {
+      subject: NonNullable<ServedRun['run']['subject']>;
+      workflows: Set<string>;
+      title?: string | undefined;
+      body?: string | undefined;
+    }
+  >();
   for (const { run } of runs.toSorted((a, b) => a.run.started.localeCompare(b.run.started))) {
     if (!run.subject) continue;
-    const entry = byIssue.get(run.subject.id) ?? { workflows: new Set() };
-    byIssue.set(run.subject.id, {
+    const key = JSON.stringify([run.subject.plugin, run.subject.id]);
+    const entry = byIssue.get(key) ?? { subject: run.subject, workflows: new Set() };
+    byIssue.set(key, {
+      subject: run.subject,
       workflows: entry.workflows.add(run.workflow),
       title: run.title ?? entry.title,
       body: run.body ?? entry.body,
@@ -66,9 +76,9 @@ const splitRunsByIssue = (runs: ServedRun[]) => {
   }
   return [...byIssue]
     .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
-    .map(([issue, { workflows, title, body }]) => ({
-      value: issue,
-      label: `#${issue} ${title ?? [...workflows].join(', ')}`,
+    .map(([key, { subject, workflows, title, body }]) => ({
+      value: key,
+      label: `${subject.plugin} #${subject.id} ${title ?? [...workflows].join(', ')}`,
       ...(body !== undefined && { detail: body }),
     }));
 };
@@ -168,7 +178,12 @@ const Runs = ({
   const missing = groups.filter(g => g.value === undefined);
   if (!runs.length && !missing.length) return <Muted>No runs in this data dir.</Muted>;
   const listed = runs
-    .filter(r => issue === null || r.run.subject?.id === issue)
+    .filter(
+      r =>
+        issue === null ||
+        (r.run.subject &&
+          (r.run.subject.id === issue || JSON.stringify([r.run.subject.plugin, r.run.subject.id]) === issue))
+    )
     .filter(r => label === null || Object.entries(r.labels).some(([k, v]) => `${k}=${v}` === label))
     .filter(r => onlyWaiting === null || waiting.has(makeRunKey(r.instance, r.run.id)))
     .toSorted(
