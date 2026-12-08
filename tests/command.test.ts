@@ -9,6 +9,7 @@ import { makeDispatch } from '../src/dispatch.ts';
 import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import processPlugin from './fixtures/remote/process.ts';
 import { git, makeTestHookContext, openGitRequests, tmp } from './kit.ts';
 
@@ -154,7 +155,7 @@ describe('a cancelled session', () => {
     const sandbox = makeSandbox({
       runner,
       openRequests: openGitRequests({ data: tmp('data'), origin }),
-      run: await makeRun(processPlugin),
+      run: makeRunnerCall(await makeRun(processPlugin)),
     });
     let dir = '';
     await Effect.runPromise(

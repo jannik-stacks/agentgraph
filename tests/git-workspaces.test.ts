@@ -13,6 +13,7 @@ import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
 import { CloseCheckout, OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import type { Checkout } from '../src/types.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 
@@ -36,7 +37,7 @@ const runSandbox = <A, E>(origin: GitOrigin, effect: Effect.Effect<A, E, Sandbox
       Effect.provide(
         makeSandbox({
           openRequests: wrap(openGitRequests(origin)),
-          run: runInProcess,
+          run: makeRunnerCall(runInProcess),
           runner: { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) },
         })
       )

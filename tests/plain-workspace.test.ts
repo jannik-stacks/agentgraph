@@ -14,6 +14,7 @@ import workspacePlugin from '../src/plugins/workspace.ts';
 import workflowPlugin from '../src/plugins/workflow.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { fileStore, Store, StoreError } from '../src/store.ts';
 import type { SandboxCommand } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
@@ -50,7 +51,9 @@ const setup = async (
     Effect.map(registry.runners.process!(host), runner =>
       makeSandbox({
         openRequests: signal => ({ call: call(signal) }),
-        run: (payload, signal) => call(signal)(RunCommand, payload),
+        run: makeRunnerCall((payload: typeof RunCommand.payloadSchema.Type, signal) =>
+          call(signal)(RunCommand, payload)
+        ),
         runner,
       })
     )

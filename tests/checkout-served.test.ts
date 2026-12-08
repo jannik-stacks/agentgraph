@@ -9,6 +9,7 @@ import { loadGraph } from '../src/folder.ts';
 import { OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { startHeartbeat } from '../src/owner.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { makeSubjectsLayer, ReadTracker, type Subjects, writeSubject } from '../src/subjects.ts';
@@ -57,7 +58,7 @@ const makeTrackerFolder = async (registry: (typeof registries)['served']) => {
   const sandbox = makeSandbox({
     runner,
     openRequests: signal => registry.openRequests('engine', host, signal),
-    run: runInProcess,
+    run: makeRunnerCall(runInProcess),
   });
   const at = (ref: string) => git(dir, '--git-dir', origin, 'rev-parse', ref);
   const run = <A, E>(effect: Effect.Effect<A, E, Sandbox | Subjects | Scope.Scope>) =>

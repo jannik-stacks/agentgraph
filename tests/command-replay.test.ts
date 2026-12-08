@@ -6,6 +6,7 @@ import { ReadCredential, ReplayCommand, RunCommand } from '../src/requests.ts';
 import type { RunCommandCall } from '../src/command.ts';
 import type { RunnerCheckout } from '../src/runner.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { fileStore } from '../src/store.ts';
 import { tmp } from './kit.ts';
 
@@ -32,11 +33,13 @@ const make = async (lines: RunnerCheckout['lines'], close: Effect.Effect<void> =
     layer: () =>
       makeSandbox({
         runner,
-        run: (payload, signal) => {
+        run: makeRunnerCall((payload: typeof RunCommand.payloadSchema.Type, signal) => {
           sent.push([payload, signal]);
           return registry.openRequests('engine', host, signal).call(RunCommand, payload);
-        },
-        readOutput: (payload, signal) => registry.openRequests('engine', host, signal).call(ReplayCommand, payload),
+        }),
+        readOutput: makeRunnerCall((payload: typeof ReplayCommand.payloadSchema.Type, signal) =>
+          registry.openRequests('engine', host, signal).call(ReplayCommand, payload)
+        ),
         openRequests: () => ({
           call: (async (request: { _tag: string }) =>
             request._tag === 'workspace.open' ? { dir, input: '', lease: 'lease' } : undefined) as never,

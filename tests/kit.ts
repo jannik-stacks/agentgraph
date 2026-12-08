@@ -16,6 +16,7 @@ import { makeSharedRunner, runRunnerCommand, readRunnerOutput } from '../src/plu
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { SandboxRunner } from '../src/runner.ts';
 import { makeSandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { ReadCheckoutToken, ReadTracker } from '../src/subjects.ts';
 import type { RunRecord } from '../src/record.ts';
 
@@ -96,14 +97,15 @@ export const serveSandbox = (o: GitOrigin, runner: Effect.Effect<SandboxRunner, 
     Effect.map(makeSharedRunner(runner), runner =>
       makeSandbox({
         openRequests: openGitRequests(o),
-        run: runInProcess,
-        readOutput: (payload, signal) =>
+        run: makeRunnerCall(runInProcess),
+        readOutput: makeRunnerCall((payload: typeof ReplayCommand.payloadSchema.Type, signal) =>
           runRequest(ReplayCommand._tag, ReplayCommand, 'encode', payload, encoded =>
             makeHandler(ReplayCommand, readRunnerOutput)['command.replay']!.hook(encoded, {
               ...makeTestHookContext(),
               signal,
             })
-          ),
+          )
+        ),
         runner,
       })
     )

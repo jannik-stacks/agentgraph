@@ -5,6 +5,7 @@ import { makeDockerRunner } from '../src/plugins/runners/docker.ts';
 import { getCheckoutPaths } from '../src/plugins/git.ts';
 import { delimiter, join } from 'node:path';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { type SandboxCommand, type CommandExit } from '../src/exec.ts';
@@ -50,7 +51,9 @@ export const dockerSandbox = (o: GitOrigin & Parameters<typeof makeDockerRunner>
                   ),
           } satisfies Sandbox['Service'];
         })
-      ).pipe(Layer.provide(makeSandbox({ openRequests: openGitRequests(o), run: runInProcess, runner })))
+      ).pipe(
+        Layer.provide(makeSandbox({ openRequests: openGitRequests(o), run: makeRunnerCall(runInProcess), runner }))
+      )
     )
   );
 

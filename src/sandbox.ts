@@ -8,8 +8,7 @@ import { OpenCheckout, CloseCheckout } from './plugins/git/checkout/requests.ts'
 import { startHeartbeat } from './owner.ts';
 import { Store, StoreError } from './store.ts';
 import type { Graph } from './folder.ts';
-import { CloseWorkspace, OpenWorkspace, type PluginRequest, type RunCommand, type ReplayCommand } from './requests.ts';
-import { runRunnerCall } from './plugins/runners/serve.ts';
+import { CloseWorkspace, OpenWorkspace, type PluginRequest, type ReplayCommand } from './requests.ts';
 import { type Checkout, type Workspace } from './types.ts';
 import { type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './exec.ts';
 
@@ -59,8 +58,10 @@ export class Sandbox extends Context.Service<
 
 export const makeSandbox = (o: {
   openRequests: (signal?: AbortSignal) => Pick<RequestHost, 'call'>;
-  run: RunCommandCall;
-  readOutput?: (payload: Rpc.Payload<typeof ReplayCommand>, signal: AbortSignal) => Promise<unknown>;
+  run: (checkout: RunnerCheckout) => RunCommandCall;
+  readOutput?: (
+    checkout: RunnerCheckout
+  ) => (payload: Rpc.Payload<typeof ReplayCommand>, signal: AbortSignal) => Promise<unknown>;
   runner: SandboxRunner;
 }): Layer.Layer<Sandbox> => {
   const send = <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) =>
@@ -98,18 +99,7 @@ export const makeSandbox = (o: {
           const capability = (work as Effect.Success<ReturnType<typeof open>>)[authority];
           if (!capability || opened.get(work.dir) !== capability || c.dir !== work.dir)
             return yield* makeInfraError('the command has no live workspace receipt');
-          return readCommandLines(
-            (payload, signal) =>
-              Promise.resolve(
-                runRunnerCall(
-                  capability,
-                  signal,
-                  () => o.run(payload, signal) as Promise<AsyncIterable<Rpc.SuccessChunk<typeof RunCommand>>>
-                )
-              ),
-            c,
-            session
-          );
+          return readCommandLines(o.run(capability), c, session);
         })
       );
 
@@ -159,17 +149,14 @@ export const makeSandbox = (o: {
               return yield* makeInfraError('the runner cannot replay this workspace');
             const controller = new AbortController();
             yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
-            return Stream.fromAsyncIterable(
-              runRunnerCall(
-                capability,
-                controller.signal,
-                () =>
-                  o.readOutput!({ dir: work.dir, session, after }, controller.signal) as Promise<
-                    AsyncIterable<Rpc.SuccessChunk<typeof ReplayCommand>>
-                  >
-              ),
-              makeRequestError('command.replay')
-            );
+            const frames = yield* Effect.tryPromise({
+              try: () =>
+                o.readOutput!(capability)({ dir: work.dir, session, after }, controller.signal) as Promise<
+                  AsyncIterable<Rpc.SuccessChunk<typeof ReplayCommand>>
+                >,
+              catch: makeRequestError('command.replay'),
+            });
+            return Stream.fromAsyncIterable(frames, makeRequestError('command.replay'));
           })
         ),
       tools: dir =>

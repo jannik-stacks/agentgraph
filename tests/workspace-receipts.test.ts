@@ -2,6 +2,7 @@ import { Effect, Exit, Scope, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { fileStore } from '../src/store.ts';
 import { runInProcess, tmp } from './kit.ts';
 
@@ -22,7 +23,7 @@ it('executes only with the original live workspace receipt', async () => {
         const makeLayer = () =>
           makeSandbox({
             runner,
-            run: runInProcess,
+            run: makeRunnerCall(runInProcess),
             openRequests: () => ({
               call: (async (request: { _tag: string }) =>
                 request._tag === 'workspace.open' ? workspace : undefined) as never,

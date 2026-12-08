@@ -7,6 +7,7 @@ import { RunCommand } from '../src/requests.ts';
 import { makeSharedRunner, runRunnerCall } from '../src/plugins/runners/serve.ts';
 import type { RunnerCheckout } from '../src/runner.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
+import { makeRunnerCall } from '../src/services.ts';
 import { fileStore } from '../src/store.ts';
 import { runInProcess, tmp } from './kit.ts';
 
@@ -31,7 +32,7 @@ it.each([false, true])('keeps the newer checkout usable after an older close (re
           Effect.provide(
             makeSandbox({
               runner: shared,
-              run: runInProcess,
+              run: makeRunnerCall(runInProcess),
               openRequests: () => ({
                 call: (async (request: { _tag: string }) =>
                   request._tag === 'workspace.open' ? { dir, input: '', lease: 'lease' } : undefined) as never,
