@@ -7,7 +7,7 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
-import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
+import { Checkpoint, Frozen, Run, RunRecord, RunMetadata, Write } from './record.ts';
 import { Workspace } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
@@ -108,7 +108,7 @@ const Spend = Schema.Struct({
   unpriced: OptionalText,
 });
 
-export const RunView = Run.mapFields(f => ({
+export const RunRecordView = RunRecord.mapFields(f => ({
   ...f,
   instance: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
@@ -116,9 +116,11 @@ export const RunView = Run.mapFields(f => ({
   spend: Schema.optionalKey(Spend),
 }));
 
+export const RunView = RunRecordView.mapFields(fields => ({ ...fields, subject: Run.fields.subject }));
+
 const StatusChanged = Rpc.make('status.changed', {
   payload: {
-    run: RunView,
+    run: RunRecordView,
     from: Schema.optionalKey(Schema.Struct({ status: Run.fields.status, step: Schema.String })),
   },
   success: Schema.Union([Schema.Struct({ watch: Schema.optionalKey(Watch) }), Schema.Void]),

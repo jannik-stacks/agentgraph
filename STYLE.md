@@ -200,6 +200,13 @@ one without that check.
   step execution lands, replacing the older checkout-only entry points within that functionality.
   <!-- code: src/sandbox.ts#makeSandbox src/types.ts#Workspace -->
 
+- **Source-independent script steps raise the engine ceiling by 162 lines:**
+  The existing driver selects plain or Git preparation and uses one script executor and transition loop.
+  Admission and status hooks accept records without a subject; source-backed hooks retain their binding.
+  Follow up by folding the remaining Git preparation into its owning plugin and widening check execution
+  through the common workspace shape, replacing the older checkout-only path as each capability lands.
+  <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/requests.ts#RunRecordView src/subjects.ts#runSubjectEffect -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

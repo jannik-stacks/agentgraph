@@ -19,12 +19,12 @@ import type { Services } from './execute.ts';
 import { runPendingChecks } from './check.ts';
 import { getReplyKey, findUnansweredCalls, runSessionHooks } from './events.ts';
 import { runStatusHooks } from './live.ts';
-import { isOnSubject, type Run, type Write } from '../record.ts';
+import { isOnSubject, type Run, type RunRecord, type Write } from '../record.ts';
 import type { Checkout } from '../types.ts';
 import { makeOutcomeLine } from '../trace.ts';
 
 export const useRunLink =
-  (run: Run, session = run.sessions[run.step]?.id) =>
+  (run: RunRecord, session = run.sessions[run.step]?.id) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.updateService(effect, currentRunLinkRef, outer =>
       outer?.run === run.id && outer.step === run.step
@@ -45,12 +45,12 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     return saved.workflows[run.workflow] ? yield* writeRun(saved, run, true) : run;
   }).pipe(Effect.scoped);
 
-const formatShown = (r: Run) => JSON.stringify([r.status, r.step, r.waiting, r.reason]);
+const formatShown = (r: RunRecord) => JSON.stringify([r.status, r.step, r.waiting, r.reason]);
 
-export const writeRun = (graph: Graph, given: Run, publish = false) =>
+export const writeRun = <R extends RunRecord>(graph: Graph, given: R, publish = false) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const before = yield* store.get(given.id);
+    const before = yield* store.getRecord(given.id);
     const ended = isRunDone(given) && !(before && isRunDone(before));
     const pending =
       ended &&
@@ -66,11 +66,21 @@ export const writeRun = (graph: Graph, given: Run, publish = false) =>
     return run;
   }).pipe(useRunLink(given));
 
-export const runAdmission = (graph: Graph, run: Run, input: Parameters<typeof runSessionHooks>[2] = {}) =>
-  Effect.gen(function* () {
+export function runAdmission(
+  graph: Graph,
+  run: Run,
+  input?: Parameters<typeof runSessionHooks>[2]
+): Effect.Effect<{ run: Run; why: string | undefined }, StoreError, Store>;
+export function runAdmission(
+  graph: Graph,
+  run: RunRecord,
+  input?: Parameters<typeof runSessionHooks>[2]
+): Effect.Effect<{ run: RunRecord; why: string | undefined }, StoreError, Store>;
+export function runAdmission(graph: Graph, run: RunRecord, input: Parameters<typeof runSessionHooks>[2] = {}) {
+  return Effect.gen(function* () {
     const checked = yield* runSessionHooks(graph, run, input);
     const isHuman = graph.workflows[run.workflow]!.steps.some(s => s.name === run.step && isHumanWaitStep(s));
-    let next = checked.run;
+    let next: RunRecord = checked.run;
     const isHeld = next.waiting ? 'on' in next.waiting : next.reason !== undefined || isHuman;
     if (checked.wait !== undefined && !isRunDone(next) && !(next.status === 'waiting' && isHeld))
       next = { ...next, status: 'waiting', waiting: { why: checked.wait } };
@@ -86,6 +96,7 @@ export const runAdmission = (graph: Graph, run: Run, input: Parameters<typeof ru
     }
     return { run: yield* writeRun(graph, next), why: checked.wait ?? checked.call?.input.why };
   });
+}
 
 export const pickMovedRun = (current: Run, moved: Run) => {
   const { waiting: _waiting, retried: _retried, reason: _reason, ...rest } = moved;

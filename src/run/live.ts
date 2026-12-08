@@ -8,7 +8,7 @@ import { FreezeDrafts, sent } from '../requests.ts';
 import { startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Run } from '../record.ts';
+import { type Run, type RunRecord } from '../record.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -32,7 +32,7 @@ type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
 const watched = new Map<string, Watched>();
 const failed = new Set<string>();
 
-export const readRunView = (graph: Graph, run: Run) =>
+const readRunView = <R extends RunRecord>(graph: Graph, run: R) =>
   Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
 export const runDraftHooks = (
@@ -67,10 +67,10 @@ export const runDraftHooks = (
 
 export const runStatusHooks = (
   graph: Graph,
-  run: Run,
+  run: RunRecord,
   from?: { status: Run['status']; step: string },
   only?: string
-): Effect.Effect<boolean, StoreError, Store | Subjects> =>
+): Effect.Effect<boolean, StoreError, Store> =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(run.id);
     const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
@@ -102,7 +102,7 @@ export const runStatusHooks = (
       }
     }
     if (held.size === 0) return !failed.has(runDir);
-    const context = yield* Effect.context<Store | Subjects>();
+    const context = yield* Effect.context<Store>();
     startTraceWatch(runDir, () =>
       foldWatches(graph, run.id, held).pipe(
         Effect.provide(context),
@@ -134,7 +134,7 @@ const foldWatches = (graph: Graph, id: string, held: Watched) =>
       if (isPassing(w.watch, w.total.value) === w.passing) continue;
       w.passing = !w.passing;
       yield* writeTotal(runDir, w.total);
-      const run = yield* store.get(id);
+      const run = yield* store.getRecord(id);
       if (run) yield* runStatusHooks(graph, run, { status: run.status, step: run.step }, plugin);
     }
   });

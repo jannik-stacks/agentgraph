@@ -59,8 +59,8 @@ const getCheckFiles = (dir: string) => ({
   ...getTraceFiles(dir),
 });
 
-export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, subject: Subject | undefined) => ({
-  AGENTGRAPH_BASE: work.base,
+export const makeScriptEnv = (work: Partial<Pick<AttemptOutput, 'base' | 'moved'>>, subject: Subject | undefined) => ({
+  ...(work.base !== undefined && { AGENTGRAPH_BASE: work.base }),
   ...(work.moved && { AGENTGRAPH_FROM: work.moved.from }),
   ...(subject && { AGENTGRAPH_ISSUE: subject.id }),
 });

@@ -30,12 +30,12 @@ export const verbTable = {
   },
   stop: {
     input: Schema.Struct({ why: OptionalText }),
-    apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>
+    apply: (run: RunRecord, { why }: { why?: string }): Outcome | undefined =>
       isRunDone(run) ? undefined : { kind: 'stop', why: why || 'a human said stop' },
   },
   cancel: {
     input: Schema.Struct({ why: OptionalText }),
-    apply: (run: Run, { why }: { why?: string }): Outcome | undefined =>
+    apply: (run: RunRecord, { why }: { why?: string }): Outcome | undefined =>
       run.status === 'running'
         ? {
             kind: 'ask',
@@ -45,16 +45,16 @@ export const verbTable = {
   },
   restart: {
     input: Schema.Struct({ step: Step }),
-    apply: (run: Run): Outcome | undefined =>
+    apply: (run: RunRecord): Outcome | undefined =>
       isRunDone(run) ? undefined : { kind: 'stop', why: 'a human restarted it', restarted: true },
   },
   resume: {
     input: Schema.Struct({}),
-    apply: (run: Run): Outcome | undefined => (isParked(run) ? { kind: 'answer', text: '' } : undefined),
+    apply: (run: RunRecord): Outcome | undefined => (isParked(run) ? { kind: 'answer', text: '' } : undefined),
   },
   move: {
     input: Schema.Struct({ move: Schema.Literals(['pass', 'back']), why: OptionalText }),
-    apply: (run: Run, { move, why }: { move: 'pass' | 'back'; why?: string }, _: unknown, w: Workflow) =>
+    apply: (run: RunRecord, { move, why }: { move: 'pass' | 'back'; why?: string }, _: unknown, w: Workflow) =>
       run.status === 'waiting' && w.steps.some(s => s.name === run.step && isHumanWaitStep(s))
         ? move === 'pass'
           ? ({ kind: 'pass' } as const)

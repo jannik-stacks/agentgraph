@@ -6,10 +6,14 @@ import { formatSqueezed } from '../context.ts';
 import { Sandbox } from '../sandbox.ts';
 import { runShell } from './execute.ts';
 import { type Run } from '../record.ts';
-import { type Checkout } from '../types.ts';
+import { type Checkout, type Workspace } from '../types.ts';
 import { makeInfraError } from '../exec.ts';
 
-export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'step'>) =>
+export const runSetup = (
+  graph: Graph,
+  work: Workspace & Partial<Pick<Checkout, 'base'>>,
+  run: Pick<Run, 'id' | 'step'>
+) =>
   Effect.gen(function* () {
     if (work.env)
       yield* Effect.flatMap(Store, s =>
@@ -18,7 +22,13 @@ export const runSetup = (graph: Graph, work: Checkout, run: Pick<Run, 'id' | 'st
 
     if (!graph.setup || work.ready) return;
     const started = Date.now();
-    const out = yield* runShell(graph.setup, graph, work.dir, { AGENTGRAPH_BASE: work.base }, 'proxy');
+    const out = yield* runShell(
+      graph.setup,
+      graph,
+      work.dir,
+      work.base !== undefined ? { AGENTGRAPH_BASE: work.base } : {},
+      'proxy'
+    );
     const setup = { ms: Date.now() - started, exit: out.code, ...pickUsed(out) };
     yield* Effect.flatMap(Store, s => s.trace(run.id, { at: new Date().toISOString(), step: run.step, setup }));
     if (out.code !== 0) return yield* makeInfraError(`setup exited ${out.code}: ${formatSqueezed(out.output)}`);

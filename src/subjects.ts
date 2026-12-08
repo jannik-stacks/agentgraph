@@ -1,4 +1,4 @@
-import { Context, Duration, Effect, Layer, Schema, Struct } from 'effect';
+import { Context, Duration, Effect, Layer, Option, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { Flag } from './exec.ts';
 import { Applied, makeSubject, PositiveInt, RunLink, type Subject, VerbCall } from './event.ts';
@@ -16,6 +16,13 @@ export class TrackerError extends makeErrorClass<TrackerError>()('TrackerError',
   moved: Flag,
   busy: Flag,
 }) {}
+
+export const runSubjectEffect = <A, E, R>(effect: Effect.Effect<A, E, R | Subjects>) =>
+  Effect.flatMap(Effect.serviceOption(Subjects), (source): Effect.Effect<A, E | TrackerError, Exclude<R, Subjects>> =>
+    Option.isSome(source)
+      ? Effect.provideService(effect, Subjects, source.value)
+      : Effect.fail(new TrackerError({ message: 'this operation requires its source plugin' }))
+  );
 
 const SubjectRead = Schema.Struct({ ...Issue.fields, events: Schema.mutable(Schema.Array(Event)) });
 

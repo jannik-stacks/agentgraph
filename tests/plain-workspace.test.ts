@@ -1,17 +1,22 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream, Struct, type Scope } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
-import { OpenWorkspace, CloseWorkspace, RunCommand } from '../src/requests.ts';
+import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import type { SandboxError } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
 import { startHeartbeat } from '../src/owner.ts';
-import { tmp } from './kit.ts';
+import { makeWatchHost } from '../src/run/watch.ts';
+import { spendMeasures } from '../src/result.ts';
+import { callAs, tmp } from './kit.ts';
+import { runSteps } from '../src/run/steps.ts';
+import type { StepFile } from '../src/workflow.ts';
+import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
 
 const setup = async () => {
@@ -60,7 +65,14 @@ const setup = async () => {
     Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(fileStore(data), sandbox))));
   const record: RunRecord = { ...Struct.omit(fresh(), ['subject']), id: 'plain:alpha', definition: graph.definition! };
   await run(Effect.flatMap(Store, store => store.put(record)));
-  return { data, registry, call, run, record, graph: { ...graph, registry } };
+  const load = async (steps: Record<string, typeof StepFile.Type>) => {
+    const dir = join(data, 'workflow');
+    mkdirSync(join(dir, 'workflows'), { recursive: true });
+    writeFileSync(join(dir, 'settings.yaml'), '{}');
+    writeFileSync(join(dir, 'workflows', 'plain.md'), `---\n${JSON.stringify({ on: {}, steps })}\n---\n`);
+    return Effect.runPromise(loadGraph(dir, graph.harnesses, undefined, [], undefined, registry));
+  };
+  return { data, registry, call, run, record, load, graph: { ...graph, registry } };
 };
 
 describe('plain workspaces', () => {
@@ -90,6 +102,63 @@ describe('plain workspaces', () => {
     );
     expect(result.output).toMatchObject({ code: 0, output: 'plain\n' });
     expect(readFileSync(join(result.work.dir, 'result.txt'), 'utf8')).toBe('plain');
+  });
+
+  it('drives a script into a human wait without a source or harness service', async () => {
+    const test = await setup();
+    const configured = await test.load({
+      write: { run: 'printf written >> result.txt' },
+      review: { wait: 'human' },
+      finish: { run: 'printf finished >> result.txt' },
+    });
+    const workflow = configured.workflows.plain!;
+    const record = { ...test.record, workflow: 'plain', step: 'write', definition: configured.definition! };
+    await test.run(Effect.flatMap(Store, store => store.put(record)));
+    const first = await test.run(runSteps(workflow, record, configured));
+    expect(first.run).toMatchObject({ status: 'waiting', step: 'review', workspace: { owner: 'workspace' } });
+    expect(first.run).not.toHaveProperty('subject');
+    expect(readFileSync(join(first.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    const again = await test.run(runSteps(workflow, first.run, configured));
+    expect(again.drove).toBe(false);
+    expect(readFileSync(join(first.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    expect(await test.run(Effect.flatMap(Store, store => store.readChecks(record.id)))).toMatchObject([
+      { step: 'write', check: { pass: true } },
+    ]);
+  });
+
+  it('holds a plain script at an inclusive gate and resumes without opening another source', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf written > result.txt' } });
+    const workflow = configured.workflows.plain!;
+    const record = { ...test.record, workflow: 'plain', step: 'write', definition: configured.definition! };
+    await test.run(Effect.flatMap(Store, store => store.put(record)));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-policy',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: async () => [],
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('cap');
+    const input = {
+      id: record.id,
+      instance: 'plain-policy',
+      key: 'output',
+      when: { measure: spendMeasures.usd, comparison: 'atLeast' as const, value: 0 },
+      action: { kind: 'command' as const, command: 'session.wait' as const, why: 'cap' },
+    };
+    await call(engine.setWatch, input);
+    const blocked = await test.run(runSteps(workflow, record, configured));
+    expect(blocked.run).toMatchObject({ status: 'waiting', step: 'write', waiting: { why: 'cap' } });
+    expect(blocked.run.workspace).toBeUndefined();
+    expect(await call(engine.listWatches, { id: record.id, instance: 'plain-policy' })).toHaveLength(1);
+    await call(engine.setWatch, { ...input, when: { ...input.when, value: 1 } });
+    const done = await test.run(runSteps(workflow, blocked.run, configured));
+    expect(done.run).toMatchObject({ status: 'done', step: 'write' });
+    expect(readFileSync(join(done.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
   });
 
   it('restores the saved folder after reconstruction and fences a delayed close', async () => {

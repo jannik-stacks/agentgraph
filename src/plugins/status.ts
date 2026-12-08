@@ -7,10 +7,10 @@ import { type Event, findBranchPull, type Issue } from './events.ts';
 import { getSha } from '../hash.ts';
 import type { Proposal } from './proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
-import { engine, RunView } from '../requests.ts';
+import { engine, RunView, type RunRecordView } from '../requests.ts';
 import { getEvents, type IssueWithPull, type SubjectFilter, TrackerError } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
-import { Checkpoint, formatReason } from '../record.ts';
+import { Checkpoint, formatReason, isOnSubject } from '../record.ts';
 import { loginRejected } from '../schemas.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
@@ -231,9 +231,10 @@ const readIssueState = async (given: View, open: Open) => {
 export const readIssueStatus = async (run: View, open: Open) => (await readIssueState(run, open))?.to;
 
 export const writeIssueStatus = async (
-  { run: given, from }: { run: View; from?: Pick<View, 'status'> },
+  { run: given, from }: { run: typeof RunRecordView.Type; from?: Pick<View, 'status'> },
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
+  if (!isOnSubject(given)) return;
   const n = Number(given.subject.id);
   await runLocked(`${join(context.files.dir, given.instance ?? '')}#${n}`, async () => {
     const state = await readIssueState(given, context);
@@ -315,10 +316,11 @@ const readShown = async (dir: string) =>
   );
 
 export const writeChangedStatus = async (
-  run: View,
+  run: typeof RunRecordView.Type,
   { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>,
   send: (to: IssueStatus) => Promise<unknown>
 ) => {
+  if (!isOnSubject(run)) return;
   const to = await call(ReadStatus, { run });
   const key = `${run.instance}#${run.subject.id}`;
   if (to === undefined || (await readShown(files.dir))[key] === to) return;

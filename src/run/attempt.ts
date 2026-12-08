@@ -47,8 +47,8 @@ import {
   writeProposals,
   useRunLink,
 } from './settle.ts';
-import { formatReason, type Frozen, type Outcome, type Run } from '../record.ts';
-import { type Checkout } from '../types.ts';
+import { formatReason, type Frozen, type Outcome, type Run, type RunRecord } from '../record.ts';
+import { type Checkout, type Workspace } from '../types.ts';
 import { type CheckResult } from '../result.ts';
 import { type NewsCursor, SessionStop } from '../schemas.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
@@ -112,6 +112,53 @@ export const pickTryOutcome = (o: {
     answered: !!v.answer,
   };
 };
+
+export const runScriptStep = (
+  step: Step & { does: Extract<Step['does'], { run: string }> },
+  run: Pick<RunRecord, 'id' | 'subject'>,
+  graph: Graph,
+  work: Workspace & Partial<Pick<Checkout, 'base'>>
+) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const started = Date.now();
+    const { run: script, tools } = step.does;
+    const replay = tools.length ? yield* findReplay(work.dir) : undefined;
+    const { out, refused, reply } = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const mcp = yield* startRunTools(graph, tools, {
+          id: run.id,
+          step: step.name,
+          key: randomUUID().slice(0, 8),
+          dir: work.dir,
+          write: line => store.trace(run.id, line),
+        });
+        const env = makeScriptEnv(work, run.subject);
+        const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
+        const { refused, reply } =
+          replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
+        return { out, refused, reply };
+      })
+    );
+    const result: CheckResult = {
+      check: step.name,
+      pass: out.code === 0,
+      ...(out.code !== 0 && { findings: formatSqueezed(out.output) }),
+      ms: Date.now() - started,
+    };
+    const log = yield* store.log(out.output, result.pass);
+    yield* store.addChecks(run.id, {
+      at: new Date().toISOString(),
+      step: step.name,
+      check: result,
+      version: graph.sha.slice(0, 12),
+      usd: 0,
+      exit: out.code,
+      ...pickUsed(out),
+      ...(log && { log }),
+    });
+    return { result, refused, reply };
+  });
 
 export const runAttempt = (
   w: Workflow & Required<Pick<Workflow, 'base'>>,
@@ -274,42 +321,7 @@ export const runAttempt = (
         }
       }).pipe(Effect.catch(e => Effect.andThen(Effect.logWarning(`news for run ${run.id}`, e), Effect.never)));
     if ('run' in step.does) {
-      const started = Date.now();
-      const { run: script, tools } = step.does;
-      const replay = tools.length ? yield* findReplay(work.dir) : undefined;
-      const { out, refused, reply } = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const mcp = yield* startRunTools(graph, tools, {
-            id: run.id,
-            step: step.name,
-            key: randomUUID().slice(0, 8),
-            dir: work.dir,
-            write: line => store.trace(run.id, line),
-          });
-          const env = makeScriptEnv(work, run.subject);
-          const out = yield* runShell(script, graph, work.dir, env, 'none', replay ? undefined : mcp);
-          const { refused, reply } =
-            replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
-          return { out, refused, reply };
-        })
-      );
-      const result: CheckResult = {
-        check: step.name,
-        pass: out.code === 0,
-        ...(out.code !== 0 && { findings: formatSqueezed(out.output) }),
-        ms: Date.now() - started,
-      };
-      const log = yield* store.log(out.output, result.pass);
-      yield* store.addChecks(run.id, {
-        at: new Date().toISOString(),
-        step: step.name,
-        check: result,
-        version: graph.sha.slice(0, 12),
-        usd: 0,
-        exit: out.code,
-        ...pickUsed(out),
-        ...(log && { log }),
-      });
+      const { result, refused, reply } = yield* runScriptStep({ ...step, does: step.does }, run, graph, work);
       if (!result.pass) return done({ kind: 'failed', checks: [result], proposals: [], problems: [] });
       replies.push({ step: step.name, text: reply, refused });
     } else {

@@ -155,7 +155,9 @@ export const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
   ...(findRouter(graph) && { router: findRouter(graph)!.name }),
   branches: readBranchTemplates(graph.workflows),
   ...(graph.stacks && { stacks: true as const }),
-  tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
+  ...(tracker !== undefined && {
+    tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
+  }),
 });
 
 const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
@@ -233,7 +235,7 @@ const change = (request: PluginRequest, verb: string) =>
   });
 export const engineHandles = {
   ...makeHandler(engine.listWatches, async ({ id, instance }, { caller }) => {
-    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    const i = id === undefined ? findInstance(instance!) : (await findRunRecord({ id, instance })).i;
     return readOwnedWatches(id === undefined ? i.data : readStore(i).getRunDir(id), caller);
   }),
   ...makeHandler(engine.readUsage, async ({ instance, after }) => {
@@ -254,7 +256,7 @@ export const engineHandles = {
     }
   }),
   ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, host) => {
-    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    const i = id === undefined ? findInstance(instance!) : (await findRunRecord({ id, instance })).i;
     if (watch.when.measure.op === 'published' && watch.action.kind === 'request')
       throw new Refused({ reason: 'published measure notifications are not supported; use a policy-wait action' });
     if (id === undefined && (watch.when.measure.op !== 'published' || watch.action.kind !== 'command'))
@@ -271,7 +273,7 @@ export const engineHandles = {
     return { revision };
   }),
   ...makeHandler(engine.removeWatch, async ({ id, instance, key, revision }, { caller }) => {
-    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    const i = id === undefined ? findInstance(instance!) : (await findRunRecord({ id, instance })).i;
     const removed =
       writeWatch(id === undefined ? i.data : readStore(i).getRunDir(id), caller, key, { revision }) === true;
     if (removed) i.poke?.();

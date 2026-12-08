@@ -173,3 +173,10 @@ on: { schedule: { every: 48h, issue: 12 } }
 `archived` starts the workflow once per archive of an ended run, on the run's subject, through `archiveRun` or `agi archive`. The run keeps the workflows the archive has not started in `pendingStarts`. A start that a live run of the workflow holds, or that fails, stays pending: a repeated archive and each engine pass start it, under a run id made from the workflow, the run and the archive time, so it starts once. An unarchive drops what is pending, and a new archive starts the workflows again. The start text names the run and how it ended. The `commands` settings apply to the archive and to each workflow it starts; a workflow the caller may not use is not started. <!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/verbs.ts#findCommandRefusal -->
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
+
+The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin.
+It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
+path as Git-backed scripts. Plain execution currently refuses agents, checks, custom tools and workflow Git settings.
+The public source-bound start and discovery paths remain separate work. Queued input does not imply passing a human gate;
+a workflow or plugin must resolve that outcome.
+<!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->

@@ -52,7 +52,11 @@ type View = typeof RunView.Type;
 type Context = Open &
   Pick<RequestContext<unknown>, 'files'> & { claim?: RequestContext<unknown>['claim']; log: (line: string) => void };
 
-export const readTrackerKey = async (plugin: string, run: View, claim?: RequestContext<unknown>['claim']) => {
+export const readTrackerKey = async (
+  plugin: string,
+  run: Pick<View, 'workflow' | 'step'>,
+  claim?: RequestContext<unknown>['claim']
+) => {
   const levels = claim
     ? await Promise.all([
         claim('settings', '', plugin),
