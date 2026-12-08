@@ -20,7 +20,7 @@ Every section starts with a status:
 
 **The situation.** A plugin starts a run with [run.start](names.md#name-run-start). Sometimes the same start arrives a second time. GitHub can deliver the same webhook twice. A tracker can also crash right after asking the engine to start a run, before it saved the answer, and then ask again after its restart. Without a guard, one request would make two runs that work on the same issue.
 
-**Built on the integration branch.** A keyed retry checks the saved start identity after setup as well as during setup. Matching requests return the existing run; conflicting input is refused. Starts are also scoped to their subject owner, so another source cannot reuse a subject's start identity. These focused changes are integrated after the last fully checked checkpoint; the newer combined check is pending.
+**Built on the integration branch.** A keyed retry checks the saved start identity after setup as well as during setup. Matching requests return the existing run; conflicting input is refused. Starts are also scoped to their subject owner, so another source cannot reuse a subject's start identity. These focused changes are integrated after the last fully checked checkpoint; the combined check at `8505dc37` failed and needs repairs.
 
 **Example.** A chat plugin starts a run with key `chat-9921` and retries after a lost reply. Matching input returns the same run. Reusing the key with different text or files is refused.
 
@@ -401,7 +401,7 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 **Decision.** Plugins register numeric comparisons; the engine evaluates them. Each owned key can be replaced or removed without changing another plugin's gates. Comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`.
 
-**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `e4096947` passed with 3,395 tests passed and 13 skipped. Later integration changes have not yet passed a combined check.
+**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `e4096947` passed with 3,395 tests passed and 13 skipped. The combined check at `8505dc37` failed after later integration changes.
 
 The runtime uses existing measure selectors. A plugin can install this immediate gate through its authenticated request context:
 
@@ -495,7 +495,7 @@ The second part of the snippet names a proposed record, not current code. A key 
 
 **The situation.** Most coding runs use Git, but a workflow may process plain files or use another version-control system. The engine needs somewhere to execute work and a way to recover it. Neither requirement gives it a reason to interpret branches, commits or publishing.
 
-**Built on the integration branch.** The runtime can retain a plain workspace and its saved opener identity. This is a prerequisite for the plain-file flow, not proof of the complete workflow. Script-to-wait handling remains on a separate branch, and recovery and other VCS cases remain to be proved. The newer combined check is pending. Git-specific snapshot and restore paths still need their own migration.
+**Built on the integration branch.** The runtime can retain a plain workspace and its saved opener identity. This is a prerequisite for the plain-file flow, not proof of the complete workflow. Script-to-wait handling is integrated, but recovery and other VCS cases remain to be proved. The combined check at `8505dc37` failed and needs repairs. Git-specific snapshot and restore paths still need their own migration.
 
 **What the target seams already express.** The runner opens a workspace with capability requirements, executes commands, reads and writes files, replays output and closes the workspace. Its reply is `{ dir, relay }`, with no Git field. The engine remembers the opener so later commands and cleanup reach the same runner. These are target declarations, not proof that the runtime supports work without Git. [runner requests](requests.ts#L70), [requirements](types.ts#L120), [runner lifecycle](README.md#where-commands-run)
 
