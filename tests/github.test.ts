@@ -7,6 +7,8 @@ import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Resul
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { Proposal } from '../src/plugins/proposal.ts';
+import type { Rpc } from 'effect/rpc';
+import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
 import git, { makeGitCalls } from '../src/plugins/git.ts';
@@ -18,6 +20,7 @@ import {
   currentRunLinkRef,
   writeSubject,
   runSubjectRequest,
+  type SettleSubject,
   Subjects,
   TrackerError,
 } from '../src/subjects.ts';
@@ -34,7 +37,7 @@ import {
   replayLostReceipt,
   resultTurns,
 } from './tracker-restart-fixtures.ts';
-import { fakeCall, makeRun, tmp } from './kit.ts';
+import { fakeCall, makeRun, makeTestHookContext, tmp } from './kit.ts';
 import { makeDrivePool, syncTracker } from '../src/run/pool.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { Store } from '../src/store.ts';
@@ -2185,6 +2188,52 @@ describe('githubTracker', () => {
       id: '12',
       url: 'u12',
     });
+  });
+
+  it('reuses a filed issue on a later page when settlement is retried without its receipt', async () => {
+    let posted: { id: number; number: number; html_url: string; body: string } | undefined;
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'GET /repos/o/r/issues/7/parent': () => ({ status: 404 }),
+      'GET /repos/o/r/issues': [issue(7)],
+      'GET /repos/o/r/issues?state=all&sort=created&direction=desc&per_page=100': () => ({
+        body: [],
+        ...(posted && { headers: { link: '<https://api.github.com/repos/o/r/issues?page=2>; rel="next"' } }),
+      }),
+      'GET /repos/o/r/issues?page=2': () => ({ body: posted ? [posted] : [] }),
+      'POST /repos/o/r/issues': (body: Body) => {
+        posted = { id: 21, number: 12, html_url: 'u12', body: String(body.body) };
+        return { body: posted };
+      },
+    });
+    const payload = {
+      writes: [
+        {
+          proposal: { kind: 'issue', relation: 'follow-up', title: 'Follow up', body: '## Done when\nDone' },
+          operation: 'file-op',
+        },
+      ],
+      traced: [],
+      link: { run: 'r', step: 'work' },
+    } as const;
+    const github = makeGithub(app, { fetch: f.fetch });
+    const handlers = makeSubjectHandlers({
+      read: (_, host) => github.reads.issue(Number(host.subject.id)),
+      find: filter => github.reads.find(filter),
+      write: github.writes.write,
+      findWrite: github.writes.findWrite,
+    });
+    const host = { ...makeTestHookContext(), subject: makeSubject({ plugin: 'github' }, 7) };
+    const settle = async () =>
+      (await handlers['subject.settle']!.hook(payload, host)) as Rpc.Success<typeof SettleSubject>;
+    const first = await settle();
+    const replay = await settle();
+    expect(first.applied[0]).toMatchObject({ ok: true, id: '12' });
+    expect(replay.applied[0]).toMatchObject({ ok: true, id: '12', operation: 'file-op' });
+    expect(f.calls.filter(c => c.method === 'POST' && c.path === '/repos/o/r/issues')).toHaveLength(1);
+    expect(f.calls.some(c => c.path === '/repos/o/r/issues?page=2')).toBe(true);
   });
 
   it('finds a filed issue beyond the first page after a lost receipt', async () => {
