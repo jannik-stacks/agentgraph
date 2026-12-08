@@ -8,7 +8,7 @@ import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
 import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
-import { Checkout } from './types.ts';
+import { Workspace } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
@@ -376,12 +376,15 @@ export const RunCommand = Rpc.make('command.run', {
 });
 
 export const OpenWorkspace = Rpc.make('workspace.open', {
-  payload: { run: OptionalText, from: OptionalText, branch: OptionalText, owner: Schema.String },
-  success: Checkout,
+  payload: { run: OptionalText, restore: OptionalText, owner: Schema.String },
+  success: Workspace.mapFields(fields => ({ ...fields, lease: Schema.NonEmptyString })),
   error: SandboxError,
 });
 
-export const CloseWorkspace = Rpc.make('workspace.close', { payload: { work: Reference }, error: SandboxError });
+export const CloseWorkspace = Rpc.make('workspace.close', {
+  payload: { work: Reference, lease: Schema.NonEmptyString },
+  error: SandboxError,
+});
 
 export const ReadCredential = Rpc.make('credential.read', {
   payload: { reference: Reference },

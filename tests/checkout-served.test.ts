@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { loadGraph } from '../src/folder.ts';
-import { OpenWorkspace } from '../src/requests.ts';
+import { OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { startHeartbeat } from '../src/owner.ts';
@@ -194,7 +194,7 @@ it('keeps a mirror and checkouts per instance when one git group serves several'
     writeFileSync(join(dir, 'settings.yaml'), 'plugins:\n  git:\n    group: gitbox\n');
     const { registry } = await Effect.runPromise(loadGraph(dir, [], undefined, [gitPlugin, tracker], data));
     const requests = registry!.openRequests('engine', { data, env: {}, tracker: { plugin: 'origin' } });
-    const work = (await requests.call(OpenWorkspace, { from: 'main', owner: startHeartbeat() })) as Checkout;
+    const work = (await requests.call(OpenCheckout, { from: 'main', owner: startHeartbeat() })) as Checkout;
     return [work.dir.startsWith(data), readFileSync(join(work.dir, 'a.txt'), 'utf8')];
   };
   expect(await open('one')).toEqual([true, 'one\n']);

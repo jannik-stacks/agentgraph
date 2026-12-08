@@ -64,6 +64,7 @@ const measureChecks = async (sessions: number, judged = false) => {
     removeIdleBranches: () => Effect.die('unexpected cleanup'),
     writeGraph: () => Effect.die('unexpected graph save'),
     saveWorkspace: () => Effect.die('unexpected workspace save'),
+    open: () => Effect.die('plain workspace is unused'),
     checkout: () => Effect.die('unexpected checkout'),
     lines: () => Stream.die('unexpected lines'),
     exec: command =>

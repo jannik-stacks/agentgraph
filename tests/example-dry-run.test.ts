@@ -21,7 +21,7 @@ it('is picked as the runner by name and answers each command without running it'
   const dir = join(data, 'work');
   const lines = await Effect.runPromise(
     Effect.scoped(
-      Effect.andThen(runner.open({ dir, base: 'main', git: { GIT_DIR: '', GIT_WORK_TREE: dir }, input: '' }), () =>
+      Effect.andThen(runner.open({ dir, input: '' }), () =>
         Stream.runCollect(
           readCommandLines(
             (payload, signal) => registry.openRequests('engine', { data, env: {} }, signal).call(RunCommand, payload),

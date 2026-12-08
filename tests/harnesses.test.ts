@@ -77,6 +77,7 @@ const session = (
     removeIdleBranches: () => Effect.die('cleanup'),
     writeGraph: () => Effect.die('unexpected graph save'),
     saveWorkspace: () => Effect.die('unexpected workspace save'),
+    open: () => Effect.die('plain workspace is unused'),
     checkout: () => Effect.die('checkout'),
     exec: () => Effect.die('exec'),
     lines: command => {

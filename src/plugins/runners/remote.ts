@@ -4,12 +4,13 @@ import { copyFileSync, existsSync, rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
-import { Duration, Effect, Exit, Schedule, Scope, Semaphore, Stream } from 'effect';
+import { Duration, Effect, Exit, Schedule, Scope, Schema, Semaphore, Stream } from 'effect';
 import { makeBlockReplay } from './replay.ts';
 import { makeSandboxEnv, makeToolchainSetupCommands, readSecretValues } from './env.ts';
 import { getCachePath, useIndexLock } from '../git.ts';
 import { hostGit, makeHostEnv } from '../../git.ts';
 import type { SandboxGraph, SandboxRunner } from '../../runner.ts';
+import { Checkout } from '../../types.ts';
 import { sandboxPaths } from '../../sandbox.ts';
 import { type SandboxCommand, type CommandExit, makeInfraError, SandboxError } from '../../exec.ts';
 
@@ -54,6 +55,8 @@ export const makeBoxRunner = (
       whyRefused: graph => whyBoxRefused(graph) ?? whyRefused?.(graph),
       open: (work, graph) =>
         Effect.gen(function* () {
+          if (!Schema.is(Checkout)(work))
+            return yield* makeInfraError('this box runner does not support plain workspaces');
           const scope = yield* Scope.make();
           const box = yield* open(work, graph).pipe(
             Scope.provide(scope),

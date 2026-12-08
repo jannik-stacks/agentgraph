@@ -131,7 +131,11 @@ export const readPlugins = async (
 ) => {
   const loaded = [...list];
   const opens = (p: unknown) => isRecord(p) && isRecord(p.handles) && OpenWorkspace._tag in p.handles;
-  if (!loaded.some(opens)) loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
+  if (!loaded.some(opens)) {
+    if (!loaded.some(p => isNamed(p) && p.name === 'git'))
+      loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
+    loaded.push((await import(pathToFileURL(findShipped('workspace')).href)).default);
+  }
   if (!loaded.some(p => isNamed(p) && p.name === 'workflow'))
     loaded.push((await import(pathToFileURL(findShipped('workflow')).href)).default);
   const configured: Record<string, unknown> = {};

@@ -83,6 +83,7 @@ export const hostSandbox = (repo: string, data = dirname(repo), replay?: Replay)
               detail: (e as Error).message,
             }),
         }),
+      open: () => Effect.die('plain workspace needs its configured opener'),
       checkout: function checkout({ run: id, from: ref, branch }): ReturnType<Sandbox['Service']['checkout']> {
         if (ref === undefined && id !== undefined) return checkout({ from: `refs/agentgraph/runs/${id}` });
         if (ref === undefined)

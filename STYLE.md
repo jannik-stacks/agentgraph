@@ -193,6 +193,13 @@ one without that check.
   graph-size readers consume the saved definition manifest, preserving existing archives.
   <!-- code: src/run/definition.ts#readRunGraph src/run/steps.ts#runSteps src/run/sync.ts#syncIssue src/run/steps.ts#driveSteps -->
 
+- **Plain workspace admission raises the engine ceiling by 54 lines:**
+  The sandbox retains a run's opener identity and folder before command execution. Common runner workspaces
+  no longer require Git fields; the Git plugin owns its checkout-specific open and close requests.
+  Follow up by sharing the remaining workflow workspace setup and command paths after source-independent
+  step execution lands, replacing the older checkout-only entry points within that functionality.
+  <!-- code: src/sandbox.ts#makeSandbox src/types.ts#Workspace -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

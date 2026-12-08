@@ -93,6 +93,7 @@ export const RunMetadata = Schema.Record(
 );
 
 const RunFields = {
+  workspace: Schema.optionalKey(Schema.Struct({ owner: Schema.String, dir: Schema.String })),
   metadata: Schema.optionalKey(Schema.Record(Schema.String, RunMetadata)),
   checkRequest: Schema.optionalKey(
     Schema.Struct({ after: NonNegativeInt, definition: Schema.optionalKey(GraphDefinition) })
