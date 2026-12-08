@@ -180,16 +180,11 @@ const driveSteps = (
                 step =>
                   step.each ||
                   step.beside?.length ||
-                  ('run' in step.does
-                    ? step.does.tools.length
-                    : 'agent' in step.does &&
-                      (step.back ||
-                        graph.agents[step.does.agent]?.reads ||
-                        graph.agents[step.does.agent]?.tools.some(name => Object.hasOwn(graph.registry.tools, name))))
+                  ('agent' in step.does && (step.back || graph.agents[step.does.agent]?.reads))
               )
             )
               return yield* makeInfraError(
-                'plain workflows do not yet support Git settings, custom tools, trace-reading agents, fan-out, parallel or agent back steps'
+                'plain workflows do not yet support Git settings, trace-reading agents, fan-out, parallel or agent back steps'
               );
             const work = yield* sandbox.open({ run: current.id }, graph);
             current = (yield* store.getRecord(current.id)) ?? current;

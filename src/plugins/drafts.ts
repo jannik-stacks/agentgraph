@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import type { Schema } from 'effect';
 import { readFileUnder, writeFileUnder } from '../read.ts';
-import { Refused, type RunView } from '../requests.ts';
+import { Refused, type RunView, type RunRecordView } from '../requests.ts';
+import { isOnSubject } from '../record.ts';
 
 type Place = Pick<typeof RunView.Type, 'id' | 'instance' | 'attempt'>;
 type Kept<D> = { attempt: string; draft: D };
@@ -52,7 +53,8 @@ export const makeDraftTool = <I, D extends { kind: string }>(
 ) => ({
   description: `${description} It takes effect when the engine accepts this session's work.`,
   input,
-  run: async (given: I, { run, files }: { run: typeof RunView.Type; files: { dir: string } }) => {
+  run: async (given: I, { run, files }: { run: typeof RunRecordView.Type; files: { dir: string } }) => {
+    if (!isOnSubject(run)) throw new Refused({ reason: 'draft actions for source-free runs are not supported yet' });
     const draft = make(given, run);
     await writeDraft(files.dir, run, draft, older => older.kind === draft.kind && replaces(older));
     return `The ${draft.kind} takes effect when the engine accepts this session's work.`;

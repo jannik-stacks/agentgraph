@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream, Struct, type Scope } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
+import { makeProcessArgs } from '../src/serve.ts';
+import toolPlugin from './fixtures/remote/tooled.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
@@ -27,12 +29,20 @@ import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
 
-const setup = async () => {
+const setup = async (
+  plugins: Parameters<typeof readPlugins>[0] = [],
+  settings?: Parameters<typeof readPlugins>[1],
+  options?: Parameters<typeof readPlugins>[2]
+) => {
   const data = tmp('plain-workspace');
   onTestFinished(() => rmSync(data, { recursive: true, force: true }));
   const commands: SandboxCommand[] = [];
   const process = makePlainRunner(command => commands.push(command));
-  const registry = await readPlugins([workspacePlugin, process], undefined, { picks: { 'command.run': 'process' } });
+  const registry = await readPlugins([workspacePlugin, process, ...plugins], settings, {
+    ...options,
+    data,
+    picks: { ...options?.picks, 'command.run': 'process' },
+  });
   const host = { data, env: {} };
   const call = (signal?: AbortSignal) => registry.openRequests('engine', host, signal).call;
   const sandbox = Layer.unwrap(
@@ -109,6 +119,106 @@ describe('plain workspaces', () => {
     );
     expect(result.output).toMatchObject({ code: 0, output: 'plain\n' });
     expect(readFileSync(join(result.work.dir, 'result.txt'), 'utf8')).toBe('plain');
+  });
+
+  it.each(['in-process', 'served'])(
+    'calls ordinary tools from a plain agent through the %s plugin transport',
+    async transport => {
+      const test =
+        transport === 'in-process'
+          ? await setup([toolPlugin])
+          : await setup(
+              [],
+              { './tooled.ts': { container: true } },
+              {
+                dir: new URL('./fixtures/remote/', import.meta.url).pathname,
+                launch: makeProcessArgs,
+              }
+            );
+      const configured = await test.load({ work: { agent: 'worker' }, review: { wait: 'human' } }, {}, [], {
+        worker: { tools: ['tooled.shout', 'workflow.ask'] },
+      });
+      const watching = makeWatchHost();
+      await watching.serve({
+        name: 'plain-tools',
+        repo: configured.repo,
+        every: 5,
+        data: test.data,
+        graph: configured,
+        drive: instruction => test.run(runInstruction(configured, instruction)),
+      });
+      onTestFinished(() => watching.stop());
+      const [result] = await test.run(
+        runInstruction(configured, {
+          id: 'plain-tools',
+          at: new Date().toISOString(),
+          source: { origin: 'cli', actor: 'human', trusted: true },
+          verb: 'start',
+          workflow: 'plain',
+          input: {},
+        }).pipe(
+          Effect.provide(
+            replaySession([
+              [
+                startSession('tool-session'),
+                {
+                  type: 'text',
+                  text:
+                    '```tools\n' +
+                    JSON.stringify([
+                      { tool: 'tooled.shout', input: { text: 'plain' } },
+                      { tool: 'workflow.ask', input: { question: 'Review this.' } },
+                    ]) +
+                    '\n```',
+                },
+              ],
+            ])
+          )
+        )
+      );
+      expect(result).toMatchObject({ status: 'waiting', step: 'review' });
+      expect(result).not.toHaveProperty('subject');
+      const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(result!.id))));
+      const tools = lines.flatMap(line =>
+        'sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line.sessionEvent] : []
+      );
+      expect(tools).toMatchObject([
+        { name: 'tooled.shout', ok: true, output: `PLAIN in ${result!.id}` },
+        { name: 'workflow.ask', ok: false, output: expect.stringContaining('source-free runs') },
+      ]);
+    }
+  );
+
+  it('calls an ordinary tool from a plain script through the shared endpoint', async () => {
+    const test = await setup([toolPlugin]);
+    const invoke = `import { runTool } from ${JSON.stringify(new URL('../infra/local/sandbox/tool.ts', import.meta.url).href)}; console.log(await runTool(${JSON.stringify(['tooled.shout', JSON.stringify({ text: 'script' })])}));`;
+    const script = `${JSON.stringify(process.execPath)} --import ${JSON.stringify(new URL('./doubles/internal-dns.mjs', import.meta.url).href)} --input-type=module -e '${invoke}' > reply.txt`;
+    const configured = await test.load({ work: { run: script, tools: ['tooled.shout'] }, review: { wait: 'human' } });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'script-tools',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'script-tools',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)))).toMatchObject([
+      { check: { pass: true } },
+    ]);
+    expect(result).toMatchObject({ status: 'waiting', step: 'review' });
+    expect(readFileSync(join(result!.workspace!.dir, 'reply.txt'), 'utf8')).toBe(`SCRIPT in ${result!.id}\n`);
   });
 
   it.each([

@@ -5,9 +5,10 @@ import { formatEventKey, labelPrefix } from '../event.ts';
 import { Event, findBranchPull } from './events.ts';
 import { getSha } from '../hash.ts';
 import { isRecord } from '../meta.ts';
+import { isOnSubject } from '../record.ts';
 import { CommentId } from '../proposal.ts';
 import { Drafted, IssueProposal } from './proposal.ts';
-import { engine, type FreezeDrafts, Refused, type RunView } from '../requests.ts';
+import { engine, type FreezeDrafts, Refused, type RunRecordView, type RunView } from '../requests.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { pickCommentPlaces } from './posts.ts';
 import { findAnswered, readReplyTarget, type Replies } from './replies.ts';
@@ -152,8 +153,9 @@ const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
   input: inputs[tool] as unknown as Schema.Codec<Input<T>, unknown>,
   run: async (
     input: Input<T>,
-    { run, files, call }: Pick<RequestContext<unknown>, 'files' | 'call'> & { run: View }
+    { run, files, call }: Pick<RequestContext<unknown>, 'files' | 'call'> & { run: typeof RunRecordView.Type }
   ) => {
+    if (!isOnSubject(run)) throw new Refused({ reason: `run ${run.id} is not on a ${open.plugin} subject` });
     const opened = await findTracker(run, { ...open, call });
     if (!opened) throw new Refused({ reason: `run ${run.id} is not on a ${open.plugin} subject` });
     if (!run.attempt) throw new Refused({ reason: `run ${run.id} has no attempt in progress` });

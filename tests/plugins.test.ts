@@ -12,7 +12,7 @@ import { definePlugin, PageData, readPlugins, type RunnerHost } from '../src/plu
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { git, github } from '../src/plugins/index.ts';
-import { OpenWorkspace } from '../src/requests.ts';
+import { OpenWorkspace, type RunRecordView } from '../src/requests.ts';
 import { OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
@@ -230,6 +230,7 @@ exports.cjsScalar = require('effect/Schema').String;
             expectTypeOf(query).toEqualTypeOf<string>();
             expectTypeOf(ctx.keys.search.limit).toEqualTypeOf<number>();
             expectTypeOf(ctx.signal).toEqualTypeOf<AbortSignal>();
+            expectTypeOf(ctx.run).toEqualTypeOf<typeof RunRecordView.Type>();
             return query;
           },
         },

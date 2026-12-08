@@ -250,8 +250,8 @@ one without that check.
 - **Source-free agent steps add 115 engine lines:**
   The existing stored-run loop calls the shared session execution path. Its owner saves the normal session checkpoint on
   start and retains it through policy waits; the existing queued-call wakeup handles active stops. No source or Git
-  service is constructed. Follow up by sharing the small source and independent-session interrupt readers and giving
-  custom tools an optional source binding instead of adding another execution path.
+  service is constructed. Ordinary custom tools now share the optional source context through the same executor,
+  reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
 - **Queued active restarts add 60 engine lines:**

@@ -178,7 +178,7 @@ on: { schedule: { every: 48h, issue: 12 } }
 
 The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin. Agent steps need their configured harness, but do not require a source or Git repository.
 It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
-path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. It currently refuses check fan-out, custom plugin tools, trace-reading agents, parallel steps, agent back steps and workflow Git settings.
+path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. Scripts and agents can call ordinary plugin tools through the same authenticated endpoint. Source and workflow draft-action tools explicitly refuse plain runs. Plain execution still refuses check fan-out, trace-reading agents, parallel steps, agent back steps and workflow Git settings.
 The public start command accepts an omitted subject, and stored-run discovery drives accepted source-free work. The [plain-folder CLI](local.md#plain-workflows) uses these same start and discovery paths. Queued input does not imply passing a human gate;
 a workflow or plugin must resolve that outcome.
 <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
