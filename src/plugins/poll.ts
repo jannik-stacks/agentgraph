@@ -200,7 +200,17 @@ export const takeEachOnce = <T extends { at: string }>(
     );
     const save = () => writeFileUnder(dir, 'taken.json', JSON.stringify(state));
     const held = new Map(state.waiting.map(m => [slot(m), m]));
-    for (const m of items) held.set(slot(m), { ...held.get(slot(m)), ...m });
+    const latest = new Map<string, T>();
+    for (const { item } of Object.values(state.taken)) {
+      const previous = latest.get(slot(item));
+      if (!previous || Date.parse(item.at) > Date.parse(previous.at)) latest.set(slot(item), item);
+    }
+    for (const m of items) {
+      const waiting = held.get(slot(m));
+      const taken = latest.get(slot(m));
+      const previous = waiting && taken && Date.parse(taken.at) > Date.parse(waiting.at) ? taken : (waiting ?? taken);
+      if (!previous || Date.parse(m.at) >= Date.parse(previous.at)) held.set(slot(m), { ...previous, ...m });
+    }
     const offered = [...held.values()].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const keys = new Set(offered.map(key));
     for (const [k, t] of Object.entries(state.taken))

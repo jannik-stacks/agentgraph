@@ -550,6 +550,20 @@ describe('pull request moves', () => {
     ]);
   });
 
+  it('retries the held edited comment when a stale source read arrives', async () => {
+    const dir = intakeDir('stale-held-move');
+    const first = event('comment', { id: 'c', ...review('old text', 'c') });
+    const edited = { ...first, at: ago(500), ...review('new text', 'c', { edited: ago(500) }) };
+    await takeMoves([edited], { live: false, refuse: true, busy: true, dir });
+    const retried = await takeMoves([first], { live: false, dir });
+    const replay = await takeMoves([edited], { live: false, dir });
+    const stale = await takeMoves([first], { live: false, dir });
+    expect(retried.calls.map(c => (c[1] as { text: string }).text)).toEqual([`new text\n\n${unmarkedNote}`]);
+    expect(retried.waiting).toEqual([]);
+    expect(replay.calls).toEqual([]);
+    expect(stale.calls).toEqual([]);
+  });
+
   it('delivers an edited held comment once after its due time across intake restarts', async () => {
     const dir = intakeDir('held-edit-intake');
     const now = Date.now();
