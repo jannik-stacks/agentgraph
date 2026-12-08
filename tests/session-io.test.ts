@@ -299,6 +299,50 @@ describe('session input and output', () => {
     expect(again.map(r => r.id)).toEqual([first!.id]);
   });
 
+  it('checks a keyed start again after setup and a service restart', async () => {
+    const where = world();
+    const first = services(where, []);
+    const call = makeCliCall('start', {
+      id: 'key',
+      at: '2026-11-04T10:00:00.000Z',
+      issue: 7,
+      workflow: 'issue',
+      input: { text: 'hello', extra: 'one' },
+    });
+    const [started] = await first.run(runInstruction(graph, { ...call, files: { 'b.md': 'B', 'a.md': 'A' } }));
+    const restarted = services(where, []);
+    const [same] = await restarted.run(
+      runInstruction(graph, { ...call, input: { extra: 'one', text: 'hello' }, files: { 'a.md': 'A', 'b.md': 'B' } })
+    );
+    const changed = await restarted.run(
+      Effect.flip(
+        runInstruction(graph, { ...call, input: { ...call.input, extra: 'two' }, files: { 'a.md': 'A', 'b.md': 'B' } })
+      )
+    );
+    const changedFile = await restarted.run(
+      Effect.flip(runInstruction(graph, { ...call, files: { 'a.md': 'changed', 'b.md': 'B' } }))
+    );
+    expect([same?.id, changed.message, changedFile.message]).toEqual([
+      started?.id,
+      'start key was asked before with other files or text',
+      'start key was asked before with other files or text',
+    ]);
+  });
+
+  it('refuses an unverifiable retry of a legacy completed keyed start', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const call = makeCliCall('start', { id: 'old', at: '2026-11-04T10:00:00.000Z', issue: 7, workflow: 'issue' });
+    const legacy = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), call.at), id: 'old-run' }),
+      startKey: 'old',
+      status: 'done' as const,
+    };
+    await run(Effect.flatMap(Store, store => store.put(legacy)));
+    const refused = await run(Effect.flip(runInstruction(graph, call)));
+    expect(refused.message).toBe('start old has no saved input identity; cannot verify retry');
+  });
+
   it('queues an answer on a run that started after the call was placed', async () => {
     const where = world();
     const { run } = services(where, []);

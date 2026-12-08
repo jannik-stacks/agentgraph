@@ -77,7 +77,12 @@ const startVerbRun = (graph: Graph, call: VerbCall) =>
       started: call.at,
       startKey: call.id,
     };
-    const child = yield* startWorkflowRun(graph, p, seed, { files, inputs: true, ...(text && { call: traced }) });
+    const child = yield* startWorkflowRun(graph, p, seed, {
+      files,
+      input: call.input,
+      inputs: true,
+      ...(text && { call: traced }),
+    });
     if (!child) return yield* refuse(`could not start ${p.workflow} on #${p.issue}: live run or taken id`);
     return [child];
   });

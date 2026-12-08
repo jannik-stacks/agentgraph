@@ -73,7 +73,17 @@ export const findUndispatchable = (
     return reason === undefined ? [] : proposed.map((proposal): Applied => ({ proposal, ok: false, reason }));
   });
 
-const StartSetup = Schema.Struct({ call: Schema.optionalKey(VerbCall), inputs: Flag, files: VerbCall.fields.files });
+const StartSetup = Schema.Struct({
+  call: Schema.optionalKey(VerbCall),
+  input: Schema.optionalKey(VerbCall.fields.input),
+  inputs: Flag,
+  files: VerbCall.fields.files,
+});
+
+const ordered = (value: Record<string, string>) =>
+  Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+const getStartHash = (setup: typeof StartSetup.Type) =>
+  getSha(JSON.stringify([ordered(setup.files ?? {}), ordered(setup.input ?? setup.call?.input ?? {})]));
 
 const useStartSetup = <A>(dir: string, use: (path: string) => A) =>
   Effect.try({ try: () => use(join(dir, 'start.json')), catch: e => new TrackerError({ message: formatCause(e) }) });
@@ -91,7 +101,11 @@ const initializeRun = (graph: Graph, r: Run) =>
       })
     );
     if (inputs) yield* writeReceivedEvents(r, [], r.started);
-    const ready = Struct.omit(r, ['pendingStart']);
+    const ready = {
+      ...Struct.omit(r, ['pendingStart']),
+      ...(r.startKey &&
+        !r.startHash && { startHash: getStartHash({ files, ...(inputs && { inputs }), ...(call && { call }) }) }),
+    };
     yield* runStatusHooks(graph, ready);
     if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
     return ready;
@@ -124,8 +138,15 @@ export const startWorkflowRun = (
     const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
     const wanted = ({ files, call }: typeof setup) => ({ files, input: call?.input });
     const before = known?.pendingStart && (yield* readStartSetup(store.getRunDir(known.id)));
-    if (before && !isDeepStrictEqual(wanted(before), wanted(setup)))
+    if (
+      (known?.startHash && known.startHash !== getStartHash(setup)) ||
+      (before && !known?.startHash && !isDeepStrictEqual(wanted(before), wanted(setup)))
+    )
       return yield* new TrackerError({ message: `start ${seed.startKey} was asked before with other files or text` });
+    if (known && !known.pendingStart && !known.startHash)
+      return yield* new TrackerError({
+        message: `start ${seed.startKey} has no saved input identity; cannot verify retry`,
+      });
     if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
     if (runs.some(r => r.checkRequest || (!isRunDone(r) && r.id !== seed.parent))) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
@@ -134,7 +155,13 @@ export const startWorkflowRun = (
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
       const run = yield* startPendingRun(
         graph,
-        { ...begun, ...seed, definition: graph.definition, pendingStart: true },
+        {
+          ...begun,
+          ...seed,
+          ...(seed.startKey && { startHash: getStartHash(setup) }),
+          definition: graph.definition,
+          pendingStart: true,
+        },
         false
       );
       if (run) return run;
