@@ -254,6 +254,13 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Plain workflow controls add 51 engine lines:**
+  The existing workflow draft hook supplies only ask/back outcomes to independent runs. Source-specific handlers guard
+  their own binding; no source write plan or second executor is introduced. Question answers reuse the saved call receipt
+  and session checkpoint, while admission gates retain precedence. Follow up by sharing pure ask/back selection with the
+  source attempt path after the remaining workspace capabilities are explicit.
+  <!-- code: src/run/live.ts#runWorkflowControls src/run/steps.ts#runSteps src/verbs.ts#getCallOutcome -->
+
 - **Queued active restarts add 60 engine lines:**
   The existing calls lock accepts restart intent while the driver owns the run lock. Driver acknowledgement leaves
   that call pending until the existing keyed child start succeeds. The parent lock is released before child work runs;

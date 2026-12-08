@@ -1,4 +1,4 @@
-import { Context, Effect, Option, Struct } from 'effect';
+import { Context, Effect, Option, Schema, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { Graph } from '../folder.ts';
 import { startPolicyWatch } from './policy.ts';
@@ -15,6 +15,7 @@ import { runHook, readHooks, runSessionHooks } from './events.ts';
 import { isRunDone } from '../workflow.ts';
 import { findRunInstance } from './served.ts';
 import { makeRunView } from '../engine.ts';
+import { EngineProposal } from '../proposal.ts';
 
 const askHooks = (graph: Graph, id: string, services: Context.Context<Subjects>) =>
   Effect.gen(function* () {
@@ -63,6 +64,26 @@ export const runDraftHooks = (
       return yield* makeInfraError(`drafts of plugin ${run.subject.plugin}: no verdict or plan`);
     taken.set(owner, own.drafts);
     return { drafts: listFrozen(), verdict: own.verdict, plan: own.plan };
+  });
+
+export const runWorkflowControls = (graph: Graph, run: RunRecord) =>
+  Effect.gen(function* () {
+    const hook = (yield* readHooks(graph)).find(hook => hook.plugin === 'workflow' && hook.drafts);
+    if (!hook?.drafts) return yield* makeInfraError('the workflow plugin has no draft handler');
+    const { drafts, verdict, plan } = yield* runHook(hook, run, FreezeDrafts.successSchema, hook.drafts, [], {
+      run: yield* readRunView(graph, run),
+    }).pipe(Effect.mapError(error => makeInfraError(`workflow drafts: ${formatCause(error)}`)));
+    if (verdict || plan) return yield* makeInfraError('plain workflow controls cannot supply a source verdict or plan');
+    return yield* Effect.forEach(drafts, draft =>
+      Schema.decodeUnknownEffect(EngineProposal, { onExcessProperty: 'error' })(draft).pipe(
+        Effect.mapError(error => makeInfraError(`workflow drafts: ${formatCause(error)}`)),
+        Effect.flatMap(control =>
+          control.kind === 'ask' || control.kind === 'back'
+            ? Effect.succeed(control)
+            : makeInfraError(`plain workflow controls do not support ${control.kind}`)
+        )
+      )
+    );
   });
 
 export const runStatusHooks = (

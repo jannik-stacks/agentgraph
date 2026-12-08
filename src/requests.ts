@@ -135,7 +135,7 @@ const Verdict = Schema.Struct({
 
 export const FreezeDrafts = Rpc.make('drafts.freeze', {
   payload: {
-    run: RunView,
+    run: RunRecordView,
     ensure: Flag,
     aside: Schema.optionalKey(Schema.String),
     frozen: Schema.optionalKey(Frozen.fields.drafts),

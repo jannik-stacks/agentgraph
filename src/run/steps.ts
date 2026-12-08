@@ -32,6 +32,7 @@ import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
 import { runStepChecks } from './check.ts';
+import { runWorkflowControls } from './live.ts';
 
 const driveSteps = (
   w: Workflow,
@@ -70,7 +71,9 @@ const driveSteps = (
               }
             : current;
           const next = queued.events.every(call => call.verb === 'input')
-            ? received
+            ? inputs.length
+              ? { ...transition(w, current, queued.outcome), ...Struct.pick(received, ['feedback', 'answers']) }
+              : current
             : transition(w, received, queued.outcome);
           yield* settle(queued.outcome, {
             ...Struct.omit(next, ['pendingCalls']),
@@ -178,13 +181,11 @@ const driveSteps = (
               w.base !== undefined ||
               w.steps.some(
                 step =>
-                  step.each ||
-                  step.beside?.length ||
-                  ('agent' in step.does && (step.back || graph.agents[step.does.agent]?.reads))
+                  step.each || step.beside?.length || ('agent' in step.does && graph.agents[step.does.agent]?.reads)
               )
             )
               return yield* makeInfraError(
-                'plain workflows do not yet support Git settings, trace-reading agents, fan-out, parallel or agent back steps'
+                'plain workflows do not yet support Git settings, trace-reading agents, fan-out or parallel steps'
               );
             const work = yield* sandbox.open({ run: current.id }, graph);
             current = (yield* store.getRecord(current.id)) ?? current;
@@ -227,6 +228,27 @@ const driveSteps = (
               current = performed.run;
               if (performed.failure) return yield* performed.failure;
               if ('cut' in performed && performed.cut) return { run: current, outcome: performed.cut.outcome };
+              const controls = yield* runWorkflowControls(graph, current);
+              const back = controls.find(control => control.kind === 'back');
+              if (back && !step.back)
+                return {
+                  run: current,
+                  outcome: {
+                    kind: 'failed' as const,
+                    checks: [],
+                    proposals: [],
+                    problems: [`${step.name} may not propose back`],
+                  },
+                };
+              const question = controls.find(control => control.kind === 'ask');
+              if (question)
+                return {
+                  run: current,
+                  outcome: {
+                    kind: 'ask' as const,
+                    question: 'runner' in question ? question.runner : question.question,
+                  },
+                };
               const { reply, refused } = performed;
               const failed = performed.checks;
               const checked =
@@ -245,7 +267,9 @@ const driveSteps = (
                     );
               const outcome: Outcome =
                 checked.outcome.kind === 'pass'
-                  ? { ...checked.outcome, reported: { [step.name]: reply } }
+                  ? back
+                    ? { kind: 'back', why: back.why }
+                    : { ...checked.outcome, reported: { [step.name]: reply } }
                   : checked.outcome;
               return { run: current, outcome };
             });

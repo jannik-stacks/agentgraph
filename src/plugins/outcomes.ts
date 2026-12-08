@@ -203,7 +203,7 @@ const unpushed =
 const engineKinds = new Set(['ask', 'back', 'push', 'run', 'tell']);
 
 const pickVerdict = (
-  { run, frozen = [], aside, tools = [], base, ...f }: Rpc.Payload<typeof FreezeDrafts>,
+  { run, frozen = [], aside, tools = [], base, ...f }: Omit<Rpc.Payload<typeof FreezeDrafts>, 'run'> & { run: View },
   own: readonly unknown[],
   { marks, pull }: { marks: readonly string[]; pull: number | undefined }
 ): NonNullable<Rpc.Success<typeof FreezeDrafts>['verdict']> => {
@@ -329,6 +329,7 @@ const findReplaced = async (run: View, { instance, tracker }: Opened, call: Cont
 
 export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>, c: Context) => {
   const { run } = input;
+  if (!isOnSubject(run)) return { drafts: [] };
   const opened = run.attempt ? await findTracker(run, c) : undefined;
   const drafts = await takeOwnDrafts(run, c, opened, input.ensure);
   if (!input.frozen) return { drafts };
@@ -350,7 +351,7 @@ export const takeOutcomeDrafts = async (input: Rpc.Payload<typeof FreezeDrafts>,
     await writeThreadTargets(c.files.dir, run.id, replyTo);
   return {
     drafts,
-    verdict: pickVerdict(input, drafts, { marks, pull }),
+    verdict: pickVerdict({ ...input, run }, drafts, { marks, pull }),
     plan: makePlan({ ...input, run: { ...run, replyTo } }, drafted, replaces),
   };
 };

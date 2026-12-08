@@ -253,6 +253,7 @@ export const runAgentStep = (
       run.body,
       `Files supplied with the start are under ${sandboxPaths.input}/files.`,
       workflow.body,
+      step.back?.until && `Call workflow.back with a reason while this does not hold: ${step.back.until}`,
       skill?.body,
       ...(skill?.uses ?? []).map(name => graph.skills[name]?.body),
       run.feedback,
@@ -286,6 +287,7 @@ export const runAgentStep = (
         step.name,
         {
           ...makeAgentSessionSpec(given, step.does.agent, work),
+          tools: [...new Set([...agent.tools, 'workflow.ask', ...(step.back ? ['workflow.back'] : [])])],
           prompt,
           read: [sandboxPaths.input],
           ...(resume && { resume }),
