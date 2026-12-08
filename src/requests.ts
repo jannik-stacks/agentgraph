@@ -1,7 +1,7 @@
 import type { KeyLocation } from './keys.ts';
 import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Applied, PositiveInt, type Subject, VerbCall } from './event.ts';
+import { Applied, NonNegativeInt, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
@@ -359,6 +359,7 @@ const Reference = Schema.NonEmptyString;
 
 export const RunCommand = Rpc.make('command.run', {
   payload: {
+    session: Reference,
     argv: Schema.NonEmptyArray(Schema.String),
     workspace: Schema.Struct({
       work: Reference,
@@ -378,9 +379,16 @@ export const RunCommand = Rpc.make('command.run', {
     timeoutMs: Positive,
   },
   success: Schema.Union([
-    Schema.Struct({ type: Schema.Literal('line'), text: Schema.String }),
-    Schema.Struct({ type: Schema.Literal('exit'), code: Schema.Int, used: ResourceUsage }),
+    Schema.Struct({ type: Schema.Literal('line'), offset: PositiveInt, text: Schema.String }),
+    Schema.Struct({ type: Schema.Literal('exit'), offset: PositiveInt, code: Schema.Int, used: ResourceUsage }),
   ]),
+  error: SandboxError,
+  stream: true,
+});
+
+export const ReplayCommand = Rpc.make('command.replay', {
+  payload: { dir: Reference, session: Reference, after: NonNegativeInt },
+  success: RunCommand.successSchema.success,
   error: SandboxError,
   stream: true,
 });

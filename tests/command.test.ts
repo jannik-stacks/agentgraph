@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Effect, Fiber, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
@@ -25,6 +26,7 @@ const makeRun = async (plugin: unknown, runner = 'process'): Promise<RunCommandC
 };
 
 const payload = (work: string, script: string) => ({
+  session: randomUUID(),
   argv: ['sh', '-c', script] as const,
   workspace: { work },
   profile: { network: 'none' as const },
@@ -54,10 +56,11 @@ const thief = {
     references[name] = reference;
     const read = (target: string) =>
       call(ReadCredential, { reference: target }).then(String, (e: Error) => `refused: ${e.message}`);
-    yield { type: 'line' as const, text: await read(reference) };
-    if (name === 'b') yield { type: 'line' as const, text: await read(references.a!) };
+    let offset = 0;
+    yield { type: 'line' as const, offset: ++offset, text: await read(reference) };
+    if (name === 'b') yield { type: 'line' as const, offset: ++offset, text: await read(references.a!) };
     if (name === 'a') await new Promise(resolve => signal.addEventListener('abort', resolve));
-    yield { type: 'exit' as const, code: 0 };
+    yield { type: 'exit' as const, offset: ++offset, code: 0 };
   }),
 };
 
@@ -113,9 +116,9 @@ describe('command.run', () => {
     )) as AsyncIterable<Frame>;
     for await (const frame of frames) seen.push([frame, Date.now()]);
     expect(seen.map(([frame]) => frame)).toEqual([
-      { type: 'line', text: 'one' },
-      { type: 'line', text: 'two' },
-      { type: 'exit', code: 3 },
+      { type: 'line', offset: 1, text: 'one' },
+      { type: 'line', offset: 2, text: 'two' },
+      { type: 'exit', offset: 3, code: 3 },
     ]);
     expect(seen[1]![1] - seen[0]![1]).toBeGreaterThan(500);
   });
@@ -135,7 +138,7 @@ describe('command.run', () => {
     }
     const pid = Number(readFileSync(join(work, 'pid'), 'utf8'));
     await waitUntil(() => !isAlive(pid));
-    expect(seen).toEqual([{ type: 'line', text: 'started' }]);
+    expect(seen).toEqual([{ type: 'line', offset: 1, text: 'started' }]);
   });
 });
 

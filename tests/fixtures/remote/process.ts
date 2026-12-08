@@ -30,12 +30,13 @@ export default definePlugin({
       };
       signal.addEventListener('abort', stop, { once: true });
       const timer = setTimeout(stop, timeoutMs);
+      let offset = 0;
       try {
         for await (const text of createInterface({ input: merged })) {
           if (signal.aborted) return;
-          yield { type: 'line' as const, text };
+          yield { type: 'line' as const, offset: ++offset, text };
         }
-        if (!signal.aborted) yield { type: 'exit' as const, code: await closed };
+        if (!signal.aborted) yield { type: 'exit' as const, offset: ++offset, code: await closed };
       } finally {
         clearTimeout(timer);
         stop();

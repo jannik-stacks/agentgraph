@@ -1,9 +1,11 @@
 import { Effect, Exit, Schema, Scope, Stream } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { expect, it } from 'vitest';
 import { readCommandLines } from '../src/command.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { RunCommand } from '../src/requests.ts';
-import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
+import { makeSharedRunner, runRunnerCall } from '../src/plugins/runners/serve.ts';
+import type { RunnerCheckout } from '../src/runner.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { runInProcess, tmp } from './kit.ts';
@@ -92,25 +94,32 @@ it('composes a scoped runner with settings, streams commands and unregisters clo
   const host = { data: tmp('runner'), env: {} };
   const dir = tmp('work');
   const command = { cmd: 'unused', args: [], dir, env: {}, network: 'none' as const, minutes: 1 };
+  let receipt!: RunnerCheckout;
   const lines = () =>
     readCommandLines(
-      (payload, signal) => registry.openRequests('engine', host, signal).call(RunCommand, payload),
+      async (payload, signal) =>
+        runRunnerCall(
+          receipt,
+          signal,
+          async () =>
+            (await registry.openRequests('engine', host, signal).call(RunCommand, payload)) as AsyncIterable<
+              Rpc.SuccessChunk<typeof RunCommand>
+            >
+        ),
       command
     );
   const output = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const runner = yield* registry.runners.fixture!(host);
-        yield* runner.open({ dir, input: '' });
+        receipt = yield* runner.open({ dir, input: '' });
         return yield* Stream.runCollect(lines());
       })
     )
   );
   expect(output).toEqual(['streamed', { code: 7 }]);
   expect(events).toEqual(['factory open', 'workspace open', 'workspace close', 'factory close']);
-  await expect(Effect.runPromise(Effect.scoped(Stream.runCollect(lines())))).rejects.toThrow(
-    'is not an open workspace'
-  );
+  await expect(Effect.runPromise(Effect.scoped(Stream.runCollect(lines())))).rejects.toThrow('no live runner receipt');
 });
 
 it('rejects a runner that also handles command.run', async () => {
@@ -120,7 +129,7 @@ it('rejects a runner that also handles command.run', async () => {
     handles: [RunCommand],
     hooks: {
       async *'command.run'() {
-        yield { type: 'exit' as const, code: 0 };
+        yield { type: 'exit' as const, offset: 1, code: 0 };
       },
     },
   });

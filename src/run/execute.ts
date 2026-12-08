@@ -434,7 +434,8 @@ const openSession = <A, R>(
                     ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
                   }
                 : spec,
-              work
+              work,
+              key
             )
       ).pipe(
         Stream.runForEach(event => {

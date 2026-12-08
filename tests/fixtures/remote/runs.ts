@@ -1,4 +1,5 @@
 import { Schema } from 'effect';
+import { randomUUID } from 'node:crypto';
 import { Rpc } from 'effect/rpc';
 import { definePlugin, RunCommand } from '@jannik-stacks/agi/plugins';
 
@@ -19,7 +20,7 @@ export default definePlugin({
   hooks: {
     'commands.go': async (_, { call }) => {
       try {
-        for await (const _ of await call(RunCommand, command));
+        for await (const _ of await call(RunCommand, { ...command, session: randomUUID() }));
         return 'ran';
       } catch (error) {
         return (error as Error).message;

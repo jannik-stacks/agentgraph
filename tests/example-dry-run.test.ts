@@ -1,9 +1,11 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Stream } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { expect, it } from 'vitest';
 import { readCommandLines } from '../src/command.ts';
 import { RunCommand } from '../src/requests.ts';
+import { runRunnerCall } from '../src/plugins/runners/serve.ts';
 import { makeRunner, readConfiguredPlugins } from '../src/services.ts';
 import { tmp } from './kit.ts';
 
@@ -21,10 +23,18 @@ it('is picked as the runner by name and answers each command without running it'
   const dir = join(data, 'work');
   const lines = await Effect.runPromise(
     Effect.scoped(
-      Effect.andThen(runner.open({ dir, input: '' }), () =>
+      Effect.flatMap(runner.open({ dir, input: '' }), receipt =>
         Stream.runCollect(
           readCommandLines(
-            (payload, signal) => registry.openRequests('engine', { data, env: {} }, signal).call(RunCommand, payload),
+            async (payload, signal) =>
+              runRunnerCall(
+                receipt,
+                signal,
+                async () =>
+                  (await registry
+                    .openRequests('engine', { data, env: {} }, signal)
+                    .call(RunCommand, payload)) as AsyncIterable<Rpc.SuccessChunk<typeof RunCommand>>
+              ),
             { cmd: 'rm', args: ['-rf', '/'], dir, env: {}, network: 'none', minutes: 1 }
           )
         )

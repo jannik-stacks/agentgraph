@@ -331,6 +331,12 @@ one without that check.
   local metadata composition, is revoked on close and refuses stale callers after the same path reopens.
   <!-- code: src/sandbox.ts#makeSandbox src/session.ts#Session src/run/execute.ts#runSession -->
 
+- **Runner replay admission adds 79 engine lines:**
+  The existing request dispatcher binds command and replay calls to a live runner receipt. Session execution carries its
+  trace key to that boundary; runner plugins retain numbered output and own command cleanup. No second command lifecycle
+  API is added. Follow up by sharing the sandbox command and replay admission when Studio reads use the same receipt.
+  <!-- code: src/sandbox.ts#makeSandbox src/requests.ts#ReplayCommand src/run/execute.ts#runSession src/plugin.ts#readPlugins -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

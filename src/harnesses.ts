@@ -259,7 +259,7 @@ export const harnessSession = (
         ? yield* Effect.try(() => readPrices(s.prices)).pipe(Effect.orDie)
         : { table: {}, aliases: {} };
 
-      const open: Session['Service']['open'] = (spec, work) =>
+      const open: Session['Service']['open'] = (spec, work, command) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const harness = s.harnesses.find(h => h.name === spec.harness);
@@ -399,7 +399,8 @@ export const harnessSession = (
                   minutes: spec.minutes,
                   ...(spec.limits && { limits: spec.limits }),
                 },
-                work
+                work,
+                command
               )
               .pipe(
                 Stream.mapError(makeSessionStop),

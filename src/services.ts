@@ -2,7 +2,8 @@ import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
 import { makeRequestError, type RunCommandCall } from './command.ts';
-import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
+import { CheckLogin, type PluginRequest, RunCommand, ReplayCommand } from './requests.ts';
+import type { Rpc } from 'effect/rpc';
 import {
   type HarnessSettings,
   harnessChoice,
@@ -141,6 +142,8 @@ const pickRunner = async (name: string, config: string) => {
       (h: PluginHost): RunCommandCall =>
       (payload, signal) =>
         registry.openRequests('engine', h, signal).call(RunCommand, payload),
+    readOutput: (h: PluginHost) => (payload: Rpc.Payload<typeof ReplayCommand>, signal: AbortSignal) =>
+      registry.openRequests('engine', h, signal).call(ReplayCommand, payload),
     runner: (host: PluginHost & RunnerHost) => plugin(host).pipe(Effect.mapError(makeRequestError(`runner ${name}`))),
   };
 };
@@ -268,6 +271,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const sandbox = makeSandbox({
           openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
+          readOutput: found.readOutput({ data: s.data, env: s.pluginEnv }),
           runner: yield* Effect.orDie(found.runner(makeRunnerHost(s))),
         });
         const config = yield* readHarnessFile(s).pipe(

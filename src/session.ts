@@ -4,5 +4,11 @@ import type { Workspace } from './types.ts';
 
 export class Session extends Context.Service<
   Session,
-  { open: (spec: SessionSpec, work: Workspace) => Stream.Stream<SessionEvent, SessionStop, Scope.Scope> }
+  {
+    open: (
+      spec: SessionSpec,
+      work: Workspace,
+      command?: string
+    ) => Stream.Stream<SessionEvent, SessionStop, Scope.Scope>;
+  }
 >()('agentgraph/Session') {}

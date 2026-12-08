@@ -27,10 +27,11 @@ import {
   ReadCredential,
   type Requests,
   RunCommand,
+  ReplayCommand,
   runRequest,
 } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
-import { makeSharedRunner, runRunnerCommand } from './plugins/runners/serve.ts';
+import { makeSharedRunner, runRunnerCommand, readRunnerOutput } from './plugins/runners/serve.ts';
 import { readCredential } from './command.ts';
 import type { PageHost } from './page.ts';
 
@@ -63,6 +64,7 @@ export {
   readRequest,
   Refused,
   RunCommand,
+  ReplayCommand,
   type PluginRequest,
   type Requests,
   RunView,
@@ -117,7 +119,7 @@ export const readPlugins = async (
   list: readonly unknown[],
   settings?: Record<string, unknown>,
   {
-    picks = readPicks({}),
+    picks: selected = readPicks({}),
     dir = process.cwd(),
     launch = makeDockerArgs,
     stopMs = 3000,
@@ -130,6 +132,11 @@ export const readPlugins = async (
     data: string;
   }> = {}
 ) => {
+  if (Object.hasOwn(selected, ReplayCommand._tag) && selected[ReplayCommand._tag] !== selected[RunCommand._tag])
+    throw new Error('command.replay must use the command.run runner');
+  const picks = selected[RunCommand._tag]
+    ? { ...selected, [ReplayCommand._tag]: selected[RunCommand._tag]! }
+    : selected;
   const loaded = [...list];
   const opens = (p: unknown) => isRecord(p) && isRecord(p.handles) && OpenWorkspace._tag in p.handles;
   let automatic: unknown;
@@ -282,8 +289,10 @@ export const readPlugins = async (
     const hooked = hookKinds.flatMap(kind => (on[kind] ? [[kind, on[kind]]] : []));
     if (hooked.length > 0) hooks.push({ plugin: name, ...Object.fromEntries(hooked) });
     if (runner && plugin.handles?.[RunCommand._tag]) throw new Error(`plugin ${name} handles command.run twice`);
+    if (runner && plugin.handles?.[ReplayCommand._tag]) throw new Error(`plugin ${name} handles command.replay twice`);
     const handles: NonNullable<typeof PluginFile.Type.handles> = {
       ...(runner && makeHandler(RunCommand, runRunnerCommand)),
+      ...(runner && makeHandler(ReplayCommand, readRunnerOutput)),
       ...plugin.handles,
     };
     for (const request of Object.keys(handles)) if (Object.hasOwn(picks, request)) (offered[request] ??= []).push(name);

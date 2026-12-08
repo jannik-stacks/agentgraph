@@ -8,7 +8,8 @@ import { OpenCheckout, CloseCheckout } from './plugins/git/checkout/requests.ts'
 import { startHeartbeat } from './owner.ts';
 import { Store, StoreError } from './store.ts';
 import type { Graph } from './folder.ts';
-import { CloseWorkspace, OpenWorkspace, type PluginRequest } from './requests.ts';
+import { CloseWorkspace, OpenWorkspace, type PluginRequest, type RunCommand, type ReplayCommand } from './requests.ts';
+import { runRunnerCall } from './plugins/runners/serve.ts';
 import { type Checkout, type Workspace } from './types.ts';
 import { type SandboxCommand, type CommandExit, type SandboxError, makeInfraError } from './exec.ts';
 
@@ -33,7 +34,12 @@ export class Sandbox extends Context.Service<
   Sandbox,
   GitCalls &
     Pick<RunnerCheckout, 'tools'> & {
-      lines: (command: SandboxCommand, work?: Workspace) => ReturnType<RunnerCheckout['lines']>;
+      lines: (command: SandboxCommand, work?: Workspace, session?: string) => ReturnType<RunnerCheckout['lines']>;
+      readOutput?: (
+        work: Workspace,
+        session: string,
+        after: number
+      ) => Stream.Stream<Rpc.SuccessChunk<typeof ReplayCommand>, SandboxError, Scope.Scope>;
       replay?: (dir: string) => Effect.Effect<Replay | undefined, SandboxError>;
       open: (
         at: Omit<Rpc.Payload<typeof OpenWorkspace>, 'owner' | 'restore'>,
@@ -54,6 +60,7 @@ export class Sandbox extends Context.Service<
 export const makeSandbox = (o: {
   openRequests: (signal?: AbortSignal) => Pick<RequestHost, 'call'>;
   run: RunCommandCall;
+  readOutput?: (payload: Rpc.Payload<typeof ReplayCommand>, signal: AbortSignal) => Promise<unknown>;
   runner: SandboxRunner;
 }): Layer.Layer<Sandbox> => {
   const send = <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) =>
@@ -84,14 +91,25 @@ export const makeSandbox = (o: {
         Effect.mapError(() => makeInfraError(`${dir} is not a checkout of this sandbox`))
       );
 
-    const lines = (c: SandboxCommand, work?: Workspace) =>
+    const lines = (c: SandboxCommand, work?: Workspace, session?: string) =>
       Stream.unwrap(
         Effect.gen(function* () {
           if (!work) return yield* makeInfraError('the command has no live workspace receipt');
           const capability = (work as Effect.Success<ReturnType<typeof open>>)[authority];
           if (!capability || opened.get(work.dir) !== capability || c.dir !== work.dir)
             return yield* makeInfraError('the command has no live workspace receipt');
-          return readCommandLines(o.run, c);
+          return readCommandLines(
+            (payload, signal) =>
+              Promise.resolve(
+                runRunnerCall(
+                  capability,
+                  signal,
+                  () => o.run(payload, signal) as Promise<AsyncIterable<Rpc.SuccessChunk<typeof RunCommand>>>
+                )
+              ),
+            c,
+            session
+          );
         })
       );
 
@@ -133,6 +151,27 @@ export const makeSandbox = (o: {
           graph
         ),
       lines,
+      readOutput: (work, session, after) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const capability = (work as Effect.Success<ReturnType<typeof open>>)[authority];
+            if (!capability || opened.get(work.dir) !== capability || !o.readOutput)
+              return yield* makeInfraError('the runner cannot replay this workspace');
+            const controller = new AbortController();
+            yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+            return Stream.fromAsyncIterable(
+              runRunnerCall(
+                capability,
+                controller.signal,
+                () =>
+                  o.readOutput!({ dir: work.dir, session, after }, controller.signal) as Promise<
+                    AsyncIterable<Rpc.SuccessChunk<typeof ReplayCommand>>
+                  >
+              ),
+              makeRequestError('command.replay')
+            );
+          })
+        ),
       tools: dir =>
         Effect.flatMap(
           find(dir),
