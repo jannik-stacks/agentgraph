@@ -268,8 +268,8 @@ describe('outcome tools', () => {
       ],
     });
     expect((await takeOutcomeDrafts({ run: woken, frozen: [], to: 8 }, w.context)).plan).toEqual([
-      { proposal: { kind: 'comment', body: 'Done.' }, on: { issue: 8, under: 'r1' } },
-      { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, on: { issue: 8, under: 'r2' } },
+      { proposal: { kind: 'comment', body: 'Done.' }, on: { issue: 8, under: 'r1' }, answers: '8:r1' },
+      { proposal: { kind: 'comment', body: 'Fixed.', under: 'r2' }, on: { issue: 8, under: 'r2' }, answers: '8:r2' },
       { proposal: { kind: 'react' } },
     ]);
     const follow = { kind: 'issue', title: 'T', body: done, relation: 'follow-up', under: '8:e2' };

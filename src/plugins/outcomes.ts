@@ -276,9 +276,17 @@ const makePlan = (
   const writes = drafted.filter(p => !engineKinds.has(p.kind));
   const ordered = [...writes.filter(p => !('relation' in p)), ...writes.filter(p => 'relation' in p)];
   const placed = pickCommentPlaces(run, ordered, to, aside !== undefined);
+  const targets: Replies['replyTo'] = run.replyTo;
   const planned = ordered.map((p, i) => {
     const [issue, q] = placed[i]!;
-    const answered = aside === undefined ? undefined : findAnswered(run, 'under' in p ? p.under : undefined);
+    const answered =
+      aside === undefined
+        ? p.kind === 'comment'
+          ? targets?.find(
+              s => s.id !== undefined && s.issue === issue && s.under === ('under' in q ? q.under : undefined)
+            )
+          : undefined
+        : findAnswered(run, 'under' in p ? p.under : undefined);
     const on =
       p.kind === 'comment'
         ? { issue, ...('under' in q && q.under !== undefined && { under: q.under }) }
