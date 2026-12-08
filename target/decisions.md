@@ -812,13 +812,7 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **The situation.** Most runs belong to an issue, so their answer is posted there. Some runs have no issue: a nightly run started by a timer, for example. Its answer has nowhere to be posted.
 
-**Today.** A saved run may lack an issue, but `run.start` still requires a subject number, so runs without an issue do not happen yet. [src/record.ts:122](../src/record.ts#L122), [src/requests.ts:242](../src/requests.ts#L242)
-
-```ts
-export const RunRecord = Schema.Struct({ ...RunFields, subject: Schema.optionalKey(Subject) });
-export const isOnSubject = <R extends Pick<RunRecord, 'subject'>>(run: R): run is R & Pick<Run, 'subject'> =>
-  run.subject !== undefined;
-```
+**Built on the integration branch.** Runs without a source can start, be discovered and be inspected through the plain-folder CLI. Archive recovery also handles source-free runs. The previous failure set passed at `0511c8f8`; its full check is running. Source-free restart recovery is a separate queued change, and this work does not yet prove every result-delivery path.
 
 **Example.** A schedule plugin starts a nightly test run, `nightly-07`. It ends with "Tests passed". There is no issue, so nothing is posted. The text is the run's result: Studio shows it, `agi show nightly-07` prints it, and the schedule plugin can read it from the run's history.
 
