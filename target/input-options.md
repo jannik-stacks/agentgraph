@@ -1,4 +1,6 @@
-# D2 / D46 / D48. How should a workflow answer while work continues?
+# D57 / D58. Workspaces and conversations
+
+[D57](decisions.md#d57) covers workspace selection, files and access policy. [D58](decisions.md#d58) compares conversation ownership, reuse and branching. Queueing and steering decide delivery; they do not select a workspace or imply a conversation fork. These are independent choices.
 
 **Design review for rating. All four alternatives and their YAML are proposals. No option is selected.** The choice is who owns a second conversation when a person asks a question mid-run. Each design lets workflows name the same workspace and lets a receiving plugin choose among several kinds of input. Decide separately whether an answer can use tools, edit files, outlive the main run, or return context to it.
 
@@ -22,13 +24,13 @@ instance + work owner + opaque work identity + workspace name
                  parent continues     fork at M
 ~~~
 
-The YAML keys in these examples are illustrative configuration fields for selecting workflows, workspaces and conversation modes; final field names are not chosen. They are distinct from receipt keys for retry identity. Continuing a session contributes to its main history. A side branch leaves the parent unchanged unless its result is explicitly returned or promoted. Retaining or discarding that branch is separate from workspace files: discarding conversation context does not roll back file changes.
+In these examples, `callerThread` is source-private routing: the source maps its external thread to an opaque engine session or run handle. The YAML keys in these examples are illustrative configuration fields for selecting workflows, workspaces and conversation modes; final field names are not chosen. They are distinct from receipt keys for retry identity. Continuing a session contributes to its main history. A side branch leaves the parent unchanged unless its result is explicitly returned or promoted. Retaining or discarding that branch is separate from workspace files: discarding conversation context does not roll back file changes.
 
 ### Contracts shared by all four options
 
 **File identity.** Resolve YAML such as `workspace: repair` against the full identity in the chart. The authorized opaque work handle includes the source account or repository binding that issued the work identity; a plugin name and item number alone are insufficient. Two owners’ item 7s resolve separately. A source-free start allocates a work identity and explicitly passes its handle to related runs. A workspace selects files, a session selects conversation history, a run pins a workflow execution, and a container supplies an execution environment. Each can have a different lifetime.
 
-**What concurrent readers see.** A BTW question uses a captured conversation prefix, zero tools and no workspace mount. A durable responder that needs files defaults to an enforced read-only mount. A live read can see an edit in progress. For a reproducible check or answer, request an immutable file revision or hold the writer out for the whole read. Shared writes require one fenced writer lease across runs and containers. For independent writes, request a runner-supported isolated snapshot at a specified **file** checkpoint. A conversation fork alone leaves files where they are. Git is optional. Returning a patch or answer is explicit, and applying it requires a new authorized write or input on the parent. There is no automatic Git merge or transcript rewrite.
+**What concurrent readers see.** One candidate policy gives a BTW question a captured conversation prefix, zero tools and no workspace mount, and gives a durable responder an enforced read-only mount. These access defaults remain open under D57. A live read can see an edit in progress. For a reproducible check or answer, request an immutable file revision or hold the writer out for the whole read. Shared writes require one fenced writer lease across runs and containers. For independent writes, request a runner-supported isolated snapshot at a specified **file** checkpoint. A conversation fork alone leaves files where they are. Git is optional. Returning a patch or answer is explicit, and applying it requires a new authorized write or input on the parent. There is no automatic Git merge or transcript rewrite.
 
 **Handoff and recovery.** The opener retains the workspace identity, provider and last durable revision. Before releasing a writer, quiesce commands, flush or sync back changes and persist the provider’s exact revision receipt. The next opener fences the old writer by actually stopping or quiescing its process, then remounts or transfers that revision before executing. A provider that cannot enforce this refuses shared writes. A surviving local directory may suffice if the provider can verify it. Missing snapshots, ambiguous sync or an unenforceable read-only mount block the requested operation with a reason. A YAML flag alone cannot protect files.
 
@@ -56,7 +58,7 @@ sessions:
   fork: { from: selectedMessage, files: shared }
 ~~~
 
-“Why this check?” gets an immediate context-only answer. “Keep discussing it here” opens a durable run-owned session keyed by an opaque caller thread token. It can read files while the implementation continues. “Explore from before validation” creates another session from the chosen message. Editing shared files waits for the writer lease.
+“Why this check?” gets an immediate context-only answer. “Keep discussing it here” opens a durable run-owned session. The source privately maps its thread to an opaque session handle. It can read files while the implementation continues. “Explore from before validation” creates another session from the chosen message. Editing shared files waits for the writer lease.
 
 Reuse the run ledger, pinned graph, session opener and existing aside admission. The engine gains per-session scheduling, cancellation and result correlation within one run. The plugin maps destinations and posts replies. The runner enforces mounts and leases. This is the shortest path to one operator timeline, but a check, wait and concurrent answer must settle independently against the same run record.
 
@@ -80,7 +82,7 @@ steps:
   reply: { agent: reviewer }
 ~~~
 
-A reviewer’s first discussion starts an answer run with the originating work handle and read-only files. A second comment in that thread queues on that answer run. Another thread can answer concurrently. The ephemeral question uses one admitted tool-free turn. An exploration starts a linked run with the selected conversation checkpoint and a separately selected file revision.
+A reviewer’s first discussion can start an answer run with the originating work handle and, under a read-only policy, read-only files. A second comment in that thread queues on that answer run. Another thread can answer concurrently. The ephemeral question uses one admitted tool-free turn. An exploration starts a linked run with the selected conversation checkpoint and a separately selected file revision.
 
 Reuse run start, input, wait, cancel and pinned workflow loading. Start the answer run idempotently with the same scoped work handle and shared limits. The source plugin stores the external thread, originating run and opaque answer-run key together, and owns related-run mapping, results and cleanup. The engine owns each run lifecycle and admission. Omit D45’s `parent` field: D45 validates a waiting parent and wakes it on completion. The originating workflow continues independently. Making this link an engine-owned parent relationship would reopen D45. The runner enforces access and snapshot support. Ordinary responders bring ordinary run visibility and some extra records. Use the existing workflow executor for both plain and Git-backed work. Extending the separate plain driver into another response runtime would erase this option’s simplicity advantage.
 

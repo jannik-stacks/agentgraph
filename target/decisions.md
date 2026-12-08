@@ -14,7 +14,36 @@ Every section starts with a status:
 
 <a id="d57"></a>
 
-### D57. How should conversations share work while a workflow runs?
+### D57. How should workflows select and share workspace files?
+
+**Status.** Your call. Workspace selection and sharing are independent of session reuse or forking in [D58](#d58). The examples are illustrative, not final configuration names.
+
+A workspace identifies files and their provider; a container supplies an environment to use them. A workflow could select a named workspace, request a separate snapshot, or use its own files. Related runs sharing files need an authorized opaque work handle scoped to the instance and the source's account or repository binding. A plugin name and item number alone do not establish that authority. The provider owns opening, durable revisions, transfer and cleanup; lifetime and sharing policy remain to be chosen.
+
+```yaml
+workspace:
+  name: repair
+  access: readonly
+```
+
+Concurrent access must be enforceable. A read-only operation needs an actual read-only mount. A reproducible read needs an immutable file revision or a writer held out. Shared writes require fencing that actually stops or quiesces the old writer; a provider that cannot enforce this must refuse shared writes. A separate snapshot needs provider support. The current opener uses a per-run directory and a whole-open lease, so named sharing and short writer leases are not built.
+
+| Files | Conversation | Result |
+| --- | --- | --- |
+| Shared workspace | Separate session | Same files, separate history. |
+| Separate snapshot | Continued session | Separate files, continued history. |
+| Shared workspace | Side branch | Separate context, shared files under the access policy. |
+| Separate snapshot | Side branch | Separate context and files. |
+
+A conversation fork does not make a file snapshot; shared files do not imply shared context. Discarding ephemeral context does not roll back file changes. [The detailed comparison](input-options.md) discusses provider and recovery constraints.
+
+**Your call.** Choose how workflows select workspaces, when files are shared or copied, who owns their lifetime, and the default read and write policies.
+
+---
+
+<a id="d58"></a>
+
+### D58. How should conversations continue or branch?
 
 **Status.** Your call. All four options are proposals; none is selected. [The detailed comparison](input-options.md) covers recovery, harness forks, workspace access and examples.
 
@@ -24,12 +53,11 @@ The YAML keys below are illustrative configuration fields for selecting a workfl
 
 Continuing an existing session adds to its main history. A side branch leaves its parent unchanged unless its result is explicitly returned or promoted. Keeping or discarding a branch is separate from workspace files: discarding conversation context does not undo file changes.
 
-A **workspace** names files. A **session** holds conversation history. A **run** executes a pinned workflow. A **container** is an execution environment. Related runs can use the same workspace only through an authorized opaque work handle scoped to the instance and the source's account or repository binding. The source keeps external thread identities and maps them to opaque conversation or run keys; the engine does not need those identities.
+A **session** holds conversation history. A **run** executes a pinned workflow. The source keeps external thread identities and maps them to opaque conversation or run keys; the engine does not need those identities. Workspace selection is a separate choice in [D57](#d57).
 
 **A. Several sessions on one run.** The run owns each discussion and presents one timeline. Independent scheduling, cancellation and recovery must be added within the run.
 
 ```yaml
-workspace: repair
 on:
   comment:
     update: queue
@@ -40,7 +68,6 @@ on:
 **B. Linked answer workflows.** A discussion starts an ordinary answer run, reused for that source thread. Each answer has its own lifecycle and can be inspected or cancelled separately.
 
 ```yaml
-workspace: repair
 on:
   comment:
     update: queue
@@ -53,18 +80,16 @@ Here `callerThread` is source-plugin routing, not an external ID passed into the
 **C. Addressable conversation tree.** A person chooses a retained message and creates a branch from that point. This supports richer navigation, at the cost of retaining and indexing history and supporting that checkpoint in each harness.
 
 ```yaml
-workspace: repair
 on:
   comment:
     update: { queue: current }
     question: { btw: selectedMessage }
-    explore: { fork: selectedMessage, files: snapshot }
+    explore: { fork: selectedMessage }
 ```
 
 **D. Plugin-owned conversations.** The receiving plugin chooses an opaque conversation and asks the engine for an admitted turn. Plugins gain control over continuity, but must own more ordering and recovery work.
 
 ```yaml
-workspace: repair
 on:
   comment:
     update: { input: queue }
@@ -74,11 +99,9 @@ on:
 
 All options can support queueing, steering, a tool-free ephemeral question, a durable thread and a fork where the relevant harness supports them. The adapter may use a native fork command or clone supported session data with a fresh native identity. It owns provider-specific details and must preserve the parent, working directory and compaction boundaries without replaying past tool calls. The engine records generic lineage and the checkpoint. A changed ID alone is not proof of a fork. Cross-harness seeding and unsupported checkpoints must be visible to the caller.
 
-Concurrent file access needs an enforceable policy. A read-only answer needs a real read-only mount; a reproducible view needs a file revision or a writer held out. Shared writes require fencing that actually stops or quiesces the old writer. A provider that cannot enforce this must refuse shared writes. An isolated exploration needs a separate file snapshot; forking a conversation does not create one.
-
 Each turn still checks current credentials, admission and measured usage, even when its workflow is pinned. Concurrent turns and delayed measurements can exceed a limit. No spend reservation mechanism is assumed. The source reconciles external posts after lost receipts before retrying.
 
-**Today.** Ordinary source comments still use `run.tell`. Keyed `run.input` queues text, wakes work and can report queued, delivered or refused; delivered does not mean answered. Live steering is not implemented. The current workspace opener uses a per-run directory and a whole-open lease, so shared workspaces and fenced short writer leases are proposals. Claude, Pi and OpenCode expose some fork support; the current Codex adapter does not honor `spec.fork`.
+**Today.** Ordinary source comments still use `run.tell`. Keyed `run.input` queues text, wakes work and can report queued, delivered or refused; delivered does not mean answered. Live steering is not implemented. Claude, Pi and OpenCode expose some fork support; the current Codex adapter does not honor `spec.fork`.
 
 **Recommendation.** B first: reuse ordinary workflow runs for durable answers, then add tool-free side questions and harness-supported forks. A keeps one timeline, C offers the deepest history navigation, and D gives plugins the most control.
 
@@ -110,7 +133,7 @@ Each turn still checks current credentials, admission and measured usage, even w
 
 ### D2. Who decides what a plain comment does?
 
-[D57](#d57) compares the pending choices for shared workspaces and conversation routing.
+[D58](#d58) compares the pending conversation routing choices.
 
 **Status.** Decided by you: the plugin that receives the comment decides.
 
@@ -571,6 +594,8 @@ The second part of the snippet names a proposed record, not current code. A key 
 
 ### D10. Must a workspace be a git checkout?
 
+[D57](#d57) covers workspace selection and sharing.
+
 **Status.** Decided by you: no. The engine works with a workspace; Git is optional and its state belongs to a plugin. Your approval is conditional on checking the seams below. The target runner sketch supports this direction, but the complete workflows are not implemented or proved yet.
 
 **The situation.** Most coding runs use Git, but a workflow may process plain files or use another version-control system. The engine needs somewhere to execute work and a way to recover it. Neither requirement gives it a reason to interpret branches, commits or publishing.
@@ -837,6 +862,8 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 ### D40. Who makes sure a command really runs without network or read-only?
 
+[D57](#d57) covers workspace selection and sharing policies.
+
 **Status.** Decided direction: a runner must apply requested limits or refuse with a reason, and workspace identity must support movement between providers. The engine stays runner-neutral. Exact syntax and the transfer/recovery contract remain open.
 
 Use one workflow default container for harnesses, checks and commands, with optional stricter per-command constraints. Make workspace sharing explicit: a shared mount exposes the same files, and writable shared files are not isolation. No common files are copied implicitly.
@@ -1100,7 +1127,7 @@ Here `issue` is a GitHub plugin's private display key. Engine behavior never rea
 
 ### D46. What is the request that sends text to a run called?
 
-[D57](#d57) compares the pending delivery modes and conversation ownership.
+[D58](#d58) compares the pending delivery modes and conversation ownership.
 
 **Status.** Decided: call it `run.input`. It accepts text for an active or waiting run; it is not limited to answering a human question.
 
@@ -1269,7 +1296,7 @@ Keep `key` for caller-supplied reconciliation and idempotency, much like a React
 
 ### D48. Someone comments after the work is done. Who answers?
 
-[D57](#d57) compares late answers alongside other conversation modes.
+[D58](#d58) compares late answers alongside other conversation modes.
 
 **Status.** Your call.
 
