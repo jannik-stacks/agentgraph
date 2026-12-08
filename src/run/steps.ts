@@ -28,6 +28,7 @@ import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
+import { runStepChecks } from './check.ts';
 
 const driveSteps = (
   w: Workflow,
@@ -169,13 +170,10 @@ const driveSteps = (
             if (
               w.branch !== undefined ||
               w.base !== undefined ||
-              w.checks.length ||
-              w.steps.some(
-                step => 'agent' in step.does || step.checks.length || ('run' in step.does && step.does.tools.length)
-              )
+              w.steps.some(step => 'agent' in step.does || ('run' in step.does && step.does.tools.length))
             )
               return yield* makeInfraError(
-                'plain workflows currently support script and wait steps without Git settings, checks or tools'
+                'plain workflows currently support script and wait steps without Git settings or tools'
               );
             const work = yield* sandbox.open({ run: current.id }, graph);
             current = (yield* store.getRecord(current.id)) ?? current;
@@ -211,9 +209,23 @@ const driveSteps = (
                 makeRunGraph(graph, current),
                 work
               );
-              const outcome: Outcome = result.pass
-                ? { kind: 'pass', reported: { [step.name]: reply } }
-                : { kind: 'failed', checks: [result], proposals: [], problems: [] };
+              const checked = result.pass
+                ? yield* runStepChecks(
+                    step,
+                    {
+                      ...work,
+                      run: current.id,
+                      context: formatParagraphs([current.title, current.body]),
+                      reply,
+                      answers: current.answers,
+                    },
+                    makeRunGraph(graph, current)
+                  )
+                : { outcome: { kind: 'failed' as const, checks: [result], proposals: [], problems: [] } };
+              const outcome: Outcome =
+                checked.outcome.kind === 'pass'
+                  ? { ...checked.outcome, reported: { [step.name]: reply } }
+                  : checked.outcome;
               return { run: current, outcome };
             });
         if (prepared.kind === 'git' && !('saved' in tried))
@@ -306,10 +318,11 @@ const driveSteps = (
   }).pipe(
     Effect.scoped,
     Effect.flatMap(result =>
-      result.drove && isOnSubject(result.run) && result.run.pendingChecks
+      result.drove && result.run.pendingChecks
         ? Effect.map(
-            runSessionEffect(runSubjectEffect(runEndChecks(graph, result.run.id))).pipe(
-              Effect.mapError(cause => (cause._tag === 'StoreError' ? cause : new StoreError({ path: run.id, cause })))
+            Effect.andThen(
+              runEndChecks(graph, result.run.id),
+              Effect.flatMap(Store, store => store.getRecord(result.run.id))
             ),
             ended => ({
               ...result,

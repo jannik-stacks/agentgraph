@@ -79,6 +79,7 @@ export const scanStoredRuns = (graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
     for (const parent of (yield* store.listRecords()).filter(run => !run.subject && !run.archived)) {
+      if (parent.pendingChecks?.length || parent.checkRequest) yield* runEndChecks(graph, parent.id);
       const restart = findUntakenCalls(yield* Stream.runCollect(store.read(parent.id))).find(
         call => call.verb === 'restart'
       );

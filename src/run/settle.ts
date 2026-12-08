@@ -10,17 +10,17 @@ import { Effect, Stream } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import { isRunDone, isHumanWaitStep, transition } from '../workflow.ts';
 import { isParked, verbTable } from '../verbs.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import { type Graph } from '../folder.ts';
 import type { Draft, Push } from '../proposal.ts';
 import { getSha } from '../hash.ts';
 import { type Applied, readIssueNumber } from '../event.ts';
-import type { Services } from './execute.ts';
 import { runPendingChecks } from './check.ts';
 import { getReplyKey, findUnansweredCalls, runSessionHooks } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isOnSubject, type Run, type RunRecord, type Write } from '../record.ts';
 import type { Checkout } from '../types.ts';
+import type { Sandbox } from '../sandbox.ts';
 import { makeOutcomeLine } from '../trace.ts';
 
 export const useRunLink =
@@ -32,7 +32,7 @@ export const useRunLink =
         : { run: run.id, step: run.step, ...(session && { session }) }
     );
 
-export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | undefined, StoreError, Services> =>
+export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | undefined, StoreError, Sandbox | Store> =>
   Effect.gen(function* () {
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
@@ -40,10 +40,12 @@ export const runEndChecks = (graph: Graph, id: string): Effect.Effect<Run | unde
     if (!ended || (!ended.pendingChecks?.length && !ended.checkRequest))
       return ended && isOnSubject(ended) ? ended : undefined;
     const { run, graph: saved } = yield* runPendingChecks(graph, ended);
-    if (!isOnSubject(run)) return;
-    if (ended.checkRequest) return run;
-    return saved.workflows[run.workflow] ? yield* writeRun(saved, run, true) : run;
-  }).pipe(Effect.scoped);
+    const completed = !ended.checkRequest && saved.workflows[run.workflow] ? yield* writeRun(saved, run, true) : run;
+    return isOnSubject(completed) ? completed : undefined;
+  }).pipe(
+    Effect.scoped,
+    Effect.mapError(cause => (cause._tag === 'StoreError' ? cause : new StoreError({ path: id, cause })))
+  );
 
 const formatShown = (r: RunRecord) => JSON.stringify([r.status, r.step, r.waiting, r.reason]);
 

@@ -1,3 +1,4 @@
+import { addTestHook } from './fixtures.ts';
 import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,6 +19,7 @@ import { callAs, tmp } from './kit.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { scanStoredRuns } from '../src/run/scan.ts';
 import { runSteps } from '../src/run/steps.ts';
+import type { Check } from '../src/schemas.ts';
 import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
@@ -43,11 +45,26 @@ const setup = async () => {
     Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(fileStore(data), sandbox))));
   const record: RunRecord = { ...Struct.omit(fresh(), ['subject']), id: 'plain:alpha', definition: graph.definition! };
   await run(Effect.flatMap(Store, store => store.put(record)));
-  const load = async (steps: Record<string, typeof StepFile.Type>) => {
+  const load = async (
+    steps: Record<string, typeof StepFile.Type>,
+    checks: Record<string, Partial<Check>> = {},
+    ending: string[] = []
+  ) => {
     const dir = join(data, 'workflow');
     mkdirSync(join(dir, 'workflows'), { recursive: true });
     writeFileSync(join(dir, 'settings.yaml'), '{}');
-    writeFileSync(join(dir, 'workflows', 'plain.md'), `---\n${JSON.stringify({ on: {}, steps })}\n---\n`);
+    writeFileSync(
+      join(dir, 'workflows', 'plain.md'),
+      `---\n${JSON.stringify({ on: {}, steps, checks: ending })}\n---\n`
+    );
+    if (Object.keys(checks).length)
+      writeFileSync(
+        join(dir, 'workflows', 'checkable.md'),
+        `---\n${JSON.stringify({ on: {}, steps: { inspect: { run: 'true', checks: Object.keys(checks) } } })}\n---\n`
+      );
+    mkdirSync(join(dir, 'checks'), { recursive: true });
+    for (const [name, check] of Object.entries(checks))
+      writeFileSync(join(dir, 'checks', `${name}.md`), `---\n${JSON.stringify(check)}\n---\n`);
     return Effect.runPromise(loadGraph(dir, graph.harnesses, undefined, [], undefined, registry));
   };
   return { data, registry, call, run, record, load, commands, graph: { ...graph, registry } };
@@ -80,6 +97,133 @@ describe('plain workspaces', () => {
     );
     expect(result.output).toMatchObject({ code: 0, output: 'plain\n' });
     expect(readFileSync(join(result.work.dir, 'result.txt'), 'utf8')).toBe('plain');
+  });
+
+  it.each([
+    { code: 0, status: 'done' },
+    { code: 1, status: 'waiting' },
+  ])('runs plain script checks with exit $code through the shared driver', async ({ code, status }) => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf written > result.txt', checks: ['verify'], tries: 1 } },
+      { verify: { run: `test "$(cat result.txt)" = written; exit ${code}`, mode: 'block' } }
+    );
+    const record = { ...test.record, workflow: 'plain', step: 'write', definition: configured.definition! };
+    await test.run(Effect.flatMap(Store, store => store.put(record)));
+    const result = await test.run(runSteps(configured.workflows.plain!, record, configured));
+    expect(result.run.status).toBe(status);
+    expect(await test.run(Effect.flatMap(Store, store => store.readChecks(record.id)))).toMatchObject([
+      { check: { pass: true } },
+      { check: { check: 'verify', pass: code === 0 } },
+    ]);
+    expect(result.run).not.toHaveProperty('subject');
+  });
+
+  it('runs workflow end checks against the retained plain files', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf written > result.txt' } },
+      { verify: { run: 'cat result.txt', mode: 'warn' } },
+      ['verify']
+    );
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-end',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(ended).toMatchObject({ status: 'done' });
+    expect(ended).not.toHaveProperty('pendingChecks');
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)))).filter(
+        entry => entry.check.check === 'verify'
+      )
+    ).toMatchObject([{ check: { pass: true } }]);
+    expect(test.commands.filter(command => command.args.includes('cat result.txt'))).toMatchObject([
+      { readonly: true },
+    ]);
+  });
+
+  it('recovers accepted plain file checks after saved acceptance and saved result interruptions', async () => {
+    const test = await setup();
+    const published: string[] = [];
+    let unavailable = true;
+    const configured = addTestHook(
+      await test.load(
+        { write: { run: 'printf written > result.txt' } },
+        { verify: { run: 'cat result.txt', mode: 'warn' } }
+      ),
+      {
+        name: 'notices',
+        on: {
+          status: ({ run }: { run: RunRecord }) => {
+            if (run.checkRequest && !run.pendingChecks?.length) {
+              published.push(run.id);
+              if (unavailable) throw new Error('status unavailable');
+            }
+          },
+        },
+      }
+    );
+    const call = {
+      id: 'plain-start',
+      at: new Date().toISOString(),
+      source: { origin: 'cli', actor: 'human', trusted: true },
+      verb: 'start' as const,
+      workflow: 'plain',
+      input: {},
+    };
+    const [ended] = await test.run(runInstruction(configured, call));
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    const checks = { kind: 'check' as const, checks: ['verify'] };
+    await expect(
+      test.run(
+        runInstruction(configured, checks).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: next =>
+              Effect.andThen(store.put(next), next.checkRequest ? Effect.die('after accepted checks') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('after accepted checks');
+    await expect(
+      test.run(
+        scanStoredRuns(configured).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            addChecks: (id, ...entries) =>
+              Effect.andThen(
+                store.addChecks(id, ...entries),
+                entries.some(entry => entry.check.check === 'verify') ? Effect.die('after saved check') : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved check');
+    await test.run(scanStoredRuns(configured));
+    expect((await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id))))?.checkRequest).toBeDefined();
+    unavailable = false;
+    await test.run(scanStoredRuns(configured));
+    expect(published).toEqual([ended!.id, ended!.id]);
+    await test.run(runInstruction(configured, checks));
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id)));
+    expect(saved).toMatchObject({ status: 'done' });
+    expect(saved).not.toHaveProperty('pendingChecks');
+    expect(saved).not.toHaveProperty('checkRequest');
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)))).filter(
+        entry => entry.check.check === 'verify'
+      )
+    ).toMatchObject([{ later: true, check: { pass: true } }]);
+    expect(test.commands.filter(command => command.args.includes('cat result.txt'))).toMatchObject([
+      { readonly: true },
+    ]);
+    expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
   });
 
   it('drives a script into a human wait without a source or harness service', async () => {

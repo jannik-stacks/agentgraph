@@ -14,6 +14,12 @@ it('starts, answers, explicitly moves and shows plain-folder runs across process
   const bin = join(root, 'bin');
   const gitCalls = join(root, 'git-calls');
   mkdirSync(join(graph, 'workflows'), { recursive: true });
+  mkdirSync(join(graph, 'checks'));
+  writeFileSync(join(graph, 'checks', 'inspect.md'), '---\nrun: cat result.txt\nmode: warn\n---\n');
+  writeFileSync(
+    join(graph, 'workflows', 'checkable.md'),
+    `---\n${JSON.stringify({ on: {}, steps: { inspect: { run: 'true', checks: ['inspect'] } } })}\n---\n`
+  );
   mkdirSync(bin);
   writeFileSync(join(bin, 'git'), '#!/bin/sh\nprintf called >> "$AGENTGRAPH_TEST_GIT"\nexit 99\n', { mode: 0o755 });
   writeFileSync(join(graph, 'settings.yaml'), '{}');
@@ -83,6 +89,14 @@ export default { harnesses: [], plugins: [workspace, makePlainRunner(), observer
   expect(command('move', first!.id, 'pass')).toContain('Finished old');
   expect(readFileSync(join(first!.workspace!.dir, 'result.txt'), 'utf8')).toBe('old-startold-finish');
   expect(command('show', first!.id)).toContain('Keep reviewing.');
+  expect(command('check', 'inspect', '--runs', '--workflow', 'plain')).toContain(first!.id);
+  command('check', 'inspect', '--runs', '--workflow', 'plain');
+  const checked = await Effect.runPromise(
+    Effect.flatMap(Store, store => store.readChecks(first!.id)).pipe(Effect.provide(fileStore(data)))
+  );
+  expect(checked.filter(entry => entry.check.check === 'inspect')).toMatchObject([
+    { later: true, check: { pass: true } },
+  ]);
   expect(command('restart', first!.id)).toContain('review waiting');
   const restarted = (await records()).find(run => run.parent === first!.id)!;
   expect(readFileSync(join(restarted.workspace!.dir, 'result.txt'), 'utf8')).toBe('old-start');

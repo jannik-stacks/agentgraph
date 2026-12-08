@@ -23,7 +23,7 @@ import { formatRedactedText, formatSqueezed } from '../context.ts';
 import { type Trace } from '../record.ts';
 import { type Checkout } from '../types.ts';
 import { type SessionSpec, SessionStop } from '../schemas.ts';
-import { type SandboxError } from '../exec.ts';
+import { type SandboxError, type SandboxCommand } from '../exec.ts';
 
 export type Services = Subjects | Store | Session | Sandbox;
 
@@ -59,11 +59,13 @@ export const runShell = (
   dir: string,
   env: Record<string, string>,
   network: 'none' | 'proxy' = 'none',
-  mcp?: { url: string; secret: string; host: string }
+  mcp?: { url: string; secret: string; host: string },
+  options: Pick<SandboxCommand, 'readonly'> = {}
 ) =>
   Effect.flatMap(Sandbox, s =>
     Effect.scoped(
       s.exec({
+        ...options,
         limits: graph.limits,
         cmd: 'sh',
         args: ['-c', script],

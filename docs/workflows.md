@@ -176,7 +176,7 @@ on: { schedule: { every: 48h, issue: 12 } }
 
 The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin.
 It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
-path as Git-backed scripts. Plain execution currently refuses agents, checks, custom tools and workflow Git settings.
+path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. It currently refuses agents, check fan-out, custom tools and workflow Git settings.
 The public start command accepts an omitted subject, and stored-run discovery drives accepted source-free work. The [plain-folder CLI](local.md#plain-workflows) uses these same start and discovery paths. Queued input does not imply passing a human gate;
 a workflow or plugin must resolve that outcome.
 <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
@@ -206,3 +206,10 @@ A changed step under the same restart key is refused. Adopting a newer definitio
 External script effects can repeat after interruption within a step; scripts that change other systems must tolerate
 reruns. This recovery boundary prevents duplicate child runs and saved input, without promising exactly-once external effects.
 <!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns src/run/start.ts#startRecordRun -->
+
+Plain script checks use the same pass, block, stop and informational results as Git-backed checks. End checks reopen the
+saved workspace through its recorded owner and ask the runner to make check commands read-only; they do not create a
+Git snapshot or run setup again. Manual `check --runs` uses the saved workflow and existing pending-check checkpoints.
+Recovery after acceptance retries unfinished checks; recovery after a saved result drains its checkpoint without
+executing or saving that result twice. External effects before a result is saved can repeat, so checks must tolerate reruns.
+<!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runLaterChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->

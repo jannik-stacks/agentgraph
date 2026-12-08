@@ -303,7 +303,7 @@ const commandEnv = {
   ...(values.config !== undefined && { AGENTGRAPH_CONFIG: resolve(values.config) }),
 };
 const named = values.instance ?? [];
-if (values.dir && !named.length && !values.repo && verb !== 'check') {
+if (values.dir && !named.length && !values.repo && (verb !== 'check' || values.runs)) {
   const plain = await readInstanceEnv(undefined, makeHarnessChoice(values.provider), {}, commandEnv);
   if (!plain.settings.tracker) {
     instruction = needsInstruction ? instructed(true) : undefined;
@@ -384,7 +384,8 @@ if (!i) {
 }
 
 async function runPlainFolder(dir: string, scope: InstanceEnv) {
-  if (!['start', 'show', 'loop', ...callVerbs].includes(verb)) fail(`${verb} is not supported without a source`);
+  if (!['start', 'show', 'loop', 'check', ...callVerbs].includes(verb))
+    fail(`${verb} is not supported without a source`);
   if (values.base !== undefined || values['read-only']) fail('plain folders do not support --base or --read-only');
   if (values.detach || (verb === 'loop' && rest.length))
     fail('source-free loops currently run in the foreground; use --once or Ctrl-C');

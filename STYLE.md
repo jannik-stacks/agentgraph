@@ -204,8 +204,7 @@ one without that check.
   The existing driver selects plain or Git preparation and uses one script executor and transition loop.
   Script steps apply their CPU and memory limits at the shared runner boundary.
   Admission and status hooks accept records without a subject; source-backed hooks retain their binding.
-  Follow up by folding the remaining Git preparation into its owning plugin and widening check execution
-  through the common workspace shape, replacing the older checkout-only path as each capability lands.
+  Follow up by folding the remaining Git preparation into its owning plugin and giving agent and fan-out checks explicit workspace capabilities instead of requiring a checkout.
   <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/requests.ts#RunRecordView src/subjects.ts#runSubjectEffect -->
 
 - **Durable input delivery raises the engine ceiling by 26 lines:**
@@ -235,6 +234,13 @@ one without that check.
   store or state schema is introduced.
   Follow up by reading restart calls through existing trace tail offsets when long-history profiling warrants it.
   <!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns -->
+
+- **Plain script checks add 58 engine lines:**
+  Step and end checks share their existing result executor with plain workspaces. End checks reopen the saved owner
+  and ask the runner for read-only commands; accepted manual checks retain their checkpoints through status publication.
+  The existing check selector serves both source-bound and independent runs. Follow up by expressing agent and fan-out
+  workspace requirements as capabilities, replacing their current checkout-only refusal.
+  <!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
 
 ## Commits
 

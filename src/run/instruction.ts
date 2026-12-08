@@ -1,7 +1,7 @@
 import { getSha } from '../hash.ts';
 import { runStoredRestart } from './restart.ts';
 import type { Sandbox } from '../sandbox.ts';
-import { Effect, Schedule, type Semaphore, Stream } from 'effect';
+import { Effect, Option, Schedule, type Semaphore, Stream } from 'effect';
 import { makeOpenListing, runSubjectEffect, Subjects, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
@@ -165,6 +165,24 @@ const findAcceptedRun = (call: VerbCall) =>
     return undefined;
   });
 
+const runStoredChecks = (graph: Graph, call: Extract<Instruction, { kind: 'check' }>, owner?: string) =>
+  Effect.gen(function* () {
+    const { checks, kind: _kind, issue, ...where } = call;
+    const unknown = checks.filter(name => !(name in graph.checks));
+    if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
+    const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
+      r =>
+        (!r.subject || r.subject.plugin === owner) &&
+        isRunDone(r) &&
+        (issue === undefined || isRunOn(r, issue)) &&
+        !r.archived
+    );
+    const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
+      concurrency: graph.limits.parallel,
+    });
+    return runs.filter(r => r !== undefined);
+  });
+
 const dispatchInstruction = (
   configured: Graph,
   call: Instruction,
@@ -182,23 +200,7 @@ const dispatchInstruction = (
         ? yield* Effect.flatMap(Store, store => store.get(call.run!))
         : undefined;
     const graph = prior ? yield* readRunGraph(configured, prior) : configured;
-    if (!('verb' in call)) {
-      const { checks, kind: _kind, issue, ...where } = call;
-      const unknown = checks.filter(name => !(name in graph.checks));
-      if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
-      const owner = (yield* Subjects).tracker.plugin;
-      const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
-        r =>
-          (!r.subject || r.subject.plugin === owner) &&
-          isRunDone(r) &&
-          (issue === undefined || isRunOn(r, issue)) &&
-          !r.archived
-      );
-      const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
-        concurrency: graph.limits.parallel,
-      });
-      return runs.filter(r => r !== undefined);
-    }
+    if (!('verb' in call)) return yield* runStoredChecks(graph, call, (yield* Subjects).tracker.plugin);
     if (!call.source.trusted) return yield* refuse(`${call.source.actor} may not ${call.verb}`);
     if (call.run && (yield* Effect.flatMap(Store, store => store.getRecord(call.run!)))?.checkRequest)
       return yield* refuse(`run ${call.run} is finishing accepted checks`, true);
@@ -344,6 +346,10 @@ const runRecordInstruction = (
 export const runInstruction = (...args: Parameters<typeof runSubjectInstruction>) =>
   Effect.gen(function* () {
     const [graph, call, queue] = args;
+    if (!('verb' in call)) {
+      const source = yield* Effect.serviceOption(Subjects);
+      return yield* runStoredChecks(graph, call, Option.isSome(source) ? source.value.tracker.plugin : undefined);
+    }
     const run =
       'verb' in call && call.run !== undefined
         ? yield* Effect.flatMap(Store, store => store.getRecord(call.run!))
