@@ -149,8 +149,10 @@ export function getCallOutcome(w: Workflow, run: RunRecord, call: VerbCall): Out
   if (!call.source.trusted) return undefined;
   if (call.verb === 'input') {
     const human = w.steps.some(s => s.name === run.step && isHumanWaitStep(s));
-    const question = !isOnSubject(run) && run.reason !== undefined && run.waiting === undefined;
-    const received = !isOnSubject(run) && run.answers?.some(answer => answer.call === call.id);
+    const question =
+      (!isOnSubject(run) || run.workspace !== undefined) && run.reason !== undefined && run.waiting === undefined;
+    const received =
+      (!isOnSubject(run) || run.workspace !== undefined) && run.answers?.some(answer => answer.call === call.id);
     return received || (run.status === 'waiting' && (human || question))
       ? { kind: 'answer', text: call.input.text ?? '' }
       : undefined;

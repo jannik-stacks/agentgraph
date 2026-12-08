@@ -155,6 +155,7 @@ const makeTool = <T extends Tool>(tool: T, open: Omit<Open, 'call'>) => ({
     input: Input<T>,
     { run, files, call }: Pick<RequestContext<unknown>, 'files' | 'call'> & { run: typeof RunRecordView.Type }
   ) => {
+    if (run.workspace) throw new Refused({ reason: 'source drafts for this workspace are not supported yet' });
     if (!isOnSubject(run)) throw new Refused({ reason: `run ${run.id} is not on a ${open.plugin} subject` });
     const opened = await findTracker(run, { ...open, call });
     if (!opened) throw new Refused({ reason: `run ${run.id} is not on a ${open.plugin} subject` });

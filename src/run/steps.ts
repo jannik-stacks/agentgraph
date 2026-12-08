@@ -33,6 +33,7 @@ import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
 import { runStepChecks } from './check.ts';
 import { runWorkflowControls } from './live.ts';
+import { OpenCheckout } from '../plugins/git/workspace.ts';
 
 const driveSteps = (
   w: Workflow,
@@ -86,10 +87,11 @@ const driveSteps = (
         }
         if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
       });
-    const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
+    const admit = (context?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
+        if (context) current = { ...current, title: context.title, body: context.body };
         const admitted = yield* runAdmission(graph, current, {
-          ...(issue && { labels: issue.labels, events: issue.events }),
+          ...(context && { labels: context.labels, events: context.events }),
           ...(stop && { stop }),
         });
         current = admitted.run;
@@ -173,25 +175,31 @@ const driveSteps = (
       });
     const walk = Effect.gen(function* () {
       const sandbox = yield* Sandbox;
-      const prepared = isOnSubject(current)
-        ? yield* runSubjectEffect(prepareGit(current))
-        : yield* Effect.gen(function* () {
-            if (
-              w.branch !== undefined ||
-              w.base !== undefined ||
-              w.steps.some(
-                step =>
-                  step.each || step.beside?.length || ('agent' in step.does && graph.agents[step.does.agent]?.reads)
+      const prepared =
+        !current.workspace &&
+        graph.registry.implicitWorkspace &&
+        graph.registry.handlers.has(OpenCheckout._tag) &&
+        isOnSubject(current)
+          ? yield* runSubjectEffect(prepareGit(current))
+          : yield* Effect.gen(function* () {
+              if (current.checkout || current.startCommit)
+                return yield* makeInfraError('saved Git work cannot switch to another workspace preparation');
+              if (
+                w.branch !== undefined ||
+                w.base !== undefined ||
+                w.steps.some(
+                  step =>
+                    step.each || step.beside?.length || ('agent' in step.does && graph.agents[step.does.agent]?.reads)
+                )
               )
-            )
-              return yield* makeInfraError(
-                'plain workflows do not yet support Git settings, trace-reading agents, fan-out or parallel steps'
-              );
-            const work = yield* sandbox.open({ run: current.id }, graph);
-            current = (yield* store.getRecord(current.id)) ?? current;
-            yield* runSetup(makeRunGraph(graph, current), work, current);
-            return { kind: 'plain' as const, work, run: current };
-          });
+                return yield* makeInfraError(
+                  'plain workflows do not yet support Git settings, trace-reading agents, fan-out or parallel steps'
+                );
+              const work = yield* sandbox.open({ run: current.id }, graph);
+              current = (yield* store.getRecord(current.id)) ?? current;
+              yield* runSetup(makeRunGraph(graph, current), work, current);
+              return { kind: 'workspace' as const, work, run: current };
+            });
       current = prepared.run;
       const work = prepared.work;
       while (current.status === 'running') {
@@ -333,7 +341,8 @@ const driveSteps = (
       routes ? undefined : { stage: w.steps.findIndex(s => s.name === current.step), started: run.started };
     yield* store.lock(run.id);
     current = (yield* store.getRecord(run.id)) ?? run;
-    const checks = isOnSubject(current) ? catchUp(current) : undefined;
+    const checks =
+      !current.workspace && graph.registry.implicitWorkspace && isOnSubject(current) ? catchUp(current) : undefined;
     if (checks) {
       const caught = yield* runSessionEffect(runSubjectEffect(checks)).pipe(
         Effect.mapError(cause => (cause._tag === 'StoreError' ? cause : new StoreError({ path: run.id, cause })))

@@ -12,14 +12,17 @@ import { definePlugin, PageData, ReadEvents, readPlugins, type RunnerHost } from
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { git, github } from '../src/plugins/index.ts';
-import { OpenWorkspace, type RunRecordView } from '../src/requests.ts';
+import { OpenWorkspace, CloseWorkspace, type RunRecordView } from '../src/requests.ts';
 import { OpenCheckout } from '../src/plugins/git/workspace.ts';
+import workspacePlugin from '../src/plugins/workspace.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { makeRun } from './kit.ts';
+import { makeRun, makeIssueSubject, makeTestContext, unusedCall } from './kit.ts';
 import { makeInstanceHost } from '../src/engine.ts';
 import { makePageHost } from '../studio/plugins.ts';
+import { makeDraftTool } from '../src/plugins/drafts.ts';
+import { makeOutcomeTools } from '../src/plugins/outcomes.ts';
 
 const pluginModule = pathToFileURL(join(import.meta.dirname, '../src/plugin.ts')).href;
 
@@ -484,4 +487,58 @@ it('adds no git plugin when a listed plugin already opens workspaces', async () 
     'other',
     ['other', 'workflow'],
   ]);
+});
+
+it('distinguishes explicit workspace owners from automatic Git preparation without an owner-name switch', async () => {
+  const defaults = await readPlugins([]);
+  expect(defaults.implicitWorkspace).toBe(true);
+  const declared = await readPlugins([git(), workspacePlugin]);
+  expect(declared.implicitWorkspace).toBe(false);
+  expect(declared.handlers.get(OpenCheckout._tag)?.plugin).toBe('git');
+  expect(declared.handlers.get(OpenWorkspace._tag)?.plugin).toBe('workspace');
+  const picked = await readPlugins([], undefined, {
+    picks: { [OpenWorkspace._tag]: 'workspace', [CloseWorkspace._tag]: 'workspace' },
+  });
+  expect(picked.implicitWorkspace).toBe(false);
+  expect((await readPlugins([], { workspace: {} })).implicitWorkspace).toBe(false);
+  const dir = await makeDir({
+    'workspace.ts': `export { default } from ${JSON.stringify(new URL('../src/plugins/workspace.ts', import.meta.url).href)};`,
+  });
+  const configured = await readPlugins([], { './workspace.ts': {} }, { dir });
+  expect(configured.implicitWorkspace).toBe(false);
+  expect(configured.handlers.get(OpenWorkspace._tag)?.plugin).toBe('workspace');
+  await expect(readPlugins([workspacePlugin, { ...workspacePlugin, name: 'rival' }])).rejects.toThrow(
+    'workspace.open takes one handler'
+  );
+});
+
+it('refuses source and start drafts on a managed workspace before saving an unsupported effect', async () => {
+  const dir = await makeDir({});
+  const run = makeRun({
+    id: 'managed',
+    status: 'running',
+    attempt: 'active',
+    subject: makeIssueSubject(7),
+    workspace: { owner: 'documents', dir: '/work' },
+  });
+  const tool = makeDraftTool('Start work', Schema.Struct({ workflow: Schema.String }), input => ({
+    kind: 'run',
+    ...input,
+    issue: 7,
+  }));
+  await expect(tool.run({ workflow: 'issue' }, { run, files: { dir } })).rejects.toThrow(
+    'workspace does not yet support'
+  );
+  const context = makeTestContext();
+  await expect(
+    makeOutcomeTools({ plugin: 'folder', open: () => undefined }).comment.run(
+      { body: 'Post this' },
+      {
+        run,
+        files: { ...context.files, dir },
+        call: unusedCall,
+      }
+    )
+  ).rejects.toThrow('source drafts for this workspace');
+  await expect(access(join(dir, 'drafts'))).rejects.toThrow();
 });

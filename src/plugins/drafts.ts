@@ -55,8 +55,8 @@ export const makeDraftTool = <I, D extends { kind: string }>(
   input,
   run: async (given: I, { run, files }: { run: typeof RunRecordView.Type; files: { dir: string } }) => {
     const draft = make(given, run);
-    if (!isOnSubject(run) && draft.kind !== 'ask' && draft.kind !== 'back')
-      throw new Refused({ reason: 'this draft action for source-free runs is not supported yet' });
+    if ((!isOnSubject(run) || run.workspace) && draft.kind !== 'ask' && draft.kind !== 'back')
+      throw new Refused({ reason: 'this workspace does not yet support that draft action' });
     await writeDraft(files.dir, run, draft, older => older.kind === draft.kind && replaces(older));
     return `The ${draft.kind} takes effect when the engine accepts this session's work.`;
   },

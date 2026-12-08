@@ -185,7 +185,7 @@ describe('plain workspaces', () => {
       );
       expect(tools).toMatchObject([
         { name: 'tooled.shout', ok: true, output: `PLAIN in ${result!.id}` },
-        { name: 'workflow.start', ok: false, output: expect.stringContaining('source-free runs') },
+        { name: 'workflow.start', ok: false, output: expect.stringContaining('workspace does not yet support') },
       ]);
     }
   );

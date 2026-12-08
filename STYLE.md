@@ -254,6 +254,14 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Explicit workspace ownership adds 28 engine lines:**
+  A startup-derived loader fact distinguishes an explicitly configured opener from the automatic default. The shared
+  workspace path can serve a source-bound run without treating its subject as a VCS choice, while existing Git defaults
+  retain their preparation. Saved work refuses an incompatible opener. Source context remains independent of preparation,
+  and unsupported source drafts refuse before being saved. Follow up by moving Git preparation behind its owner and
+  retiring the default-selection bridge once the existing Git workflows use that boundary.
+  <!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox -->
+
 - **Plain command check slicers add two engine lines:**
   The existing slicer executes commands on either workspace shape and forwards the read-only flag for ended checks.
   Git selectors still require Git facts; item limits and result recovery retain their existing owners.
