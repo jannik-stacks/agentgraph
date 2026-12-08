@@ -51,15 +51,26 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
     if (request === engine.listCalls) return calls;
     return { at: '' };
   }) as never;
-  const write = (run: View) =>
-    writeIssueStatus(
-      { run },
-      { plugin: 'folder', call, log: () => {}, open: () => tracker, files: { dir }, settings: {} }
-    );
+  const write = (run: View, plugin = 'folder') =>
+    writeIssueStatus({ run }, { plugin, call, log: () => {}, open: () => tracker, files: { dir }, settings: {} });
   return { sent, write, dir, tracker };
 };
 
 describe('writeIssueStatus', () => {
+  it('writes status only through the saved source and excludes a same-number foreign run', async () => {
+    const saved = view('saved', {
+      subject: { plugin: 'github', id: '7' },
+      status: 'waiting',
+    });
+    const foreign = view('foreign', { status: 'running' });
+    const other = fake(() => [saved, foreign]);
+    const owner = fake(() => [saved, foreign]);
+    await other.write(saved);
+    await owner.write(saved, 'github');
+    expect(other.sent).toEqual([]);
+    expect(owner.sent).toContainEqual(['status', 'needs-answer']);
+    expect(owner.sent).toContainEqual(['header', 7, ['saved']]);
+  });
   it.each([true, false])(
     'delivers source notices after capture while another hook remains pending (reply present: %s)',
     async present => {
