@@ -151,9 +151,9 @@ export function getCallOutcome(w: Workflow, run: RunRecord, call: VerbCall): Out
     const human = w.steps.some(s => s.name === run.step && isHumanWaitStep(s));
     return run.status === 'waiting' && human ? { kind: 'answer', text: call.input.text ?? '' } : undefined;
   }
-  if (!isOnSubject(run)) return undefined;
   const handler = isVerb(call.verb) ? verbTable[call.verb] : undefined;
   if (handler && 'apply' in handler) return handler.apply(run, call.input as never, { origin: 'engine' }, w);
+  if (!isOnSubject(run)) return undefined;
   const step = w.steps.find(s => s.name === run.step);
   const human = run.status === 'waiting' && step !== undefined && isHumanWaitStep(step);
   const policy = w.on.comment as Move | undefined;

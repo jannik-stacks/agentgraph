@@ -177,7 +177,7 @@ on: { schedule: { every: 48h, issue: 12 } }
 The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin.
 It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
 path as Git-backed scripts. Plain execution currently refuses agents, checks, custom tools and workflow Git settings.
-The public source-bound start and discovery paths remain separate work. Queued input does not imply passing a human gate;
+The public start command accepts an omitted subject, and stored-run discovery drives accepted source-free work. The standalone CLI entry point remains separate work. Queued input does not imply passing a human gate;
 a workflow or plugin must resolve that outcome.
 <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
 
@@ -188,3 +188,8 @@ A workflow or plugin must explicitly choose that outcome. Active steps keep queu
 live steering remains unsupported. This applies to the shared stored-run driver; the source-driven start and
 input-consumer migration remains separate work.
 <!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord src/engine.ts#engineHandles -->
+
+A start without a subject creates a fresh run and keeps script output in its saved reports and history. Nothing is
+posted to a source. Discovery resumes pending starts using their saved definition before driving them, and leaves
+unchanged human waits alone. A repeated start key returns the saved run; changed text or files are refused.
+<!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/main.ts#start -->

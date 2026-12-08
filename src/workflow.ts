@@ -228,11 +228,11 @@ const readable = (findings: string) =>
 const formatReports = (step: Step, reported: Run['reported']) =>
   formatParagraphs((step.reads ?? []).map(n => reported?.[n] && `## What the ${n} step reported\n\n${reported[n]}`));
 
-export function begin(
+export function begin<R extends Pick<RunRecord, 'id' | 'subject' | 'started' | 'reported'>>(
   w: Workflow,
-  run: Pick<Run, 'id' | 'subject' | 'started' | 'reported'>,
+  run: R,
   first = w.steps[0]!
-): Run {
+): RunRecord & R {
   const report = formatReports(first, run.reported);
   return {
     ...run,

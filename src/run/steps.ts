@@ -1,6 +1,5 @@
-import { Session } from '../session.ts';
 import { randomUUID } from 'node:crypto';
-import { Effect, Option, Struct } from 'effect';
+import { Effect, Struct } from 'effect';
 import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagraphs } from '../workflow.ts';
 import { readIssueNumber } from '../event.ts';
 import { type Event, type Issue } from '../plugins/events.ts';
@@ -19,7 +18,7 @@ import { makeOutcomeLine } from '../trace.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readEngineVersions, readGit } from '../git.ts';
 import { readQueuedOutcome, writeHandled, findRouter, readCallOutcome } from './events.ts';
-import { formatFailure, slotRankRef, waitForSlot } from './execute.ts';
+import { formatFailure, slotRankRef, waitForSlot, runSessionEffect } from './execute.ts';
 import { writeRun, runAdmission, runEndChecks, findPublished, readApplied } from './settle.ts';
 import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
@@ -29,13 +28,6 @@ import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
-
-const runSessionEffect = <A, E, R>(effect: Effect.Effect<A, E, R | Session>) =>
-  Effect.flatMap(Effect.serviceOption(Session), (session): Effect.Effect<A, E | StoreError, Exclude<R, Session>> =>
-    Option.isSome(session)
-      ? Effect.provideService(effect, Session, session.value)
-      : Effect.fail(new StoreError({ path: 'session', cause: new Error('this workflow requires a harness') }))
-  );
 
 const driveSteps = (
   w: Workflow,

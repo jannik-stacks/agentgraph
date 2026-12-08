@@ -207,7 +207,7 @@ const drive = async (i: ServedInstance, instruction: Instruction) => {
   const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
     throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
   });
-  if (run && isOnSubject(run)) return await view(i, run);
+  if (run) return await view(i, run);
   throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
 };
 const call = (
@@ -231,7 +231,7 @@ const change = (request: PluginRequest, verb: string) =>
   makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
     const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
     const from = { ...(reply && { issue: Number(reply) }), ...readCallTime(at, key) };
-    return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
+    return call((await findRunRecord({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
   });
 export const engineHandles = {
   ...makeHandler(engine.listWatches, async ({ id, instance }, { caller }) => {
@@ -282,7 +282,13 @@ export const engineHandles = {
   ...makeHandler(engine.readInstances, async () => getServed().map(readOn)),
   ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
     const i = findInstance(instance);
-    const start = { verb: 'start', workflow, issue: Number(subject), input, ...readCallTime(at, key) };
+    const start = {
+      verb: 'start',
+      workflow,
+      ...(subject !== undefined && { issue: Number(subject) }),
+      input,
+      ...readCallTime(at, key),
+    };
     return call(i, caller, start, actor);
   }),
   ...makeHandler(engine.restoreRuns, async ({ instance, runs }) => {
@@ -346,7 +352,7 @@ export const engineHandles = {
   ...change(engine.archiveRun, 'archive'),
   ...change(engine.unarchiveRun, 'unarchive'),
   ...makeHandler(engine.readRun, async given => {
-    const { i, run } = await findRun(given);
+    const { i, run } = await findRunRecord(given);
     return { run: await view(i, run) };
   }),
   ...makeHandler(engine.setRunMetadata, async ({ id, instance, metadata }, { caller }) => {
@@ -374,7 +380,7 @@ export const engineHandles = {
     );
   }),
   ...makeHandler(engine.listCalls, async given => {
-    const { i } = await findRun(given);
+    const { i } = await findRunRecord(given);
     const trace = await Effect.runPromise(Stream.runCollect(readStore(i).read(given.id)));
     return trace.flatMap(t => ('call' in t ? [t.call] : []));
   }),

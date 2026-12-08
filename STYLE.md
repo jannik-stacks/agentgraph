@@ -217,6 +217,12 @@ one without that check.
 - **Source-independent end-check selection adds four engine lines:**
   An unscoped check includes ended records without a subject and still excludes records owned by another source.
   <!-- code: src/run/instruction.ts#dispatchInstruction -->
+- **Source-free fresh starts add 158 engine lines:**
+  The existing start record, input hash and pending setup serve runs with or without a subject. Generic discovery,
+  commands and production layers can reach the same plain driver without constructing a source service.
+  Follow up by sharing the remaining
+  source command placement and extending the standalone CLI through this boundary.
+  <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/run/execute.ts#runSessionEffect -->
 
 ## Commits
 

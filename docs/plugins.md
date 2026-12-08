@@ -185,7 +185,7 @@ Both trackers find their own work from `instances.changed`. For each instance th
 
 ```ts
 readInstances(): { name, repo, every, on, branches?, tracker? }[]
-startRun({ instance, workflow, subject, text?, step?, comment?, under?, actor?, at?, key? }): Run
+startRun({ instance, workflow, subject?, text?, step?, comment?, under?, actor?, at?, key? }): RunRecord
 tellRun({ id, instance?, reply?: number, at?, text, comment?, under? }): Run
 endSession({ id, instance?, subject?, at?, why }): Run
 stopRun({ id, instance?, reply?: number, at?, why }): Run
@@ -378,3 +378,10 @@ The discovery listener is the one replay and publication owner. Its plugin contr
 A publisher explicitly renews `validForMs`, a finite duration from one millisecond through one day. The budget plugin uses a thirty-second grace with periodic renewal. The engine schedules expiry with a local monotonic clock, fences replaced timers and marks saved values unknown on process restart until republished. Identical current renewals do not wake sessions or poll the engine. A changed value, advanced replay boundary or restored availability pokes the existing instance scheduler; a waiting run rechecks without an unrelated source event. Configured plugin initialization also holds session admission until all initialization callbacks finish. <!-- code: src/run/policy.ts#writeMeasure src/run/watch.ts#makeWatchHost src/run/events.ts#runSessionHooks -->
 
 Engine storage retains trace and check history; pruning output logs does not remove usage. Replay fails on missing traces, invalid records, or cursor regression against a saved position. On its first replay it cannot distinguish a never-created check file from an out-of-band deletion of that file. This API does not prove arbitrary filesystem integrity. Old plugin caches can be retained when startup order changes; the new active owner rebuilds from authoritative usage. Removing an entire policy plugin does not erase its durable gates: reconcile its owned keys before disabling it. <!-- code: src/run/usage.ts#readUsageSamples -->
+
+Omitting `subject` in `startRun` creates an independent run without a source binding. The same saved start key and
+input hash govern retries, and `readRun` exposes its retained output and answers. Such runs currently execute plain
+script and human-wait steps; agents, checks and custom tools remain unsupported. Stop, cancel and explicit human-step
+moves use the existing commands. Restart and archive commands for source-free runs are explicitly refused until their
+recovery paths are implemented. The standalone CLI entry point remains separate work.
+<!-- code: src/engine.ts#engineHandles src/run/start.ts#startRecordRun src/run/instruction.ts#runInstruction src/requests.ts#engine -->

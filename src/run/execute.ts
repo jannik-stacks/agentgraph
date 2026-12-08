@@ -4,7 +4,7 @@ import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Redacted, Result } from 'effect';
 import { Subjects, type TrackerError } from '../subjects.ts';
-import { getRunInstance, Store } from '../store.ts';
+import { getRunInstance, Store, StoreError } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
@@ -26,6 +26,13 @@ import { type SessionSpec, SessionStop } from '../schemas.ts';
 import { type SandboxError } from '../exec.ts';
 
 export type Services = Subjects | Store | Session | Sandbox;
+
+export const runSessionEffect = <A, E, R>(effect: Effect.Effect<A, E, R | Session>) =>
+  Effect.flatMap(Effect.serviceOption(Session), (session): Effect.Effect<A, E | StoreError, Exclude<R, Session>> =>
+    Option.isSome(session)
+      ? Effect.provideService(effect, Session, session.value)
+      : Effect.fail(new StoreError({ path: 'session', cause: new Error('this workflow requires a harness') }))
+  );
 
 export const makeAgentSessionSpec = (
   graph: Graph,

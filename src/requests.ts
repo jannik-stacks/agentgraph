@@ -241,7 +241,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
       key: OptionalText,
       ...input,
     },
-    success: RunView,
+    success: RunRecordView,
     error: Refused,
   });
 
@@ -282,7 +282,7 @@ export const engine = {
     payload: {
       instance: Schema.String,
       workflow: Schema.String,
-      subject: SubjectNumber,
+      subject: Schema.optionalKey(SubjectNumber),
       text: Schema.optionalKey(Schema.NonEmptyString),
       comment: Schema.optionalKey(CommentId),
       actor: OptionalText,
@@ -290,7 +290,7 @@ export const engine = {
       key: OptionalText,
       ...Step,
     },
-    success: RunView,
+    success: RunRecordView,
     error: Refused,
   }),
   restoreRuns: Rpc.make('runs.restore', {
@@ -319,7 +319,7 @@ export const engine = {
   resumeRun: changeRun('run.resume', {}),
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
-  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunRecordView }), error: Refused }),
   setRunMetadata: Rpc.make('run.metadata.set', {
     payload: { ...RunId, metadata: RunMetadata },
     error: Refused,

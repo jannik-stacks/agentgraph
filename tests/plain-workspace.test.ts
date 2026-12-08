@@ -14,6 +14,8 @@ import { startHeartbeat } from '../src/owner.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { spendMeasures } from '../src/result.ts';
 import { callAs, tmp } from './kit.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { scanStoredRuns } from '../src/run/scan.ts';
 import { runSteps } from '../src/run/steps.ts';
 import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
@@ -201,6 +203,90 @@ describe('plain workspaces', () => {
       )
     ).toEqual([1, 1, 1]);
     expect((await test.run(runSteps(workflow, resumed.run, configured))).drove).toBe(false);
+  });
+
+  it('starts fresh through the public API and discovers accepted source-free work', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf passed >> result.txt; printf "Tests passed"' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-start',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('schedule');
+    const input = { instance: 'plain-start', workflow: 'plain', key: 'nightly', text: 'Run the tests.' };
+    const first = await call(engine.startRun, input);
+    expect(first).toMatchObject({ status: 'done', reported: { write: 'Tests passed\n' } });
+    expect(first).not.toHaveProperty('subject');
+    expect(first).not.toHaveProperty('parent');
+    expect((await call(engine.readRun, { instance: input.instance, id: first.id })).run).toMatchObject({
+      reported: first.reported,
+    });
+    expect((await call(engine.startRun, input)).id).toBe(first.id);
+    await expect(call(engine.startRun, { ...input, text: 'Different.' })).rejects.toThrow('other files or text');
+    expect(readFileSync(join(first.workspace!.dir, 'result.txt'), 'utf8')).toBe('passed');
+    const queued = await test.run(
+      runInstruction(
+        configured,
+        {
+          id: 'later',
+          at: '2026-12-01T10:00:00.000Z',
+          verb: 'start',
+          workflow: 'plain',
+          input: {},
+          source: { origin: 'schedule', actor: 'schedule', trusted: true },
+        },
+        true
+      )
+    );
+    expect(queued[0]).toMatchObject({ status: 'running' });
+    expect(queued[0]!.workspace).toBeUndefined();
+    const discovered = await test.run(scanStoredRuns(configured));
+    expect(discovered).toMatchObject([{ id: queued[0]!.id, status: 'done', reported: { write: 'Tests passed\n' } }]);
+    expect(await test.run(scanStoredRuns(configured))).toEqual([]);
+    const interrupted = {
+      id: 'pending-recovery',
+      at: '2026-12-01T10:01:00.000Z',
+      verb: 'start',
+      workflow: 'plain',
+      input: {},
+      source: { origin: 'schedule', actor: 'schedule', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, interrupted, true).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: run =>
+              Effect.andThen(store.put(run), run.pendingStart ? Effect.die('after pending start') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('after pending start');
+    const pending = await test.run(Effect.flatMap(Store, store => store.listRecords()));
+    expect(pending.find(run => run.startKey === interrupted.id)).toMatchObject({ pendingStart: true });
+    const recovered = await test.run(scanStoredRuns(configured));
+    expect(recovered).toMatchObject([{ status: 'done', reported: { write: 'Tests passed\n' } }]);
+    expect(readFileSync(join(recovered[0]!.workspace!.dir, 'result.txt'), 'utf8')).toBe('passed');
+    const heldGraph = await test.load({ review: { wait: 'human' } });
+    await watching.serve({
+      name: 'plain-stop',
+      repo: heldGraph.repo,
+      every: 5,
+      data: test.data,
+      graph: heldGraph,
+      drive: instruction => test.run(runInstruction(heldGraph, instruction)),
+    });
+    const held = await call(engine.startRun, { instance: 'plain-stop', workflow: 'plain', key: 'held' });
+    expect(held).toMatchObject({ status: 'waiting', step: 'review' });
+    const stopped = await call(engine.stopRun, { instance: 'plain-stop', id: held.id, why: 'Done' });
+    expect(stopped).toMatchObject({ status: 'stopped', reason: 'Done' });
   });
 
   it('holds a plain script at an inclusive gate and resumes without opening another source', async () => {

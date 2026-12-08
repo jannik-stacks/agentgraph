@@ -13,6 +13,7 @@ import git, { makeGitCalls } from '../src/plugins/git.ts';
 import type { RequestHost } from '../src/define.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
+  runSubjectEffect,
   findSubjects,
   currentRunLinkRef,
   writeSubject,
@@ -820,7 +821,7 @@ describe('githubTracker', () => {
           )
         )
       );
-      const list = findSubjects({ state: 'open' });
+      const list = runSubjectEffect(findSubjects({ state: 'open' }));
       const registry = await readConfiguredPlugins(configured.config);
       const first = await Effect.runPromise(Effect.provide(list, make(configured, registry)));
       const second = await Effect.runPromise(

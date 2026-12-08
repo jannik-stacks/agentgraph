@@ -24,7 +24,7 @@ import { isCommand, pickVerbTarget } from '../verbs.ts';
 import { PlaceCall } from '../plugins/place/requests.ts';
 import { formatCause, parseJson, readRecordSync, writeFileUnder } from '../read.ts';
 import { Flag } from '../exec.ts';
-import { type Run } from '../record.ts';
+import { type Run, type RunRecord } from '../record.ts';
 import { readRunGraph } from './definition.ts';
 
 export const makeRunStart = (w: Pick<Workflow, 'name'>, subject: Subject, at: string) => ({
@@ -99,7 +99,7 @@ const useStartSetup = <A>(dir: string, use: (path: string) => A) =>
 
 const readStartSetup = (dir: string) => useStartSetup(dir, path => parseJson(StartSetup, readRecordSync(path), path));
 
-const initializeRun = (graph: Graph, r: Run) =>
+const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(r.id);
     const { files = {}, inputs, call } = yield* readStartSetup(runDir);
@@ -110,26 +110,25 @@ const initializeRun = (graph: Graph, r: Run) =>
       })
     );
     if (inputs) yield* writeReceivedEvents(r, [], r.started);
-    const ready = {
-      ...Struct.omit(r, ['pendingStart']),
-      ...(r.startKey &&
-        !r.startHash && { startHash: getStartHash({ files, ...(inputs && { inputs }), ...(call && { call }) }) }),
-    };
+    const ready = { ...r };
+    delete ready.pendingStart;
+    if (ready.startKey && !ready.startHash)
+      ready.startHash = getStartHash({ files, ...(inputs && { inputs }), ...(call && { call }) });
     yield* runStatusHooks(graph, ready);
     if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
     return ready;
   });
 
-export const startPendingRun = (graph: Graph, run: Run, resume = true) =>
+export const startPendingRun = <R extends RunRecord>(graph: Graph, run: R, resume = true) =>
   Effect.tap(
     startRun(run, r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)), resume),
     ready => (ready ? Effect.flatMap(Store, s => useStartSetup(s.getRunDir(run.id), rmSync)) : Effect.void)
   );
 
-export const startWorkflowRun = (
+export const startRecordRun = (
   graph: Graph,
-  p: Omit<Extract<typeof Control.Type, { kind: 'run' }>, 'kind'>,
-  seed: Partial<Run> = {},
+  p: Pick<Extract<typeof Control.Type, { kind: 'run' }>, 'workflow' | 'step'>,
+  seed: Partial<RunRecord> = {},
   setup: typeof StartSetup.Type = {}
 ) =>
   Effect.gen(function* () {
@@ -137,15 +136,29 @@ export const startWorkflowRun = (
       return yield* new StoreError({ path: graph.dir, cause: new Error('loaded workflow definition is missing') });
     const w = graph.workflows[p.workflow]!;
     const step = w.steps.find(s => s.name === p.step);
-    const subject = makeSubject((yield* Subjects).tracker, p.issue);
+    const subject = seed.subject;
     const store = yield* Store;
-    if (seed.subject && !isSameSubject({ subject }, { subject: seed.subject }))
-      return yield* new TrackerError({ message: 'cannot start a run for a different subject owner' });
-    yield* store.lock(getSha(JSON.stringify(subject)), 'issues').pipe(
-      Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('20 millis'), times: 50 }),
-      Effect.mapError(e => new TrackerError({ message: `#${p.issue} is busy: ${formatCause(e.cause)}`, busy: true }))
+    yield* store
+      .lock(getSha(JSON.stringify(subject ?? [p.workflow, seed.startKey ?? 'fresh'])), subject ? 'issues' : 'starts')
+      .pipe(
+        Effect.retry({
+          while: e => e.cause instanceof LockHeldError,
+          schedule: Schedule.spaced('20 millis'),
+          times: 50,
+        }),
+        Effect.mapError(
+          e =>
+            new TrackerError({
+              message: `${subject ? `#${subject.id}` : `start ${seed.startKey ?? p.workflow}`} is busy: ${formatCause(e.cause)}`,
+              busy: true,
+            })
+        )
+      );
+    const runs = (yield* store.listRecords()).filter(
+      r =>
+        (subject ? r.subject && isSameSubject({ subject: r.subject }, { subject }) : !r.subject) &&
+        r.workflow === p.workflow
     );
-    const runs = (yield* store.list()).filter(r => isSameSubject(r, { subject }) && r.workflow === p.workflow);
     const known = seed.startKey === undefined ? undefined : runs.find(r => r.startKey === seed.startKey);
     const wanted = ({ files, call }: typeof setup) => ({ files, input: call?.input });
     const before = known?.pendingStart && (yield* readStartSetup(store.getRunDir(known.id)));
@@ -159,11 +172,17 @@ export const startWorkflowRun = (
         message: `start ${seed.startKey} has no saved input identity; cannot verify retry`,
       });
     if (known) return known.pendingStart ? yield* startPendingRun(graph, known) : known;
-    if (runs.some(r => r.checkRequest || (!isRunDone(r) && r.id !== seed.parent))) return undefined;
+    if (subject && runs.some(r => r.checkRequest || (!isRunDone(r) && r.id !== seed.parent))) return undefined;
     for (let tries = 0; tries < (seed.started ? 1 : 3); tries++) {
       const at = seed.started ?? new Date().toISOString();
-      const start = makeRunStart(w, subject, at);
-      const begun = begin(w, { ...start, ...seed, id: `${start.id}-${getSha(subject.plugin, 12)}` }, step);
+      const start = subject
+        ? makeRunStart(w, subject, at)
+        : { id: `${w.name}-${getSha(seed.startKey ?? at, 12)}`, started: at };
+      const begun = begin(
+        w,
+        { ...start, ...seed, id: subject ? `${start.id}-${getSha(subject.plugin, 12)}` : start.id },
+        step
+      );
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
       const run = yield* startPendingRun(
         graph,
@@ -181,6 +200,20 @@ export const startWorkflowRun = (
     }
     return undefined;
   }).pipe(Effect.scoped);
+
+export const startWorkflowRun = (
+  graph: Graph,
+  p: Omit<Extract<typeof Control.Type, { kind: 'run' }>, 'kind'>,
+  seed: Partial<Run> = {},
+  setup: Parameters<typeof startRecordRun>[3] = {}
+) =>
+  Effect.gen(function* () {
+    const subject = makeSubject((yield* Subjects).tracker, p.issue);
+    if (seed.subject && !isSameSubject({ subject }, { subject: seed.subject }))
+      return yield* new TrackerError({ message: 'cannot start a run for a different subject owner' });
+    const run = yield* startRecordRun(graph, p, { ...seed, subject }, setup);
+    return run && { ...run, subject };
+  });
 
 export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: number, restart?: string) => {
   const last = runs

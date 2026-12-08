@@ -29,7 +29,6 @@ import { makeSandbox } from './sandbox.ts';
 import { sandboxImage } from './exec.ts';
 import { readPricesPath } from './prices.ts';
 import { checkLogs, fileStore } from './store.ts';
-import type { Services } from './run/execute.ts';
 
 const proxyUrl = Config.String('AGENTGRAPH_PROXY_URL').pipe(Config.withDefault('http://gateway:4000/v1'));
 
@@ -252,20 +251,20 @@ const rememberLast = <T>() => {
 export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrackerSetup>>) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
-  return (
-    s: Settings & { passed: Effect.Success<typeof passed> },
-    registry: Pick<Registry, 'openRequests'>
-  ): Layer.Layer<Services> => {
-    const current = places([s.repo, s.studio, s.config, s.graph, s.trackerDir, s.pluginEnv], () =>
-      setup ? Promise.resolve(setup) : makeTrackerSetup(s)
-    );
+  return (s: Settings & { passed: Effect.Success<typeof passed> }, registry: Pick<Registry, 'openRequests'>) => {
+    const current =
+      setup || s.tracker
+        ? places([s.repo, s.studio, s.config, s.graph, s.trackerDir, s.pluginEnv], () =>
+            setup ? Promise.resolve(setup) : makeTrackerSetup(s)
+          )
+        : Promise.resolve(undefined);
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));
     return Layer.unwrap(
       Effect.gen(function* () {
         const tracker = yield* Effect.promise(() => current);
         const found = yield* Effect.promise(() => runner);
         if ('problem' in found) return yield* Effect.die(new Error(found.problem));
-        const host = { data: s.data, env: s.pluginEnv, repo: s.repo, tracker: tracker.binding };
+        const host = { data: s.data, env: s.pluginEnv, repo: s.repo, ...(tracker && { tracker: tracker.binding }) };
         const sandbox = makeSandbox({
           openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
@@ -279,14 +278,14 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
             } as HarnessSettings)
           )
         );
-        return Layer.mergeAll(
-          tracker.layer(s.trust),
+        const base = Layer.mergeAll(
           fileStore(s.data, s.checkLogs),
           harnessSession({
             ...Struct.pick(s, ['data', 'proxy', 'passed', 'prices']),
             ...Struct.pick(config, ['harnesses', 'providers', 'provider']),
           }).pipe(Layer.provideMerge(sandbox))
         );
+        return tracker ? Layer.merge(base, tracker.layer(s.trust)) : base;
       })
     );
   };

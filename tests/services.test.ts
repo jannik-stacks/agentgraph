@@ -14,6 +14,7 @@ import {
   settings,
 } from '../src/services.ts';
 import {
+  runSubjectEffect,
   findSubjects,
   ReadSubject,
   Subjects,
@@ -102,7 +103,7 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
     )
   );
   const layers = makeProductionLayers()(s, await readConfiguredPlugins(s.config));
-  const issues = await Effect.runPromise(Effect.provide(findSubjects(), layers));
+  const issues = await Effect.runPromise(Effect.provide(runSubjectEffect(findSubjects()), layers));
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 

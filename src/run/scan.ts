@@ -4,11 +4,14 @@ import { makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import { startArchivedRuns } from './archive.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
-import { isOnSubject, type Run } from '../record.ts';
+import { isOnSubject, type Run, type RunRecord } from '../record.ts';
+import { runSteps } from './steps.ts';
+import { readRunGraph } from './definition.ts';
+import { startPendingRun } from './start.ts';
 import { runEndChecks } from './settle.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
@@ -67,5 +70,24 @@ export const scanIssuesAndRunningRuns = (
     yield* Effect.flatMap(Effect.zip(Sandbox, readDataDir), ([s, data]) =>
       s.removeIdleBranches({ data, branches: readBranchTemplates(graph.workflows), fetched })
     ).pipe(Effect.catch(e => Effect.logWarning('branch cleanup', e)));
+    return changed;
+  });
+
+export const scanStoredRuns = (graph: Graph) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const runs = (yield* store.listRecords()).filter(
+      run => !run.subject && !run.archived && (!isRunDone(run) || run.pendingStart)
+    );
+    const changed: RunRecord[] = [];
+    for (const listed of runs) {
+      const run = listed.pendingStart ? yield* startPendingRun(graph, listed) : listed;
+      if (!run) continue;
+      const saved = yield* readRunGraph(graph, run);
+      const workflow = saved.workflows[run.workflow];
+      if (!workflow) return yield* new StoreError({ path: run.id, cause: new Error(`no workflow ${run.workflow}`) });
+      const result = yield* runSteps(workflow, run, saved);
+      if (result.drove) changed.push(result.run);
+    }
     return changed;
   });
