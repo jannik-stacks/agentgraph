@@ -60,8 +60,12 @@ While an authorized queue has actionable work, a finished slice is a handoff, no
   two checks, ask for the blocker and diagnose, narrow or reassign the task; do not blindly restart useful work.
 - A blocked worker reports the exact dependency and continues its independent task. A failed gate immediately
   gets a diagnosis owner; independent implementation continues against a frozen validation snapshot.
-- Run independent checks in parallel. Do not restart a full check merely because another commit arrives.
-  Group fixes, keep the last green commit visible, and never describe a red or untested candidate as complete.
+- Run independent checks in parallel. A frozen validation checkout does not block integration on its branch;
+  report the checked commit separately from branch HEAD. Do not restart a full check merely because another
+  commit arrives. Reuse check evidence for an unchanged commit, group fixes, and keep the last green commit
+  visible. Include affected consumers, fixtures, declarations and docs with each changed seam.
+- Keep network retries bounded and off the local implementation path. Hand off a compact commit, files, tests,
+  dependencies and next action so the next owner can continue without reconstructing the session.
 - Before ending a coordination turn, account for every worker and queued commit. Continue coordinating while
   actionable work remains; a progress report alone is not completion. Respect user pauses and quota limits.
 - Review avoidable idle time, repeated checks and handoff overhead at each checkpoint. Change assignments
