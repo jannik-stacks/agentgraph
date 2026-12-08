@@ -4,9 +4,9 @@ Tasks in the same wave can run in parallel after their listed prerequisites. A p
 
 ## Policy implementation
 
-Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin and its focused tests are integrated; combined validation is running. [D56](decisions.md#d56) remains a separate handler-declaration choice.
+Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin and its focused tests are integrated. [D56](decisions.md#d56) remains a separate handler-declaration choice.
 
-The full check at `12fe8420` had one debounce timing test failure. A deterministic test correction is integrated; rerun the combined check before claiming a green tip.
+The full build and check at `e4096947` passed: 3,395 tests passed and 13 were skipped. Later integration includes keyed start identity, subject-owner isolation and a plain-workspace prerequisite; their combined check is pending. Script-to-wait handling remains on a separate branch. These slices do not complete the broader tasks below or establish automatic delivery of arbitrary run input.
 
 ---
 
