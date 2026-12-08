@@ -2,14 +2,14 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fileStore, Store } from '../src/store.ts';
 import { findLinkedRun } from '../studio/src/runs/locate.ts';
-import { makeRun, tmp, makeIssueSubject } from './kit.ts';
+import { makeRun, tmp } from './kit.ts';
 import { type Trace } from '../src/record.ts';
 
 const pr = 'https://github.com/o/r/pull/23';
 const run = (id: string, issue: number) =>
   makeRun({
     id,
-    subject: makeIssueSubject(issue),
+    subject: { plugin: 'github', id: String(issue) },
     workflow: 'issue',
     step: 'review',
     status: 'done',
@@ -62,6 +62,18 @@ const find = (gh: string) => {
 };
 
 describe('locate', () => {
+  it('does not resolve a GitHub comment to a different source with the same comment id', async () => {
+    const dir = tmp('locate-owners');
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.put({ ...run('foreign', 2), subject: { plugin: 'folder', id: '2' } });
+        yield* store.trace('foreign', ...trace);
+        return yield* findLinkedRun({ gh: `${pr}#discussion_r4315833405` }, store);
+      }).pipe(Effect.provide(fileStore(dir)))
+    );
+    expect(result).toEqual({ issue: '23' });
+  });
   it('finds the run write a comment link or id names, at the time its body was stamped when it was', async () => {
     const review = { run: 'issue-2-1', step: 'review', at: '2026-10-19T15:43:05.403Z' };
     expect(await find(`${pr}#discussion_r4315833405`)).toMatchObject({ success: review });

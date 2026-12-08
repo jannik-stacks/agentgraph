@@ -1,6 +1,7 @@
 import { Effect, Schema, Stream } from 'effect';
 import type { Store } from '../../../src/store.ts';
 import type { Run } from '../../../src/record.ts';
+import { isIssueLinkSource } from '../../../src/plugins/next.ts';
 
 const Query = Schema.Struct({ gh: Schema.Trim.check(Schema.isNonEmpty()) });
 
@@ -12,7 +13,7 @@ export const findLinkedRun = (input: unknown, store: Pick<Store['Service'], 'lis
     const id = /(?:#discussion_r|#issuecomment-|#r|^)(\d+)$/.exec(gh)?.[1];
     const url = gh.replace(/\/+$/, '');
     let found: { run: Run; step: string; at: string } | undefined;
-    for (const run of yield* store.list())
+    for (const run of (yield* store.list()).filter(run => isIssueLinkSource(run.subject)))
       for (const line of yield* Stream.runCollect(store.read(run.id))) {
         if (!('applied' in line)) continue;
         const { applied: a } = line;
