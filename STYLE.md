@@ -214,6 +214,10 @@ one without that check.
   Follow up by sharing this receipt boundary with the remaining source-driven input consumers.
   <!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord -->
 
+- **Source-independent end-check selection adds four engine lines:**
+  An unscoped check includes ended records without a subject and still excludes records owned by another source.
+  <!-- code: src/run/instruction.ts#dispatchInstruction -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

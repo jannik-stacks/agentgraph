@@ -147,7 +147,11 @@ const dispatchInstruction = (
       if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
       const owner = (yield* Subjects).tracker.plugin;
       const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
-        r => isOnSubject(r) && r.subject.plugin === owner && isRunDone(r) && isRunOn(r, issue) && !r.archived
+        r =>
+          (!r.subject || r.subject.plugin === owner) &&
+          isRunDone(r) &&
+          (issue === undefined || isRunOn(r, issue)) &&
+          !r.archived
       );
       const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
         concurrency: graph.limits.parallel,
