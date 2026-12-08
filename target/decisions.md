@@ -12,6 +12,76 @@ Every section starts with a status:
 
 ---
 
+<a id="d57"></a>
+
+### D57. How should conversations share work while a workflow runs?
+
+**Status.** Your call. All four options are proposals; none is selected. [The detailed comparison](input-options.md) covers recovery, harness forks, workspace access and examples.
+
+A reviewer asks “Why this check?” while an agent is editing files. They may want a short side answer, an ongoing discussion, or a new conversation starting at an earlier message. The workflow may also need to queue an update or steer its active agent. These are different actions, and a conversation fork does not make a file snapshot.
+
+A **workspace** names files. A **session** holds conversation history. A **run** executes a pinned workflow. A **container** is an execution environment. Related runs can use the same workspace only through an authorized opaque work handle scoped to the instance and the source's account or repository binding. The source keeps external thread identities and maps them to opaque conversation or run keys; the engine does not need those identities.
+
+**A. Several sessions on one run.** The run owns each discussion and presents one timeline. Independent scheduling, cancellation and recovery must be added within the run.
+
+```yaml
+workspace: repair
+on:
+  comment:
+    update: queue
+    question: btw
+    discussion: thread
+```
+
+**B. Linked answer workflows.** A discussion starts an ordinary answer run, reused for that source thread. Each answer has its own lifecycle and can be inspected or cancelled separately.
+
+```yaml
+workspace: repair
+on:
+  comment:
+    update: queue
+    question: btw
+    discussion: { start: answer, reuse: callerThread }
+```
+
+Here `callerThread` is source-plugin routing, not an external ID passed into the engine. The source owns the related-run mapping, results and cleanup. The engine owns each run's lifecycle and admission. These links do not inherit D45's waiting-parent, wake or cancellation semantics.
+
+**C. Addressable conversation tree.** A person chooses a retained message and creates a branch from that point. This supports richer navigation, at the cost of retaining and indexing history and supporting that checkpoint in each harness.
+
+```yaml
+workspace: repair
+on:
+  comment:
+    update: { queue: current }
+    question: { btw: selectedMessage }
+    explore: { fork: selectedMessage, files: snapshot }
+```
+
+**D. Plugin-owned conversations.** The receiving plugin chooses an opaque conversation and asks the engine for an admitted turn. Plugins gain control over continuity, but must own more ordering and recovery work.
+
+```yaml
+workspace: repair
+on:
+  comment:
+    update: { input: queue }
+    question: { turn: ephemeral, tools: none }
+    discussion: { turn: resume, key: callerThread }
+```
+
+All options can support queueing, steering, a tool-free ephemeral question, a durable thread and a fork where the relevant harness supports them. The adapter may use a native fork command or clone supported session data with a fresh native identity. It owns provider-specific details and must preserve the parent, working directory and compaction boundaries without replaying past tool calls. The engine records generic lineage and the checkpoint. A changed ID alone is not proof of a fork. Cross-harness seeding and unsupported checkpoints must be visible to the caller.
+
+Concurrent file access needs an enforceable policy. A read-only answer needs a real read-only mount; a reproducible view needs a file revision or a writer held out. Shared writes require fencing that actually stops or quiesces the old writer. A provider that cannot enforce this must refuse shared writes. An isolated exploration needs a separate file snapshot; forking a conversation does not create one.
+
+Each turn still checks current credentials, admission and measured usage, even when its workflow is pinned. Concurrent turns and delayed measurements can exceed a limit. No spend reservation mechanism is assumed. The source reconciles external posts after lost receipts before retrying.
+
+**Today.** Ordinary source comments still use `run.tell`. Keyed `run.input` queues text, wakes work and can report queued, delivered or refused; delivered does not mean answered. Live steering is not implemented. The current workspace opener uses a per-run directory and a whole-open lease, so shared workspaces and fenced short writer leases are proposals. Claude, Pi and OpenCode expose some fork support; the current Codex adapter does not honor `spec.fork`.
+
+**Recommendation.** B first: reuse ordinary workflow runs for durable answers, then add tool-free side questions and harness-supported forks. A keeps one timeline, C offers the deepest history navigation, and D gives plugins the most control.
+
+**Your call.** Rate A, B, C and D out of five. Separately choose the default for an ordinary comment, whether forks need any retained message or only the latest saved turn, and the late-comment default in [D48](#d48).
+
+---
+
 <a id="d1"></a>
 
 ### D1. What happens when the same start arrives twice?
@@ -35,6 +105,8 @@ Every section starts with a status:
 <a id="d2"></a>
 
 ### D2. Who decides what a plain comment does?
+
+[D57](#d57) compares the pending choices for shared workspaces and conversation routing.
 
 **Status.** Decided by you: the plugin that receives the comment decides.
 
@@ -1024,6 +1096,8 @@ Here `issue` is a GitHub plugin's private display key. Engine behavior never rea
 
 ### D46. What is the request that sends text to a run called?
 
+[D57](#d57) compares the pending delivery modes and conversation ownership.
+
 **Status.** Decided: call it `run.input`. It accepts text for an active or waiting run; it is not limited to answering a human question.
 
 **Today.** The first `run.input` packet durably queues keyed input and retains the legacy answer path. An integrated test proves a source-bound input reaches a reconstructed run through `syncIssue` once on replay. Live-session delivery, check-time routing and general delivery outcomes remain unproved. [src/run/instruction.ts:99-104](../src/run/instruction.ts#L99)
@@ -1190,6 +1264,8 @@ Keep `key` for caller-supplied reconciliation and idempotency, much like a React
 <a id="d48"></a>
 
 ### D48. Someone comments after the work is done. Who answers?
+
+[D57](#d57) compares late answers alongside other conversation modes.
 
 **Status.** Your call.
 
