@@ -230,6 +230,7 @@ const answerRuns = (s: SyncState) =>
                 : human || !isCommentCall(m) || m.at > (question ?? at))
           );
           const taken = (m: VerbCall) => {
+            if (m.verb === 'input' && (run.workspace || run.opener)) return undefined;
             const o = pickCallOutcome(w, run, m);
             return o && (o.kind === 'stop' || run.status !== 'running') ? o : undefined;
           };
@@ -420,6 +421,15 @@ export const syncIssue = (
     yield* Effect.all([startTriggeredRuns(s), startUnmarkedRun(s)]);
     yield* followMovedBases(s);
     const listed = (yield* s.store.list()).filter(r => s.mine(r) && !r.pendingStart);
+    const inputs = new Set(
+      (yield* Effect.filter(
+        listed.filter(run => run.status === 'waiting' && (run.workspace || run.opener)),
+        run =>
+          Effect.map(Stream.runCollect(s.store.read(run.id)), trace =>
+            findUnansweredCalls(run, trace).some(call => call.verb === 'input')
+          )
+      )).map(run => run.id)
+    );
     const caught = new Map(
       yield* Effect.forEach(listed, r => Effect.map(findCatchUp(s, r), effect => [r.id, effect] as const))
     );
@@ -427,7 +437,7 @@ export const syncIssue = (
     const driven = yield* runEach(
       s,
       listed
-        .filter(r => r.status === 'running' || (r.waiting && 'why' in r.waiting) || catchUp(r))
+        .filter(r => r.status === 'running' || (r.waiting && 'why' in r.waiting) || inputs.has(r.id) || catchUp(r))
         .toSorted((a, b) => a.started.localeCompare(b.started)),
       r =>
         Effect.flatMap(readRunGraph(s.graph, r), saved =>

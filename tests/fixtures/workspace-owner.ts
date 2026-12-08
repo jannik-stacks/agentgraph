@@ -59,9 +59,10 @@ const run = async (root: string, owner: string, phase: string) => {
     Effect.scoped, Effect.provide(Layer.mergeAll(fileStore(data), sandbox, sourceLayer))));
   const graph = await Effect.runPromise(loadGraph(join(root, 'graph'), [], undefined, [], undefined, registry));
   const workflow = graph.workflows.owned!;
-  if (phase === 'prepare') {
+  if (phase === 'prepare' || phase === 'accept') {
     const record = await provide(startWorkflowRun(graph, { workflow: 'owned', issue: 17 }, { startKey: 'one-start' }, { input: { text: 'Keep the accepted task.' }, files: { 'notes.txt': 'accepted attachment' } }));
     if (!record) throw new Error('start was not accepted');
+    if (phase === 'accept') { console.log(JSON.stringify(record)); return; }
     await provide(runSteps(workflow, record, graph).pipe(Effect.updateService(Store, store => ({ ...store,
       put: next => Effect.andThen(store.put(next), next.workspace ? Effect.sync(() => process.exit(23)) : Effect.void),
     }))));
@@ -69,6 +70,22 @@ const run = async (root: string, owner: string, phase: string) => {
   }
   const record = (await provide(Effect.flatMap(Store, store => store.listRecords()))).find(run => !run.parent);
   if (!record) throw new Error('the accepted run is missing');
+  if (phase === 'input-wake') {
+    const watching = makeWatchHost();
+    let ready = false;
+    let driven = Promise.resolve();
+    await watching.serve({ name: 'owned', repo: graph.repo, data, tracker, graph, every: 60, drive: instruction => provide(runInstruction(graph, instruction)),
+      poke: () => { if (ready) driven = driven.then(() => provide(scanIssuesAndRunningRuns(graph).pipe(Effect.provide(replaySession([]))))).then(() => undefined); },
+    });
+    ready = true;
+    try {
+      const requests = registry.openRequests(tracker, host);
+      const accepted = await requests.call(engine.inputRun, { instance: 'owned', id: record.id, key: 'one-input', text: 'Keep this source input.' });
+      await driven;
+      console.log(JSON.stringify(await requests.call(engine.readInput, { instance: 'owned', id: record.id, call: accepted.id })));
+    } finally { await watching.stop(); }
+    return;
+  }
   if (phase === 'recover') {
     await provide(scanIssuesAndRunningRuns(graph).pipe(Effect.provide(replaySession([]))));
     return;

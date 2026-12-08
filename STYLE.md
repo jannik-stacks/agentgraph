@@ -254,6 +254,13 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Source-bound native input scheduling adds 21 engine lines:**
+  A source scan schedules waiting workspace runs with queued native input through the existing driver. Generic starts
+  save the selected opener before preparation, so workflows beginning at a human wait use the same path.
+  The legacy comment aside does not consume that input; ordinary source comments keep their current route.
+  Follow up by folding the existing queued-input trace reads if long-history profiling warrants it.
+  <!-- code: src/run/sync.ts#syncIssue src/run/steps.ts#runSteps src/run/start.ts#startRecordRun -->
+
 - **Selected-workspace source restart adds 34 engine lines:**
   The existing stored restart accepts a source binding, retains verified start input and pins the child opener before
   preparation. The transient opener becomes the existing workspace receipt, without changing its directory contract.

@@ -191,3 +191,54 @@ it.each(['documents', 'versions'])(
     expect(await records()).toHaveLength(2);
   }
 );
+
+it.each(['work', 'review'])(
+  'delivers native source-bound workspace input at %s through its acceptance wake without an unrelated poll',
+  async initial => {
+    const root = tmp('source-workspace-input');
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, 'graph/workflows'), { recursive: true });
+    writeFileSync(join(root, 'graph/settings.yaml'), '{}');
+    writeFileSync(
+      join(root, 'graph/workflows/owned.md'),
+      `---\n${JSON.stringify({ on: {}, steps: initial === 'work' ? { work: { run: 'printf kept > output.txt' }, review: { wait: 'human' } } : { review: { wait: 'human' } } })}\n---\n`
+    );
+    writeFileSync(join(root, 'document.txt'), 'accepted');
+    const records = () =>
+      Effect.runPromise(
+        Effect.flatMap(Store, store => store.listRecords()).pipe(Effect.provide(fileStore(join(root, 'data'))))
+      );
+    const command = (phase: string) =>
+      spawnSync(
+        process.execPath,
+        [join(import.meta.dirname, 'fixtures/workspace-owner.ts'), root, 'documents', phase],
+        {
+          encoding: 'utf8',
+          timeout: 15000,
+          env: { ...process.env, AGENTGRAPH_DATA: join(root, 'data') },
+        }
+      );
+    const accepted = command(initial === 'work' ? 'prepare' : 'accept');
+    expect(accepted.status, accepted.stderr).toBe(initial === 'work' ? 23 : 0);
+    const waiting = command('resume');
+    expect(waiting.status, waiting.stderr).toBe(0);
+    const [before] = await records();
+    const delivered = command('input-wake');
+    expect(delivered.status, delivered.stderr).toBe(0);
+    const receipt = JSON.parse(delivered.stdout.trim().split('\n').at(-1)!);
+    expect(receipt.status).toBe('delivered');
+    expect((await records())[0]).toMatchObject({
+      id: before!.id,
+      status: 'waiting',
+      step: 'review',
+      ...(before!.workspace ? { workspace: before!.workspace } : { opener: 'documents' }),
+      answers: [{ answer: 'Keep this source input.', call: receipt.id }],
+    });
+    const retry = command('input-wake');
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(JSON.parse(retry.stdout.trim().split('\n').at(-1)!)).toEqual(receipt);
+    expect((await records())[0]!.answers).toHaveLength(1);
+    const output = before!.workspace && readFileSync(join(before!.workspace.dir, 'output.txt'), 'utf8');
+    expect(output).toBe(initial === 'work' ? 'kept' : undefined);
+  }
+);

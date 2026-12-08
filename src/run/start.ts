@@ -1,3 +1,5 @@
+import { OpenWorkspace } from '../requests.ts';
+import { OpenCheckout } from '../plugins/git/checkout/requests.ts';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Option, Schedule, Schema, Struct } from 'effect';
@@ -158,6 +160,11 @@ export const startRecordRun = (
     const w = graph.workflows[p.workflow]!;
     const step = w.steps.find(s => s.name === p.step);
     const subject = seed.subject;
+    const opener =
+      seed.opener ??
+      (!subject || !graph.registry.implicitWorkspace || !graph.registry.handlers.has(OpenCheckout._tag)
+        ? graph.registry.handlers.get(OpenWorkspace._tag)?.plugin
+        : undefined);
     const store = yield* Store;
     yield* store
       .lock(getSha(JSON.stringify(subject ?? [p.workflow, seed.startKey ?? 'fresh'])), subject ? 'issues' : 'starts')
@@ -209,6 +216,7 @@ export const startRecordRun = (
         {
           ...begun,
           ...seed,
+          ...(opener && { opener }),
           startHash: getStartHash(setup),
           definition: graph.definition,
           pendingStart: true,

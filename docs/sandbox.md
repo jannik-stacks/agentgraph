@@ -35,12 +35,12 @@ plugins:
 ```
 
 Without an explicit opener, source-bound workflows retain the default Git preparation. Source-free workflows keep their
-generic workspace even when Git is loaded. A saved workspace reopens through its original owner. A missing or changed
+generic workspace even when Git is loaded. A generic start records its selected opener before preparation. A saved workspace reopens through its original owner. A missing or changed
 owner refuses execution, and an existing Git checkout cannot silently switch to another preparation path. Multiple
 eligible openers fail loading; one owner must provide both open and close. A restart binds its child to the same opener
 before acknowledging acceptance, including when a source supplies the task. The child opens fresh work and preserves the
 parent folder. Accepted text, attachments and workflow contents stay pinned.
-<!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox src/run/restart.ts#runStoredRestart -->
+<!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox src/run/restart.ts#runStoredRestart src/run/start.ts#startRecordRun -->
 
 The current receipt contains the owner and a host path. Recovery requires that owner and retained folder; portable
 handoff to another runner is not proved. The owning plugin keeps any input or revision receipt private. Git base, branch

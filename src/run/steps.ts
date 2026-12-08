@@ -179,6 +179,7 @@ const driveSteps = (
       const sandbox = yield* Sandbox;
       const prepared =
         !current.workspace &&
+        !current.opener &&
         graph.registry.implicitWorkspace &&
         graph.registry.handlers.has(OpenCheckout._tag) &&
         isOnSubject(current)
@@ -346,7 +347,9 @@ const driveSteps = (
     yield* store.lock(run.id);
     current = (yield* store.getRecord(run.id)) ?? run;
     const checks =
-      !current.workspace && graph.registry.implicitWorkspace && isOnSubject(current) ? catchUp(current) : undefined;
+      !current.workspace && !current.opener && graph.registry.implicitWorkspace && isOnSubject(current)
+        ? catchUp(current)
+        : undefined;
     if (checks) {
       const caught = yield* runSessionEffect(runSubjectEffect(checks)).pipe(
         Effect.mapError(cause => (cause._tag === 'StoreError' ? cause : new StoreError({ path: run.id, cause })))
