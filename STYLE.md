@@ -254,6 +254,13 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Plain file judges add six engine lines:**
+  File judges use the shared result and check-record path without a Git checkout. Their saved session is carried through
+  plain-step transitions, and ended judges project the existing read-only command flag through the harness boundary.
+  Plain work has no authoritative revision for pass-cache reuse, so its judges run again.
+  Follow up by exposing explicit trace and fan-out workspace capabilities instead of retaining the blanket Git guard.
+  <!-- code: src/run/check.ts#runOneCheck src/run/steps.ts#runSteps src/harnesses.ts#harnessSession -->
+
 - **Plain workflow controls add 51 engine lines:**
   The existing workflow draft hook supplies only ask/back outcomes to independent runs. Source-specific handlers guard
   their own binding; no source write plan or second executor is introduced. Question answers reuse the saved call receipt

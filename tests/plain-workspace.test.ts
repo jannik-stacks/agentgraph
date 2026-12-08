@@ -1,5 +1,5 @@
 import { replaySession } from './doubles/session.ts';
-import { addTestHook, start as startSession, wrote } from './fixtures.ts';
+import { addTestHook, result as judgeResult, start as startSession, wrote } from './fixtures.ts';
 import { startRecordRun } from '../src/run/start.ts';
 import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
@@ -511,6 +511,191 @@ describe('plain workspaces', () => {
       { check: { check: 'verify', pass: code === 0 } },
     ]);
     expect(result.run).not.toHaveProperty('subject');
+  });
+
+  it('resumes a saved plain file judge after a failed check and process reconstruction', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      {
+        write: {
+          run: 'if test -f result.txt; then printf good > result.txt; else printf bad > result.txt; fi',
+          checks: ['verify'],
+          tries: 1,
+        },
+      },
+      { verify: { agent: 'judge', mode: 'block' } },
+      [],
+      { judge: { tools: ['read'], session: 'same' } }
+    );
+    const specs: SessionSpec[] = [];
+    const judge = () =>
+      Layer.succeed(Session, {
+        open: spec => {
+          specs.push(spec);
+          return Stream.make(
+            startSession('file-judge'),
+            judgeResult({
+              pass: readFileSync(join(spec.dir, 'result.txt'), 'utf8') === 'good',
+              why: 'Review the retained files.',
+            }),
+            { type: 'end', final: '', ended: 'stop', exit: 0 }
+          );
+        },
+      });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-file-judge',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge()))
+    );
+    expect(blocked).toMatchObject({
+      status: 'waiting',
+      step: 'write',
+      judges: { verify: { id: 'file-judge', harness: 'claude' } },
+    });
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(blocked!.id)));
+    expect(await test.run(runSteps(configured.workflows.plain!, saved!, configured))).toMatchObject({ drove: false });
+    const [completed] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-file-retry',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'answer',
+        run: saved!.id,
+        input: { text: 'Review the corrected file.' },
+      }).pipe(Effect.provide(judge()))
+    );
+    expect(completed).toMatchObject({
+      status: 'done',
+      workspace: saved!.workspace,
+      judges: { verify: { id: 'file-judge' } },
+    });
+    expect(specs.map(spec => spec.resume?.id)).toEqual([undefined, 'file-judge']);
+    expect(specs[1]!.prompt).toContain('Review the corrected file.');
+    expect(specs.map(spec => spec.dir)).toEqual([saved!.workspace!.dir, saved!.workspace!.dir]);
+    expect(existsSync(join(saved!.workspace!.dir, '.git'))).toBe(false);
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(saved!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify').map(entry => entry.check.pass)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('judges changed plain files again instead of reusing a pass without a work version', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      {
+        first: { run: 'printf good > result.txt', checks: ['verify'] },
+        second: { run: 'printf bad > result.txt', checks: ['verify'], tries: 1 },
+      },
+      { verify: { agent: 'judge', mode: 'block' } },
+      [],
+      { judge: { tools: ['read'], session: 'same' } }
+    );
+    const inspected: string[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        const text = readFileSync(join(spec.dir, 'result.txt'), 'utf8');
+        inspected.push(text);
+        return Stream.make(startSession('changing-files'), judgeResult({ pass: text === 'good' }), {
+          type: 'end',
+          final: '',
+          ended: 'stop',
+          exit: 0,
+        });
+      },
+    });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-changing-files',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge))
+    );
+    expect(blocked).toMatchObject({ status: 'waiting', step: 'second' });
+    expect(inspected).toEqual(['good', 'bad']);
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(blocked!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify').map(entry => entry.check.pass)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('recovers accepted plain judge checks after acceptance and saved-summary interruptions', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf retained > result.txt' } },
+      { verify: { agent: 'judge', mode: 'warn' } },
+      [],
+      { judge: { tools: ['read'] } }
+    );
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-ended-judge',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    const specs: SessionSpec[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        specs.push(spec);
+        return Stream.make(
+          startSession('ended-judge'),
+          judgeResult({ pass: readFileSync(join(spec.dir, 'result.txt'), 'utf8') === 'retained' }),
+          { type: 'end', final: '', ended: 'stop', exit: 0 }
+        );
+      },
+    });
+    await expect(
+      test.run(
+        runInstruction(configured, { kind: 'check', checks: ['verify'] }).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: next =>
+              Effect.andThen(store.put(next), next.checkRequest ? Effect.die('after accepted judge') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('after accepted judge');
+    await expect(
+      test.run(
+        scanStoredRuns(configured).pipe(
+          Effect.provide(judge),
+          Effect.updateService(Store, store => ({
+            ...store,
+            addChecks: (id, ...entries) =>
+              Effect.andThen(
+                store.addChecks(id, ...entries),
+                entries.some(entry => entry.check.check === 'verify') ? Effect.die('after saved judgment') : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved judgment');
+    await test.run(scanStoredRuns(configured).pipe(Effect.provide(judge)));
+    expect(specs).toMatchObject([{ readonly: true, dir: ended!.workspace!.dir }]);
+    expect(specs).toHaveLength(1);
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id)));
+    expect(saved).toMatchObject({ status: 'done', workspace: ended!.workspace });
+    expect(saved).not.toHaveProperty('checkRequest');
+    expect(saved).not.toHaveProperty('pendingChecks');
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { later: true, check: { pass: true } },
+    ]);
+    expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('retained');
   });
 
   it('runs workflow end checks against the retained plain files', async () => {

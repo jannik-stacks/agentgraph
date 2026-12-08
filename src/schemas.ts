@@ -64,6 +64,7 @@ export const SessionSpec = Schema.Struct({
   dir: Schema.String,
   base: OptionalText,
   tools: Strings,
+  readonly: Flag,
   read: Schema.optionalKey(Strings),
   input: OptionalText,
   output: OptionalText,

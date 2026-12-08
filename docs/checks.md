@@ -25,6 +25,8 @@ An unreadable result counts as `empty`. The Results page omits it from averages.
 
 A check with `agent` gives the judge the script output, the item or the diff. The judge calls the `result` tool. On runners that mount `/output`, the judge can write `/output/result.json`, which takes precedence. The engine retries a failed judge session once and asks a judge with a session ID for a missing result once. A missing result on a blocking or stopping check enters the engine's failure retry path. On an informational or warning check it records an empty result. <!-- code: src/run/check.ts#runOneCheck src/run/execute.ts#runJudge src/result.ts#makeResultServer src/run/steps.ts#runSteps -->
 
+Plain workspaces support file judges without a source or Git repository. The driver saves a same-session judge checkpoint across failed checks and question replies. End and accepted manual checks request a read-only workspace session; they recover a saved aggregate result without starting another judge. A crash before that result is saved can repeat the judge. Plain judges run again after file changes; without a saved work version they do not reuse cached passes. Trace-reading checks and check fan-out remain unsupported for plain workspaces. <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#reopen src/run/steps.ts#runSteps src/schemas.ts#SessionSpec src/harnesses.ts#harnessSession -->
+
 The engine can reuse a passing judgment for the same run, prompt, diff and judge settings. Trace reads and custom result schemas require a new judgment. [Judge sessions](reference.md#sessions). <!-- code: src/run/check.ts#runOneCheck -->
 
 ## Script variables

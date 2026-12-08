@@ -262,9 +262,12 @@ const driveSteps = (
                         context: formatParagraphs([current.title, current.body]),
                         reply,
                         answers: current.answers,
+                        ...(current.judges && { judges: current.judges }),
                       },
                       makeRunGraph(graph, current)
                     );
+              if ('judges' in checked && checked.judges)
+                current = { ...current, judges: { ...current.judges, ...checked.judges } };
               const outcome: Outcome =
                 checked.outcome.kind === 'pass'
                   ? back
