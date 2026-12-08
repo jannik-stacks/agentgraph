@@ -24,7 +24,7 @@ const run = (id: string, issue: number, status: Run['status'], reason?: string) 
     makeRun({
       id,
       workflow: 'fix',
-      subject: makeIssueSubject(issue),
+      subject: { plugin: 'github', id: String(issue) },
       step: 's',
       status,
       ...(reason && { reason }),
@@ -65,7 +65,7 @@ const check = async (repositories: string[]) => {
   const runs = await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))));
   const lines = [
     ...(await Effect.runPromise(readInstallationReach(app, fetch))),
-    ...findRunsWaitingOnPeople(runs).flatMap(r => formatNextSteps(r, 'o/r')),
+    ...findRunsWaitingOnPeople(runs).flatMap(r => formatNextSteps(r, { plugin: 'github', repo: 'o/r' })),
   ];
   return { lines, calls, bodies };
 };
@@ -91,6 +91,16 @@ it('stays quiet about a single repo', async () => {
     '  Answer at https://github.com/o/r/issues/3',
     'b fix #4 is waiting',
     '  Review the PR linked from https://github.com/o/r/issues/4',
+  ]);
+});
+
+it('does not link a different source owner to the configured GitHub repository', () => {
+  const other = {
+    ...makeRun({ id: 'foreign', status: 'waiting', reason: 'which one?' }),
+    subject: makeIssueSubject(3),
+  };
+  expect(formatNextSteps(other, { plugin: 'github', repo: 'o/r' }, '', ['say'])).toEqual([
+    'foreign issue #3 is waiting: which one?',
   ]);
 });
 
@@ -123,9 +133,11 @@ it('lists a run at its limits with what to do', () => {
     status: 'waiting',
     waiting: { why },
   } as Run;
-  expect(findRunsWaitingOnPeople([limited]).flatMap(r => formatNextSteps(r, 'acme/app', '', ['say']))).toEqual([
-    `a issue #3 is waiting: ${why}`,
-  ]);
+  expect(
+    findRunsWaitingOnPeople([limited]).flatMap(r =>
+      formatNextSteps(r, { plugin: 'github', repo: 'acme/app' }, '', ['say'])
+    )
+  ).toEqual([`a issue #3 is waiting: ${why}`]);
 });
 
 it('names the cause of an engine error from the parked run, which keeps it out of the shown reason', () => {

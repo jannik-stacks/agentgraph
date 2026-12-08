@@ -638,7 +638,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
           formatNextSteps(
             run,
-            scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+            { plugin: scope.settings.tracker, repo: scope.settings.repo },
             selected,
             Object.keys(verbs)
           )
@@ -835,12 +835,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   }
   const runs = await listRuns(i.data, issue);
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(
-      run,
-      scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
-      selected,
-      Object.keys(verbs)
-    )
+    formatNextSteps(run, { plugin: scope.settings.tracker, repo: scope.settings.repo }, selected, Object.keys(verbs))
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -1095,7 +1090,7 @@ async function showInstances(root: string) {
     const waiting = findRunsWaitingOnPeople(await listRuns(i.data)).flatMap(run =>
       formatNextSteps(
         run,
-        run.subject.plugin === 'github' ? i.repo : undefined,
+        { plugin: run.subject.plugin, repo: i.repo },
         formatInstanceFlags(i.checkout, root, basename(i.dir)),
         Object.keys(verbs)
       )

@@ -98,12 +98,12 @@ const RunList = () => {
 
 const NextSteps = ({ run, r }: { run: Parameters<typeof formatNextSteps>[0]; r: ServedRun }) => {
   const served = r.instance === undefined ? shown : instances.find(one => one.name === r.instance);
-  const github = served?.local ? undefined : r.repo || '<owner>/<repo>';
+  const source = served?.local ? undefined : { plugin: 'github', repo: r.repo || '<owner>/<repo>' };
   return (
     <pre className="py-1 whitespace-pre-wrap text-zinc-600 dark:text-zinc-400">
       {[
         formatReason(run),
-        ...formatNextSteps(run, github, formatInstanceFlags(undefined, undefined, r.instance), served?.verbs).slice(1),
+        ...formatNextSteps(run, source, formatInstanceFlags(undefined, undefined, r.instance), served?.verbs).slice(1),
       ]
         .filter(Boolean)
         .join('\n')}
