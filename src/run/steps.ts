@@ -1,5 +1,8 @@
+import { LockHeldError } from '../owner.ts';
+import { runStoredRestart } from './restart.ts';
+import { findUntakenCalls } from '../verbs.ts';
 import { randomUUID } from 'node:crypto';
-import { Effect, Struct } from 'effect';
+import { Effect, Stream, Struct } from 'effect';
 import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagraphs } from '../workflow.ts';
 import { readIssueNumber } from '../event.ts';
 import { type Event, type Issue } from '../plugins/events.ts';
@@ -73,7 +76,10 @@ const driveSteps = (
             ...Struct.omit(next, ['pendingCalls']),
             ...(isRunDone(next) && { ended: queued.at }),
           });
-          yield* writeHandled(current, queued.events);
+          yield* writeHandled(
+            current,
+            queued.events.filter(call => current.subject || call.verb !== 'restart')
+          );
         }
         if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
       });
@@ -270,7 +276,10 @@ const driveSteps = (
         const { queued } = yield* readQueuedOutcome(graph, w, tried.run, true);
         if (queued && queued.outcome.kind !== 'answer') {
           yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
-          yield* writeHandled(current, queued.events);
+          yield* writeHandled(
+            current,
+            queued.events.filter(call => current.subject || call.verb !== 'restart')
+          );
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverCalls();
       }
@@ -365,11 +374,38 @@ export function runSteps(
   Effect.Services<ReturnType<typeof driveSteps>>
 >;
 export function runSteps(...args: Parameters<typeof driveSteps>): ReturnType<typeof driveSteps>;
-export function runSteps(...[workflow, run, graph, list, catchUp]: Parameters<typeof driveSteps>) {
+export function runSteps(
+  ...[workflow, run, graph, list, catchUp]: Parameters<typeof driveSteps>
+): ReturnType<typeof driveSteps> {
   return Effect.flatMap(readRunGraph(graph, run), saved => {
     const selected = saved.workflows[workflow.name];
     return selected
-      ? driveSteps(selected, run, saved, list, catchUp)
+      ? Effect.flatMap(driveSteps(selected, run, saved, list, catchUp), result =>
+          Effect.gen(function* () {
+            if (result.drove && !result.run.subject) {
+              const pending = findUntakenCalls(
+                yield* Effect.flatMap(Store, store => Stream.runCollect(store.read(run.id)))
+              ).find(call => call.verb === 'restart');
+              if (pending) {
+                const child = yield* runStoredRestart(graph, pending).pipe(
+                  Effect.catchTag('TrackerError', cause =>
+                    cause.busy ? Effect.succeed(undefined) : Effect.fail(new StoreError({ path: run.id, cause }))
+                  )
+                );
+                if (child) {
+                  const pinned = yield* readRunGraph(graph, child);
+                  yield* runSteps(pinned.workflows[child.workflow]!, child, pinned).pipe(
+                    Effect.catchIf(
+                      cause => cause.cause instanceof LockHeldError,
+                      () => Effect.void
+                    )
+                  );
+                }
+              }
+            }
+            return result;
+          })
+        )
       : Effect.fail(new StoreError({ path: run.id, cause: new Error(`saved workflow ${workflow.name} is missing`) }));
   });
 }

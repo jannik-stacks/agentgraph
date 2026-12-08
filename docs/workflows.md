@@ -223,6 +223,9 @@ check retries through that saved session. The existing stop command wakes the ru
 queued-call receipt. Provider calls and filesystem effects before their checkpoints can repeat after interruption.
 <!-- code: src/run/execute.ts#runAgentStep src/run/execute.ts#runSession src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
-A restart submitted while the driver still holds the parent lock is refused as busy. Stop the active run first, then
-restart it; queuing active restart intent is a separate lifecycle step.
-<!-- code: src/run/restart.ts#runStoredRestart -->
+A restart can be accepted while its parent is active. The response returns the parent until a child is accepted.
+The active agent is interrupted; a script reaches its command boundary before the restart continues. After releasing
+the parent lock, the driver starts the keyed child and runs it without another poll. The existing scheduler also wakes
+when acceptance races with the old driver finishing. Retries keep the first accepted time and input, and the parent
+receipt remains pending until child acceptance succeeds. Archive cannot overtake accepted restart intent.
+<!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive src/run/archive.ts#writeArchive -->

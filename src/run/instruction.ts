@@ -322,10 +322,25 @@ const runRecordInstruction = (
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
     if (call.verb === 'restart') {
       const operation = { ...call, id: getSha(JSON.stringify(['restart', call.source.origin, run.id, call.id])) };
-      const child = yield* runStoredRestart(graph, operation);
+      const accepted = yield* runStoredRestart(graph, operation, true);
+      runCallWaiters(store.getRunDir(run.id));
+      const child = yield* runStoredRestart(graph, operation).pipe(
+        Effect.catchIf(
+          error => error._tag === 'TrackerError' && error.busy === true,
+          () => Effect.succeed(undefined)
+        )
+      );
+      if (!child) return [accepted];
       if (queue) return [child];
       const saved = yield* readRunGraph(graph, child);
-      return [(yield* runSteps(saved.workflows[child.workflow]!, child, saved)).run];
+      return [
+        (yield* runSteps(saved.workflows[child.workflow]!, child, saved).pipe(
+          Effect.catchIf(
+            error => error.cause instanceof LockHeldError,
+            () => Effect.succeed({ run: child })
+          )
+        )).run,
+      ];
     }
     if (run.archived) return yield* refuse(`run ${run.id} is archived`);
     const saved = yield* readRunGraph(graph, run);

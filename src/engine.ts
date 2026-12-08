@@ -207,7 +207,10 @@ const drive = async (i: ServedInstance, instruction: Instruction) => {
   const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
     throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
   });
-  if (run) return await view(i, run);
+  if (run) {
+    if ('verb' in instruction && instruction.verb === 'restart') i.poke?.();
+    return await view(i, run);
+  }
   throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
 };
 const call = (

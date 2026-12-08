@@ -43,8 +43,10 @@ const setup = async () => {
       })
     )
   );
-  const run = <A, E>(effect: Effect.Effect<A, E, Store | Sandbox | Scope.Scope>) =>
-    Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(fileStore(data), sandbox))));
+  const run = <A, E>(effect: Effect.Effect<A, E, Store | Sandbox | Scope.Scope>, signal?: AbortSignal) =>
+    Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(Layer.merge(fileStore(data), sandbox))), {
+      ...(signal && { signal }),
+    });
   const record: RunRecord = { ...Struct.omit(fresh(), ['subject']), id: 'plain:alpha', definition: graph.definition! };
   await run(Effect.flatMap(Store, store => store.put(record)));
   const load = async (
@@ -662,6 +664,260 @@ describe('plain workspaces', () => {
     expect((await test.run(scanStoredRuns(configured))).map(run => run.workflow)).toEqual(['retro']);
     expect(await call(engine.listRuns, { instance: 'plain-archive', workflow: 'retro' })).toHaveLength(2);
     expect(readFileSync(join(parent.workspace!.dir, 'result.txt'), 'utf8')).toBe('parent');
+  });
+
+  it('accepts one active restart before stopping and drives its keyed child without another poll', async () => {
+    const test = await setup();
+    const halted = new AbortController();
+    onTestFinished(() => halted.abort());
+    const configured = await test.load(
+      { work: { agent: 'worker' }, write: { run: 'printf child >> result.txt' }, review: { wait: 'human' } },
+      {},
+      [],
+      { worker: {} }
+    );
+    const opened = Deferred.makeUnsafe<void>();
+    const released = Deferred.makeUnsafe<void>();
+    let sessions = 0;
+    const harness = Layer.succeed(Session, {
+      open: () =>
+        ++sessions === 1
+          ? Stream.concat(
+              Stream.make(startSession('old-session')).pipe(Stream.tap(() => Deferred.succeed(opened, undefined))),
+              Stream.never
+            ).pipe(Stream.ensuring(Deferred.await(released)))
+          : Stream.fromIterable([
+              startSession('child-session'),
+              { type: 'end', final: 'Child finished.', ended: 'stop', exit: 0 },
+            ]),
+    });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'active-restart',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction, true)),
+    });
+    onTestFinished(() => watching.stop());
+    onTestFinished(async () => {
+      await Effect.runPromise(Deferred.succeed(released, undefined));
+    });
+    const working = test.run(
+      runInstruction(configured, {
+        id: 'plain-active-restart',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(harness)),
+      halted.signal
+    );
+    void working.catch(() => {});
+    await Effect.runPromise(Deferred.await(opened));
+    const original = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    writeFileSync(
+      join(test.data, 'workflow', 'workflows', 'plain.md'),
+      `---\n${JSON.stringify({ on: {}, steps: { changed: { run: 'false' } } })}\n---\n`
+    );
+    const call = callAs('operator');
+    const restart = { instance: 'active-restart', id: original.id, key: 'one-restart' };
+    expect((await call(engine.restartRun, restart)).id).toBe(original.id);
+    expect((await call(engine.restartRun, restart)).id).toBe(original.id);
+    await expect(call(engine.restartRun, { ...restart, step: 'work' })).rejects.toThrow('other input');
+    await expect(call(engine.restartRun, { ...restart, key: 'another' })).rejects.toThrow('another restart');
+    const before = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(original.id))));
+    const queued = before.flatMap(line => ('call' in line && line.call.verb === 'restart' ? [line.call.id] : []));
+    expect(queued).toHaveLength(1);
+    expect(before.flatMap(line => ('handled' in line ? line.handled.events : []))).toEqual([]);
+    await Effect.runPromise(Deferred.succeed(released, undefined));
+    const [stopped] = await working;
+    expect(stopped).toMatchObject({ id: original.id, status: 'stopped', restarted: true });
+    const children = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).filter(
+      run => run.parent === original.id
+    );
+    expect(children).toHaveLength(1);
+    expect(children[0]).toMatchObject({
+      status: 'waiting',
+      step: 'review',
+      sessions: { work: { id: 'child-session' } },
+    });
+    expect(readFileSync(join(children[0]!.workspace!.dir, 'result.txt'), 'utf8')).toBe('child');
+    expect(children[0]!.workspace!.dir).not.toBe(original.workspace!.dir);
+    expect(children[0]!.started).toBe(
+      before.flatMap(line => ('call' in line && line.call.verb === 'restart' ? [line.call.at] : []))[0]
+    );
+    expect((await call(engine.restartRun, restart)).id).toBe(children[0]!.id);
+    const after = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(original.id))));
+    expect(after.flatMap(line => ('handled' in line ? line.handled.events : []))).toEqual(queued);
+    expect(sessions).toBe(2);
+  });
+
+  it('recovers active restart intent after an interrupted acceptance before any acknowledgement', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' }, review: { wait: 'human' } }, {}, [], {
+      worker: {},
+    });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    const opened = Deferred.makeUnsafe<void>();
+    const halted = new AbortController();
+    onTestFinished(() => halted.abort());
+    const session = Layer.succeed(Session, {
+      open: () =>
+        Stream.concat(
+          Stream.make(startSession('interrupted-parent')).pipe(Stream.tap(() => Deferred.succeed(opened, undefined))),
+          Stream.never
+        ),
+    });
+    const working = test.run(
+      runInstruction(configured, {
+        id: 'plain-before-crash',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(session)),
+      halted.signal
+    );
+    void working.catch(() => {});
+    await Effect.runPromise(Deferred.await(opened));
+    const original = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      run => run.workflow === 'plain'
+    )!;
+    const restart = {
+      id: 'durable-restart',
+      at: '2026-12-01T10:00:00.000Z',
+      source: { origin: 'cli', actor: 'human', trusted: true },
+      verb: 'restart',
+      run: original.id,
+      input: {},
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, restart).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            trace: (id, ...lines) =>
+              Effect.andThen(
+                store.trace(id, ...lines),
+                lines.some(line => 'call' in line && line.call.verb === 'restart')
+                  ? Effect.die('after saved restart')
+                  : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved restart');
+    expect(
+      (await test.run(Effect.flatMap(Store, store => store.listRecords()))).filter(run => run.parent === original.id)
+    ).toEqual([]);
+    halted.abort();
+    await working.catch(() => {});
+    await test.run(
+      scanStoredRuns(configured).pipe(
+        Effect.provide(replaySession([[startSession('recovered-child'), { type: 'text', text: 'Recovered.' }]]))
+      )
+    );
+    await test.run(scanStoredRuns(configured));
+    const records = await test.run(Effect.flatMap(Store, store => store.listRecords()));
+    expect(records.find(run => run.id === original.id)).toMatchObject({ status: 'stopped', restarted: true });
+    const children = records.filter(run => run.parent === original.id);
+    expect(children).toHaveLength(1);
+    expect(children[0]).toMatchObject({
+      started: restart.at,
+      status: 'waiting',
+      step: 'review',
+      sessions: { work: { id: 'recovered-child' } },
+    });
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(original.id))));
+    const calls = lines.flatMap(line => ('call' in line && line.call.verb === 'restart' ? [line.call.id] : []));
+    expect(calls).toHaveLength(1);
+    expect(lines.flatMap(line => ('handled' in line ? line.handled.events : []))).toEqual(calls);
+  });
+
+  it('fences archival against concurrent restart acceptance with the existing calls lock', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'true' } });
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'archive-fence',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    const archive = {
+      id: 'archive',
+      at: new Date().toISOString(),
+      source: { origin: 'cli', actor: 'human', trusted: true },
+      verb: 'archive',
+      run: ended!.id,
+      input: {},
+    };
+    await expect(
+      test.run(
+        Effect.gen(function* () {
+          yield* (yield* Store).lock(ended!.id, 'calls');
+          return yield* writeArchive(configured, archive);
+        })
+      )
+    ).rejects.toThrow('busy');
+    expect((await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id))))?.archived).toBeUndefined();
+  });
+
+  it('wakes the existing scheduler when a restart creates a queued child after the driver exited', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf written >> result.txt' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    const [original] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-before-wake',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    let driven = Deferred.makeUnsafe<void, unknown>();
+    let pokes = 0;
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'restart-wake',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction, true)),
+      poke: () => {
+        pokes++;
+        void test.run(scanStoredRuns(configured)).then(
+          () => Effect.runPromise(Deferred.succeed(driven, undefined)),
+          cause => Effect.runPromise(Deferred.fail(driven, cause))
+        );
+      },
+    });
+    onTestFinished(() => watching.stop());
+    await Effect.runPromise(Deferred.await(driven));
+    driven = Deferred.makeUnsafe<void, unknown>();
+    pokes = 0;
+    const child = await callAs('operator')(engine.restartRun, {
+      instance: 'restart-wake',
+      id: original!.id,
+      key: 'queued',
+    });
+    await Effect.runPromise(Deferred.await(driven));
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(child.id)));
+    expect(saved).toMatchObject({ status: 'done', parent: original!.id });
+    expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    expect(pokes).toBe(1);
   });
 
   it('restarts from the saved definition and recovers one pending child', async () => {

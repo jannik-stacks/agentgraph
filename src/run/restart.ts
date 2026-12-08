@@ -15,17 +15,20 @@ import { startRecordRun } from './start.ts';
 
 const refuse = (message: string, busy?: true) => new TrackerError({ message, ...(busy && { busy }) });
 
-export const runStoredRestart = (graph: Graph, call: VerbCall) =>
+export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
   Effect.gen(function* () {
     const store = yield* Store;
     if (!call.run || !call.source.trusted) return yield* refuse('restart requires a trusted run target');
     const id = call.run;
-    yield* store.lock(id).pipe(
-      Effect.catchIf(
-        error => error.cause instanceof LockHeldError,
-        () => refuse(`run ${id} is busy`, true)
-      )
-    );
+    const lock = (kind?: string) =>
+      store.lock(id, kind).pipe(
+        Effect.catchIf(
+          error => error.cause instanceof LockHeldError,
+          () => refuse(`run ${id} is busy`, true)
+        )
+      );
+    yield* lock(queue ? 'calls' : undefined);
+    if (!queue) yield* lock('calls');
     const run = yield* store.getRecord(id);
     if (!run || run.subject || run.archived) return yield* refuse(`no available source-free run ${id}`);
     if (run.pendingStart || run.checkRequest) return yield* refuse(`run ${id} is busy`, true);
@@ -45,7 +48,9 @@ export const runStoredRestart = (graph: Graph, call: VerbCall) =>
       return yield* refuse('restart key already used with other input');
     if (findUntakenCalls(lines).some(prior => prior.verb === 'restart' && prior.id !== call.id))
       return yield* refuse(`run ${id} is finishing another restart`, true);
-    yield* queueVerbCall(run, call);
+    const accepted = before ?? call;
+    yield* queueVerbCall(run, accepted);
+    if (queue) return run;
     if (!isRunDone(run)) {
       const outcome = verbTable.restart.apply(run)!;
       const stopped = transition(workflow, run, outcome);
@@ -57,13 +62,13 @@ export const runStoredRestart = (graph: Graph, call: VerbCall) =>
       { workflow: workflow.name, ...(step && { step }) },
       {
         parent: id,
-        started: call.at,
-        startKey: `restart-${call.id}`,
+        started: accepted.at,
+        startKey: `restart-${accepted.id}`,
       },
       {
         inputs: true,
-        input: call.input,
-        call: { ...call, id: `${call.id}-start`, verb: 'start', workflow: workflow.name },
+        input: accepted.input,
+        call: { ...accepted, id: `${accepted.id}-start`, verb: 'start', workflow: workflow.name },
       }
     );
     if (!child) return yield* refuse(`could not restart run ${id}`);
