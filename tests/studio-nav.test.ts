@@ -82,7 +82,7 @@ describe('studio navigation', () => {
     expect(renderRuns([done], '/runs')).not.toContain('need');
     const html = renderRuns(
       [
-        { ...base, id: 'issue-2', subject: { plugin: 'folder', id: '2' }, status: 'waiting' },
+        { ...base, id: 'issue-2', subject: { plugin: 'github', id: '2' }, status: 'waiting' },
         {
           ...base,
           id: 'router-3',
