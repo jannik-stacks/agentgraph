@@ -1,3 +1,4 @@
+import { OpenWorkspace, CloseWorkspace } from '../requests.ts';
 import { LockHeldError } from '../owner.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Stream, Schema, Result } from 'effect';
@@ -30,7 +31,14 @@ export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
     yield* lock(queue ? 'calls' : undefined);
     if (!queue) yield* lock('calls');
     const run = yield* store.getRecord(id);
-    if (!run || run.subject || run.archived) return yield* refuse(`no available source-free run ${id}`);
+    if (!run || (run.subject && !run.workspace && !run.opener) || run.archived)
+      return yield* refuse(`no available source-free run ${id}`);
+    const owner = run.workspace?.owner ?? run.opener;
+    if (
+      owner &&
+      [OpenWorkspace, CloseWorkspace].some(request => graph.registry.handlers.get(request._tag)?.plugin !== owner)
+    )
+      return yield* refuse(`saved workspace owner ${owner} is not configured`);
     if (run.pendingStart || run.checkRequest) return yield* refuse(`run ${id} is busy`, true);
     const saved = yield* readRunGraph(graph, run);
     const workflow = saved.workflows[run.workflow];
@@ -65,6 +73,8 @@ export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
       saved,
       { workflow: workflow.name, ...(step && { step }) },
       {
+        ...(run.subject && { subject: run.subject }),
+        ...(owner && { opener: owner }),
         parent: id,
         started: accepted.at,
         startKey: `restart-${accepted.id}`,

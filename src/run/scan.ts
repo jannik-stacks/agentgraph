@@ -34,7 +34,17 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
     const read = (n: number) => (listed.some(t => t.number === n) ? readFresh(n) : Cache.get(closed, n));
     const records = yield* Effect.flatMap(Store, store => store.listRecords());
     for (const run of records.filter(run => !isOnSubject(run) && run.checkRequest)) yield* runEndChecks(graph, run.id);
-    const all = records.filter(isOnSubject).filter(run => run.subject.plugin === subjects.tracker.plugin);
+    for (const parent of records.filter(
+      run => run.subject?.plugin === subjects.tracker.plugin && (run.workspace || run.opener) && !run.archived
+    )) {
+      const restart = findUntakenCalls(
+        yield* Effect.flatMap(Store, store => Stream.runCollect(store.read(parent.id)))
+      ).find(call => call.verb === 'restart');
+      if (restart) yield* runStoredRestart(graph, restart);
+    }
+    const all = (yield* Effect.flatMap(Store, store => store.list())).filter(
+      run => run.subject.plugin === subjects.tracker.plugin
+    );
     const look = (n: number) =>
       syncIssue(graph, {
         issue: n,

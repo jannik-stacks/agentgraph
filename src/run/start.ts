@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Option, Schedule, Schema, Struct } from 'effect';
@@ -124,7 +123,7 @@ const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
     if (inputs) yield* writeReceivedEvents(r, [], r.started);
     const ready = { ...r };
     delete ready.pendingStart;
-    if ((!ready.subject || ready.startKey) && !ready.startHash) ready.startHash = getStartHash(setup);
+    if (!ready.startHash) ready.startHash = getStartHash(setup);
     yield* runStatusHooks(graph, ready);
     if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
     return ready;
@@ -136,19 +135,15 @@ export const startPendingRun = <R extends RunRecord>(
   resume = true,
   setup?: typeof StartSetup.Type
 ) =>
-  Effect.tap(
-    startRun(
-      run,
-      r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)),
-      resume,
-      setup === undefined
-        ? Effect.void
-        : Effect.flatMap(Store, store =>
-            useStartSetup(store.getRunDir(run.id), path => writeFileAtomic(path, setup, { mode: 0o600 }))
-          )
-    ),
-    ready =>
-      ready?.subject ? Effect.flatMap(Store, store => useStartSetup(store.getRunDir(run.id), rmSync)) : Effect.void
+  startRun(
+    run,
+    r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)),
+    resume,
+    setup === undefined
+      ? Effect.void
+      : Effect.flatMap(Store, store =>
+          useStartSetup(store.getRunDir(run.id), path => writeFileAtomic(path, setup, { mode: 0o600 }))
+        )
   );
 
 export const startRecordRun = (
@@ -214,7 +209,7 @@ export const startRecordRun = (
         {
           ...begun,
           ...seed,
-          ...((!subject || seed.startKey) && { startHash: getStartHash(setup) }),
+          startHash: getStartHash(setup),
           definition: graph.definition,
           pendingStart: true,
         },

@@ -319,7 +319,8 @@ const runRecordInstruction = (
     if (call.files) return yield* refuse(`${call.verb} takes no files`);
     const store = yield* Store;
     const run = call.run === undefined ? undefined : yield* store.getRecord(call.run);
-    if (!run || isOnSubject(run)) return yield* refuse(`no source-free run ${call.run}`);
+    if (!run || (isOnSubject(run) && !(call.verb === 'restart' && (run.workspace || run.opener))))
+      return yield* refuse(`no source-free run ${call.run}`);
     if (run.pendingStart || run.checkRequest) return yield* refuse(`run ${run.id} is busy`, true);
     if (
       call.verb !== 'restart' &&
@@ -370,6 +371,14 @@ export const runInstruction = (...args: Parameters<typeof runSubjectInstruction>
       'verb' in call && call.run !== undefined
         ? yield* Effect.flatMap(Store, store => store.getRecord(call.run!))
         : undefined;
+    if (call.verb === 'restart' && run && isOnSubject(run) && (run.workspace || run.opener))
+      return yield* runSubjectEffect(
+        Effect.flatMap(Subjects, source =>
+          run.subject.plugin === source.tracker.plugin
+            ? runRecordInstruction(graph, call, queue)
+            : refuse(`run ${run.id} belongs to another subject owner`)
+        )
+      );
     if ('verb' in call && ((call.verb === 'start' && call.issue === undefined) || (run && !isOnSubject(run))))
       return yield* runRecordInstruction(graph, call, queue);
     return yield* runSessionEffect(runSubjectEffect(runSubjectInstruction(...args)));

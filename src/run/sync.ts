@@ -90,7 +90,10 @@ const readSync = (
     const issues = yield* listing!;
     const recorded = yield* Effect.forEach(
       runs.filter(r => !isRunDone(r) || (r.ended ?? '') >= cursor),
-      r => Effect.map(Stream.runCollect(store.read(r.id)), trace => findCalls(trace, false))
+      r =>
+        Effect.map(Stream.runCollect(store.read(r.id)), trace =>
+          findCalls(trace, false).filter(call => call.verb !== 'restart' || (!r.workspace && !r.opener))
+        )
     );
     const latest = [
       ...calls,

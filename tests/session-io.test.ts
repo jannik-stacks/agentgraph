@@ -301,7 +301,7 @@ describe('session input and output', () => {
     const id = started!.id;
     const saved = JSON.stringify([readTrace(where.data, id), await run(Effect.flatMap(Store, s => s.list()))]);
     const kept = [saved.includes('attached body'), readFileSync(join(where.data, id, 'files', 'a.md'), 'utf8')];
-    expect([...kept, existsSync(join(where.data, id, 'start.json'))]).toEqual([false, 'attached body', false]);
+    expect([...kept, existsSync(join(where.data, id, 'start.json'))]).toEqual([false, 'attached body', true]);
   });
 
   it.each(['missing', 'empty'])('keeps a run pending when its start setup is %s', async kind => {

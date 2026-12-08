@@ -82,7 +82,9 @@ const driveSteps = (
           });
           yield* writeHandled(
             current,
-            queued.events.filter(call => current.subject || call.verb !== 'restart')
+            queued.events.filter(
+              call => (current.subject && !current.workspace && !current.opener) || call.verb !== 'restart'
+            )
           );
         }
         if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
@@ -308,7 +310,9 @@ const driveSteps = (
           yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
           yield* writeHandled(
             current,
-            queued.events.filter(call => current.subject || call.verb !== 'restart')
+            queued.events.filter(
+              call => (current.subject && !current.workspace && !current.opener) || call.verb !== 'restart'
+            )
           );
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverCalls();
@@ -413,7 +417,7 @@ export function runSteps(
     return selected
       ? Effect.flatMap(driveSteps(selected, run, saved, list, catchUp), result =>
           Effect.gen(function* () {
-            if (result.drove && !result.run.subject) {
+            if (result.drove && (!result.run.subject || result.run.workspace || result.run.opener)) {
               const pending = findUntakenCalls(
                 yield* Effect.flatMap(Store, store => Stream.runCollect(store.read(run.id)))
               ).find(call => call.verb === 'restart');

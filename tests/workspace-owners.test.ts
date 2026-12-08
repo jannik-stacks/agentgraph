@@ -107,3 +107,87 @@ it('refuses to discard accepted Git work when an explicit generic opener replace
   });
   expect(blocked.run).not.toHaveProperty('workspace');
 });
+
+it.each(['documents', 'versions'])(
+  'restarts a selected source workspace through %s with accepted input and definition',
+  async owner => {
+    const root = tmp('source-workspace-restart');
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, 'graph/workflows'), { recursive: true });
+    writeFileSync(join(root, 'graph/settings.yaml'), '{}');
+    const path = join(root, 'graph/workflows/owned.md');
+    writeFileSync(
+      path,
+      `---\n${JSON.stringify({ on: {}, steps: { work: { run: 'printf old > output.txt' }, review: { wait: 'human' } } })}\n---\n`
+    );
+    writeFileSync(join(root, 'document.txt'), 'accepted');
+    const records = () =>
+      Effect.runPromise(
+        Effect.flatMap(Store, store => store.listRecords()).pipe(Effect.provide(fileStore(join(root, 'data'))))
+      );
+    const command = (selected: string, phase: string) =>
+      spawnSync(process.execPath, [join(import.meta.dirname, 'fixtures/workspace-owner.ts'), root, selected, phase], {
+        encoding: 'utf8',
+        timeout: 15000,
+        env: { ...process.env, AGENTGRAPH_DATA: join(root, 'data') },
+      });
+    expect(command(owner, 'prepare').status).toBe(23);
+    const resumed = command(owner, 'resume');
+    expect(resumed.status, resumed.stderr).toBe(0);
+    const [parent] = await records();
+    writeFileSync(join(parent!.workspace!.dir, 'parent.txt'), 'kept');
+    writeFileSync(
+      path,
+      `---\n${JSON.stringify({ on: {}, steps: { changed: { run: 'printf changed > output.txt' } } })}\n---\n`
+    );
+    const foreign = command(owner, 'foreign-restart');
+    expect(foreign.status).not.toBe(0);
+    expect(foreign.stderr).toContain('belongs to another subject owner');
+    const wrong = command('another-owner', 'restart');
+    expect(wrong.status).not.toBe(0);
+    expect(wrong.stderr).toContain(`saved workspace owner ${owner} is not configured`);
+    expect(await records()).toHaveLength(1);
+    expect((await records())[0]!.status).toBe('waiting');
+    const interrupted = command(owner, 'restart-crash');
+    expect(interrupted.status, interrupted.stderr).toBe(24);
+    const pending = (await records()).find(run => run.parent === parent!.id)!;
+    expect(pending).toMatchObject({
+      subject: parent!.subject,
+      pendingStart: true,
+      opener: owner,
+      definition: parent!.definition,
+      startHash: parent!.startHash,
+    });
+    const changedOwner = command('another-owner', 'restart');
+    expect(changedOwner.status).not.toBe(0);
+    expect(changedOwner.stderr).toContain(`saved workspace owner ${owner} is not configured`);
+    expect(await records()).toHaveLength(2);
+    const recovered = command(owner, 'recover');
+    expect(recovered.status, recovered.stderr).toBe(0);
+    const restarted = command(owner, 'restart');
+    expect(restarted.status, restarted.stderr).toBe(0);
+    const all = await records();
+    expect(all).toHaveLength(2);
+    const child = all.find(run => run.parent === parent!.id)!;
+    expect(child).toMatchObject({
+      id: pending.id,
+      subject: parent!.subject,
+      step: 'review',
+      status: 'waiting',
+      workspace: { owner },
+      definition: parent!.definition,
+      startHash: parent!.startHash,
+    });
+    expect(child).not.toHaveProperty('opener');
+    expect(child.workspace!.dir).not.toBe(parent!.workspace!.dir);
+    expect(readFileSync(join(child.workspace!.dir, 'output.txt'), 'utf8')).toBe('old');
+    expect(existsSync(join(child.workspace!.dir, 'parent.txt'))).toBe(false);
+    expect(readFileSync(join(parent!.workspace!.dir, 'parent.txt'), 'utf8')).toBe('kept');
+    const childDir = join(root, 'data', child.id);
+    expect(readFileSync(join(childDir, 'files/notes.txt'), 'utf8')).toBe('accepted attachment');
+    expect(JSON.parse(readFileSync(join(childDir, 'start.json'), 'utf8')).input.text).toBe('Keep the accepted task.');
+    const retry = command(owner, 'restart');
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(await records()).toHaveLength(2);
+  }
+);

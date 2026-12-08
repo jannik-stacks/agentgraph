@@ -254,6 +254,13 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Selected-workspace source restart adds 34 engine lines:**
+  The existing stored restart accepts a source binding, retains verified start input and pins the child opener before
+  preparation. The transient opener becomes the existing workspace receipt, without changing its directory contract.
+  Source scans recover accepted restarts through the same path; legacy Git restart selection stays separate.
+  Follow up by moving that remaining Git restart policy behind its owner.
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/start.ts#startPendingRun src/sandbox.ts#makeSandbox -->
+
 - **Input handoff adds 19 engine lines:**
   Before a receiver opens a session for native input, the existing trace saves the selected call IDs.
   Draft placement can observe consumption before completion without treating it as a source reply.

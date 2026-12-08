@@ -97,6 +97,7 @@ export const RunMetadata = Schema.Record(
 );
 
 const RunFields = {
+  opener: OptionalText,
   workspace: Schema.optionalKey(Schema.Struct({ owner: Schema.String, dir: Schema.String })),
   metadata: Schema.optionalKey(Schema.Record(Schema.String, RunMetadata)),
   checkRequest: Schema.optionalKey(
