@@ -10,9 +10,9 @@ import { readCredential, type RunCommandCall } from '../src/command.ts';
 import gitPlugin from '../src/plugins/git.ts';
 import { definePlugin, makeHandler, type RequestHost } from '../src/define.ts';
 import { engineRequests, makeDispatch, makeHandlers } from '../src/dispatch.ts';
-import { engine, type PluginRequest, RunCommand, runRequest } from '../src/requests.ts';
+import { engine, type PluginRequest, RunCommand, ReplayCommand, runRequest } from '../src/requests.ts';
 import { type PluginContext, readPlugins } from '../src/plugin.ts';
-import { makeSharedRunner, runRunnerCommand } from '../src/plugins/runners/serve.ts';
+import { makeSharedRunner, runRunnerCommand, readRunnerOutput } from '../src/plugins/runners/serve.ts';
 import { makeSubjectHandlers } from '../src/plugins/subjects.ts';
 import type { SandboxRunner } from '../src/runner.ts';
 import { makeSandbox } from '../src/sandbox.ts';
@@ -94,7 +94,18 @@ export const openGitRequests = ({ data, token, ...read }: GitOrigin) => {
 export const serveSandbox = (o: GitOrigin, runner: Effect.Effect<SandboxRunner, never, Scope.Scope>) =>
   Layer.unwrap(
     Effect.map(makeSharedRunner(runner), runner =>
-      makeSandbox({ openRequests: openGitRequests(o), run: runInProcess, runner })
+      makeSandbox({
+        openRequests: openGitRequests(o),
+        run: runInProcess,
+        readOutput: (payload, signal) =>
+          runRequest(ReplayCommand._tag, ReplayCommand, 'encode', payload, encoded =>
+            makeHandler(ReplayCommand, readRunnerOutput)['command.replay']!.hook(encoded, {
+              ...makeTestHookContext(),
+              signal,
+            })
+          ),
+        runner,
+      })
     )
   );
 

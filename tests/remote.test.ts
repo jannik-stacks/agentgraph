@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Effect, Exit, Fiber, type Layer, Redacted, Schema, type Scope, Stream } from 'effect';
+import { Deferred, Effect, Exit, Fiber, type Layer, Redacted, Schema, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { makeBoxRunner, makeRemoteRunner } from '../src/plugins/runners/remote.ts';
@@ -59,6 +59,78 @@ describe('remote sandbox', () => {
   });
   afterAll(() => server.close());
   const layer = () => remote(server.url);
+
+  it('replays a disconnected reader after 300 lines from one remote command', async () => {
+    const before = server.runs.length;
+    const text = Array.from({ length: 500 }, (_, i) => `${i + 1}:${'x'.repeat(160)}`);
+    const exit = await use(layer(), s =>
+      Effect.gen(function* () {
+        const work = yield* s.checkout({ from: 'main' });
+        const at20 = yield* Deferred.make<void>();
+        const at300 = yield* Deferred.make<void>();
+        const resume20 = yield* Deferred.make<void>();
+        const resume300 = yield* Deferred.make<void>();
+        let seen = 0;
+        const primary = yield* Effect.forkChild(
+          Stream.runCollect(
+            s
+              .lines(
+                sh(
+                  work.dir,
+                  'echo once > executed.txt; i=1; while [ "$i" -le 500 ]; do printf "%s:%s\\n" "$i" "$TEXT"; i=$((i + 1)); done; exit 3',
+                  {
+                    env: { TEXT: 'x'.repeat(160) },
+                  }
+                ),
+                work,
+                'remote-output'
+              )
+              .pipe(
+                Stream.tap(piece =>
+                  Effect.gen(function* () {
+                    if (typeof piece !== 'string') return;
+                    seen++;
+                    if (seen === 20) {
+                      yield* Deferred.succeed(at20, undefined);
+                      yield* Deferred.await(resume20);
+                    }
+                    if (seen === 300) {
+                      yield* Deferred.succeed(at300, undefined);
+                      yield* Deferred.await(resume300);
+                    }
+                  })
+                )
+              )
+          )
+        );
+        yield* Deferred.await(at20);
+        const initial = yield* Effect.scoped(
+          Stream.runCollect(s.readOutput!(work, 'remote-output', 0).pipe(Stream.take(20)))
+        );
+        yield* Deferred.succeed(resume20, undefined);
+        yield* Deferred.await(at300);
+        const reconnect = yield* Effect.forkChild(
+          Effect.scoped(Stream.runCollect(s.readOutput!(work, 'remote-output', 20)))
+        );
+        yield* Deferred.succeed(resume300, undefined);
+        const output = yield* Fiber.join(primary);
+        const replay = yield* Fiber.join(reconnect);
+        return { initial, output, replay, file: readFileSync(join(work.dir, 'executed.txt'), 'utf8') };
+      })
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    if (Exit.isFailure(exit)) throw new Error(String(exit.cause));
+    const result = exit.value;
+    expect(result.initial.map(frame => frame.offset)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(result.output).toEqual([...text, { code: 3 }]);
+    expect(result.replay).toEqual([
+      ...text.slice(20).map((line, i) => ({ type: 'line', offset: i + 21, text: line })),
+      { type: 'exit', offset: 501, code: 3 },
+    ]);
+    expect(result.file).toBe('once\n');
+    expect(server.runs.length - before).toBe(1);
+    expect(Buffer.byteLength(text.join('\n'))).toBeGreaterThan(65_536);
+  });
 
   it('keeps a written file for the next command and on the host, and deletes travel both ways', async () => {
     const exit = await use(layer(), s =>
