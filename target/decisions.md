@@ -229,7 +229,7 @@ const tracker = handlers.get(ReadSubject._tag)?.plugin ?? handler?.plugin;
 
 ### C1. Several plugins can hold a run back. Who stops the run?
 
-**Status.** Decided with [D8](#d8): each plugin owns its registrations, and independent gates all apply. Raising one limit cannot clear another blocker. The first implementation is in progress.
+**Status.** Decided with [D8](#d8): each plugin owns its registrations, and independent gates all apply. Raising one limit cannot clear another blocker. The first per-run and instance-gate implementation is integrated.
 
 ---
 
@@ -299,6 +299,8 @@ The generic `OWNER.cli.run` request, which carried a command name and raw string
 **Decision.** Every ability stays: checking input, doing work only for the inputs that need it, cleaning up when cancelled, rich page tables with buttons, and results per item for commands that act on several items. Each one becomes an engine request the command or page calls, instead of a method on `host`.
 
 **Why.** Dropping an ability would be a cut in scope, not a design choice.
+
+**Built after the checked checkpoint.** Studio page event reads use the existing typed request; the old `PageHost.readEvents` helper is removed. Focused checks passed, but the newer batch is not yet fully checked.
 
 **Left to build.** Today a command returns nothing structured (`Promise<void>`), so results per item are not possible yet. Cancelling a command has no test yet.
 
@@ -437,7 +439,7 @@ await call(engine.removeWatch, { id: runId, key: 'budget', revision: gate.revisi
 
 The quiet period restarts on updates, but delivery cannot move beyond the maximum wait from the first crossing. Brief crossings retain their evidence. Gate evaluation and direct waits are never debounced. Removing a gate clears only that owner's key; admission still checks all other gates and human waits. Callbacks run outside the run lock and must tolerate retry.
 
-**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin and its focused tests are integrated; combined validation is running. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
+**Remaining.** Instance-wide published measures and usage replay are integrated under [D21](#d21). The first packet supports direct waits on published measures; it does not support notification callbacks for them. The budget plugin and its focused tests passed the full check at `4221ae98`. [D56](#d56) remains a separate handler-declaration choice. [Runtime policy documentation](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/docs/plugins.md#numeric-policy-gates).
 
 ---
 
@@ -485,7 +487,7 @@ The second part of the snippet names a proposed record, not current code. A key 
 
 **Crash ordering.** Save the plugin handoff before calling the engine. The engine saves accepted intent before effects or acknowledgement. Save each result before clearing its pending marker. Save completion before replying or advancing the plugin cursor. If a crash falls between an external effect and its receipt, the effect may repeat; the owner needs idempotency or a way to inspect the outcome. A lock only prevents concurrent owners while held; it does not preserve intent or guarantee exactly-once effects.
 
-**Left to build.** General operation acceptance, accepted-key/input conflict checks, binding to work identity, durable progress and the completion/notification commit boundary are not implemented. Manual-check recovery exists; arbitrary operation recovery does not. Prove crashes before and after acceptance, during execution, after result saving and before reply delivery. The target's `continuation: string[]` remains a sketch, not this contract.
+**Left to build.** Keyed starts compare saved input and files; manual-check recovery records progress and completion publication. General operation acceptance, identity for other operations, durable progress and their completion/notification commit boundary remain unimplemented. Arbitrary operation recovery does not yet exist. Prove crashes before and after acceptance, during execution, after result saving and before reply delivery. The target's `continuation: string[]` remains a sketch, not this contract.
 
 ---
 
@@ -554,7 +556,7 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 **Built.** The runtime loads graph and configuration once at startup and reuses them on later passes. A served plugin restarts with that same configuration. Focused tests cover restart boundaries and unchanged discovery. [process startup](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/bin/run.ts), [startup tests](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/tests/loop-lifecycle.test.ts)
 
-**Remaining.** Combined runtime validation is in progress. The target discovery request name still needs to distinguish discovery from configuration reload.
+**Remaining.** The integrated behavior passed the full check at `4221ae98`. The target discovery request name still needs to distinguish discovery from configuration reload.
 
 ---
 
@@ -582,7 +584,7 @@ A Git plugin can use the same execution request with an argument list such as `[
 
 **Built.** The safe stopped reason reaches a failure comment and persistent issue/pull-request status. Normal receipt and retry handling owns delivery. Focused login/status tests pass. [status delivery](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugins/status.ts)
 
-**Remaining.** Combined runtime validation is in progress. Further presentation polish is deferred; the user fixes credentials and uses the ordinary start or restart command.
+**Remaining.** The integrated behavior passed the full check at `4221ae98`. Further presentation polish is deferred; the user fixes credentials and uses the ordinary start or restart command.
 
 ---
 
@@ -626,7 +628,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 **Built.** The limits plugin applies the equality guard at admission. Focused tests cover below, equal and above, a trusted budget increase and asides. Generic result-schema `maximum` remains inclusive. [limits](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugins/limits.ts)
 
-**Remaining.** Combined runtime validation is in progress. This adds no exact live-billing guarantee; the approved registration direction remains to be implemented under [D8](#d8).
+**Remaining.** The integrated equality guard passed the full check at `4221ae98`. This adds no exact live-billing guarantee; published-measure callbacks remain outside the first [D8](#d8) packet.
 
 ---
 
@@ -634,7 +636,7 @@ Missing snapshots produce an explicit error when execution needs them; unrelated
 
 ### D21. How do plugins enforce daily and weekly budgets across runs?
 
-**Status.** Decided: the budget plugin aggregates usage across runs. Replayable usage, leased instance measures and the budget plugin are integrated with focused tests; combined validation is running.
+**Status.** Decided: the budget plugin aggregates usage across runs. Replayable usage, leased instance measures and the budget plugin are integrated and passed the full check at `4221ae98`.
 
 **Today.** `engine.readUsage` replays timestamped trace and check usage across runs with a per-run cursor. A plugin publishes a leased instance measure for direct admission gates. `result.changed` reports workflow check results, not spending. [usage measures](../src/result.ts#L58), [run totals](../src/run/totals.ts), [target requests](requests.ts#L15)
 
@@ -678,7 +680,7 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 **Boundary.** The engine supplies generic observation, saved results, lifecycle and the D8 admission/interrupt actions. The plugin chooses scope, aggregation, periods, thresholds and messages. Concurrent sessions and delayed usage reports can overshoot; this design does not reserve spend or promise an exact billing ceiling.
 
-**Remaining.** Complete combined validation of the integrated budget plugin. Focused tests cover concurrent runs, duplicate replay, rollover and restart. Published-measure notification callbacks are not part of the first packet. Keep the aggregate in plugin state, not the engine's run schema.
+**Remaining.** Focused tests cover concurrent runs, duplicate replay, rollover and restart; the combined check passed at `4221ae98`. Published-measure notification callbacks are not part of the first packet. Keep the aggregate in plugin state, not the engine's run schema.
 
 ---
 
@@ -690,7 +692,7 @@ These are illustrative plugin functions and a proposed cumulative sample shape, 
 
 **Built.** Existing managed startup, process/container hosting and shutdown remain. Cleanup handles startup failure and hung managed children. Focused lifecycle tests pass. [plugin startup](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/plugin.ts), [hosting](https://github.com/jannik-stacks/agentgraph/blob/agentgraph/fast-integration/src/serve.ts)
 
-**Remaining.** Combined runtime validation is in progress. No new supervisor or lifecycle framework is proposed.
+**Remaining.** The integrated lifecycle passed the full check at `4221ae98`. No new supervisor or lifecycle framework is proposed.
 
 ---
 
@@ -751,7 +753,7 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 **Decision.** The plugin keeps held events, retry state and delivery receipts in private files. Once the engine accepts a handoff, the engine owns recovery of that operation; the plugin advances its cursor from the saved outcome.
 
-**Left to build.** A test for a crash after a post but before the receipt is saved.
+**Built.** Focused tests cover held edits across intake restart and a GitHub filing whose first post succeeded before its receipt was saved. The latter finds the existing marker on a later page and makes no second post. Both passed the full check at `4221ae98`. Other external-effect recovery still follows [D9](#d9).
 
 ---
 
@@ -798,7 +800,7 @@ export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts
 
 **Decision.** The SDK exports what the example plugins and known outside plugins really import, and nothing else. A check fails the build when an example imports something outside the SDK. The [SDK section](README.md#sdk) has the list.
 
-**Built.** A packed-package test compiles a basic external consumer. The integrated declaration fix passes strict checking without `skipLibCheck`; combined validation is running.
+**Built.** A packed-package test compiles a basic external consumer. The integrated declaration fix passes strict checking without `skipLibCheck` and passed the full check at `4221ae98`.
 
 **Left to build.** Scan the examples and known outside plugins, check the supported imports and complete host retirement. Outside plugins have not been scanned yet.
 
@@ -981,13 +983,7 @@ When the helper completes, the plugin manages the branch and asks the engine to 
 
 **The situation.** GitHub issue 7 and folder chore 7 can exist at the same time (D5). They must not share a start lock, and a lookup must not mix their runs.
 
-**Today.** The start lock is the issue number alone. [src/run/start.ts:109-111](../src/run/start.ts#L109)
-
-```ts
-const subject = makeSubject((yield* Subjects).tracker, p.issue);
-const store = yield* Store;
-yield* store.lock(String(p.issue), 'issues').pipe(
-```
+**Built.** Starts lock by saved source owner and item, and source-bound placement filters by that owner. Same-number cross-owner tests passed the full check at `4221ae98`. Other source-specific locks and lookups still need the wider migration.
 
 **Example.** GitHub issue 7 and folder chore 7 both get a start at the same second. They take the locks `github/7` and `folder/7`, so neither waits for the other, and each gets its own run.
 
@@ -1001,7 +997,7 @@ yield* store.lock(String(p.issue), 'issues').pipe(
 
 **Decision.** Integrations own item interpretation, link parsing and setup. The engine may store generic display facts on a run; Studio renders labels, values and optional links without understanding GitHub.
 
-**Built.** `engine.setRunMetadata` replaces the authenticated caller's display namespace in `run.json`. Other plugins' entries stay unchanged. Values are bounded plain text with optional HTTP(S) links. Studio's run page renders them generically. The focused dispatch, persistence and namespace-isolation test passes; combined validation is running.
+**Built.** `engine.setRunMetadata` replaces the authenticated caller's display namespace in `run.json`. Other plugins' entries stay unchanged. Values are bounded plain text with optional HTTP(S) links. Studio's run page renders them generically. The focused dispatch, persistence and namespace-isolation test passed the full check at `4221ae98`.
 
 ```ts
 await call(engine.setRunMetadata, {
@@ -1369,12 +1365,7 @@ if (doers.length !== 1) say(key, 'name exactly one of agent, run and wait');
 
 **The situation.** With GitHub and the folder tracker loaded together (D5), both can have an item 7. Asking for "the runs of item 7" has to return the right ones.
 
-**Today.** The tracker looks runs up by number alone. [src/plugins/starts.ts:75-78](../src/plugins/starts.ts#L75)
-
-```ts
-const all = await call(engine.listRuns, { instance: i.name });
-const own = all.filter(r => r.subject.id === String(m.issue));
-```
+**Built.** Saved subjects carry plugin and item identity. Source-bound start, call placement and status paths filter by owner; collision and foreign-owner refusal tests passed the full check at `4221ae98`. The broader migration must still replace any remaining number-only source paths.
 
 **Example.** GitHub bug 7 has repair run 31. Folder chore 7 has run 40. A lookup for GitHub item 7 returns run 31 only.
 
