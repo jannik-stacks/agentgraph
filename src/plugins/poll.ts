@@ -63,7 +63,13 @@ export const pickReadyEvents = (
     const now = Date.now();
     const at = (m: Event) => Date.parse(m.at);
     const kept = parseHeld(await readFileUnder(dir, heldPath)).events;
-    const all = [...new Map([...kept, ...found].map(m => [`${m.issue}:${m.kind}:${m.id}`, m])).values()];
+    const versions = new Map<string, Event>();
+    for (const m of [...kept, ...found]) {
+      const key = `${m.issue}:${m.kind}:${m.id}`;
+      const previous = versions.get(key);
+      if (!previous || at(m) >= at(previous)) versions.set(key, m);
+    }
+    const all = [...versions.values()];
     const ready: Event[] = [];
     const held: Held = { events: [] };
     for (const burst of Map.groupBy(

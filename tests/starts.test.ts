@@ -24,6 +24,26 @@ const take = (dir: string, items: Event[], took: (m: Event, tried?: string) => P
   takeEachOnce(dir, items, { since: ago(300_000), key: m => m.id, take: took });
 const readTaken = (dir: string) => JSON.parse(readFileSync(join(dir, 'taken.json'), 'utf8'));
 
+it('keeps the newest held comment and its due time across a stale read and restart', async () => {
+  const dir = tmp('held-edit');
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const first = said(1, 200);
+    const edited = { ...first, at: new Date(now - 100).toISOString(), comment: { ...first.comment!, body: 'edited' } };
+    expect(await pickReadyEvents(dir, [edited], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 50);
+    expect(await pickReadyEvents(dir, [first], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 199);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 200);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([edited]);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 describe('takeEachOnce', () => {
   it('offers items in time order until one call takes them, also when a later read no longer has them', async () => {
     const dir = tmp('take');
