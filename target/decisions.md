@@ -18,7 +18,7 @@ Every section starts with a status:
 
 **Status.** Your call. Workspace selection and sharing are independent of session reuse or forking in [D58](#d58). The examples are illustrative, not final configuration names.
 
-A workspace identifies files and their provider; a container supplies an environment to use them. A workflow could select a named workspace, request a separate snapshot, or use its own files. Related runs sharing files need an authorized opaque work handle scoped to the instance and the source's account or repository binding. A plugin name and item number alone do not establish that authority. The provider owns opening, durable revisions, transfer and cleanup; lifetime and sharing policy remain to be chosen.
+A workspace identifies files and their provider; a container supplies an environment to use them. A workflow could select a named workspace, request a separate snapshot, or use its own files. Related runs sharing files need an authorized opaque work handle scoped to the instance and the source's account or repository binding. A plugin name and item number alone do not establish that authority. The workspace provider owns opening, durable revisions, transfer and cleanup. The retention and release policy after related runs remains to be chosen.
 
 ```yaml
 workspace:
@@ -26,7 +26,7 @@ workspace:
   access: readonly
 ```
 
-Concurrent access must be enforceable. A read-only operation needs an actual read-only mount. A reproducible read needs an immutable file revision or a writer held out. Shared writes require fencing that actually stops or quiesces the old writer; a provider that cannot enforce this must refuse shared writes. A separate snapshot needs provider support. The current opener uses a per-run directory and a whole-open lease, so named sharing and short writer leases are not built.
+Concurrent access must be enforceable. A read-only operation needs provider-enforced read-only access, such as a read-only mount. A reproducible read needs an immutable file revision or a writer held out. Shared writes require fencing that actually stops or quiesces the old writer; a provider that cannot enforce this must refuse shared writes. A separate snapshot needs provider support. The current opener uses a per-run directory and a whole-open lease, so named sharing and short writer leases are not built.
 
 | Files | Conversation | Result |
 | --- | --- | --- |
@@ -35,9 +35,9 @@ Concurrent access must be enforceable. A read-only operation needs an actual rea
 | Shared workspace | Side branch | Separate context, shared files under the access policy. |
 | Separate snapshot | Side branch | Separate context and files. |
 
-A conversation fork does not make a file snapshot; shared files do not imply shared context. Discarding ephemeral context does not roll back file changes. [The detailed comparison](input-options.md) discusses provider and recovery constraints.
+These combinations require support from the selected provider and harness; a harness may refuse to continue a session in a different workspace or working directory. A conversation fork does not make a file snapshot; shared files do not imply shared context. Discarding ephemeral context does not roll back file changes. [The detailed comparison](input-options.md) discusses provider and recovery constraints.
 
-**Your call.** Choose how workflows select workspaces, when files are shared or copied, who owns their lifetime, and the default read and write policies.
+**Your call.** Choose how workflows select workspaces, when files are shared or copied, the retention and release policy after related runs, and the default read and write policies.
 
 ---
 
