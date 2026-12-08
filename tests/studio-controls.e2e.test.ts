@@ -191,10 +191,10 @@ export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'c
         ['counter', 'bar', 'line', 'table'].map(title => ({
           title,
           caption: `${title}, UTC days`,
-          headers: ['Day', 'Alpha', 'Beta'],
+          headers: title === 'counter' ? ['Day', 'Alpha', 'Beta', 'Daily total: Total'] : ['Day', 'Alpha', 'Beta'],
           rows: [
-            ['2026-01-01', '1.25', '2'],
-            ['2026-01-02', '', '3'],
+            title === 'counter' ? ['2026-01-01', '1.25', '2', '3.25'] : ['2026-01-01', '1.25', '2'],
+            title === 'counter' ? ['2026-01-02', '', '3', '3'] : ['2026-01-02', '', '3'],
           ],
           skip: 'Skipped 2: missing date.',
           hidden: true,
@@ -243,7 +243,7 @@ export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'c
           visible: true,
           skip: 'Skipped 2: missing date.',
           caption: `empty ${chart}, UTC days`,
-          headings: ['Day'],
+          headings: chart === 'counter' ? ['Day', 'Daily total: Total'] : ['Day'],
           rows: 0,
           disclosure: chart === 'table' ? null : true,
           charts: 0,
