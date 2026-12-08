@@ -62,6 +62,102 @@ const holdLock = async (dir: string) => {
 };
 
 describe('the human verbs on a tracker folder', () => {
+  it('approves without a provider but refuses driving verbs before writing to either instance', async () => {
+    const w = world();
+    const other = world();
+    const root = join(w.root, 'instances');
+    const i = await ensureInstance(root, 'seed', w.seed);
+    const second = await ensureInstance(root, 'other', other.seed);
+    await ensureBase(i);
+    await ensureBase(second);
+    await writeIssueFile(i.tracker, { title: 'Task', author: 'morgan', labels: [] }, '');
+    await writeIssueFile(second.tracker, { title: 'Other', author: 'morgan', labels: [] }, '');
+    git(w.seed, 'commit', '-q', '--allow-empty', '-m', 'change');
+    git(w.seed, 'push', '-q', join(i.tracker, 'origin.git'), 'HEAD:refs/heads/agentgraph/1');
+    const head = git(w.seed, 'rev-parse', 'HEAD');
+    const pull = await writeIssueFile(i.tracker, { title: 'Change', author: 'agentgraph[bot]', labels: [] }, '');
+    writeIssueAt(
+      issuePath(i.tracker, pull, 'pull.json'),
+      JSON.stringify({ branch: 'agentgraph/1', base: 'main', head })
+    );
+    git(other.seed, 'push', '-q', join(second.tracker, 'origin.git'), 'HEAD:refs/heads/agentgraph/1');
+    const otherPull = await writeIssueFile(
+      second.tracker,
+      { title: 'Other change', author: 'agentgraph[bot]', labels: [] },
+      ''
+    );
+    writeIssueAt(
+      issuePath(second.tracker, otherPull, 'pull.json'),
+      JSON.stringify({ branch: 'agentgraph/1', base: 'main', head: git(other.seed, 'rev-parse', 'HEAD') })
+    );
+    await writeComment(second.tracker, 'morgan', otherPull, 'Other baseline');
+    const marker = join(w.root, 'provider-calls');
+    const config = join(w.root, 'providers.mjs');
+    writeFileSync(
+      config,
+      `import { appendFileSync } from 'node:fs';
+import root from ${JSON.stringify(folderConfig)};
+export default { ...root, providers: [{ name: 'unavailable', harnesses: ['opencode'],
+  ready: () => (appendFileSync(${JSON.stringify(marker)}, 'ready\\n'), false),
+  setup: 'Provider unavailable for this test.' }] };`
+    );
+    const cli = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        [runTs, ...args, '--repo', w.seed, '--data', root, '--dir', sandboxGraph, '--provider', 'unavailable'],
+        {
+          cwd: w.seed,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            HOME: w.root,
+            TMPDIR: w.root,
+            NODE_OPTIONS: '',
+            AGENTGRAPH_STATE: join(w.root, 'state'),
+            AGENTGRAPH_CONFIG: config,
+          },
+        }
+      );
+    const snapshot = () =>
+      [i.tracker, second.tracker].map(dir =>
+        findIssueNumbers(dir).map(n => [
+          n,
+          readFileSync(issuePath(dir, n), 'utf8'),
+          existsSync(issuePath(dir, n, 'events.jsonl')) ? readFileSync(issuePath(dir, n, 'events.jsonl'), 'utf8') : '',
+        ])
+      );
+    const before = snapshot();
+    const refused = [
+      ['open', 'New task'],
+      ['say', '1', 'Hello', '--label', 'extra'],
+      ['say', String(pull), 'Line note', '--line', 'hello.txt:1'],
+      ['review', String(pull), 'changes', 'Revise'],
+    ].map(args => {
+      const result = cli(...args);
+      return { result, after: snapshot() };
+    });
+    expect(refused.map(({ result }) => [result.status, result.stderr])).toEqual([
+      [1, expect.stringContaining('Provider unavailable for this test.\nNothing was filed.')],
+      [1, expect.stringContaining('Provider unavailable for this test.\nNothing was posted.')],
+      [1, expect.stringContaining('Provider unavailable for this test.\nNothing was posted.')],
+      [1, expect.stringContaining('Provider unavailable for this test.\nNothing was posted.')],
+    ]);
+    expect(refused.map(r => r.after)).toEqual([before, before, before, before]);
+    expect(readFileSync(marker, 'utf8')).toBe('ready\nready\nready\nready\n');
+    const approved = cli('review', String(pull), 'approve', 'Looks good');
+    expect([approved.status, approved.stdout], approved.stderr).toEqual([
+      0,
+      expect.stringContaining(`approved #${pull}`),
+    ]);
+    expect(readFileSync(marker, 'utf8')).toBe('ready\nready\nready\nready\n');
+    const events = readFileSync(issuePath(i.tracker, pull, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(events.at(-1)).toMatchObject({ kind: 'approved', comment: { body: 'Looks good' } });
+    expect(snapshot()[1]).toEqual(before[1]);
+  });
+
   it('says on an issue, and rejects tracker placement in an engine call', async () => {
     const w = world();
     await w.tracker('init', w.seed);
