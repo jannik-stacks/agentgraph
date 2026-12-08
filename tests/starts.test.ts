@@ -670,6 +670,28 @@ describe('pull request moves', () => {
     }
   );
 
+  it('does not retain a source target for another owner with the same comment id', async () => {
+    const dir = intakeDir('foreign-target');
+    const data = tmp('foreign-runs');
+    const m = line('a.ts', 3, 'rename');
+    await takeMoves([m], { dir, data, bare: true });
+    const foreign = begin(small.workflows.issue!, {
+      id: 'foreign',
+      subject: { plugin: 'other', id: '7' },
+      started: ago(60_000),
+    });
+    const call = makeCliCall('answer', { issue: 7, input: { text: 'rename', comment: 'l' } });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.put({ ...foreign, status: 'done' });
+        yield* store.trace(foreign.id, { at: m.at, step: foreign.step, call });
+      }).pipe(Effect.provide(fileStore(data)))
+    );
+    await takeMoves([], { dir, data, bare: true, since: ago(0) });
+    expect(await readReplyTarget(dirname(dir), 7, 'l')).toEqual({ under: null });
+  });
+
   it('tells an ended run the body of a change request as a remark', async () => {
     const requested = event('changes_requested', review('also rename the helper'));
     expect((await takeMoves([requested], { live: false })).calls).toEqual([
