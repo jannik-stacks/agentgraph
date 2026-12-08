@@ -51,6 +51,10 @@ While an authorized queue has actionable work, a finished slice is a handoff, no
   acceptance checks and dependencies. Keep the queue, owners, last evidence and next actions in private notes.
 - On every completion, blocker or failed check, immediately inspect the result and dispatch the next action.
   Queue finished commits for integration; do not leave a worker idle while independent authorized work exists.
+- Keep one integration and check owner for the life of the queue. Workers send ready commits, test results and
+  dependencies directly to that owner, who consumes them after the frozen gate without waiting for coordinator
+  acknowledgement. Evidence gates remain required; a handoff is not an approval gate. During a running check,
+  review the next bundle or update independent documentation.
 - During active coordination, inspect workers and running checks at least every five minutes. Check actual
   command output, commits and test results, not just a running status. If evidence has not advanced across
   two checks, ask for the blocker and diagnose, narrow or reassign the task; do not blindly restart useful work.
