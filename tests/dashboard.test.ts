@@ -67,6 +67,66 @@ const makeTracker = async (events: { kind: string; at: string }[]) => {
   };
 };
 
+it('keeps check and usage facts separate for matching run ids in different instances', async () => {
+  const first = makeData();
+  const second = makeData();
+  const facts = [
+    { data: first, pass: true, input: 12, usd: 0.5 },
+    { data: second, pass: false, input: 30, usd: 2 },
+  ];
+  facts.forEach(({ data, pass, input, usd }) => {
+    const dir = join(data, 'r1');
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'run.json'),
+      JSON.stringify(makeRun({ id: 'r1', workflow: 'issue', step: 'build', started: '2026-11-09T01:00:00Z' }))
+    );
+    writeFileSync(
+      join(dir, 'checks.jsonl'),
+      JSON.stringify({
+        at: '2026-11-09T01:00:00Z',
+        step: 'build',
+        check: { check: 'tests', pass, ms: 0 },
+        version: 'v1',
+        usd: 0,
+      }) + '\n'
+    );
+    writeFileSync(
+      join(dir, 'trace.jsonl'),
+      JSON.stringify({
+        at: '2026-11-09T01:00:00Z',
+        step: 'build',
+        sessionEvent: { type: 'usage', input, output: 1, usd },
+      }) + '\n'
+    );
+  });
+  const snapshots = await Promise.all(facts.map(({ data }) => read(makeSettings(), makeInstanceHost({ data }))));
+  expect(
+    snapshots.map(snapshot =>
+      readWidgets(snapshot)
+        .slice(1, 4)
+        .map(widget => widget.rows.filter(row => row.value).map(row => [row.series, row.value]))
+    )
+  ).toEqual([
+    [
+      [['pass', 1]],
+      [
+        ['input', 12],
+        ['output', 1],
+      ],
+      [['USD', 0.5]],
+    ],
+    [
+      [['fail', 1]],
+      [
+        ['input', 30],
+        ['output', 1],
+      ],
+      [['USD', 2]],
+    ],
+  ]);
+});
+
 it('aggregates current run cohorts and dated events, with missing cost counted', async () => {
   const data = makeData();
   const run = join(data, 'r1');
