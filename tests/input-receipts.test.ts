@@ -5,13 +5,14 @@ import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import { startRecordRun } from '../src/run/start.ts';
 import { runSteps } from '../src/run/steps.ts';
+import { scanStoredRuns } from '../src/run/scan.ts';
 import { queueVerbCall, waitForCall, writeDelivered, writeHandled } from '../src/run/events.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { callAs } from './kit.ts';
 import { services, world } from './world.ts';
 import { merging } from './tick-fixtures.ts';
 
-const setup = async () => {
+const setup = async (wake?: () => void) => {
   const where = world();
   const { run } = services(where, []);
   const record = await run(startRecordRun(merging, { workflow: 'issue', step: 'merge' }, { startKey: 'receipt-run' }));
@@ -29,6 +30,7 @@ const setup = async () => {
     poke: () => {
       if (rejectWake) throw new Error('after saved acceptance');
       pokes++;
+      wake?.();
     },
   });
   onTestFinished(() => watching.stop());
@@ -199,4 +201,28 @@ it('retains a selected input delivery across reconstruction before any handled r
   expect(
     (await restarted.run(Effect.flatMap(Store, store => store.getRecord(test.record.id))))?.answers
   ).toBeUndefined();
+});
+
+it('drives source-free waiting input from its acceptance wake without another poll', async () => {
+  let driven = Promise.resolve();
+  let ready = false;
+  const test = await setup(() => {
+    if (ready) driven = driven.then(() => test.run(scanStoredRuns(merging))).then(() => undefined);
+  });
+  ready = true;
+  const accepted = await test.call(engine.inputRun, test.input);
+  await driven;
+  expect(await test.call(engine.readInput, { ...test.target, call: accepted.id })).toEqual({
+    id: accepted.id,
+    status: 'delivered',
+  });
+  expect(await test.run(Effect.flatMap(Store, store => store.getRecord(test.record.id)))).toMatchObject({
+    id: test.record.id,
+    status: 'waiting',
+    step: 'merge',
+    answers: [{ question: '', answer: test.input.text, call: accepted.id }],
+  });
+  expect(await test.call(engine.inputRun, test.input)).toEqual(accepted);
+  await driven;
+  expect((await test.run(Effect.flatMap(Store, store => store.getRecord(test.record.id))))?.answers).toHaveLength(1);
 });
