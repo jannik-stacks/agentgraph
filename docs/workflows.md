@@ -198,3 +198,11 @@ Archive and unarchive also apply to source-free runs. Each archive-triggered chi
 record, and keeps its parent run identity. An interrupted child initialization remains pending and discovery resumes it;
 repeated archive calls keep one child per workflow and archive. Existing workspace contents stay in their run folders.
 <!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/run/start.ts#startRecordRun -->
+
+A source-free restart records its command before stopping an active parent. It creates a fresh child run from the
+parent's saved definition, then records the parent command's receipt. Discovery resumes an unfinished restart and
+reuses any child already accepted under that key. The parent retains its workspace; the child gets a fresh workspace.
+A changed step under the same restart key is refused. Adopting a newer definition explicitly remains separate work.
+External script effects can repeat after interruption within a step; scripts that change other systems must tolerate
+reruns. This recovery boundary prevents duplicate child runs and saved input, without promising exactly-once external effects.
+<!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns src/run/start.ts#startRecordRun -->

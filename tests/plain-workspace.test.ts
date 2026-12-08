@@ -1,3 +1,4 @@
+import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -319,6 +320,125 @@ describe('plain workspaces', () => {
     expect((await test.run(scanStoredRuns(configured))).map(run => run.workflow)).toEqual(['retro']);
     expect(await call(engine.listRuns, { instance: 'plain-archive', workflow: 'retro' })).toHaveLength(2);
     expect(readFileSync(join(parent.workspace!.dir, 'result.txt'), 'utf8')).toBe('parent');
+  });
+
+  it('restarts from the saved definition and recovers one pending child', async () => {
+    const test = await setup();
+    let configured = await test.load({ write: { run: 'printf old >> result.txt' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-restart',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      get graph() {
+        return configured;
+      },
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('operator');
+    const original = await call(engine.startRun, { instance: 'plain-restart', workflow: 'plain', key: 'original' });
+    configured = await test.load({ write: { run: 'printf new >> result.txt' }, review: { wait: 'human' } });
+    const input = { instance: 'plain-restart', id: original.id, key: 'same-restart' };
+    const restarted = await call(engine.restartRun, input);
+    expect(restarted).toMatchObject({
+      status: 'done',
+      parent: original.id,
+      definition: { hash: original.definition!.hash },
+    });
+    expect(restarted.workspace!.dir).not.toBe(original.workspace!.dir);
+    expect(readFileSync(join(restarted.workspace!.dir, 'result.txt'), 'utf8')).toBe('old');
+    expect((await call(engine.restartRun, input)).id).toBe(restarted.id);
+    await expect(call(engine.restartRun, { ...input, step: 'write' })).rejects.toThrow('other input');
+    expect(readFileSync(join(original.workspace!.dir, 'result.txt'), 'utf8')).toBe('old');
+    const waiting = await call(engine.startRun, { instance: 'plain-restart', workflow: 'plain', key: 'waiting' });
+    const restart = {
+      id: 'pending-restart',
+      at: '2026-12-01T10:00:00.000Z',
+      verb: 'restart',
+      run: waiting.id,
+      input: {},
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, restart).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: run =>
+              Effect.andThen(
+                store.put(run),
+                run.parent === waiting.id && run.pendingStart ? Effect.die('after restart child save') : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after restart child save');
+    expect(await test.run(Effect.flatMap(Store, store => store.getRecord(waiting.id)))).toMatchObject({
+      status: 'stopped',
+      restarted: true,
+    });
+    await expect(
+      test.run(writeArchive(configured, { ...restart, id: 'archive-race', verb: 'archive' }))
+    ).rejects.toThrow('finishing a restart');
+    const recovered = await test.run(scanStoredRuns(configured));
+    expect(recovered).toMatchObject([{ parent: waiting.id, status: 'waiting', step: 'review' }]);
+    const children = (await call(engine.listRuns, { instance: 'plain-restart' })).filter(
+      run => run.parent === waiting.id
+    );
+    expect(children).toHaveLength(1);
+    expect(readFileSync(join(children[0]!.workspace!.dir, 'result.txt'), 'utf8')).toBe('new');
+    expect(await test.run(scanStoredRuns(configured))).toEqual([]);
+    expect(readFileSync(join(waiting.workspace!.dir, 'result.txt'), 'utf8')).toBe('new');
+  });
+
+  it('finishes a restart whose child was accepted before its parent receipt', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf once >> result.txt' }, review: { wait: 'human' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const [parent] = await test.run(
+      runInstruction(configured, {
+        id: 'parent',
+        at: '2026-12-01T10:00:00.000Z',
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+        source: { origin: 'operator', actor: 'operator', trusted: true },
+      })
+    );
+    const call = {
+      id: 'receipt-restart',
+      at: '2026-12-01T10:01:00.000Z',
+      verb: 'restart',
+      run: parent!.id,
+      input: {},
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, call).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            trace: (id, ...lines) =>
+              id === parent!.id && lines.some(line => 'handled' in line)
+                ? Effect.die('before restart receipt')
+                : store.trace(id, ...lines),
+          }))
+        )
+      )
+    ).rejects.toThrow('before restart receipt');
+    const before = await test.run(Effect.flatMap(Store, store => store.listRecords()));
+    const child = before.find(run => run.parent === parent!.id)!;
+    expect(child).toMatchObject({ status: 'running' });
+    expect(child.workspace).toBeUndefined();
+    const recovered = await test.run(scanStoredRuns(configured));
+    expect(recovered).toMatchObject([{ id: child.id, status: 'waiting', step: 'review' }]);
+    expect(readFileSync(join(recovered[0]!.workspace!.dir, 'result.txt'), 'utf8')).toBe('once');
+    expect(await test.run(scanStoredRuns(configured))).toEqual([]);
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(parent!.id))));
+    expect(lines.filter(line => 'handled' in line)).toHaveLength(1);
   });
 
   it('holds a plain script at an inclusive gate and resumes without opening another source', async () => {

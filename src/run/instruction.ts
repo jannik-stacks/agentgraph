@@ -1,3 +1,5 @@
+import { getSha } from '../hash.ts';
+import { runStoredRestart } from './restart.ts';
 import type { Sandbox } from '../sandbox.ts';
 import { Effect, Schedule, type Semaphore, Stream } from 'effect';
 import { makeOpenListing, runSubjectEffect, Subjects, TrackerError } from '../subjects.ts';
@@ -7,7 +9,7 @@ import { readLockedRun, Store, type StoreError } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
-import { findCalls, archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
+import { findCalls, findUntakenCalls, archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
 import { type Services, runSessionEffect } from './execute.ts';
 import { runSteps } from './steps.ts';
 import { runLaterChecks } from './check.ts';
@@ -305,12 +307,24 @@ const runRecordInstruction = (
         Effect.map(runSteps(graph.workflows[run.workflow]!, run, graph), result => result.run)
       );
     }
+    if (call.files) return yield* refuse(`${call.verb} takes no files`);
     const store = yield* Store;
     const run = call.run === undefined ? undefined : yield* store.getRecord(call.run);
     if (!run || isOnSubject(run)) return yield* refuse(`no source-free run ${call.run}`);
     if (run.pendingStart || run.checkRequest) return yield* refuse(`run ${run.id} is busy`, true);
+    if (
+      call.verb !== 'restart' &&
+      findUntakenCalls(yield* Stream.runCollect(store.read(run.id))).some(prior => prior.verb === 'restart')
+    )
+      return yield* refuse(`run ${run.id} is finishing a restart`, true);
     if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
-    if (call.verb === 'restart') return yield* refuse('restart is not supported for source-free runs yet');
+    if (call.verb === 'restart') {
+      const operation = { ...call, id: getSha(JSON.stringify(['restart', call.source.origin, run.id, call.id])) };
+      const child = yield* runStoredRestart(graph, operation);
+      if (queue) return [child];
+      const saved = yield* readRunGraph(graph, child);
+      return [(yield* runSteps(saved.workflows[child.workflow]!, child, saved)).run];
+    }
     if (run.archived) return yield* refuse(`run ${run.id} is archived`);
     const saved = yield* readRunGraph(graph, run);
     const w = saved.workflows[run.workflow];

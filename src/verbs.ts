@@ -147,6 +147,7 @@ export function pickVerbTarget(
 
 export function getCallOutcome(w: Workflow, run: RunRecord, call: VerbCall): Outcome | undefined {
   if (!call.source.trusted) return undefined;
+  if (call.verb === 'restart' && !run.subject) return undefined;
   if (call.verb === 'input') {
     const human = w.steps.some(s => s.name === run.step && isHumanWaitStep(s));
     return run.status === 'waiting' && human ? { kind: 'answer', text: call.input.text ?? '' } : undefined;

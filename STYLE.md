@@ -229,6 +229,13 @@ one without that check.
   The parent retains pending workflow names until child initialization succeeds; discovery resumes saved children.
   <!-- code: src/run/archive.ts#writeArchive src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns -->
 
+- **Source-free restart recovery adds 101 engine lines:**
+  An existing queued call owns restart intent until a keyed child start succeeds. Discovery replays unfinished calls;
+  the parent receipt follows child acceptance. Archive checks the same intent under the parent lock. No extra operation
+  store or state schema is introduced.
+  Follow up by reading restart calls through existing trace tail offsets when long-history profiling warrants it.
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

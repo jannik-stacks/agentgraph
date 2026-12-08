@@ -128,6 +128,7 @@ const printRuns = (runs: readonly RunRecord[], tag = '') => {
 const printPlainRuns = (runs: readonly RunRecord[]) => {
   printRuns(runs);
   for (const run of runs) {
+    if (run.archived) console.log(`archived ${run.archived}`);
     for (const [step, text] of Object.entries(run.reported ?? {})) console.log(`${step}\n${text}`);
     for (const answer of run.answers ?? []) console.log(`input\n${answer.answer}`);
   }

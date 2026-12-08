@@ -1,4 +1,6 @@
-import { Cache, Effect, Semaphore } from 'effect';
+import { runStoredRestart } from './restart.ts';
+import { findUntakenCalls } from '../verbs.ts';
+import { Cache, Effect, Semaphore, Stream } from 'effect';
 import { makeOpenListing, Subjects, type TrackerError } from '../subjects.ts';
 import { makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
@@ -76,6 +78,12 @@ export const scanIssuesAndRunningRuns = (
 export const scanStoredRuns = (graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
+    for (const parent of (yield* store.listRecords()).filter(run => !run.subject && !run.archived)) {
+      const restart = findUntakenCalls(yield* Stream.runCollect(store.read(parent.id))).find(
+        call => call.verb === 'restart'
+      );
+      if (restart) yield* runStoredRestart(graph, restart);
+    }
     yield* startArchivedRuns(
       graph,
       (yield* store.listRecords()).filter(run => !run.subject)

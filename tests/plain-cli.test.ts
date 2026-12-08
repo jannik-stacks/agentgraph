@@ -83,8 +83,14 @@ export default { harnesses: [], plugins: [workspace, makePlainRunner(), observer
   expect(command('move', first!.id, 'pass')).toContain('Finished old');
   expect(readFileSync(join(first!.workspace!.dir, 'result.txt'), 'utf8')).toBe('old-startold-finish');
   expect(command('show', first!.id)).toContain('Keep reviewing.');
+  expect(command('restart', first!.id)).toContain('review waiting');
+  const restarted = (await records()).find(run => run.parent === first!.id)!;
+  expect(readFileSync(join(restarted.workspace!.dir, 'result.txt'), 'utf8')).toBe('old-start');
+  expect(command('archive', first!.id)).toContain('archived');
+  command('unarchive', first!.id);
+  expect((await records()).find(run => run.id === first!.id)?.archived).toBeUndefined();
   command('start', '--workflow', 'plain');
-  const next = (await records()).find(run => run.id !== first!.id)!;
+  const next = (await records()).find(run => run.id !== first!.id && run.parent === undefined)!;
   expect(readFileSync(join(next.workspace!.dir, 'result.txt'), 'utf8')).toBe('new-start');
   expect(command('stop', next.id, 'Done')).toContain('stopped');
   command('loop', '--once');

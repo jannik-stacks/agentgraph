@@ -1,9 +1,9 @@
-import { Effect } from 'effect';
+import { Effect, Stream } from 'effect';
 import { type Graph } from '../folder.ts';
 import { type VerbCall } from '../event.ts';
 import { Store } from '../store.ts';
 import { isRunDone } from '../workflow.ts';
-import { findCommandRefusal } from '../verbs.ts';
+import { findCommandRefusal, findUntakenCalls } from '../verbs.ts';
 import { startRecordRun } from './start.ts';
 import { type RunRecord } from '../record.ts';
 import { TrackerError } from '../subjects.ts';
@@ -51,6 +51,11 @@ export const writeArchive = (graph: Graph, call: VerbCall, id = call.run ?? '') 
     if (!(yield* Effect.isSuccess(store.lock(id)))) return yield* refuse(`run ${id} is busy`, true);
     const run = yield* store.getRecord(id);
     if (!run) return yield* refuse(`no run ${id}`);
+    if (
+      !run.subject &&
+      findUntakenCalls(yield* Stream.runCollect(store.read(id))).some(call => call.verb === 'restart')
+    )
+      return yield* refuse(`run ${id} is finishing a restart`, true);
     const refused = findCommandRefusal(graph, call.source.actor, call.verb);
     if (refused) return yield* refuse(refused);
     const { archived, pendingStarts: _pendingStarts, ...kept } = run;

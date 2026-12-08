@@ -54,8 +54,9 @@ agi loop --once --dir ./workflow --config ./plain.config.ts --data ./.agi
 `show` reads retained output and input without starting discovery hooks. `answer` records input and preserves a human
 wait. `move` exposes the existing engine move command: a person explicitly chooses `pass` or `back`, because input alone
 does not resolve the gate. Each run keeps its saved workflow after files change; a fresh start loads the current files.
-Foreground loops and `--once` are supported. Detached loops, loop stop/restart controls and source-free run restart
-remain separate work. Archive and unarchive use the same commands as other runs. Agents, checks and custom tools also remain unsupported on this path.
+Foreground loops and `--once` are supported. Detached loops and loop stop/restart controls remain separate work. Restart, archive and unarchive use the same
+commands as other runs. A restart creates a fresh child workspace using the parent's saved workflow; its files remain
+with the parent. Agents, checks and custom tools also remain unsupported on this path.
 <!-- code: bin/run.ts#runPlainFolder bin/run.ts#instructed bin/cli.ts bin/instance.ts#readInstanceVerbs src/run/served.ts#findServedInstance -->
 
 ## Named instances and settings
