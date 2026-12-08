@@ -309,8 +309,8 @@ const runRecordInstruction = (
     const run = call.run === undefined ? undefined : yield* store.getRecord(call.run);
     if (!run || isOnSubject(run)) return yield* refuse(`no source-free run ${call.run}`);
     if (run.pendingStart || run.checkRequest) return yield* refuse(`run ${run.id} is busy`, true);
-    if (archiveVerbs.includes(call.verb) || call.verb === 'restart')
-      return yield* refuse(`${call.verb} is not supported for source-free runs yet`);
+    if (archiveVerbs.includes(call.verb)) return yield* writeArchive(graph, call);
+    if (call.verb === 'restart') return yield* refuse('restart is not supported for source-free runs yet');
     if (run.archived) return yield* refuse(`run ${run.id} is archived`);
     const saved = yield* readRunGraph(graph, run);
     const w = saved.workflows[run.workflow];

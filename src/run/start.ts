@@ -180,7 +180,7 @@ export const startRecordRun = (
         : { id: `${w.name}-${getSha(seed.startKey ?? at, 12)}`, started: at };
       const begun = begin(
         w,
-        { ...start, ...seed, id: subject ? `${start.id}-${getSha(subject.plugin, 12)}` : start.id },
+        { ...start, ...seed, id: seed.id ?? (subject ? `${start.id}-${getSha(subject.plugin, 12)}` : start.id) },
         step
       );
       yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));

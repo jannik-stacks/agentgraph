@@ -264,6 +264,63 @@ describe('plain workspaces', () => {
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'Done' });
   });
 
+  it('recovers a source-free archive child after its pending start was saved', async () => {
+    const test = await setup();
+    const steps = { write: { run: 'printf parent > result.txt' } };
+    await test.load(steps);
+    writeFileSync(
+      join(test.data, 'workflow', 'workflows', 'retro.md'),
+      `---\n${JSON.stringify({ on: { archived: {} }, steps: { summarize: { run: 'printf child >> result.txt' } } })}\n---\n`
+    );
+    const configured = await test.load(steps);
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-archive',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const call = callAs('operator');
+    const parent = await call(engine.startRun, { instance: 'plain-archive', workflow: 'plain', key: 'parent' });
+    const archived = {
+      id: 'archive-op',
+      at: '2026-12-01T10:00:00.000Z',
+      verb: 'archive',
+      run: parent.id,
+      input: {},
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, archived).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: run =>
+              Effect.andThen(
+                store.put(run),
+                run.workflow === 'retro' && run.pendingStart ? Effect.die('after archive child save') : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after archive child save');
+    const recovered = await test.run(scanStoredRuns(configured));
+    expect(recovered).toMatchObject([{ workflow: 'retro', status: 'done', parent: parent.id }]);
+    expect(readFileSync(join(recovered[0]!.workspace!.dir, 'result.txt'), 'utf8')).toBe('child');
+    await call(engine.archiveRun, { instance: 'plain-archive', id: parent.id });
+    expect(await call(engine.listRuns, { instance: 'plain-archive', workflow: 'retro' })).toHaveLength(1);
+    const restored = await call(engine.unarchiveRun, { instance: 'plain-archive', id: parent.id });
+    expect(restored.archived).toBeUndefined();
+    await call(engine.archiveRun, { instance: 'plain-archive', id: parent.id, at: '2026-12-02T10:00:00.000Z' });
+    expect((await test.run(scanStoredRuns(configured))).map(run => run.workflow)).toEqual(['retro']);
+    expect(await call(engine.listRuns, { instance: 'plain-archive', workflow: 'retro' })).toHaveLength(2);
+    expect(readFileSync(join(parent.workspace!.dir, 'result.txt'), 'utf8')).toBe('parent');
+  });
+
   it('holds a plain script at an inclusive gate and resumes without opening another source', async () => {
     const test = await setup();
     const configured = await test.load({ write: { run: 'printf written > result.txt' } });

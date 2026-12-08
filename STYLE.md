@@ -224,6 +224,11 @@ one without that check.
   source command placement and extending the standalone CLI through this boundary.
   <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/run/execute.ts#runSessionEffect -->
 
+- **Shared archive starts add ten engine lines:**
+  Archive-triggered children use the existing keyed pending-start primitive, including source-free parents.
+  The parent retains pending workflow names until child initialization succeeds; discovery resumes saved children.
+  <!-- code: src/run/archive.ts#writeArchive src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

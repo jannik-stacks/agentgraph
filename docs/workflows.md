@@ -193,3 +193,8 @@ A start without a subject creates a fresh run and keeps script output in its sav
 posted to a source. Discovery resumes pending starts using their saved definition before driving them, and leaves
 unchanged human waits alone. A repeated start key returns the saved run; changed text or files are refused.
 <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/main.ts#start -->
+
+Archive and unarchive also apply to source-free runs. Each archive-triggered child uses the shared keyed pending-start
+record, and keeps its parent run identity. An interrupted child initialization remains pending and discovery resumes it;
+repeated archive calls keep one child per workflow and archive. Existing workspace contents stay in their run folders.
+<!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/run/start.ts#startRecordRun -->

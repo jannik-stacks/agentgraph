@@ -76,6 +76,10 @@ export const scanIssuesAndRunningRuns = (
 export const scanStoredRuns = (graph: Graph) =>
   Effect.gen(function* () {
     const store = yield* Store;
+    yield* startArchivedRuns(
+      graph,
+      (yield* store.listRecords()).filter(run => !run.subject)
+    );
     const runs = (yield* store.listRecords()).filter(
       run => !run.subject && !run.archived && (!isRunDone(run) || run.pendingStart)
     );
