@@ -126,7 +126,7 @@ What is missing: a thread the agent did not answer gets nothing. The reviewer on
 
 **Why.** Only the tracker knows what a thread is (a line comment on GitHub, a reply file in the folder tracker). It already sees every draft, so it knows which threads were answered without asking the engine.
 
-**Built on the integration branch.** The source now keeps pending reply targets and delivery receipts, and retries terminal notices with stable identities. Legacy engine-stored targets remain readable for migration; new terminal writes do not add them. This is a terminal-run slice, not proof of notices at every step boundary. Change-request line targets and explicit replies are integrated and passed the `6cfdb320` full check. The full check at `6cfdb320` passed. A later restart-input check is running.
+**Built on the integration branch.** The source now keeps pending reply targets and delivery receipts, and retries terminal notices with stable identities. Legacy engine-stored targets remain readable for migration; new terminal writes do not add them. This is a terminal-run slice, not proof of notices at every step boundary. Change-request line targets and explicit replies passed the `4221ae98` full check. The full check at `4221ae98` passed.
 
 **Left to build.** Verify step-end behavior and the full source ownership boundary. The queue, steer and cancel choice depends on the message request from D2.
 
@@ -403,7 +403,7 @@ opened.set(work.dir, { ...(tools && { tools }), ...(replay && { replay }) });
 
 **Decision.** Plugins register numeric comparisons; the engine evaluates them. Each owned key can be replaced or removed without changing another plugin's gates. Comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`.
 
-**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `6cfdb320` passed with 3,454 tests passed and 13 skipped. A later restart-input check is running.
+**Built.** Per-run gates preserve workflow progress and check admission before sessions, including asides and judges. Owned revisions protect replacement and removal. Native-measure notices retain crossings across batched records and restart, with stable retry identities. The combined check at `4221ae98` passed with 3,461 tests passed and 13 skipped.
 
 The runtime uses existing measure selectors. A plugin can install this immediate gate through its authenticated request context:
 
