@@ -1,6 +1,7 @@
 import { Effect, Schema } from 'effect';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { zstdCompressSync } from 'node:zlib';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
 import { makeInstanceHost } from '../src/engine.ts';
@@ -56,6 +57,93 @@ it('projects local run facts without disclosing journal contents', async () => {
 it.each(['..', '.', '../other', 'missing', '/absolute', 'other\\run'])('refuses invalid or absent run %s', async id => {
   const page = makePageHost(makeInstanceHost({ data: tmp('page-facts') }), 'dashboard');
   await expect(page.call(ReadRunFacts, { id })).rejects.toMatchObject({ _tag: 'Refused', reason: 'no run' });
+});
+
+it('does not follow a linked run directory', async () => {
+  const data = tmp('page-local');
+  const foreign = tmp('page-foreign');
+  writeFileSync(join(foreign, 'run.json'), JSON.stringify(makeRun({ id: 'foreign' })));
+  symlinkSync(foreign, join(data, 'linked'));
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  expect(await page.call(ListRunRecords, {})).toEqual([]);
+  await expect(page.call(ReadRunFacts, { id: 'linked' })).rejects.toMatchObject({ _tag: 'Refused', reason: 'no run' });
+});
+
+it.each(['run.json', 'checks.jsonl', 'checks.jsonl.zst', 'trace.jsonl', 'trace.jsonl.zst'])(
+  'refuses a linked %s',
+  async name => {
+    const data = tmp('page-local');
+    const foreign = tmp('page-foreign');
+    mkdirSync(join(data, 'r1'));
+    if (name !== 'run.json') writeFileSync(join(data, 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1' })));
+    writeFileSync(join(foreign, name), JSON.stringify(makeRun({ id: 'foreign' })));
+    symlinkSync(join(foreign, name), join(data, 'r1', name));
+    const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+    await expect(page.call(ReadRunFacts, { id: 'r1' })).rejects.toMatchObject({
+      _tag: 'Refused',
+      reason: 'run data unavailable',
+    });
+  }
+);
+
+it('does not list a linked run record', async () => {
+  const data = tmp('page-local');
+  const foreign = tmp('page-foreign');
+  mkdirSync(join(data, 'r1'));
+  writeFileSync(join(foreign, 'run.json'), JSON.stringify(makeRun({ id: 'foreign' })));
+  symlinkSync(join(foreign, 'run.json'), join(data, 'r1', 'run.json'));
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  await expect(page.call(ListRunRecords, {})).rejects.toMatchObject({
+    _tag: 'Refused',
+    reason: 'run data unavailable',
+  });
+});
+
+it('refuses a regular-file run id as absent', async () => {
+  const data = tmp('page-local');
+  writeFileSync(join(data, 'r1'), 'not a directory');
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  await expect(page.call(ReadRunFacts, { id: 'r1' })).rejects.toMatchObject({ _tag: 'Refused', reason: 'no run' });
+});
+
+it('reads compressed local journals', async () => {
+  const data = tmp('page-local');
+  mkdirSync(join(data, 'r1'));
+  writeFileSync(join(data, 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1' })));
+  writeFileSync(
+    join(data, 'r1', 'checks.jsonl.zst'),
+    zstdCompressSync(
+      JSON.stringify({
+        at: '2026',
+        step: 'build',
+        check: { check: 'test', pass: true, ms: 0 },
+        version: 'v1',
+        usd: 0,
+      }) + '\n'
+    )
+  );
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  expect((await page.call(ReadRunFacts, { id: 'r1' })).checks).toEqual([
+    { at: '2026', step: 'build', check: { pass: true } },
+  ]);
+  symlinkSync(join(data, 'r1', 'checks.jsonl.zst'), join(data, 'r1', 'trace.jsonl.zst'));
+  await expect(page.call(ReadRunFacts, { id: 'r1' })).rejects.toMatchObject({
+    _tag: 'Refused',
+    reason: 'run data unavailable',
+  });
+});
+
+it('sanitizes malformed journal failures', async () => {
+  const data = tmp('page-local');
+  mkdirSync(join(data, 'r1'));
+  writeFileSync(join(data, 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1' })));
+  writeFileSync(join(data, 'r1', 'checks.jsonl'), '{"secret-sentinel":true}\n');
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  const error = await page.call(ReadRunFacts, { id: 'r1' }).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ _tag: 'Refused', reason: 'run data unavailable' });
+  expect(JSON.stringify(error)).not.toContain('secret-sentinel');
+  expect(JSON.stringify(error)).not.toContain(data);
+  expect(error).not.toHaveProperty('cause');
 });
 
 it('reads only the selected store regardless of page name or run subject', async () => {
