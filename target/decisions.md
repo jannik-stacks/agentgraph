@@ -761,7 +761,7 @@ await writeFileUnder(dir, heldPath, JSON.stringify(held));
 
 ### D40. Who makes sure a command really runs without network or read-only?
 
-**Status.** Proposed; syntax not selected. A runner must apply requested limits or refuse with a reason. The engine stays runner-neutral.
+**Status.** Decided direction: a runner must apply requested limits or refuse with a reason, and workspace identity must support movement between providers. The engine stays runner-neutral. Exact syntax and the transfer/recovery contract remain open.
 
 Use one workflow default container for harnesses, checks and commands, with optional stricter per-command constraints. Make workspace sharing explicit: a shared mount exposes the same files, and writable shared files are not isolation. No common files are copied implicitly.
 
