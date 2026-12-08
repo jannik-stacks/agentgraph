@@ -359,7 +359,11 @@ export const engineHandles = {
     const receipts = lines.flatMap(line =>
       'handled' in line && line.handled.events.includes(call) ? [line.handled] : []
     );
-    if (run.answers?.some(answer => answer.call === call) || receipts.some(receipt => receipt.why === undefined))
+    if (
+      run.answers?.some(answer => answer.call === call) ||
+      lines.some(line => 'delivered' in line && line.delivered.events.includes(call)) ||
+      receipts.some(receipt => receipt.why === undefined)
+    )
       return { id: call, status: 'delivered' as const };
     const why = receipts.flatMap(receipt => (receipt.why === undefined ? [] : [receipt.why])).at(-1);
     return why === undefined ? { id: call, status: 'queued' as const } : { id: call, status: 'refused' as const, why };

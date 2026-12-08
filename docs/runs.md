@@ -85,12 +85,13 @@ are refused. The reply is one of:
 { id, status: 'refused', why }
 ```
 
-A saved answer or successful handled receipt proves delivery, including an interruption after saving the answer but
-before its receipt. Refusal requires an explicit receiver refusal. Delivery means consumption, not a reply or an answered
+A saved handoff, answer or successful handled receipt proves delivery. For an input receiver session, the engine saves
+the selected input IDs before opening the session, so draft placement can resolve its destination before completion.
+A handoff remains visible across interruption and does not mark the input handled. Refusal requires an explicit receiver refusal. Delivery means consumption, not a reply or an answered
 source thread. An input still queued when a run ends stays queued in this view; the source owns any late-input policy.
 Acceptance is saved before acknowledgment. After releasing the call lock, acceptance and a keyed retry wake the existing
 run waiter and instance scheduler. No new status store is created.
-<!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/run/events.ts#queueVerbCall src/run/events.ts#runCallWaiters -->
+<!-- code: src/requests.ts#engine src/engine.ts#engineHandles src/run/events.ts#queueVerbCall src/run/events.ts#runCallWaiters src/run/events.ts#writeDelivered src/run/aside.ts#runAside -->
 
 ## Run labels
 

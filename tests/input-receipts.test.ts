@@ -5,7 +5,7 @@ import { engine } from '../src/requests.ts';
 import { Store } from '../src/store.ts';
 import { startRecordRun } from '../src/run/start.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { queueVerbCall, waitForCall, writeHandled } from '../src/run/events.ts';
+import { queueVerbCall, waitForCall, writeDelivered, writeHandled } from '../src/run/events.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { callAs } from './kit.ts';
 import { services, world } from './world.ts';
@@ -168,4 +168,24 @@ it('recovers the same input after a scheduler failure between its durable save a
   });
   const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(test.record.id))));
   expect(lines.filter(line => 'call' in line && line.call.id === accepted.id)).toHaveLength(1);
+});
+
+it('retains a selected input delivery across reconstruction before any handled receipt', async () => {
+  const test = await setup();
+  const accepted = await test.call(engine.inputRun, test.input);
+  const calls = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(test.record.id))));
+  const input = calls.flatMap(line => ('call' in line && line.call.id === accepted.id ? [line.call] : []));
+  await test.run(writeDelivered(test.record, input));
+  const restarted = services(test.where, []);
+  await restarted.run(writeDelivered(test.record, input));
+  expect(await test.call(engine.readInput, { ...test.target, call: accepted.id })).toEqual({
+    id: accepted.id,
+    status: 'delivered',
+  });
+  const lines = await restarted.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(test.record.id))));
+  expect(lines.filter(line => 'delivered' in line && line.delivered.events.includes(accepted.id))).toHaveLength(1);
+  expect(lines.some(line => 'handled' in line && line.handled.events.includes(accepted.id))).toBe(false);
+  expect(
+    (await restarted.run(Effect.flatMap(Store, store => store.getRecord(test.record.id))))?.answers
+  ).toBeUndefined();
 });

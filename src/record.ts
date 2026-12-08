@@ -218,6 +218,7 @@ export const Trace = Schema.Union([
   Schema.Struct({ ...LineFields, event: Event }),
   Schema.Struct({ ...LineFields, call: VerbCall }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
+  Schema.Struct({ ...LineFields, delivered: Schema.Struct({ events: Strings }) }),
   Schema.Struct({ ...LineFields, handled: Schema.Struct({ events: Strings, why: OptionalText }) }),
   Schema.Struct({ ...LineFields, tried: Schema.Struct({ events: Strings, why: Schema.String }) }),
 ]);

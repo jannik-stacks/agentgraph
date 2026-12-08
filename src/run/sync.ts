@@ -48,7 +48,7 @@ import { readRunGraph } from './definition.ts';
 const logged = (r: Run) => (e: StoreError) => Effect.as(Effect.logError(`run ${r.id}`, e), r);
 
 const findLastMove = (trace: readonly Trace[]) =>
-  trace.findLast(t => !['call', 'event', 'inputs', 'tried', 'handled'].some(k => k in t))?.at;
+  trace.findLast(t => !['call', 'event', 'inputs', 'tried', 'handled', 'delivered'].some(k => k in t))?.at;
 
 const isEngineRetryDue = (id: string) =>
   Effect.map(
