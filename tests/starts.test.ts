@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Effect } from 'effect';
 import { fileStore, Store } from '../src/store.ts';
@@ -24,6 +24,11 @@ const said = (n: number, ms: number) =>
 const take = (dir: string, items: Event[], took: (m: Event, tried?: string) => Promise<string | boolean>) =>
   takeEachOnce(dir, items, { since: ago(300_000), key: m => m.id, take: took });
 const readTaken = (dir: string) => JSON.parse(readFileSync(join(dir, 'taken.json'), 'utf8'));
+const intakeDir = (name: string) => {
+  const dir = join(tmp(name), 'instance');
+  mkdirSync(dir);
+  return dir;
+};
 
 it('keeps the newest held comment and its due time across a stale read and restart', async () => {
   const dir = tmp('held-edit');
@@ -99,7 +104,7 @@ describe('takeEachOnce', () => {
 
 describe('a tracker poll that takes what it reads', () => {
   it('delivers a held burst once and starts from it after the live run ends, past the lookback', async () => {
-    const dir = tmp('poll-take');
+    const dir = intakeDir('poll-take');
     const label = makeTestEvent({
       id: 'l1',
       issue: 7,
@@ -191,7 +196,7 @@ describe('pull request moves', () => {
       issue,
       others = [],
       bare = false,
-      dir = tmp('moves'),
+      dir = intakeDir('moves'),
       data = tmp('runs'),
       since = ago(300_000),
     }: {
@@ -271,7 +276,7 @@ describe('pull request moves', () => {
   });
 
   it('saves a change request line target with the move call identity before delivery', async () => {
-    const dir = tmp('move-thread');
+    const dir = intakeDir('move-thread');
     const requested = event('changes_requested', review('fix these'));
     const note = line('a.ts', 3, 'rename');
     await takeMoves([note, requested], { dir });
@@ -282,7 +287,7 @@ describe('pull request moves', () => {
   });
 
   it('keeps the line comments of a refused change request for the later pass that reads only the review', async () => {
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     const requested = event('changes_requested', review('fix these'));
     await takeMoves([line('a.ts', 3, 'rename'), requested], { refuse: true, dir });
     expect((await takeMoves([requested], { dir })).calls).toEqual([
@@ -308,7 +313,7 @@ describe('pull request moves', () => {
   });
 
   it('takes a comment again once its body, edit marker or trust verdict changes', async () => {
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     const said = event('comment', { id: 'c', trusted: false, ...review('also this', 'c') });
     const trusted = { ...said, trusted: true };
     const edited = { ...trusted, ...review('also that', 'c', { edited: ago(500) }) };
@@ -359,12 +364,12 @@ describe('pull request moves', () => {
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'b' } }) as never,
       self: async () => 'agentgraph[bot]',
     };
-    await takeStartEvents(starts, [event('label', { label: 'go' })], { dir: tmp('moves'), since: ago(300_000) });
+    await takeStartEvents(starts, [event('label', { label: 'go' })], { dir: intakeDir('moves'), since: ago(300_000) });
     expect(started).toEqual([]);
   });
 
   it('keeps a start the engine refused as busy waiting, and starts it on the next pass', async () => {
-    const dir = tmp('busy-start');
+    const dir = intakeDir('busy-start');
     let busy = true;
     const started: string[] = [];
     const call = fakeCall({
@@ -396,7 +401,7 @@ describe('pull request moves', () => {
   });
 
   it('starts from a move label on an empty engine, and moves the run restored after it once', async () => {
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     const restored = {
       ...begin(small.workflows.issue!, { id: 'run-7', subject: makeIssueSubject(7), started: ago(60_000) }),
       status: 'waiting' as const,
@@ -534,7 +539,7 @@ describe('pull request moves', () => {
   });
 
   it('keeps only the edited version of a comment a busy run refused', async () => {
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     const first = event('comment', { id: 'c', ...review('delete X', 'c') });
     await takeMoves([first], { live: false, refuse: true, busy: true, dir });
     const edited = { ...first, ...review('keep X', 'c', { edited: ago(500) }) };
@@ -546,7 +551,7 @@ describe('pull request moves', () => {
   });
 
   it('delivers an edited held comment once after its due time across intake restarts', async () => {
-    const dir = tmp('held-edit-intake');
+    const dir = intakeDir('held-edit-intake');
     const now = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     try {
@@ -575,7 +580,7 @@ describe('pull request moves', () => {
   it('keeps a refused move for a later pass while the run is live, and drops it once the run ended', async () => {
     expect((await takeMoves([event('approved')], { refuse: true })).waiting).toHaveLength(1);
     expect((await takeMoves([event('closed')], { refuse: true })).waiting).toHaveLength(1);
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     await takeMoves([event('closed')], { refuse: true, dir });
     const retried = await takeMoves([], { dir });
     expect([retried.calls, retried.waiting]).toEqual([[['stopRun', { ...id, why: 'closed' }]], []]);
@@ -589,7 +594,7 @@ describe('pull request moves', () => {
   });
 
   it('persists the line target before a busy delivery and reuses it when intake restarts', async () => {
-    const dir = tmp('moves');
+    const dir = intakeDir('moves');
     const m = line('a.ts', 3, 'rename');
     await takeMoves([m], { live: false, refuse: true, busy: true, dir });
     const target = await readReplyTarget(dirname(dir), m.issue, m.comment!.id);
@@ -603,7 +608,7 @@ describe('pull request moves', () => {
   it.each(['pending', 'reply', 'notice', 'write'] as const)(
     'retains a target referenced by %s and prunes it after that reference ends',
     async reference => {
-      const dir = tmp('retained-target');
+      const dir = intakeDir('retained-target');
       const data = tmp('retained-runs');
       const m = line('a.ts', 3, 'rename');
       await takeMoves([m], { dir, data, bare: true });
