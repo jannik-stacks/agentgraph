@@ -103,13 +103,19 @@ const run = async (root: string, owner: string, phase: string) => {
   }
   if (phase === 'recover') {
     await provide(scanIssuesAndRunningRuns(graph).pipe(Effect.provide(replaySession([]))));
+    let lists = 0;
+    await provide(scanIssuesAndRunningRuns(graph).pipe(Effect.provide(replaySession([])), Effect.updateService(Store, store => ({ ...store,
+      list: filter => Effect.andThen(Effect.sync(() => lists++), store.list(filter)),
+      listRecords: filter => Effect.andThen(Effect.sync(() => lists++), store.listRecords(filter)),
+    }))));
+    console.log(JSON.stringify({ lists }));
     return;
   }
-  if (phase === 'restart' || phase === 'restart-crash' || phase === 'foreign-restart') {
+  if (phase === 'restart' || phase === 'restart-crash' || phase === 'foreign-restart' || phase === 'restart-parent-crash') {
     const watching = makeWatchHost();
     await watching.serve({ name: 'owned', repo: graph.repo, data, tracker, graph, every: 60,
       drive: instruction => provide(runInstruction(graph, instruction).pipe(Effect.updateService(Store, store => ({ ...store,
-        put: next => Effect.andThen(store.put(next), phase === 'restart-crash' && next.parent && next.pendingStart ? Effect.sync(() => process.exit(24)) : Effect.void),
+        put: next => Effect.andThen(store.put(next), phase === 'restart-crash' && next.parent && next.pendingStart ? Effect.sync(() => process.exit(24)) : phase === 'restart-parent-crash' && next.id === record.id && next.status === 'stopped' && next.restarted ? Effect.sync(() => process.exit(25)) : Effect.void),
       })))),
     });
     try {

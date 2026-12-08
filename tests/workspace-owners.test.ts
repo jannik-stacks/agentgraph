@@ -250,3 +250,41 @@ it.each(['work', 'review'])(
     expect(output).toBe(initial === 'work' ? 'kept' : undefined);
   }
 );
+
+it('refreshes source scan records when recovery creates the missing restart child', async () => {
+  const root = tmp('source-restart-refresh');
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'graph/workflows'), { recursive: true });
+  writeFileSync(join(root, 'graph/settings.yaml'), '{}');
+  writeFileSync(
+    join(root, 'graph/workflows/owned.md'),
+    `---\n${JSON.stringify({ on: {}, steps: { work: { run: 'printf recovered > output.txt' }, review: { wait: 'human' } } })}\n---\n`
+  );
+  writeFileSync(join(root, 'document.txt'), 'accepted');
+  const records = () =>
+    Effect.runPromise(
+      Effect.flatMap(Store, store => store.listRecords()).pipe(Effect.provide(fileStore(join(root, 'data'))))
+    );
+  const command = (phase: string) =>
+    spawnSync(process.execPath, [join(import.meta.dirname, 'fixtures/workspace-owner.ts'), root, 'documents', phase], {
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { ...process.env, AGENTGRAPH_DATA: join(root, 'data') },
+    });
+  expect(command('prepare').status).toBe(23);
+  const ready = command('resume');
+  expect(ready.status, ready.stderr).toBe(0);
+  const stopped = command('restart-parent-crash');
+  expect(stopped.status, stopped.stderr).toBe(25);
+  const before = await records();
+  expect(before).toHaveLength(1);
+  expect(before[0]).toMatchObject({ status: 'stopped', restarted: true });
+  const recovered = command('recover');
+  expect(recovered.status, recovered.stderr).toBe(0);
+  expect(JSON.parse(recovered.stdout.trim().split('\n').at(-1)!)).toEqual({ lists: 3 });
+  const after = await records();
+  expect(after).toHaveLength(2);
+  const child = after.find(run => run.parent === before[0]!.id)!;
+  expect(child).toMatchObject({ status: 'waiting', step: 'review', workspace: { owner: 'documents' } });
+  expect(readFileSync(join(child.workspace!.dir, 'output.txt'), 'utf8')).toBe('recovered');
+});

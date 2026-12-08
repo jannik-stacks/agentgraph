@@ -261,13 +261,14 @@ one without that check.
   Follow up by folding the existing queued-input trace reads if long-history profiling warrants it.
   <!-- code: src/run/sync.ts#syncIssue src/run/steps.ts#runSteps src/run/start.ts#startRecordRun -->
 
-- **Selected-workspace source restart adds 35 engine lines:**
+- **Selected-workspace source restart adds 39 engine lines:**
   The existing stored restart accepts a source binding, retains verified start input and pins the child opener before
   preparation. The transient opener becomes the existing workspace receipt, without changing its directory contract.
   Source scans recover accepted restarts through the same path. Archive uses the existing calls lock and pending-restart
-  fence for those workspaces; legacy Git restart selection stays separate.
+  fence for those workspaces; idle scans reuse their record snapshot and refresh only after restart recovery.
+  Legacy Git restart selection stays separate.
   Follow up by moving that remaining Git restart policy behind its owner.
-  <!-- code: src/run/restart.ts#runStoredRestart src/run/start.ts#startPendingRun src/sandbox.ts#makeSandbox src/run/archive.ts#writeArchive -->
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/start.ts#startPendingRun src/sandbox.ts#makeSandbox src/run/archive.ts#writeArchive src/run/scan.ts#scanIssuesAndRunningRuns -->
 
 - **Input handoff adds 19 engine lines:**
   Before a receiver opens a session for native input, the existing trace saves the selected call IDs.
