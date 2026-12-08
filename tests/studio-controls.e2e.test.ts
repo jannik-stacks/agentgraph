@@ -116,6 +116,96 @@ const row = (model: string, harness: string, over: Partial<BenchRow> = {}): Benc
   ...over,
 });
 
+describe.skipIf(!chrome)(`page charts in Chrome${chrome ? '' : ' (Chrome/Chromium not installed)'}`, () => {
+  it('exposes each chart’s daily values and skip reason through keyboard-accessible tables', async () => {
+    const root = tmp('page-charts');
+    writeFileSync(join(root, 'settings.yaml'), 'plugins: {}\n');
+    const sdk = join(import.meta.dirname, '../src/plugin.ts');
+    writeFileSync(
+      join(root, 'config.ts'),
+      `import { definePlugin, PageData } from ${JSON.stringify(sdk)};
+import config from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'))};
+export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'count', page: {
+  title: 'Count', schema: PageData, read: async () => ({ views: ${JSON.stringify(
+    ['counter', 'bar', 'line', 'table'].map(chart => ({
+      view: 'days',
+      title: chart,
+      note: 'UTC',
+      chart,
+      total: 'Total',
+      rows: [
+        { day: '2026-01-01', series: 'Alpha', value: 1.25 },
+        { day: '2026-01-01', series: 'Beta', value: 2 },
+        { day: '2026-01-02', series: 'Beta', value: 3 },
+      ],
+      skipped: { count: 2, why: 'missing date' },
+    }))
+  )} })
+} })] };`
+    );
+    vi.stubEnv('AGI_STUDIO_DIR', root);
+    vi.stubEnv('AGI_STUDIO_DATA', root);
+    vi.stubEnv('AGENTGRAPH_CONFIG', join(root, 'config.ts'));
+    let browser: Awaited<ReturnType<typeof startBrowser>> | undefined;
+    let server: Awaited<ReturnType<typeof createStudioServer>> | undefined;
+    try {
+      server = await createStudioServer(['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime']);
+      await server.listen();
+      browser = await startBrowser();
+      await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await browser.send('Page.navigate', { url: `${server.resolvedUrls.local[0]}plugins/count` });
+      await vi.waitFor(
+        async () => expect(await browser!.evaluate(() => document.querySelectorAll('main section').length)).toBe(4),
+        { timeout: 15_000 }
+      );
+      await browser.evaluate(() => document.querySelector<HTMLElement>('main summary')!.focus());
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        text: '\r',
+      });
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+      });
+      expect(await browser.evaluate(() => document.querySelector<HTMLDetailsElement>('main details')!.open)).toBe(true);
+      expect(
+        await browser.evaluate(() =>
+          [...document.querySelectorAll('main section')].map(section => ({
+            title: section.querySelector('h2')?.textContent,
+            caption: section.querySelector('caption')?.textContent,
+            headers: [...section.querySelectorAll('thead th')].map(cell => cell.textContent),
+            rows: [...section.querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent)),
+            skip: section.querySelector('[role="status"]')?.textContent,
+            hidden: [...section.querySelectorAll('svg')].every(svg => svg.getAttribute('aria-hidden') === 'true'),
+          }))
+        )
+      ).toEqual(
+        ['counter', 'bar', 'line', 'table'].map(title => ({
+          title,
+          caption: `${title}, UTC days`,
+          headers: ['Day', 'Alpha', 'Beta'],
+          rows: [
+            ['2026-01-01', '1.25', '2'],
+            ['2026-01-02', '', '3'],
+          ],
+          skip: 'Skipped 2: missing date.',
+          hidden: true,
+        }))
+      );
+    } finally {
+      await browser?.close();
+      await server?.close();
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+});
+
 const initialRows = [
   row('smart', 'codex'),
   row('small', 'codex'),

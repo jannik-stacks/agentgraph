@@ -173,7 +173,9 @@ const DayChart = ({
 
 const DayTable = ({ days }: { days: Days }) => (
   <table className="w-full text-xs tabular-nums">
-    <caption className="sr-only">{days.title}, UTC days</caption>
+    <caption className="sr-only">
+      {days.title}, UTC days{days.usd ? ', USD' : ''}
+    </caption>
     <thead className="text-zinc-500">
       <tr>
         <th scope="col" className="py-1 text-left font-medium">
@@ -189,14 +191,17 @@ const DayTable = ({ days }: { days: Days }) => (
     <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
       {readUnique(days.rows, 'day').map(day => (
         <tr key={day}>
-          <td className="py-1">{day}</td>
-          {days.rows
-            .filter(row => row.day === day)
-            .map(row => (
-              <td key={row.series} className="py-1 text-right">
-                {formatValue(days, row.value, false)}
-              </td>
-            ))}
+          <th scope="row" className="py-1 text-left font-normal">
+            {day}
+          </th>
+          {readUnique(days.rows, 'series').map(series => (
+            <td key={series} className="py-1 text-right">
+              {days.rows
+                .filter(row => row.day === day && row.series === series)
+                .map(row => String(row.value))
+                .join(', ')}
+            </td>
+          ))}
         </tr>
       ))}
     </tbody>
@@ -260,7 +265,7 @@ const DaysCard = ({ days }: { days: Days }) => {
           ))
         : null}
       {days.chart === 'table' ? <DayTable days={days} /> : null}
-      {days.chart === 'bar' || days.chart === 'line' ? (
+      {days.chart !== 'table' ? (
         <details className="text-xs">
           <summary className="cursor-pointer text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
             Daily values
