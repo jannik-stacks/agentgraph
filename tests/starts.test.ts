@@ -6,6 +6,7 @@ import { writeFileUnder } from '../src/read.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { type Event, Refused } from '../src/plugin.ts';
 import { readReplyTarget } from '../src/plugins/replies.ts';
+import { readThreadLedger } from '../src/plugins/thread-ledger.ts';
 import { takeStartEvents } from '../src/plugins/starts.ts';
 import { pickReadyEvents, pollEvery, takeEachOnce } from '../src/plugins/poll.ts';
 import { begin } from '../src/workflow.ts';
@@ -266,6 +267,17 @@ describe('pull request moves', () => {
     ]);
     expect((await takeMoves([...lines, event('changes_requested')])).calls).toEqual([
       ['moveRun', { ...id, move: 'back', why: 'changes requested\na.ts:3, id l: rename\nb.ts:9, id l: drop' }],
+    ]);
+  });
+
+  it('saves a change request line target with the move call identity before delivery', async () => {
+    const dir = tmp('move-thread');
+    const requested = event('changes_requested', review('fix these'));
+    const note = line('a.ts', 3, 'rename');
+    await takeMoves([note, requested], { dir });
+    const ledger = await readThreadLedger(dirname(dir), 'run-7');
+    expect(ledger.targets).toEqual([
+      { issue: 7, id: 'l', under: 'l', at: note.at, trigger: `7:changes_requested:${requested.id}` },
     ]);
   });
 

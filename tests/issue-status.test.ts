@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, runThreadNotices, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
-import { takeThreadDelivery, writeThreadAttempt, writeThreadTargets } from '../src/plugins/thread-ledger.ts';
+import {
+  readThreadLedger,
+  takeThreadDelivery,
+  writeThreadAttempt,
+  writeThreadRejected,
+  writeThreadTargets,
+} from '../src/plugins/thread-ledger.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { loginRejected } from '../src/schemas.ts';
@@ -54,6 +60,40 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it.each([true, false])('notices a change-request thread only if its move was accepted: %s', async accepted => {
+    const ended = view('move-run', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'move-key' }]);
+    if (!accepted) await writeThreadRejected(state.dir, ended.id, 'move-key');
+    const call = (async (request: unknown) =>
+      request === engine.listCalls
+        ? accepted
+          ? [{ id: 'move-key', source: { origin: 'folder' } }]
+          : []
+        : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(accepted ? 1 : 0);
+  });
+  it('keeps an unresolved move candidate until its call receipt is visible', async () => {
+    const ended = view('pending-move', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'move-key' }]);
+    let origin: string | undefined;
+    const call = (async (request: unknown) =>
+      request === engine.listCalls
+        ? origin
+          ? [{ id: 'move-key', source: { origin } }]
+          : []
+        : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect((await readThreadLedger(state.dir, ended.id)).done).toBeUndefined();
+    origin = 'other';
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect((await readThreadLedger(state.dir, ended.id)).done).toBeUndefined();
+    origin = 'folder';
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
   it('continues other source queues when a saved target is unavailable', async () => {
     const ended = view('good-run', { status: 'done' });
     const state = fake(() => [ended]);

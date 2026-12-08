@@ -221,7 +221,7 @@ const settleWrites =
           for (const [i, [issue, p]] of placed.entries()) {
             const { operation } = items[i]!;
             const send = Effect.gen(function* () {
-              if (p.kind === 'comment' && items[i]!.answers)
+              if (p.kind === 'comment')
                 yield* Effect.tryPromise({
                   try: () =>
                     writeThreadAttempt(host.files.dir, link.run, {
@@ -253,7 +253,7 @@ const settleWrites =
               return undefined;
             });
             const guarded =
-              p.kind === 'comment' && items[i]!.answers
+              p.kind === 'comment'
                 ? Effect.acquireUseRelease(
                     Effect.tryPromise({
                       try: () => takeThreadDelivery(host.files.dir, link.run),

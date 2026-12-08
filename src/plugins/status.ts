@@ -336,6 +336,16 @@ export const runThreadNotices = async (dir: string, instance: string, tracker: S
         const { run } = await call(engine.readRun, { id: ledger.run, instance });
         if (!isDone(run) || run.pendingCalls || run.pendingStatus || run.pendingReplies?.length || !isOnSubject(run))
           continue;
+        const calls = ledger.targets.some(target => target.trigger)
+          ? await call(engine.listCalls, { id: run.id, instance })
+          : [];
+        const targets = ledger.targets.filter(
+          target =>
+            !target.trigger || calls.some(c => c.id === target.trigger && c.source.origin === run.subject.plugin)
+        );
+        const unresolved = ledger.targets.some(
+          target => target.trigger && !target.rejected && !targets.includes(target)
+        );
         if (ledger.attempts.length && !tracker.findWrite) throw new Error('source cannot find earlier thread replies');
         const found = await Promise.all(
           ledger.attempts.map(attempt =>
@@ -348,12 +358,12 @@ export const runThreadNotices = async (dir: string, instance: string, tracker: S
             )
           )
         );
-        const answered = new Set(ledger.targets.filter(t => t.answered).map(t => threadKey(t.issue, t.under)));
+        const answered = new Set(targets.filter(t => t.answered).map(t => threadKey(t.issue, t.under)));
         ledger.attempts.forEach((attempt, i) => {
           if (found[i]?.ok) answered.add(threadKey(attempt.issue, attempt.under));
         });
         const sent = new Set<string>();
-        for (const target of ledger.targets.filter(t => !t.at || !run.ended || t.at <= run.ended)) {
+        for (const target of targets.filter(t => !t.at || !run.ended || t.at <= run.ended)) {
           const destination = threadKey(target.issue, target.under);
           if (answered.has(destination) || sent.has(destination)) continue;
           if (target.under === null) throw new Error(`cannot deliver pending reply ${target.id}: target is missing`);
@@ -373,7 +383,7 @@ export const runThreadNotices = async (dir: string, instance: string, tracker: S
           if (applied && !applied.ok) throw new Error(applied.reason ?? `could not deliver pending reply ${target.id}`);
           sent.add(destination);
         }
-        await writeThreadDone(dir, run.id, ledger);
+        if (!unresolved) await writeThreadDone(dir, run.id, ledger);
       } finally {
         release();
       }

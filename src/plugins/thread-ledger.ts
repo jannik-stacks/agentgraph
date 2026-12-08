@@ -11,6 +11,8 @@ const Target = ReplyPlace.mapFields(fields => ({
   under: Schema.optionalKey(Schema.NullOr(Schema.String)),
   answered: Schema.optionalKey(Schema.Literal(true)),
   at: Schema.optionalKey(Schema.String),
+  trigger: Schema.optionalKey(Schema.String),
+  rejected: Schema.optionalKey(Schema.Literal(true)),
 }));
 const Attempt = Schema.Struct({
   issue: Schema.Int,
@@ -46,8 +48,9 @@ export const writeThreadTargets = (dir: string, run: string, targets: readonly T
       if (target.id) {
         const key = `${target.issue}:${target.id}`;
         const previous = indexed.get(key);
+        const { rejected: _rejected, ...retry } = previous ?? {};
         indexed.set(key, {
-          ...previous,
+          ...(target.trigger ? retry : previous),
           ...target,
           ...(target.under === null &&
             previous?.under !== undefined &&
@@ -93,3 +96,9 @@ export const writeThreadDone = (dir: string, run: string, expected: typeof Ledge
       ? { ...ledger, done: true }
       : ledger
   );
+
+export const writeThreadRejected = (dir: string, run: string, trigger: string) =>
+  change(dir, run, ledger => ({
+    ...ledger,
+    targets: ledger.targets.map(target => (target.trigger === trigger ? { ...target, rejected: true } : target)),
+  }));
