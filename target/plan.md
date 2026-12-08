@@ -6,7 +6,7 @@ Tasks in the same wave can run in parallel after their listed prerequisites. A p
 
 Per-run owned gates and native-measure notification replay are integrated. Instance usage replay and leased published measures are integrated for direct waits; published-measure callbacks remain unsupported. The budget plugin and its focused tests are integrated. [D56](decisions.md#d56) remains a separate handler-declaration choice.
 
-The full build and check at `b856efd9` passed: 3,484 tests passed and 13 were skipped, including plain custom tools, workflow controls, typed page event reads and Studio owner fixes. Source-free starts, folder CLI, archive and restart recovery are integrated. These slices do not complete the broader tasks below or establish automatic delivery of arbitrary run input.
+The full build and check at `0bffd9d8` passed: 3,502 tests passed and 13 were skipped, including plain custom tools and checks, workflow controls, typed page event reads and Studio owner fixes. Source-free starts, folder CLI, archive and restart recovery are integrated. These slices do not complete the broader tasks below or establish automatic delivery of arbitrary run input.
 
 ---
 
