@@ -545,6 +545,33 @@ describe('pull request moves', () => {
     ]);
   });
 
+  it('delivers an edited held comment once after its due time across intake restarts', async () => {
+    const dir = tmp('held-edit-intake');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const first = event('comment', { ...review('old text', 'c'), at: new Date(now).toISOString() });
+      expect(await pickReadyEvents(dir, [first], { debounceMs: 1000 })).toEqual([]);
+      clock.mockReturnValue(now + 200);
+      const edited = {
+        ...first,
+        at: new Date(now + 200).toISOString(),
+        comment: { ...first.comment!, body: 'new text', edited: new Date(now + 200).toISOString() },
+      };
+      expect(await pickReadyEvents(dir, [edited], { debounceMs: 1000 })).toEqual([]);
+      clock.mockReturnValue(now + 1199);
+      expect(await pickReadyEvents(dir, [], { debounceMs: 1000 })).toEqual([]);
+      clock.mockReturnValue(now + 1200);
+      const ready = await pickReadyEvents(dir, [], { debounceMs: 1000 });
+      const firstDelivery = await takeMoves(ready, { dir, live: false });
+      const replay = await takeMoves([edited], { dir, live: false });
+      expect(firstDelivery.calls.map(c => (c[1] as { text: string }).text)).toEqual([`new text\n\n${unmarkedNote}`]);
+      expect(replay.calls).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('keeps a refused move for a later pass while the run is live, and drops it once the run ended', async () => {
     expect((await takeMoves([event('approved')], { refuse: true })).waiting).toHaveLength(1);
     expect((await takeMoves([event('closed')], { refuse: true })).waiting).toHaveLength(1);
