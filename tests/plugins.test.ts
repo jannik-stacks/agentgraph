@@ -8,7 +8,15 @@ import { ConfigProvider, Effect, Redacted, Schema } from 'effect';
 import config from '../examples/plugins/trackers/agentgraph.config.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, PageData, ReadEvents, readPlugins, type RunnerHost } from '../src/plugin.ts';
+import {
+  definePlugin,
+  ListRunRecords,
+  PageData,
+  ReadEvents,
+  ReadRunFacts,
+  readPlugins,
+  type RunnerHost,
+} from '../src/plugin.ts';
 import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { git, github } from '../src/plugins/index.ts';
@@ -155,9 +163,9 @@ describe('listed plugins', () => {
       page: {
         title: 'Count',
         schema: PageData,
-        read: async ({ settings, readRuns, readRun, call }): Promise<typeof PageData.Type> => {
-          const runs = await readRuns();
-          const { trace } = await readRun(runs[0]!.id);
+        read: async ({ settings, call }): Promise<typeof PageData.Type> => {
+          const runs = await call(ListRunRecords, {});
+          const { trace } = await call(ReadRunFacts, { id: runs[0]!.id });
           const events = await call(ReadEvents, { cursor: '2026' });
           return {
             views: [
@@ -170,11 +178,11 @@ describe('listed plugins', () => {
     });
     const { pages } = await readCheckedPlugins([count], { count: { label: 'runs' } });
     const host = makeInstanceHost({ data: await mkdtemp(join(tmpdir(), 'page-')) });
+    await mkdir(join(host.data, 'r1'));
+    await writeFile(join(host.data, 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1' })));
     const data = await pages.count!.read({
       data: host.data,
       env: {},
-      readRuns: async () => [makeRun({ id: 'r1' })],
-      readRun: async () => ({ checks: [], trace: [] }),
       call: makePageHost({ ...host, tracker: { readEvents: () => Effect.succeed([]) } }, 'count').call,
     });
     expect({ title: pages.count!.title, data }).toEqual({

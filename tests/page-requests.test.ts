@@ -1,12 +1,95 @@
 import { Effect, Schema } from 'effect';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Rpc } from 'effect/rpc';
 import { expect, it, vi } from 'vitest';
 import { makeInstanceHost } from '../src/engine.ts';
-import { ReadEvents } from '../src/plugin.ts';
-import { engine } from '../src/requests.ts';
+import { ListRunRecords, ReadEvents, ReadRunFacts } from '../src/plugin.ts';
+import { engine, ReadCredential } from '../src/requests.ts';
 import { TrackerError } from '../src/subjects.ts';
 import { makePageHost } from '../studio/plugins.ts';
-import { tmp } from './kit.ts';
+import { makeIssueSubject, makeRun, tmp } from './kit.ts';
+
+it('projects local run facts without disclosing journal contents', async () => {
+  const data = tmp('page-facts');
+  mkdirSync(join(data, 'r1'));
+  writeFileSync(join(data, 'r1', 'run.json'), JSON.stringify(makeRun({ id: 'r1', body: 'secret-body' })));
+  writeFileSync(
+    join(data, 'r1', 'checks.jsonl'),
+    JSON.stringify({
+      at: '2026',
+      step: 'build',
+      check: { check: 'test', pass: true, ms: 0, value: { private: 'secret-check' } },
+      version: 'v1',
+      usd: 0,
+    }) + '\n'
+  );
+  writeFileSync(
+    join(data, 'r1', 'trace.jsonl'),
+    [
+      { at: '2026', step: 'build', plugin: 'other', data: 'secret-plugin' },
+      { at: '2026', step: 'build', sessionEvent: { type: 'tool', id: 'tool', name: 'tool', input: 'secret-tool' } },
+      {
+        at: '2026',
+        step: 'build',
+        sessionEvent: { type: 'usage', input: 2, output: 3, usd: 1, model: 'secret-model' },
+      },
+      { at: '2026', step: 'build', saved: { status: 'waiting', waiting: { why: 'secret-reason' } }, cleared: ['body'] },
+      {
+        at: '2026',
+        step: 'build',
+        event: { id: 'e', issue: 1, kind: 'comment', actor: 'secret-actor', bot: false, trusted: true, at: '2026' },
+      },
+    ]
+      .map(row => JSON.stringify(row))
+      .join('\n') + '\n'
+  );
+  const page = makePageHost(makeInstanceHost({ data }), 'dashboard');
+  const records = await page.call(ListRunRecords, {});
+  const facts = await page.call(ReadRunFacts, { id: 'r1' });
+  expect(records).toHaveLength(1);
+  expect(JSON.stringify({ records, facts })).not.toContain('secret-');
+  expect(facts.checks).toEqual([{ at: '2026', step: 'build', check: { pass: true } }]);
+  expect(facts.trace).toHaveLength(3);
+});
+
+it.each(['..', '.', '../other', 'missing', '/absolute', 'other\\run'])('refuses invalid or absent run %s', async id => {
+  const page = makePageHost(makeInstanceHost({ data: tmp('page-facts') }), 'dashboard');
+  await expect(page.call(ReadRunFacts, { id })).rejects.toMatchObject({ _tag: 'Refused', reason: 'no run' });
+});
+
+it('reads only the selected store regardless of page name or run subject', async () => {
+  const local = tmp('page-local');
+  const foreign = tmp('page-foreign');
+  mkdirSync(join(local, 'r1'));
+  mkdirSync(join(local, 'r3'));
+  mkdirSync(join(foreign, 'r2'));
+  const { subject: _subject, ...independent } = makeRun({ id: 'r1' });
+  writeFileSync(join(local, 'r1', 'run.json'), JSON.stringify(independent));
+  writeFileSync(join(local, 'r3', 'run.json'), JSON.stringify(makeRun({ id: 'r3', subject: makeIssueSubject(3) })));
+  writeFileSync(join(foreign, 'r2', 'run.json'), JSON.stringify(makeRun({ id: 'r2' })));
+  const first = makePageHost(makeInstanceHost({ data: local }), 'first');
+  const second = makePageHost(makeInstanceHost({ data: local }), 'second');
+  const other = makePageHost(makeInstanceHost({ data: foreign }), 'first');
+  expect((await first.call(ListRunRecords, {})).map(run => run.id).toSorted()).toEqual(['r1', 'r3']);
+  expect(await first.call(ReadRunFacts, { id: 'r1' })).toEqual({ checks: [], trace: [] });
+  expect(await second.call(ReadRunFacts, { id: 'r1' })).toEqual({ checks: [], trace: [] });
+  expect(await second.call(ReadRunFacts, { id: 'r3' })).toEqual({ checks: [], trace: [] });
+  await expect(first.call(ReadRunFacts, { id: 'r2' })).rejects.toMatchObject({ _tag: 'Refused', reason: 'no run' });
+  expect((await other.call(ListRunRecords, {})).map(run => run.id)).toEqual(['r2']);
+});
+
+it('lists runs without reading journals and rejects mismatched facts schemas', async () => {
+  const host = makeInstanceHost({ data: tmp('page-facts') });
+  const read = vi.fn(host.store.read);
+  const readChecks = vi.fn(host.store.readChecks);
+  const page = makePageHost({ ...host, store: { ...host.store, read, readChecks } }, 'dashboard');
+  await page.call(ListRunRecords, {});
+  const changed = Rpc.make(ReadRunFacts._tag, { payload: { id: Schema.Int }, success: Schema.String });
+  await expect(page.call(changed, { id: 1 })).rejects.toThrow('another schema');
+  expect(read).not.toHaveBeenCalled();
+  expect(readChecks).not.toHaveBeenCalled();
+});
 
 it('reads events through the typed request in only the selected instance', async () => {
   const cursor = '2026-11-09T00:00:00.000Z';
@@ -36,6 +119,7 @@ it('refuses engine mutations and unsupported trigger filters before reading even
   const host = makeInstanceHost({ data: tmp('page-requests') });
   const page = makePageHost({ ...host, tracker: { readEvents: read } }, 'dashboard');
   await expect(page.call(engine.stopRun, { id: 'r1', why: 'stop' })).rejects.toThrow('no plugin handles');
+  await expect(page.call(ReadCredential, { reference: 'secret' })).rejects.toThrow('no plugin handles');
   await expect(page.call(ReadEvents, { cursor: '', on: {} })).rejects.toThrow('do not accept trigger filters');
   expect(read).not.toHaveBeenCalled();
 });

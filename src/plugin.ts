@@ -56,7 +56,7 @@ export { PositiveInt } from './event.ts';
 export type { PluginContext, PluginFiles, RunnerHost, CliHost, CliVerb } from './define.ts';
 export { type RequestContext, type RequestHost, definePlugin, makeHandler, makeWatchAction } from './define.ts';
 export { FindSubjects, findSubjects, ReadBase, ReadSubject } from './subjects.ts';
-export { ReadEvents } from './plugins/requests.ts';
+export { ListRunRecords, ReadEvents, ReadRunFacts } from './plugins/requests.ts';
 export {
   CheckLogin,
   engine,

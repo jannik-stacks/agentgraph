@@ -1,6 +1,8 @@
 import {
   type Event,
+  ListRunRecords,
   ReadEvents,
+  ReadRunFacts,
   type PageData,
   type PageHost,
   sumHumanInteractions,
@@ -25,7 +27,7 @@ const readCachedEvents = (call: PageHost['call'], dir: string, cursor: string) =
 
 export const readDashboard = async (
   settings: typeof ManifestSettings.Type | undefined,
-  { readRuns, readRun, call, files }: PageHost & { files: { dir: string } },
+  { call, files }: PageHost & { files: { dir: string } },
   now = new Date()
 ): Promise<PageData> => {
   const decoded = Schema.decodeUnknownResult(DashboardSettings)(settings ?? {});
@@ -43,10 +45,10 @@ export const readDashboard = async (
   const needsChecks = stored.some(widget => widget.source === 'checks');
   const needsTrace = stored.some(widget => ['humans', 'waiting', 'tokens', 'cost'].includes(widget.source));
   const [records, tracked] = await Promise.all([
-    readRuns().then(runs =>
+    call(ListRunRecords, {}).then(runs =>
       Promise.all(
         runs.filter(isWanted).map(async run => {
-          const { checks, trace } = needsChecks || needsTrace ? await readRun(run.id) : { checks: [], trace: [] };
+          const { checks, trace } = needsChecks || needsTrace ? await call(ReadRunFacts, { id: run.id }) : { checks: [], trace: [] };
           return { run, checks, trace };
         })
       )

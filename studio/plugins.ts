@@ -1,11 +1,11 @@
 import { isAbsolute } from 'node:path';
 import type { Plugin } from 'vite';
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Schema, Stream, Struct } from 'effect';
 import { JsonValue } from '../src/meta.ts';
 import { PageData } from '../src/page.ts';
 import { TrackerError } from '../src/subjects.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeHandler, makePluginFiles, ReadEvents } from '../src/plugin.ts';
+import { ListRunRecords, makeHandler, makePluginFiles, ReadEvents, ReadRunFacts, Refused } from '../src/plugin.ts';
 import type { InstanceHost } from '../src/store.ts';
 import type * as PluginModule from '../src/plugin.ts';
 import type { PageHost } from '../src/plugin.ts';
@@ -85,10 +85,54 @@ export const makePageHost = (
   { store, tracker, data }: Pick<InstanceHost, 'store' | 'tracker' | 'data'>,
   caller: string
 ): PageHost => {
-  const handles = makeHandler(ReadEvents, ({ cursor, on }) => {
-    if (on !== undefined) throw new TrackerError({ message: 'page event reads do not accept trigger filters' });
-    return Effect.runPromise(tracker.readEvents(cursor));
-  });
+  const handles = {
+    ...makeHandler(ReadEvents, ({ cursor, on }) => {
+      if (on !== undefined) throw new TrackerError({ message: 'page event reads do not accept trigger filters' });
+      return Effect.runPromise(tracker.readEvents(cursor));
+    }),
+    ...makeHandler(ListRunRecords, () =>
+      Effect.runPromise(store.listRecords()).then(runs =>
+        runs.map(Struct.pick(['id', 'workflow', 'step', 'status', 'started', 'ended']))
+      )
+    ),
+    ...makeHandler(ReadRunFacts, async ({ id }) => {
+      if (!id || id === '.' || id === '..' || /[/\\\0]/.test(id) || !(await Effect.runPromise(store.getRecord(id))))
+        throw new Refused({ reason: 'no run' });
+      const { checks, trace } = await Effect.runPromise(
+        Effect.all({ checks: store.readChecks(id), trace: Stream.runCollect(store.read(id)) })
+      );
+      return {
+        checks: checks.map(({ at, step, check }) => ({ at, step, check: { pass: check.pass } })),
+        trace: [...trace].flatMap<(typeof ReadRunFacts.successSchema.Type.trace)[number]>(line => {
+          const { at, step } = line;
+          if ('sessionEvent' in line && line.sessionEvent.type === 'usage')
+            return [{ at, step, sessionEvent: Struct.pick(line.sessionEvent, ['type', 'input', 'output', 'usd']) }];
+          if ('event' in line)
+            return [
+              { at, step, event: Struct.pick(line.event, ['issue', 'id', 'kind', 'review', 'bot', 'source', 'at']) },
+            ];
+          if ('inputs' in line) return [{ at, step, inputs: line.inputs }];
+          if ('saved' in line)
+            return [
+              {
+                at,
+                step,
+                saved: {
+                  ...('status' in line.saved && { status: line.saved.status }),
+                  ...('waiting' in line.saved && { waiting: line.saved.waiting !== undefined }),
+                },
+                ...(line.cleared && {
+                  cleared: line.cleared.filter(
+                    (key): key is 'status' | 'waiting' => key === 'status' || key === 'waiting'
+                  ),
+                }),
+              },
+            ];
+          return [];
+        }),
+      };
+    }),
+  };
   const requests = makeDispatch(
     { handlers: new Map(Object.entries(handles).map(([tag, handle]) => [tag, { ...handle, plugin: 'engine' }])) },
     plugin => ({
@@ -99,17 +143,7 @@ export const makePageHost = (
       signal: new AbortController().signal,
     })
   )(caller, { caller: 'engine', subject: undefined, operation: caller });
-  return {
-    call: requests.call,
-    readRuns: () => Effect.runPromise(store.listRecords()),
-    readRun: run =>
-      Effect.runPromise(
-        Effect.all({
-          checks: store.readChecks(run),
-          trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
-        })
-      ),
-  };
+  return { call: requests.call };
 };
 
 const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };

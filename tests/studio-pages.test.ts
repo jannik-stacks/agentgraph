@@ -18,7 +18,7 @@ const writeConfig = (dir: string, plugins: Record<string, string>) => {
   names.forEach((name, i) =>
     writeFileSync(
       join(dir, `p${i}.ts`),
-      `import { definePlugin, PageData } from ${JSON.stringify(sdk)};
+      `import { definePlugin, ListRunRecords, PageData } from ${JSON.stringify(sdk)};
 import { Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
 export default definePlugin({ name: '${name}', ${plugins[name]} });
 `
@@ -45,7 +45,7 @@ it('serves page data, hides reader failures and sends change topics per watch ro
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: { count: { label: runs } }\n');
   writeConfig(join(dir, 'plugins'), {
     count: `keys: { count: Schema.Struct({ label: Schema.String }) },
-${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await readRuns()).length}` }] })", "watch: ['notes'], ")}`,
+${page("async ({ settings, call }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await call(ListRunRecords, {})).length}` }] })", "watch: ['notes'], ")}`,
     bad: page('async () => { throw new Error("private-token-and-host-path"); }'),
     invalid: page('async () => ({ private: "private-token-and-host-path" })'),
     big: page('async () => ({ views: [{ view: "text", text: "x".repeat(16_777_217) }] })'),

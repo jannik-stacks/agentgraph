@@ -1,19 +1,31 @@
 import type { Event } from './events.ts';
 import { isWaitingOnPeople, type Run, type RunRecord, type Trace } from '../record.ts';
+import type { ReadRunFacts } from './requests.ts';
 
-const findInputCoverage = (run: Pick<RunRecord, 'started'>, trace: readonly Trace[]) => {
+const findInputCoverage = (
+  run: Pick<RunRecord, 'started'>,
+  trace: readonly (Trace | (typeof ReadRunFacts.successSchema.Type.trace)[number])[]
+) => {
   const since = trace.flatMap(t => ('inputs' in t ? [t.inputs.since] : []))[0];
   return since === undefined ? 'missing' : since > run.started ? 'partial' : 'complete';
 };
 
-const sumWaitMs = (run: Pick<RunRecord, 'ended'>, trace: readonly Trace[], now: string) => {
-  const state: Partial<Run> = {};
+const sumWaitMs = (
+  run: Pick<RunRecord, 'ended'>,
+  trace: readonly (Trace | (typeof ReadRunFacts.successSchema.Type.trace)[number])[],
+  now: string
+) => {
+  const state: Partial<Pick<Run, 'status' | 'waiting'>> = {};
   let from: string | undefined;
   let waited = 0;
   for (const t of trace) {
     if (!('saved' in t)) continue;
-    Object.assign(state, t.saved);
-    for (const key of t.cleared ?? []) delete state[key];
+    if ('status' in t.saved) state.status = t.saved.status;
+    if ('waiting' in t.saved) {
+      if (t.saved.waiting !== undefined && t.saved.waiting !== false) state.waiting = { on: 'engine' };
+      else delete state.waiting;
+    }
+    for (const key of t.cleared ?? []) if (key === 'status' || key === 'waiting') delete state[key];
     if (isWaitingOnPeople(state)) from ??= t.at;
     else if (from !== undefined) {
       waited += Date.parse(t.at) - Date.parse(from);
@@ -25,10 +37,13 @@ const sumWaitMs = (run: Pick<RunRecord, 'ended'>, trace: readonly Trace[], now: 
 };
 
 export const sumHumanInteractions = (
-  runs: readonly { run: Pick<RunRecord, 'started' | 'ended'>; trace: readonly Trace[] }[],
+  runs: readonly {
+    run: Pick<RunRecord, 'started' | 'ended'>;
+    trace: readonly (Trace | (typeof ReadRunFacts.successSchema.Type.trace)[number])[];
+  }[],
   now: string
 ) => {
-  const people = new Map<string, Event>();
+  const people = new Map<string, Pick<Event, 'kind' | 'review'>>();
   for (const { run, trace } of runs)
     for (const t of trace)
       if (
@@ -39,7 +54,7 @@ export const sumHumanInteractions = (
         t.event.at <= (run.ended ?? now)
       )
         people.set(`${t.event.issue}#${t.event.id}`, t.event);
-  const count = (is: (m: Event) => boolean) => [...people.values()].filter(is).length;
+  const count = (is: (m: Pick<Event, 'kind' | 'review'>) => boolean) => [...people.values()].filter(is).length;
   const waits = runs.map(({ run, trace }) => sumWaitMs(run, trace, now));
   const coverages = new Set(runs.map(({ run, trace }) => findInputCoverage(run, trace)));
   return {
