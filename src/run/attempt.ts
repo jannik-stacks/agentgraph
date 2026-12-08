@@ -116,10 +116,11 @@ export const pickTryOutcome = (o: {
 export const runScriptStep = (
   step: Step & { does: Extract<Step['does'], { run: string }> },
   run: Pick<RunRecord, 'id' | 'subject'>,
-  graph: Graph,
+  given: Graph,
   work: Workspace & Partial<Pick<Checkout, 'base'>>
 ) =>
   Effect.gen(function* () {
+    const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
     const store = yield* Store;
     const started = Date.now();
     const { run: script, tools } = step.does;

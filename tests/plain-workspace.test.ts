@@ -8,7 +8,7 @@ import workspacePlugin from '../src/plugins/workspace.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
-import type { SandboxError } from '../src/exec.ts';
+import type { SandboxError, SandboxCommand } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
 import { startHeartbeat } from '../src/owner.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
@@ -22,14 +22,16 @@ import { fresh, graph } from './world.ts';
 const setup = async () => {
   const data = tmp('plain-workspace');
   onTestFinished(() => rmSync(data, { recursive: true, force: true }));
+  const commands: SandboxCommand[] = [];
   const process = definePlugin({
     name: 'process',
     runner: () =>
       Effect.succeed({
         open: () =>
           Effect.succeed({
-            lines: command =>
-              Stream.unwrap(
+            lines: command => {
+              commands.push(command);
+              return Stream.unwrap(
                 Effect.promise(
                   () =>
                     new Promise<Stream.Stream<string | { code: number }, SandboxError>>(resolve => {
@@ -45,7 +47,8 @@ const setup = async () => {
                       );
                     })
                 )
-              ),
+              );
+            },
           }),
       }),
   });
@@ -72,7 +75,7 @@ const setup = async () => {
     writeFileSync(join(dir, 'workflows', 'plain.md'), `---\n${JSON.stringify({ on: {}, steps })}\n---\n`);
     return Effect.runPromise(loadGraph(dir, graph.harnesses, undefined, [], undefined, registry));
   };
-  return { data, registry, call, run, record, load, graph: { ...graph, registry } };
+  return { data, registry, call, run, record, load, commands, graph: { ...graph, registry } };
 };
 
 describe('plain workspaces', () => {
@@ -107,7 +110,7 @@ describe('plain workspaces', () => {
   it('drives a script into a human wait without a source or harness service', async () => {
     const test = await setup();
     const configured = await test.load({
-      write: { run: 'printf written >> result.txt' },
+      write: { run: 'printf written >> result.txt', limits: { cpus: 0.5, memory: '32m' } },
       review: { wait: 'human' },
       finish: { run: 'printf finished >> result.txt' },
     });
@@ -118,6 +121,7 @@ describe('plain workspaces', () => {
     expect(first.run).toMatchObject({ status: 'waiting', step: 'review', workspace: { owner: 'workspace' } });
     expect(first.run).not.toHaveProperty('subject');
     expect(readFileSync(join(first.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');
+    expect(test.commands.find(command => command.cmd === 'sh')?.limits).toMatchObject({ cpus: 0.5, memory: '32m' });
     const again = await test.run(runSteps(workflow, first.run, configured));
     expect(again.drove).toBe(false);
     expect(readFileSync(join(first.run.workspace!.dir, 'result.txt'), 'utf8')).toBe('written');

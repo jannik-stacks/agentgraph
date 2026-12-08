@@ -200,8 +200,9 @@ one without that check.
   step execution lands, replacing the older checkout-only entry points within that functionality.
   <!-- code: src/sandbox.ts#makeSandbox src/types.ts#Workspace -->
 
-- **Source-independent script steps raise the engine ceiling by 162 lines:**
+- **Source-independent script steps raise the engine ceiling by 163 lines:**
   The existing driver selects plain or Git preparation and uses one script executor and transition loop.
+  Script steps apply their CPU and memory limits at the shared runner boundary.
   Admission and status hooks accept records without a subject; source-backed hooks retain their binding.
   Follow up by folding the remaining Git preparation into its owning plugin and widening check execution
   through the common workspace shape, replacing the older checkout-only path as each capability lands.
