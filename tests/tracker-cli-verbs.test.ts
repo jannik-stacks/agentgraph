@@ -15,20 +15,31 @@ import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
+const seedPull = async (w: ReturnType<typeof world>) => {
+  await w.tracker('init', w.seed);
+  await w.tracker('issue', 'Existing');
+  await w.tracker('issue', 'Change');
+  git(w.seed, 'push', '-q', w.origin, 'HEAD:refs/heads/agentgraph/1');
+  writeIssueAt(
+    issuePath(w.dir, 2, 'pull.json'),
+    JSON.stringify({ branch: 'agentgraph/1', base: 'main', head: git(w.seed, 'rev-parse', 'HEAD') })
+  );
+  await w.tracker('comment', '2', 'baseline');
+};
+
 describe('the human verbs on a tracker folder', () => {
   it.each([
     ['open', ['New issue'], {}, 'Nothing was filed.'],
     ['say', ['1', 'Hello'], { label: ['extra'] }, 'Nothing was posted.'],
-    ['say', ['1', 'Hello'], { line: ['hello.txt:1'] }, 'Nothing was posted.'],
-    ['review', ['1', 'changes', 'Revise'], {}, 'Nothing was posted.'],
+    ['say', ['2', 'Hello'], { line: ['hello.txt:1'] }, 'Nothing was posted.'],
+    ['review', ['2', 'changes', 'Revise'], {}, 'Nothing was posted.'],
   ])('refuses %s before source writes when preparation fails', async (verb, args, flags, message) => {
     const w = world();
     const other = world();
-    await w.tracker('init', w.seed);
-    await other.tracker('init', other.seed);
-    await w.tracker('issue', 'Existing');
-    await other.tracker('issue', 'Other');
+    await seedPull(w);
+    await seedPull(other);
     const before = [await w.tracker('show', '1'), await other.tracker('show', '1')];
+    const timelines = [w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'));
     const prepare = vi.fn(async () => {
       throw new Error('provider unavailable');
     });
@@ -48,31 +59,20 @@ describe('the human verbs on a tracker folder', () => {
     expect(prepare).toHaveBeenCalledWith(message);
     expect(drive).not.toHaveBeenCalled();
     expect([await w.tracker('show', '1'), await other.tracker('show', '1')]).toEqual(before);
-    expect(await w.tracker('show')).toBe('#1 open Existing');
+    expect([w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'))).toEqual(timelines);
+    expect(await w.tracker('show')).toContain('#1 open Existing\n#2 open Change');
   });
 
-  it('approves on the selected tracker after sync without preparing or driving', async () => {
+  it.each([0, 1])('approves on the selected tracker after sync without preparing or driving', async selected => {
     const w = world();
-    await w.tracker('init', w.seed);
-    await w.tracker('issue', 'Existing');
-    await w.tracker('label', '1', 'agent:ready');
-    await w.run([
-      [
-        start('i'),
-        wrote('hello.txt', 'hello\n'),
-        reply(
-          { kind: 'push', branch: 'agentgraph/1', message: 'feat: hello' },
-          { kind: 'pull_request', branch: 'agentgraph/1', base: 'main', title: 'Hello', body: 'Hello' }
-        ),
-      ],
-      [start('r'), reply({ kind: 'comment', body: 'Looks right.' })],
-    ]);
     const other = world();
-    await other.tracker('init', other.seed);
-    await other.tracker('issue', 'Other');
-    const before = await other.tracker('show', '1');
+    await seedPull(w);
+    await seedPull(other);
+    const target = [w, other][selected]!;
+    const untouched = [other, w][selected]!;
+    const before = readFileSync(issuePath(untouched.dir, 2, 'events.jsonl'), 'utf8');
     const sync = vi.fn(async () => {
-      expect(await w.tracker('show', '2')).not.toContain('approved');
+      expect(readFileSync(issuePath(target.dir, 2, 'events.jsonl'), 'utf8')).not.toContain('"approved"');
     });
     const prepare = vi.fn(async () => {
       throw new Error('provider unavailable');
@@ -80,8 +80,8 @@ describe('the human verbs on a tracker folder', () => {
     const drive = vi.fn(async () => {});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const host: CliHost = {
-      instance: { data: w.data, dir: w.root, checkout: w.seed, owner: 'morgan' },
-      layer: trust => makeFolderLayer(w.dir, 'morgan', trust),
+      instance: { data: target.data, dir: target.root, checkout: target.seed, owner: 'morgan' },
+      layer: trust => makeFolderLayer(target.dir, 'morgan', trust),
       sync,
       prepare,
       drive,
@@ -95,8 +95,12 @@ describe('the human verbs on a tracker folder', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(drive).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith('approved #2');
-    expect(await w.tracker('show', '2')).toContain('Looks good');
-    expect(await other.tracker('show', '1')).toBe(before);
+    const events = readFileSync(issuePath(target.dir, 2, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(events.at(-1)).toMatchObject({ kind: 'approved', comment: { body: 'Looks good' } });
+    expect(readFileSync(issuePath(untouched.dir, 2, 'events.jsonl'), 'utf8')).toBe(before);
     log.mockRestore();
   });
 
