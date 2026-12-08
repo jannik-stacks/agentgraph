@@ -213,7 +213,11 @@ export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ st
   Effect.gen(function* () {
     const place = call.on ?? call.issue;
     if (call.verb === 'start') return { call, placed: undefined };
-    const runs = yield* Effect.flatMap(Store, s => s.list());
+    const owner = (yield* Subjects).tracker.plugin;
+    const all = yield* Effect.flatMap(Store, s => s.list());
+    if (call.run && all.some(r => r.id === call.run && r.subject.plugin !== owner))
+      return yield* new TrackerError({ message: `run ${call.run} belongs to another subject owner` });
+    const runs = all.filter(r => r.subject.plugin === owner);
     const named = runs.find(r => r.id === call.run);
     const issue = named && readIssueNumber(named.subject);
     if (issue !== undefined && call.on !== undefined && (call.issue ?? issue) !== issue)

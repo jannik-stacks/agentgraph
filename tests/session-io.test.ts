@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { makeRunStart, pickCallRun, startWorkflowRun } from '../src/run/start.ts';
+import { makeRunStart, pickCallRun, readOwner, startWorkflowRun } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store, writeFileAtomic } from '../src/store.ts';
 import { Subjects } from '../src/subjects.ts';
@@ -189,6 +189,38 @@ describe('session input and output', () => {
     const refusal = await run(Effect.flip(runInstruction(graph, makeCliCall('stop', { run: foreign.id, issue: 7 }))));
     expect(refusal.message).toContain('belongs to another subject owner');
     expect(await run(Effect.flatMap(Store, s => s.get(foreign.id)))).toEqual(foreign);
+  });
+
+  it('passes only the current owner runs to call placement', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const local = {
+      ...begin(w, { id: 'local', subject: makeIssueSubject(7), started: at }),
+      definition: graph.definition!,
+    };
+    const foreign = { ...local, id: 'foreign', subject: { plugin: 'other', id: '7' } };
+    let seen: string[] = [];
+    await run(
+      Effect.gen(function* () {
+        const [store, subjects] = yield* Effect.all([Store, Subjects]);
+        yield* store.put(local);
+        yield* store.put(foreign);
+        return yield* readOwner(graph, makeCliCall('answer', { issue: 7 })).pipe(
+          Effect.provideService(
+            Subjects,
+            Subjects.of({
+              ...subjects,
+              send: (request, payload, subject, operation) => {
+                if (request._tag === 'call.place') seen = (payload as { runs: { id: string }[] }).runs.map(r => r.id);
+                return subjects.send(request, payload, subject, operation);
+              },
+            })
+          )
+        );
+      })
+    );
+    expect(seen).toEqual(['local']);
   });
 
   it('finishes a start that crashed before its setup from the saved setup, on a retry or a sync', async () => {
