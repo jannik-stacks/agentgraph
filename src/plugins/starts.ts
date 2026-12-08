@@ -267,7 +267,8 @@ export const takeStartEvents = (
           const run = readRunSync(data, listed.id);
           if (
             pending.some(call => call.input.comment === c.id && (call.on ?? call.issue) === issue) ||
-            run?.replyTo?.some(s => s.issue === issue && s.id === c.id)
+            run?.replyTo?.some(s => s.issue === issue && s.id === c.id) ||
+            run?.pendingReplies?.some(s => s.issue === issue && s.id === c.id)
           )
             return false;
           const text =

@@ -11,6 +11,7 @@ import { TrackerError } from '../src/subjects.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { fakeCall, issuePath, makeIssueSubject, makeRun, makeTestHookContext } from './kit.ts';
 import { world } from './world.ts';
+import { writeReplyTarget } from '../src/plugins/replies.ts';
 
 type View = typeof RunView.Type;
 
@@ -52,6 +53,40 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it.each(['done', 'stopped'] as const)(
+    'notices skipped threads once after %s, including a lost receipt',
+    async status => {
+      const ended = view('run-7', {
+        status,
+        pendingReplies: [
+          { issue: 8, id: 'answered', answered: true },
+          { issue: 8, id: 'same-thread' },
+          { issue: 8, id: 'skipped' },
+        ],
+      });
+      const posts = new Map<string, unknown>();
+      let failed = false;
+      const { write, dir } = fake(() => [ended], {
+        write: (_, proposal, link) =>
+          Effect.gen(function* () {
+            if (!posts.has(link.operation)) posts.set(link.operation, proposal);
+            if (!failed) {
+              failed = true;
+              return yield* Effect.fail(new TrackerError({ message: 'receipt lost' }));
+            }
+            return undefined;
+          }),
+      });
+      await writeReplyTarget(dir, { issue: 8, comment: { id: 'answered', under: 'r1' } });
+      await writeReplyTarget(dir, { issue: 8, comment: { id: 'same-thread', under: 'r1' } });
+      await writeReplyTarget(dir, { issue: 8, comment: { id: 'skipped', under: 'r2' } });
+      await expect(write(ended)).rejects.toThrow('receipt lost');
+      await write(ended);
+      expect([...posts.values()]).toEqual([
+        { kind: 'comment', under: 'r2', body: expect.stringContaining('without answering this thread') },
+      ]);
+    }
+  );
   it('retries a rejected login notice without duplicating a post and keeps the reason on issue and pull', async () => {
     const stopped = view('run-7', {
       status: 'stopped',

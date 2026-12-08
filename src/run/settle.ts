@@ -6,9 +6,9 @@ import {
   writeSubject,
   type TrackerError,
 } from '../subjects.ts';
-import { Effect, Stream } from 'effect';
+import { Effect, Stream, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import { isRunDone, isHumanWaitStep, transition } from '../workflow.ts';
+import { isRunDone, isHumanWaitStep, makePendingReplies, transition } from '../workflow.ts';
 import { isParked, verbTable } from '../verbs.ts';
 import { Store, StoreError } from '../store.ts';
 import { type Graph } from '../folder.ts';
@@ -58,14 +58,20 @@ export const writeRun = <R extends RunRecord>(graph: Graph, given: R, publish = 
       ended &&
       findUnansweredCalls(given, yield* Stream.runCollect(store.read(given.id))).some(m => m.verb === 'answer');
     const run = {
-      ...given,
+      ...(ended ? makePendingReplies(given, []) : given),
       ...(isRunDone(given) && !given.ended && { ended: new Date().toISOString() }),
       ...(pending && { pendingCalls: true as const }),
     };
     yield* store.put(run);
-    if (publish || !before || formatShown(before) !== formatShown(run))
-      yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
-    return run;
+    if (publish || !before || formatShown(before) !== formatShown(run)) {
+      const delivered = yield* runStatusHooks(graph, run, before && { status: before.status, step: before.step });
+      if (delivered && isRunDone(run) && run.pendingReplies) {
+        const cleared = Struct.omit(run, ['pendingReplies']) as R;
+        yield* store.put(cleared);
+        return cleared;
+      }
+    }
+    return run as R;
   }).pipe(useRunLink(given));
 
 export function runAdmission(

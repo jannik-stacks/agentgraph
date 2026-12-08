@@ -58,6 +58,9 @@ export const Checkpoint = Schema.Struct({
   restarted: Flag,
   retried: Flag,
   replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(ReplyPlace))),
+  pendingReplies: Schema.optionalKey(
+    Schema.mutable(Schema.Array(ReplyPlace.mapFields(fields => ({ ...fields, answered: Flag }))))
+  ),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,

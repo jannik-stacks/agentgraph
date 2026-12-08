@@ -1,11 +1,11 @@
 import { Effect, Schema } from 'effect';
-import { type Workflow, isRunDone, removeReplyTargets, formatParagraphs } from '../workflow.ts';
+import { type Workflow, isRunDone, makePendingReplies, formatParagraphs } from '../workflow.ts';
 import { Sandbox } from '../sandbox.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { type VerbCall } from '../event.ts';
 import { type Issue } from '../plugins/events.ts';
 import { getEvents, readContext, readSubject } from '../subjects.ts';
-import { findAnswerer, readIssueWithPull, writeReceivedEvents } from './events.ts';
+import { findAnswerer, getReplyKey, readIssueWithPull, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, runAdmission, useRunLink } from './settle.ts';
 import { EngineProposal } from '../proposal.ts';
@@ -99,7 +99,10 @@ const runAsideSession = (
         reason: 'provider',
         detail: missed.map(a => `${a.proposal.kind}: ${a.reason ?? 'not applied'}`).join('\n'),
       });
-    const answered = landed.length > 0 ? removeReplyTargets(run) : run;
+    const answeredKeys = checked.plan.flatMap(item =>
+      item.answers && landed.some(a => a.ok && a.operation === getReplyKey(run.id, item.answers)) ? [item.answers] : []
+    );
+    const answered = landed.length > 0 ? makePendingReplies(run, answeredKeys) : run;
     if (!checked.back || r.id === undefined) return { run: answered };
     const sessions = {
       ...run.sessions,

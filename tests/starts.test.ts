@@ -561,7 +561,7 @@ describe('pull request moves', () => {
     expect(duplicate.calls).toEqual([]);
   });
 
-  it.each(['pending', 'reply', 'write'] as const)(
+  it.each(['pending', 'reply', 'notice', 'write'] as const)(
     'retains a target referenced by %s and prunes it after that reference ends',
     async reference => {
       const dir = tmp('retained-target');
@@ -578,6 +578,7 @@ describe('pull request moves', () => {
             ...begun,
             status: 'done',
             ...(reference === 'reply' && { replyTo: [{ issue: 7, id: 'l' }] }),
+            ...(reference === 'notice' && { pendingReplies: [{ issue: 7, id: 'l' }] }),
             ...(reference === 'write' && { attempt: 'a1', passed: { tree: 't', head: 'h', base: 'b' } }),
           })
         )
