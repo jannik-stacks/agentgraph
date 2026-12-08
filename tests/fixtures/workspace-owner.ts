@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Layer, Schema } from 'effect';
+import { Effect, Layer, Schema, type Scope } from 'effect';
 import { definePlugin, makeHandler } from '../../src/define.ts';
 import { readPlugins } from '../../src/plugin.ts';
 import workspacePlugin from '../../src/plugins/workspace.ts';
@@ -15,6 +15,8 @@ import { startWorkflowRun } from '../../src/run/start.ts';
 import { runInstruction } from '../../src/run/instruction.ts';
 import { makeWatchHost } from '../../src/run/watch.ts';
 import { scanIssuesAndRunningRuns } from '../../src/run/scan.ts';
+import { writeArchive } from '../../src/run/archive.ts';
+import { runStoredRestart } from '../../src/run/restart.ts';
 import { queueVerbCall } from '../../src/run/events.ts';
 import { makePlainRunner } from './plain-runner.ts';
 import { replaySession } from '../doubles/session.ts';
@@ -55,7 +57,7 @@ const run = async (root: string, owner: string, phase: string) => {
     openRequests: signal => registry.openRequests('engine', host, signal),
     run: (payload, signal) => registry.openRequests('engine', host, signal).call(RunCommand, payload), runner,
   })));
-  const provide = <A, E>(effect: Effect.Effect<A, E, Store | Sandbox | Subjects>) => Effect.runPromise(effect.pipe(
+  const provide = <A, E>(effect: Effect.Effect<A, E, Store | Sandbox | Subjects | Scope.Scope>) => Effect.runPromise(effect.pipe(
     Effect.scoped, Effect.provide(Layer.mergeAll(fileStore(data), sandbox, sourceLayer))));
   const graph = await Effect.runPromise(loadGraph(join(root, 'graph'), [], undefined, [], undefined, registry));
   const workflow = graph.workflows.owned!;
@@ -70,6 +72,19 @@ const run = async (root: string, owner: string, phase: string) => {
   }
   const record = (await provide(Effect.flatMap(Store, store => store.listRecords()))).find(run => !run.parent);
   if (!record) throw new Error('the accepted run is missing');
+  if (phase === 'archive-pending') {
+    const source = { origin: 'operator', actor: 'operator', trusted: true };
+    await provide(runStoredRestart(graph, { id: 'archive-pending', at: new Date().toISOString(), run: record.id, verb: 'restart', input: {}, source }, true));
+    await provide(writeArchive(graph, { id: 'archive-pending', at: new Date().toISOString(), run: record.id, verb: 'archive', input: {}, source }));
+    return;
+  }
+  if (phase === 'archive-race') {
+    await provide(Effect.gen(function* () {
+      yield* (yield* Store).lock(record.id, 'calls');
+      return yield* writeArchive(graph, { id: 'archive-race', at: new Date().toISOString(), run: record.id, verb: 'archive', input: {}, source: { origin: 'operator', actor: 'operator', trusted: true } });
+    }));
+    return;
+  }
   if (phase === 'input-wake') {
     const watching = makeWatchHost();
     let ready = false;

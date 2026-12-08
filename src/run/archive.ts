@@ -51,10 +51,11 @@ export const writeArchive = (graph: Graph, call: VerbCall, id = call.run ?? '') 
     if (!(yield* Effect.isSuccess(store.lock(id)))) return yield* refuse(`run ${id} is busy`, true);
     const run = yield* store.getRecord(id);
     if (!run) return yield* refuse(`no run ${id}`);
-    if (!run.subject && !(yield* Effect.isSuccess(store.lock(id, 'calls'))))
+    const isWorkspaceRun = !run.subject || run.workspace !== undefined || run.opener !== undefined;
+    if (isWorkspaceRun && !(yield* Effect.isSuccess(store.lock(id, 'calls'))))
       return yield* refuse(`run ${id} is busy`, true);
     if (
-      !run.subject &&
+      isWorkspaceRun &&
       findUntakenCalls(yield* Stream.runCollect(store.read(id))).some(call => call.verb === 'restart')
     )
       return yield* refuse(`run ${id} is finishing a restart`, true);

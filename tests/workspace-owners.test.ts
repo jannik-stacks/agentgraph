@@ -189,6 +189,14 @@ it.each(['documents', 'versions'])(
     const retry = command(owner, 'restart');
     expect(retry.status, retry.stderr).toBe(0);
     expect(await records()).toHaveLength(2);
+    const raced = command(owner, 'archive-race');
+    expect(raced.status).not.toBe(0);
+    expect(raced.stderr).toContain('busy');
+    expect((await records()).find(run => run.id === parent!.id)).not.toHaveProperty('archived');
+    const pendingArchive = command(owner, 'archive-pending');
+    expect(pendingArchive.status).not.toBe(0);
+    expect(pendingArchive.stderr).toContain('finishing a restart');
+    expect((await records()).find(run => run.id === parent!.id)).not.toHaveProperty('archived');
   }
 );
 
