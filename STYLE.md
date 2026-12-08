@@ -254,11 +254,16 @@ one without that check.
   reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
 
+- **Plain command check slicers add two engine lines:**
+  The existing slicer executes commands on either workspace shape and forwards the read-only flag for ended checks.
+  Git selectors still require Git facts; item limits and result recovery retain their existing owners.
+  <!-- code: src/run/checkout.ts#findFanOutItems src/run/check.ts#runOneCheck -->
+
 - **Plain file judges add six engine lines:**
   File judges use the shared result and check-record path without a Git checkout. Their saved session is carried through
   plain-step transitions, and ended judges project the existing read-only command flag through the harness boundary.
   Plain work has no authoritative revision for pass-cache reuse, so its judges run again.
-  Follow up by exposing explicit trace and fan-out workspace capabilities instead of retaining the blanket Git guard.
+  Follow up by exposing explicit trace and step fan-out workspace capabilities instead of retaining the remaining Git guards.
   <!-- code: src/run/check.ts#runOneCheck src/run/steps.ts#runSteps src/harnesses.ts#harnessSession -->
 
 - **Plain workflow controls add 51 engine lines:**

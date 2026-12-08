@@ -21,11 +21,18 @@ A script check uses its exit code by default. Zero passes and the output supplie
 
 An unreadable result counts as `empty`. The Results page omits it from averages. An empty item list passes with a reason. A slicer error or a list over `max` yields an unreadable result. A check with `each` records a passing share only when every item gave a result and the mode can fail. <!-- code: src/run/check.ts#runOneCheck studio/src/results/result.ts -->
 
+A plain check can set `each` to a command that prints one item per line. Script checks receive each item in
+`AGENTGRAPH_ITEM`; judges receive it in their prompt. The existing `max`, empty-list, failure and `share` rules apply.
+End checks run both the slicer and item commands read-only. An accepted saved summary prevents recovery from repeating
+its slicer and items. A crash before that summary can rerun them, so commands must be safe to repeat. The reserved
+`files`, `hunks` and `merged` selectors require a Git checkout and report a failed check when it is absent.
+<!-- code: src/run/checkout.ts#findFanOutItems src/run/check.ts#runOneCheck src/run/check.ts#runPendingChecks -->
+
 ## Judges
 
 A check with `agent` gives the judge the script output, the item or the diff. The judge calls the `result` tool. On runners that mount `/output`, the judge can write `/output/result.json`, which takes precedence. The engine retries a failed judge session once and asks a judge with a session ID for a missing result once. A missing result on a blocking or stopping check enters the engine's failure retry path. On an informational or warning check it records an empty result. <!-- code: src/run/check.ts#runOneCheck src/run/execute.ts#runJudge src/result.ts#makeResultServer src/run/steps.ts#runSteps -->
 
-Plain workspaces support file judges without a source or Git repository. The driver saves a same-session judge checkpoint across failed checks and question replies. End and accepted manual checks request a read-only workspace session; they recover a saved aggregate result without starting another judge. A crash before that result is saved can repeat the judge. Plain judges run again after file changes; without a saved work version they do not reuse cached passes. Trace-reading checks and check fan-out remain unsupported for plain workspaces. <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#reopen src/run/steps.ts#runSteps src/schemas.ts#SessionSpec src/harnesses.ts#harnessSession -->
+Plain workspaces support file judges without a source or Git repository. The driver saves a same-session judge checkpoint across failed checks and question replies. End and accepted manual checks request a read-only workspace session; they recover a saved aggregate result without starting another judge. A crash before that result is saved can repeat the judge. Plain judges run again after file changes; without a saved work version they do not reuse cached passes. Command-based check slicers also work on plain files. Git selectors and trace reads remain unsupported without their corresponding workspace or source. <!-- code: src/run/check.ts#runOneCheck src/run/check.ts#reopen src/run/steps.ts#runSteps src/schemas.ts#SessionSpec src/harnesses.ts#harnessSession -->
 
 The engine can reuse a passing judgment for the same run, prompt, diff and judge settings. Trace reads and custom result schemas require a new judgment. [Judge sessions](reference.md#sessions). <!-- code: src/run/check.ts#runOneCheck -->
 

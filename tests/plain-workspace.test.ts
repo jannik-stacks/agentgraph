@@ -698,6 +698,137 @@ describe('plain workspaces', () => {
     expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('retained');
   });
 
+  it.each(['script', 'judge'])('checks command-sliced plain file items with a %s', async kind => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf good > good.txt; printf bad > bad.txt', checks: ['verify'], tries: 1 } },
+      {
+        verify: {
+          mode: 'block',
+          each: "printf 'good.txt\\nbad.txt\\n'",
+          ...(kind === 'script' ? { run: 'test "$(cat "$AGENTGRAPH_ITEM")" = good' } : { agent: 'judge' }),
+        },
+      },
+      [],
+      kind === 'judge' ? { judge: { tools: ['read'], session: 'same' } } : {}
+    );
+    const specs: SessionSpec[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        specs.push(spec);
+        return Stream.make(startSession('item-judge'), judgeResult({ pass: spec.prompt.includes('good.txt') }), {
+          type: 'end',
+          final: '',
+          ended: 'stop',
+          exit: 0,
+        });
+      },
+    });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-items',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge))
+    );
+    expect(blocked).toMatchObject({ status: 'waiting', step: 'write' });
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(blocked!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { item: 'good.txt', check: { pass: true } },
+      { item: 'bad.txt', check: { pass: false } },
+      { check: { pass: false, share: 0.5 } },
+    ]);
+    expect(specs.map(spec => spec.resume?.id)).toEqual(kind === 'judge' ? [undefined, 'item-judge'] : []);
+    expect(existsSync(join(blocked!.workspace!.dir, '.git'))).toBe(false);
+  });
+
+  it.each([
+    { each: 'files', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'hunks', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'merged', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'printf broken; exit 1', max: 20, status: 'waiting', pass: false, why: 'broken' },
+    { each: "printf 'one\\ntwo\\n'", max: 1, status: 'waiting', pass: false, why: 'more than 1' },
+    { each: "printf ''", max: 20, status: 'done', pass: true, why: 'no items' },
+  ])('keeps bounded plain fan-out results visible for $each', async ({ each, max, status, pass, why }) => {
+    const test = await setup();
+    const configured = await test.load(
+      { work: { run: 'true', checks: ['verify'], tries: 1 } },
+      { verify: { each, max, run: 'touch must-not-exist', mode: 'block' } }
+    );
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-slicer',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(result).toMatchObject({ status });
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { check: { pass, empty: true, findings: expect.stringContaining(why) } },
+    ]);
+    expect(existsSync(join(result!.workspace!.dir, 'must-not-exist'))).toBe(false);
+  });
+
+  it('recovers a saved plain fan-out summary without repeating its read-only slicer or items', async () => {
+    const test = await setup();
+    const each = "printf 'one.txt\\ntwo.txt\\n'";
+    const item = 'cat "$AGENTGRAPH_ITEM"';
+    const configured = await test.load(
+      { write: { run: 'printf one > one.txt; printf two > two.txt' } },
+      { verify: { each, run: item, mode: 'warn' } }
+    );
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-ended-items',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    await expect(
+      test.run(
+        runInstruction(configured, { kind: 'check', checks: ['verify'] }).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            addChecks: (id, ...entries) =>
+              Effect.andThen(
+                store.addChecks(id, ...entries),
+                entries.some(entry => entry.check.check === 'verify' && entry.item === undefined)
+                  ? Effect.die('after saved item summary')
+                  : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved item summary');
+    await test.run(scanStoredRuns(configured));
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id)));
+    expect(saved).toMatchObject({ status: 'done', workspace: ended!.workspace });
+    expect(saved).not.toHaveProperty('checkRequest');
+    expect(saved).not.toHaveProperty('pendingChecks');
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { item: 'one.txt', later: true, check: { pass: true } },
+      { item: 'two.txt', later: true, check: { pass: true } },
+      { later: true, check: { pass: true, share: 1 } },
+    ]);
+    expect(test.commands.filter(command => command.args.includes(each))).toMatchObject([{ readonly: true }]);
+    expect(test.commands.filter(command => command.args.includes(item))).toMatchObject([
+      { readonly: true },
+      { readonly: true },
+    ]);
+  });
+
   it('runs workflow end checks against the retained plain files', async () => {
     const test = await setup();
     const configured = await test.load(

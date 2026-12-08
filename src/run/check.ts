@@ -163,13 +163,11 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    if (!('git' in work) && (check.each || check.reads || (check.agent && graph.agents[check.agent]?.reads)))
-      return yield* makeInfraError('plain workspace checks do not yet support fan-out or trace reads');
+    if (!('git' in work) && (check.reads || (check.agent && graph.agents[check.agent]?.reads)))
+      return yield* makeInfraError('plain workspace checks do not yet support trace reads');
     const base = { ...makeScriptEnv('base' in work ? work : {}, work.subject), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
-      ? 'git' in work
-        ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
-        : new EachFailed({ detail: 'check fan-out requires a Git checkout' })
+      ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
       : [undefined];
     const items = listed instanceof EachFailed ? [] : listed;
     const max = check.max ?? defaultEachMax;
