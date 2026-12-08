@@ -76,6 +76,12 @@ const trace = [
   { at, step: 'review', sessionEvent: { type: 'start', session: 's2', harness: 'pi', model: 'smart' } },
 ] as Trace[];
 
+const renderSourceRun = (subject: Run['subject']) =>
+  renderToStaticMarkup(
+    runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run: { ...run, subject } as Run, trace, branch: 'b' })
+      .summary as never
+  );
+
 describe('a run as rows', () => {
   it.each([
     [{ triage: 'Edit hello.txt' }, 'Edit hello.txt'],
@@ -157,6 +163,13 @@ describe("a run's pull request and branch", () => {
     expect(
       renderToStaticMarkup(runRow({ fixture: 'kit/issue', repo: 'o/r', labels: {}, run, trace }).summary as never)
     ).not.toMatch(/pull\/|tree\//);
+  });
+
+  it('only links a source issue to GitHub when the saved source is GitHub', () => {
+    expect(renderSourceRun({ plugin: 'github', id: '1' })).toContain('href="https://github.com/o/r/issues/1"');
+    const folder = renderSourceRun(makeIssueSubject(1));
+    expect(folder).not.toContain('github.com/o/r/issues/1');
+    expect(folder).toContain('href="https://github.com/o/r/tree/b"');
   });
 
   it('shows the spend against usd-per-run, with the label that set it', () => {

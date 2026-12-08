@@ -1,5 +1,7 @@
 import { formatReason, type Run } from '../record.ts';
 
+export const isIssueLinkSource = (subject?: { plugin: string }) => subject?.plugin === 'github';
+
 export const formatNextSteps = (
   run: Pick<Run, 'id' | 'workflow' | 'subject' | 'status' | 'reason' | 'waiting'>,
   source?: { plugin: string; repo?: string | undefined },
