@@ -33,7 +33,7 @@ import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
 import { runStepChecks } from './check.ts';
 import { runWorkflowControls } from './live.ts';
-import { OpenCheckout } from '../plugins/git/workspace.ts';
+import { OpenCheckout } from '../plugins/git/checkout/requests.ts';
 
 const driveSteps = (
   w: Workflow,
