@@ -76,6 +76,7 @@ const DayChart = ({
   kind: 'bar' | 'line';
   height: number;
 }) => {
+  if (!rows.length) return null;
   const dates = readUnique(rows, 'day');
   const series = readUnique(rows, 'series');
   const x = scaleBand().domain(dates).range([left, chartWidth]).padding(0.2);
@@ -219,6 +220,7 @@ const DaysCard = ({ days }: { days: Days }) => {
         <h2 className="text-[11px] font-medium tracking-wide text-zinc-500 uppercase">{days.title}</h2>
         <p className="text-xs text-zinc-400 dark:text-zinc-500">{days.note}</p>
       </header>
+      {!days.rows.length ? <p className="text-xs text-zinc-500">No daily values.</p> : null}
       {days.chart === 'counter' ? (
         <>
           <EasedValue days={days} value={sumRows(days.rows)} className="block text-3xl" />

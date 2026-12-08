@@ -127,17 +127,20 @@ describe.skipIf(!chrome)(`page charts in Chrome${chrome ? '' : ' (Chrome/Chromiu
 import config from ${JSON.stringify(join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'))};
 export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'count', page: {
   title: 'Count', schema: PageData, read: async () => ({ views: ${JSON.stringify(
-    ['counter', 'bar', 'line', 'table'].map(chart => ({
+    ['counter', 'bar', 'line', 'table', 'counter', 'bar', 'line', 'table'].map((chart, index) => ({
       view: 'days',
-      title: chart,
+      title: index < 4 ? chart : `empty ${chart}`,
       note: 'UTC',
       chart,
       total: 'Total',
-      rows: [
-        { day: '2026-01-01', series: 'Alpha', value: 1.25 },
-        { day: '2026-01-01', series: 'Beta', value: 2 },
-        { day: '2026-01-02', series: 'Beta', value: 3 },
-      ],
+      rows:
+        index >= 4
+          ? []
+          : [
+              { day: '2026-01-01', series: 'Alpha', value: 1.25 },
+              { day: '2026-01-01', series: 'Beta', value: 2 },
+              { day: '2026-01-02', series: 'Beta', value: 3 },
+            ],
       skipped: { count: 2, why: 'missing date' },
     }))
   )} })
@@ -155,7 +158,7 @@ export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'c
       await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true });
       await browser.send('Page.navigate', { url: `${server.resolvedUrls.local[0]}plugins/count` });
       await vi.waitFor(
-        async () => expect(await browser!.evaluate(() => document.querySelectorAll('main section').length)).toBe(4),
+        async () => expect(await browser!.evaluate(() => document.querySelectorAll('main section').length)).toBe(8),
         { timeout: 15_000 }
       );
       await browser.evaluate(() => document.querySelector<HTMLElement>('main summary')!.focus());
@@ -175,7 +178,7 @@ export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'c
       expect(await browser.evaluate(() => document.querySelector<HTMLDetailsElement>('main details')!.open)).toBe(true);
       expect(
         await browser.evaluate(() =>
-          [...document.querySelectorAll('main section')].map(section => ({
+          [...document.querySelectorAll('main section')].slice(0, 4).map(section => ({
             title: section.querySelector('h2')?.textContent,
             caption: section.querySelector('caption')?.textContent,
             headers: [...section.querySelectorAll('thead th')].map(cell => cell.textContent),
@@ -195,6 +198,55 @@ export default { ...config, plugins: [...config.plugins, definePlugin({ name: 'c
           ],
           skip: 'Skipped 2: missing date.',
           hidden: true,
+        }))
+      );
+      for (const index of [0, 1, 2]) {
+        await browser.evaluate(index => {
+          const sections = [...document.querySelectorAll('main section')].slice(4);
+          sections[index]!.querySelector<HTMLElement>('summary')!.focus();
+        }, index);
+        await browser.send('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+          text: '\r',
+        });
+        await browser.send('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+      }
+      expect(
+        await browser.evaluate(() =>
+          [...document.querySelectorAll('main section')].slice(4).map(section => {
+            const message = [...section.querySelectorAll('p')].find(p => p.textContent === 'No daily values.');
+            return {
+              title: section.querySelector('h2')?.textContent,
+              message: message?.textContent,
+              visible: !!message?.getClientRects().length && !message.closest('[aria-hidden="true"]'),
+              skip: section.querySelector('[role="status"]')?.textContent,
+              caption: section.querySelector('caption')?.textContent,
+              headings: [...section.querySelectorAll('thead th')].map(cell => cell.textContent),
+              rows: section.querySelectorAll('tbody tr').length,
+              disclosure: section.querySelector('details')?.open ?? null,
+              charts: section.querySelectorAll('svg').length,
+            };
+          })
+        )
+      ).toEqual(
+        ['counter', 'bar', 'line', 'table'].map(chart => ({
+          title: `empty ${chart}`,
+          message: 'No daily values.',
+          visible: true,
+          skip: 'Skipped 2: missing date.',
+          caption: `empty ${chart}, UTC days`,
+          headings: ['Day'],
+          rows: 0,
+          disclosure: chart === 'table' ? null : true,
+          charts: 0,
         }))
       );
     } finally {
