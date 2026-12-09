@@ -156,6 +156,7 @@ describe('pollEvery', () => {
         events: [{ id: 'm1' }, { id: 'm2' }],
       });
       source.splice(1, 1);
+      expect(delivered).toEqual([]);
       clock.mockReturnValue(now + 300);
       await vi.waitFor(() => expect(delivered).toHaveLength(1));
       expect(delivered).toEqual([['m1', 'm2']]);
@@ -176,6 +177,7 @@ describe('pollEvery', () => {
       const cursor = readFileSync(join(dir, 'cursor'), 'utf8');
       const scanned = await read('');
       expect(readFileSync(join(dir, 'cursor'), 'utf8')).toBe(cursor);
+      expect(delivered).toEqual([]);
       clock.mockReturnValue(now + 300);
       await vi.waitFor(() => expect(delivered).toHaveLength(1));
       expect([scanned, delivered]).toEqual([[], [['m1', 'm2']]]);
