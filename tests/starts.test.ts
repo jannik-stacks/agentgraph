@@ -106,6 +106,8 @@ describe('takeEachOnce', () => {
 describe('a tracker poll that takes what it reads', () => {
   it('delivers a held burst once and starts from it after the live run ends, past the lookback', async () => {
     const dir = intakeDir('poll-take');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     const label = makeTestEvent({
       id: 'l1',
       issue: 7,
@@ -151,11 +153,24 @@ describe('a tracker poll that takes what it reads', () => {
       },
       { everyMs: 3_600_000, gapMs: 5, lookbackMs: 50 }
     );
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    live = false;
-    poll.poke();
-    await vi.waitFor(() => expect(started).toHaveLength(1));
-    await poll.stop();
+    try {
+      await poll.first;
+      expect(delivered).toEqual([]);
+      expect(JSON.parse(readFileSync(join(dir, 'held.json'), 'utf8'))).toMatchObject({
+        due: now + 300,
+        events: [{ id: 'l1' }, { id: 'm2' }],
+      });
+      clock.mockReturnValue(now + 300);
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect(started).toEqual([]);
+      live = false;
+      clock.mockReturnValue(now + 310);
+      poll.poke();
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+    } finally {
+      await poll.stop();
+      clock.mockRestore();
+    }
     expect([delivered, started]).toEqual([[['l1', 'm2']], ['issue']]);
   });
 });
