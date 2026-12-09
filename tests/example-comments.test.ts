@@ -29,6 +29,7 @@ const read = async (
     router,
     commands,
     refuse,
+    noTracker,
     ...extra
   }: {
     actor?: string;
@@ -38,11 +39,18 @@ const read = async (
     at?: string;
     branch?: string;
     refuse?: Refused;
+    noTracker?: boolean;
   } = {}
 ) => {
   const calls: unknown[][] = [];
   const instances = [
-    { name: 'a', tracker: { plugin: 'folder' }, on, ...(router && { router }), ...(commands && { commands }) },
+    {
+      name: 'a',
+      ...(!noTracker && { tracker: { plugin: 'folder' } }),
+      on,
+      ...(router && { router }),
+      ...(commands && { commands }),
+    },
   ];
   const call = async (request: PluginRequest, input: { subject?: Subject }) => {
     calls.push([request._tag, input]);
@@ -218,6 +226,43 @@ describe('the comments example', () => {
     ).toMatchObject({
       id: 'run-2',
     });
+  });
+
+  it('routes a branch comment only to its owner even when another owner has a newer run', async () => {
+    const runs = [
+      {
+        ...started('own', 'waiting', '2026-12-01T00:00:00.000Z', 'issue', 'feature'),
+        subject: { plugin: 'folder', id: '8' },
+      },
+      {
+        ...started('foreign', 'waiting', '2026-12-02T00:00:00.000Z', 'issue', 'feature'),
+        subject: { plugin: 'github', id: '7' },
+      },
+    ];
+    expect((await read('/agent:stop', runs, { branch: 'feature' })).calls).toEqual([
+      [engine.stopRun._tag, { ...to, id: 'own', why: 'a human said stop' }],
+    ]);
+  });
+
+  it('falls back to the owned subject when only a foreign run matches the branch', async () => {
+    const runs = [
+      started('own', 'waiting', '2026-12-01T00:00:00.000Z'),
+      {
+        ...started('foreign', 'waiting', '2026-12-02T00:00:00.000Z', 'issue', 'feature'),
+        subject: { plugin: 'github', id: '7' },
+      },
+    ];
+    expect((await read('/agent:stop', runs, { branch: 'feature' })).calls).toEqual([
+      [engine.stopRun._tag, { ...to, id: 'own', why: 'a human said stop' }],
+    ]);
+  });
+
+  it('does not select a branch run without a configured owner', async () => {
+    const runs = [started('own', 'waiting', '2026-12-01T00:00:00.000Z', 'issue', 'feature')];
+    expect(await refusing('/agent:stop', runs, { branch: 'feature', noTracker: true })).toEqual([
+      'there is no run on 7',
+      [],
+    ]);
   });
 
   it.each([
