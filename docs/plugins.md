@@ -393,6 +393,6 @@ script, agent and human-wait steps with script or agent file checks and ordinary
 moves use the existing commands. Source-free archive and unarchive use the shared pending-start recovery path. Restart uses a durable queued call and a keyed child start, preserving the saved workflow definition. The plain-folder CLI entry point uses the same commands; see [plain workflows](local.md#plain-workflows).
 <!-- code: src/engine.ts#engineHandles src/run/start.ts#startRecordRun src/run/instruction.ts#runInstruction src/requests.ts#engine -->
 
-`listRuns` includes source-free records. Source-specific consumers select their subject owner before deriving source
+`listRuns` takes an optional `subject` as `{ plugin, id }` and matches both fields. Without a subject filter it includes source-free records. Source-specific consumers select their subject owner before deriving source
 status or placement. The engine's generic list and read projections retain output and saved input without posting it.
 <!-- code: src/engine.ts#engineHandles src/plugins/starts.ts#takeStartEvents src/plugins/status.ts#writeIssueStatus -->

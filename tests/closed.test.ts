@@ -1,3 +1,4 @@
+import type { Subject } from '../src/event.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
@@ -70,8 +71,8 @@ it('starts a closed workflow once on the issue after its run ends', async () => 
   await run(Effect.flatMap(Store, s => s.put(work)));
   const started: Run[] = [];
   const engine = fakeCall({
-    listRuns: ({ subject }: { subject?: string }) =>
-      run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(Number(subject)) }))),
+    listRuns: ({ subject }: { subject?: Subject }) =>
+      run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(Number(subject?.id)) }))),
     startRun: async ({ workflow, subject, text }: { workflow: string; subject: string; text?: string }) => {
       const call = makeCliCall('start', { workflow, issue: Number(subject), input: { text: text! } });
       const [made] = (await run(runInstruction(graph, call))).filter(isOnSubject);
@@ -118,9 +119,11 @@ const makeClosedEngine = (runs: Record<string, Run[]>, failures = 0, dir?: strin
   const saved: unknown[] = [];
   let fail = failures;
   const engine = fakeCall({
-    listRuns: async ({ instance, subject }: { instance?: string; subject?: string }) =>
+    listRuns: async ({ instance, subject }: { instance?: string; subject?: Subject }) =>
       Object.entries(runs).flatMap(([name, all]) =>
-        (instance ?? name) === name ? all.filter(r => r.subject.id === subject) : []
+        (instance ?? name) === name
+          ? all.filter(r => r.subject.id === subject?.id && r.subject.plugin === subject?.plugin)
+          : []
       ),
     startRun: async ({ instance, workflow, subject }: { instance: string; workflow: string; subject: string }) => {
       if (dir) saved.push(JSON.parse(readFileSync(join(dir, 'closed', 'taken.json'), 'utf8')));

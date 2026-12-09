@@ -316,7 +316,7 @@ const makePlan = (
 };
 
 const findReplaced = async (run: View, { instance, tracker }: Opened, call: Context['call']) => {
-  const before = (await call(engine.listRuns, { instance: instance.name, subject: run.subject.id }))
+  const before = (await call(engine.listRuns, { instance: instance.name, subject: run.subject }))
     .filter(r => r.workflow === run.workflow && r.id !== run.id && r.started < run.started && r.checkout?.branch)
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1)?.checkout?.branch;

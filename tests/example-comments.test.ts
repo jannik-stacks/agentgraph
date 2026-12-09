@@ -1,3 +1,4 @@
+import type { Subject } from '../src/event.ts';
 import { describe, expect, it } from 'vitest';
 import { engine, type PluginRequest, Refused } from '../src/plugin.ts';
 import { comments, ReadComment } from '../examples/plugins/comments.ts';
@@ -40,11 +41,17 @@ const read = async (
   } = {}
 ) => {
   const calls: unknown[][] = [];
-  const instances = [{ name: 'a', on, ...(router && { router }), ...(commands && { commands }) }];
-  const call = async (request: PluginRequest, input: { subject?: string }) => {
+  const instances = [
+    { name: 'a', tracker: { plugin: 'folder' }, on, ...(router && { router }), ...(commands && { commands }) },
+  ];
+  const call = async (request: PluginRequest, input: { subject?: Subject }) => {
     calls.push([request._tag, input]);
     if (request._tag === engine.listRuns._tag)
-      return runs.filter(r => input.subject === undefined || r.subject.id === input.subject);
+      return runs.filter(
+        r =>
+          input.subject === undefined ||
+          (r.subject.id === input.subject.id && r.subject.plugin === input.subject.plugin)
+      );
     if (request._tag === engine.readInstances._tag) return instances;
     if (refuse) throw refuse;
     return {};

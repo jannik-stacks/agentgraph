@@ -12,7 +12,7 @@ import { queueVerbCall, readCallOutcome, writeHandled } from '../src/run/events.
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
-import type { VerbCall } from '../src/event.ts';
+import type { Subject, VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 import { begin } from '../src/workflow.ts';
@@ -619,6 +619,51 @@ describe('engine commands', () => {
     await stopping;
     const woken = readTrace(where.data, parent.id).filter(t => 'outcome' in t && t.outcome.kind === 'answer');
     expect(woken).toHaveLength(1);
+  });
+
+  it('lists runs by owned opaque subject across instances and rejects scalar filters', async () => {
+    const [a, b] = [world(), world()];
+    const put = (where: typeof a, id: string, subject?: Subject, done = false) =>
+      services(where, []).run(
+        Effect.flatMap(Store, store =>
+          store.put({
+            ...begin(merging.workflows.issue!, {
+              id,
+              ...(subject && { subject }),
+              started: '2026-10-16T00:00:00.000Z',
+            }),
+            ...(done && { status: 'done' as const, ended: '2026-10-16T00:00:01.000Z' }),
+          })
+        )
+      );
+    await put(a, 'github-7', { plugin: 'github', id: '7' });
+    await put(a, 'folder-7', { plugin: 'folder', id: '7' });
+    await put(a, 'opaque', { plugin: 'github', id: 'task/blue' }, true);
+    await put(a, 'free');
+    await put(b, 'github-other', { plugin: 'github', id: '7' });
+    const watching = makeWatchHost();
+    const serve = (name: string, where: typeof a) =>
+      watching.serve({
+        name,
+        repo: 'acme/app',
+        every: 5,
+        data: where.data,
+        graph: merging,
+        tracker: 'folder',
+        drive: async () => [],
+      });
+    await serve('a', a);
+    await serve('b', b);
+    const call = callAs('reader');
+    const ids = async (input: Parameters<typeof call<typeof engine.listRuns>>[1]) =>
+      (await call(engine.listRuns, input)).map(r => r.id).toSorted();
+    expect(await ids({ subject: { plugin: 'github', id: '7' } })).toEqual(['github-7', 'github-other']);
+    expect(await ids({ instance: 'a', subject: { plugin: 'folder', id: '7' } })).toEqual(['folder-7']);
+    expect(await ids({ subject: { plugin: 'github', id: 'task/blue' }, live: false })).toEqual(['opaque']);
+    expect(await ids({ instance: 'a', workflow: 'issue', live: true })).toEqual(['folder-7', 'free', 'github-7']);
+    expect(await ids({ instance: 'a' })).toEqual(['folder-7', 'free', 'github-7', 'opaque']);
+    await expect(call(engine.listRuns, { subject: '7' } as never)).rejects.toThrow();
+    await watching.stop();
   });
 
   it('refuses a run id two instances share unless the call names the instance', async () => {

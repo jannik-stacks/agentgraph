@@ -1,3 +1,4 @@
+import type { Subject } from '../src/event.ts';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Effect } from 'effect';
@@ -230,8 +231,10 @@ describe('pull request moves', () => {
         return view;
       };
     const call = fakeCall({
-      listRuns: async ({ subject }: { subject?: string }) =>
-        (bare ? [] : [view, ...others]).filter(r => subject === undefined || r.subject.id === subject),
+      listRuns: async ({ subject }: { subject?: Subject }) =>
+        (bare ? [] : [view, ...others]).filter(
+          r => subject === undefined || (r.subject.id === subject.id && r.subject.plugin === subject.plugin)
+        ),
       stopRun: record('stopRun'),
       moveRun: record('moveRun'),
       tellRun: record('tellRun'),
@@ -410,8 +413,8 @@ describe('pull request moves', () => {
     let runs: Run[] = [];
     const calls: string[][] = [];
     const call = fakeCall({
-      listRuns: async ({ subject }: { subject?: string }) =>
-        runs.filter(r => subject === undefined || r.subject.id === subject),
+      listRuns: async ({ subject }: { subject?: Subject }) =>
+        runs.filter(r => subject === undefined || (r.subject.id === subject.id && r.subject.plugin === subject.plugin)),
       startRun: async ({ workflow }: { workflow: string }) => {
         calls.push(['startRun', workflow]);
         const started = { ...restored, id: 'review-1', workflow, started: ago(0) };

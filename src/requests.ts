@@ -1,7 +1,7 @@
 import type { KeyLocation } from './keys.ts';
 import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Applied, PositiveInt, type Subject, VerbCall } from './event.ts';
+import { Applied, PositiveInt, Subject, VerbCall } from './event.ts';
 import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
@@ -345,7 +345,7 @@ export const engine = {
   listRuns: Rpc.make('run.list', {
     payload: {
       instance: Schema.optionalKey(Schema.String),
-      subject: Schema.optionalKey(Schema.String),
+      subject: Schema.optionalKey(Subject),
       workflow: Schema.optionalKey(Schema.String),
       live: Schema.optionalKey(Schema.Boolean),
     },

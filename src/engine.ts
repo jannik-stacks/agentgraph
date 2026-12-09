@@ -11,7 +11,7 @@ import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
 import { findRouter, queueVerbCall, readRunSpend, runCallWaiters, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
-import { type Instruction, isRunOn, type VerbCall } from './event.ts';
+import { type Instruction, isRunOn, isSameSubject, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
@@ -432,7 +432,7 @@ export const engineHandles = {
         listNamed(instance).map(async i =>
           Promise.all(
             (await Effect.runPromise(readStore(i).listRecords(workflow ? { workflow } : {})))
-              .filter(r => subject === undefined || r.subject?.id === subject)
+              .filter(r => subject === undefined || (isOnSubject(r) && isSameSubject(r, { subject })))
               .filter(r => live === undefined || live !== isRunDone(r))
               .map(r => view(i, r))
           )

@@ -1,3 +1,4 @@
+import type { Subject } from '../src/event.ts';
 import { createHmac, generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -157,8 +158,8 @@ describe('github starts', () => {
       const moved: unknown[] = [];
       const traced: unknown[] = [];
       defineFakeEngine({
-        listRuns: ({ subject }: { subject?: string }) =>
-          subject === undefined ? [work, build] : subject === '8' ? [work] : subject === '3' ? [build] : [],
+        listRuns: ({ subject }: { subject?: Subject }) =>
+          subject === undefined ? [work, build] : subject.id === '8' ? [work] : subject.id === '3' ? [build] : [],
         stopRun: ({ at: _, key: __, ...input }: { at: string; key: string }) => (
           moved.push(['stopRun', input]),
           Object.assign(build, { status: 'stopped' })
@@ -282,8 +283,8 @@ describe('github starts', () => {
       started: '2019-01-01T00:00:00.000Z',
     };
     defineFakeEngine({
-      listRuns: ({ subject }: { subject?: string }) =>
-        subject === undefined ? [old, live] : subject === '12' ? [old] : subject === '13' ? [live] : [],
+      listRuns: ({ subject }: { subject?: Subject }) =>
+        subject === undefined ? [old, live] : subject.id === '12' ? [old] : subject.id === '13' ? [live] : [],
       restoreRuns: () => ({ needed: false }),
       startRun: (input: unknown) => (started.push(input), { ...old, id: 'new' }),
       writeTrace: () => ({ at: '' }),

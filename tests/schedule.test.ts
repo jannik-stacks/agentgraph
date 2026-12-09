@@ -128,6 +128,7 @@ it.each([
   const instances = [
     {
       name: 'a',
+      tracker: { plugin: 'folder' },
       repo: 'o/r',
       every: 5,
       data: 'data',

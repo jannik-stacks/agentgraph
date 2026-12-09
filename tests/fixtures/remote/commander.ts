@@ -9,7 +9,7 @@ export default definePlugin({
       if (instances.length === 0) return;
       const started = await call(engine.startRun, { instance: 'a', workflow: 'issue', subject: '7', text: 'Say hi.' });
       const read = await call(engine.readRun, { id: started.id });
-      const listed = await call(engine.listRuns, { subject: '7', live: true });
+      const listed = await call(engine.listRuns, { subject: { plugin: 'folder', id: '7' }, live: true });
       const told = await call(engine.tellRun, { id: started.id, text: 'Use a short greeting.' });
       await call(engine.stopRun, { id: started.id, why: 'enough' });
       const missing = await call(engine.readRun, { id: 'nope' }).catch((error: Error) => error.message);
