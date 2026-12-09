@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
@@ -120,6 +120,8 @@ describe('session input and output', () => {
       proposals: [],
     };
     const outputs = [JSON.stringify({ pass: false, why: 'from the file' }), '[1]'];
+    const visible: string[][] = [];
+    const keys: string[] = [];
     const { run } = services(
       where,
       [
@@ -127,6 +129,8 @@ describe('session input and output', () => {
         [start('k'), result({ pass: true, why: 'from the tool' })],
       ],
       spec => {
+        keys.push(basename(dirname(spec.input!)));
+        visible.push(readTrace(where.data, 'run-7').flatMap(line => ('command' in line ? [line.command] : [])));
         expect(readFileSync(join(spec.input!, 'context.md'), 'utf8')).toBe('the context');
         writeFileSync(join(spec.output!, 'result.json'), outputs.shift()!);
       }
@@ -152,6 +156,7 @@ describe('session input and output', () => {
       [false, 'from the file'],
       [false, 'unreadable: result.json: not a JSON object'],
     ]);
+    expect(visible).toEqual([[keys[0]], [keys[0], keys[1]]]);
   });
 
   it('starts one run when two starts on one issue check and create at once', async () => {

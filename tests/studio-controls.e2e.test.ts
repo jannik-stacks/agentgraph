@@ -6,7 +6,7 @@ import type { ServerResponse } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BenchRow } from '../bench/runs.ts';
 import { tmp } from './kit.ts';
-import { createStudioServer } from './studio.ts';
+import { createStudioServer, startOutputOwner } from './studio.ts';
 
 const chrome = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -47,9 +47,16 @@ const startBrowser = async () => {
     const socket = new WebSocket(pages.find(page => page.type === 'page')!.webSocketDebuggerUrl);
     await once(socket, 'open');
     let id = 0;
+    const errors: string[] = [];
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
     socket.addEventListener('message', event => {
       const message = JSON.parse(String(event.data));
+      if (message.method === 'Runtime.exceptionThrown')
+        errors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+      if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error')
+        errors.push(message.params.entry.text);
+      if (message.method === 'Network.responseReceived' && message.params.response.status >= 400)
+        errors.push(`${message.params.response.status} ${message.params.response.url}`);
       const reply = pending.get(message.id);
       if (!reply) return;
       pending.delete(message.id);
@@ -77,7 +84,11 @@ const startBrowser = async () => {
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception.description);
       return result.result.value;
     };
+    await send('Runtime.enable');
+    await send('Log.enable');
+    await send('Network.enable');
     return {
+      errors,
       send,
       evaluate,
       async close() {
@@ -117,6 +128,129 @@ const row = (model: string, harness: string, over: Partial<BenchRow> = {}): Benc
 });
 
 describe.skipIf(!chrome)(`page charts in Chrome${chrome ? '' : ' (Chrome/Chromium not installed)'}`, () => {
+  it('resumes command output in the browser after the connection drops at frame 20', async () => {
+    const owner = await startOutputOwner();
+    vi.stubEnv('AGI_STUDIO_DATA', owner.data);
+    vi.stubEnv('AGI_STUDIO_DIR', join(import.meta.dirname, '../examples/starter'));
+    vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
+    vi.stubEnv('AGENTGRAPH_AUTH', 'none');
+    let browser: Awaited<ReturnType<typeof startBrowser>> | undefined;
+    let server: Awaited<ReturnType<typeof createStudioServer>> | undefined;
+    try {
+      await owner.wait('paused', 20);
+      server = await createStudioServer([
+        'react',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'fumadocs-core/content/md',
+        'fumadocs-core/mdx-plugins/remark-gfm',
+        'fumadocs-core/mdx-plugins/remark-heading',
+      ]);
+      await server.listen();
+      browser = await startBrowser();
+      await browser.send('Page.enable');
+      await browser.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(${(() => {
+          const state = window as typeof window & {
+            commandReaders: AbortController[];
+            commandOffsets: number[];
+          };
+          state.commandReaders = [];
+          state.commandOffsets = [];
+          const original = window.fetch;
+          window.fetch = async (input, init) => {
+            const request = new Request(input, init);
+            if (!new URL(request.url).pathname.startsWith('/api/actions') || request.method !== 'POST')
+              return original(request);
+            const body = await request.clone().text();
+            if (!body.includes('"output"')) return original(request);
+            const controller = new AbortController();
+            state.commandReaders.push(controller);
+            state.commandOffsets.push(Number(/"after":\s*(\d+)/.exec(body)?.[1]));
+            return original(new Request(request, { signal: AbortSignal.any([request.signal, controller.signal]) }));
+          };
+        }).toString()})()`,
+      });
+      await browser.send('Page.navigate', { url: `${server.resolvedUrls.local[0]}runs/r1` });
+      await vi.waitFor(
+        async () =>
+          expect({ body: await browser!.evaluate(() => document.body.textContent), errors: browser!.errors }).toEqual({
+            body: expect.stringContaining('command output'),
+            errors: [],
+          }),
+        { timeout: 15_000 }
+      );
+      await browser.evaluate(() => {
+        [...document.querySelectorAll<HTMLElement>('summary, button')]
+          .find(element => element.textContent?.includes('command output'))!
+          .click();
+      });
+      await vi.waitFor(async () =>
+        expect(
+          await browser!.evaluate(
+            () => document.querySelector('[aria-label="Command output"] pre')?.textContent?.split('\n').length
+          )
+        ).toBe(20)
+      );
+      expect(
+        await browser.evaluate(() => [
+          ...new Set((window as typeof window & { commandOffsets: number[] }).commandOffsets),
+        ])
+      ).toEqual([0]);
+      await browser.send('Network.enable');
+      await browser.send('Network.emulateNetworkConditions', {
+        offline: true,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      });
+      await browser.evaluate(() => {
+        const state = window as typeof window & { commandReaders: AbortController[] };
+        for (const controller of state.commandReaders) controller.abort();
+      });
+      owner.child.send('resume20');
+      await owner.wait('paused', 300);
+      expect(await browser.evaluate(() => document.querySelector('[aria-label="Command output"] p')?.textContent)).toBe(
+        'After frame 20'
+      );
+      await browser.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+      });
+      await browser.evaluate(() => dispatchEvent(new Event('online')));
+      owner.child.send('resume300');
+      await vi.waitFor(
+        async () =>
+          expect(
+            await browser!.evaluate(() =>
+              document.querySelector('[aria-label="Command output"]')?.textContent?.includes('Exit 3')
+            )
+          ).toBe(true),
+        { timeout: 15_000 }
+      );
+      const output = await browser.evaluate(() =>
+        document.querySelector('[aria-label="Command output"] pre')!.textContent!.split('\n')
+      );
+      expect(output).toEqual(Array.from({ length: 500 }, (_, i) => `${i + 1}:${'x'.repeat(160)}`));
+      const offsets = await browser.evaluate(
+        () => (window as typeof window & { commandOffsets: number[] }).commandOffsets
+      );
+      expect(offsets[0]).toBe(0);
+      expect(offsets.slice(1)).toContain(20);
+      expect((await owner.wait('finished')).executions).toBe(1);
+      owner.child.send('close');
+      await owner.wait('closed');
+    } finally {
+      owner.child.kill();
+      await browser?.close();
+      await server?.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('exposes each chart’s daily values and skip reason through keyboard-accessible tables', async () => {
     const root = tmp('page-charts');
     writeFileSync(join(root, 'settings.yaml'), 'plugins: {}\n');

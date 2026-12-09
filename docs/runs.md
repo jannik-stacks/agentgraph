@@ -106,6 +106,7 @@ run waiter and instance scheduler. No new status store is created.
 | Fields after `at` and `step`        | What happened                                                                                                                                      |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prompt`, `sessionEvent`, `session` | Session input, streamed messages and final summary. A `key` joins them. Messages include model choice, text, thinking, tool calls, usage and exit. |
+| `command`                         | A command's session key, written before a script or buffered judge starts so Studio can find its live output. |
 | `setup`, `env`, `cache`             | Setup duration, exit and resource use, environment choice and count of cached files.                                                               |
 | `applied`, `outcome`, `saved`       | Proposal result, next state and changed fields. `cleared` lists field removals.                                                                    |
 | `inputs`, `event`, `call`           | Start of input recording, received tracker events and verb calls with their source.                                                                |
@@ -113,6 +114,12 @@ run waiter and instance scheduler. No new status store is created.
 | `plugin`, `data`                    | A line a plugin wrote with `writeTrace`. `data` is the plugin's own JSON.                                                                          |
 
 The engine records an event once per revision and a verb call once per ID. For a cumulative harness, it subtracts previous usage on resume. A `used` record gives peak memory, CPU time and out-of-memory status when the runner reports them. <!-- code: src/record.ts#Trace src/schemas.ts#SessionEvent src/run/events.ts#writeReceivedEvents src/run/events.ts#queueVerbCall src/harnesses.ts#subtractUsage -->
+
+## Command output
+
+Open **command output** under a session or script in Studio to follow its numbered lines. After a lost connection, the browser keeps the last offset and requests only later frames when it comes online or you choose **Reconnect**. Each exit appears once. Closing the workspace removes the retained output; an unavailable reader is reported rather than starting the command again. Saved check logs and session transcripts stay separate. <!-- code: studio/src/runs/CommandOutput.tsx#CommandOutput studio/src/runs/rows.tsx#makeVisitRows src/run/attempt.ts#runScriptStep src/run/execute.ts#runSession -->
+
+The `output` action is read-only and uses the selected served instance, run and session. Studio authenticates it before discovery; a watched `?data=` store cannot use it. The engine publishes a private `.output` entry for the original workspace receipt and serves only that session over a local socket. These entries are not browser assets, portable workspace identities or restart receipts. The runner and browser share cursor and frame schemas so the web layer does not load server-only request code. <!-- code: src/actions.ts#ReadOutput src/engine.ts#makeActionWebHandler src/output.ts#startRunOutput src/output.ts#readRunOutput src/exec.ts#CommandCursor src/exec.ts#CommandFrame studio/vite.config.ts -->
 
 ## Totals
 

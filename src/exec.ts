@@ -1,4 +1,5 @@
 import { Schema, type Redacted } from 'effect';
+import { NonNegativeInt, PositiveInt } from './event.ts';
 
 export const sandboxImage = 'agentgraph-sandbox:local';
 
@@ -61,5 +62,11 @@ export type SandboxCommand = {
 };
 
 export const ResourceUsage = Schema.optionalKey(Schema.Struct({ peak: Schema.Number, cpu: Schema.Number, oom: Flag }));
+
+export const CommandCursor = Schema.Struct({ session: Schema.NonEmptyString, after: NonNegativeInt });
+export const CommandFrame = Schema.Union([
+  Schema.Struct({ type: Schema.Literal('line'), offset: PositiveInt, text: Schema.String }),
+  Schema.Struct({ type: Schema.Literal('exit'), offset: PositiveInt, code: Schema.Int, used: ResourceUsage }),
+]);
 
 export type CommandExit = { code: number; output: string; used?: typeof ResourceUsage.Type };

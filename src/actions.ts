@@ -5,8 +5,16 @@ import { NonNegativeInt, PositiveInt, VerbCall } from './event.ts';
 import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { ResultSheet } from './results.ts';
 import { Run, RunRecord, TimelineLine, Verdict } from './record.ts';
+import { CommandCursor, CommandFrame } from './exec.ts';
 
 export const ActionError = Schema.TaggedStruct('ActionError', { message: Schema.String });
+
+export const ReadOutput = Rpc.make('output', {
+  payload: { id: RunRecord.fields.id, ...CommandCursor.fields },
+  success: CommandFrame,
+  error: ActionError,
+  stream: true,
+});
 
 export const listedRunFields = [
   'id',
@@ -73,6 +81,7 @@ export type Trail = typeof Trail.Type;
 export class ActionUser extends RpcMiddleware.Service<ActionUser>()('ActionUser', { error: ActionError }) {}
 
 export const Actions = RpcGroup.make(
+  ReadOutput,
   Rpc.make('show', {
     payload: { issue: Schema.optionalKey(PositiveInt) },
     success: Schema.Struct({

@@ -1,7 +1,7 @@
 import type { KeyLocation } from './keys.ts';
 import { type Redacted, Result, Schema, SchemaRepresentation } from 'effect';
 import { Rpc, RpcSchema } from 'effect/rpc';
-import { Applied, NonNegativeInt, PositiveInt, type Subject, VerbCall } from './event.ts';
+import { Applied, PositiveInt, type Subject, VerbCall } from './event.ts';
 import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
@@ -10,7 +10,7 @@ import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
 import { Checkpoint, Frozen, Run, RunRecord, RunMetadata, Write } from './record.ts';
 import { Workspace } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
-import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
+import { CommandCursor, CommandFrame, CommandLimits, Flag, SandboxError } from './exec.ts';
 
 const { TaggedError: makeErrorClass } = Schema;
 export class Refused extends makeErrorClass<Refused>()('Refused', { reason: Schema.String, busy: Flag }) {
@@ -359,7 +359,7 @@ const Reference = Schema.NonEmptyString;
 
 export const RunCommand = Rpc.make('command.run', {
   payload: {
-    session: Reference,
+    session: CommandCursor.fields.session,
     argv: Schema.NonEmptyArray(Schema.String),
     workspace: Schema.Struct({
       work: Reference,
@@ -378,16 +378,13 @@ export const RunCommand = Rpc.make('command.run', {
     credentials: Schema.Record(EnvName, Reference),
     timeoutMs: Positive,
   },
-  success: Schema.Union([
-    Schema.Struct({ type: Schema.Literal('line'), offset: PositiveInt, text: Schema.String }),
-    Schema.Struct({ type: Schema.Literal('exit'), offset: PositiveInt, code: Schema.Int, used: ResourceUsage }),
-  ]),
+  success: CommandFrame,
   error: SandboxError,
   stream: true,
 });
 
 export const ReplayCommand = Rpc.make('command.replay', {
-  payload: { dir: Reference, session: Reference, after: NonNegativeInt },
+  payload: { dir: Reference, ...CommandCursor.fields },
   success: RunCommand.successSchema.success,
   error: SandboxError,
   stream: true,

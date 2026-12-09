@@ -4,6 +4,7 @@ import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subject
 import { makeRequestError } from './command.ts';
 import type { RunnerCheckout } from './runner.ts';
 import { runRunnerCall } from './plugins/runners/serve.ts';
+import { startRunOutput } from './output.ts';
 import { CheckLogin, type PluginRequest, RunCommand, ReplayCommand } from './requests.ts';
 import type { Rpc } from 'effect/rpc';
 import {
@@ -282,6 +283,10 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
           openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
           readOutput: found.readOutput({ data: s.data, env: s.pluginEnv }),
+          publish: (checkout, dir) =>
+            startRunOutput(s.data, (session, after, signal) =>
+              found.readOutput({ data: s.data, env: s.pluginEnv })(checkout)({ dir, session, after }, signal)
+            ),
           runner: yield* Effect.orDie(found.runner(makeRunnerHost(s))),
         });
         const config = yield* readHarnessFile(s).pipe(

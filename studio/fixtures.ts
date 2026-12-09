@@ -125,14 +125,34 @@ export const makeStudioDevApiPlugin = (
           web = makeActionWebHandler(host, { results, runs, run }, !!watched);
           handlers.set(host, web);
         }
-        const response = await web(
-          new Request('http://studio/', { method: 'POST', headers: { 'content-type': 'application/ndjson' }, body }),
-          readRequestUser(req)
-        );
-        res.statusCode = response.status;
-        response.headers.forEach((value, key) => res.setHeader(key, value));
-        if (!response.body) return res.end();
-        await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res).catch(() => {});
+        const stopped = new AbortController();
+        const stop = () => stopped.abort();
+        res.on('close', stop);
+        req.on('aborted', stop);
+        try {
+          if (res.destroyed || req.aborted) {
+            stop();
+            return;
+          }
+          const response = await web(
+            new Request('http://studio/', {
+              method: 'POST',
+              headers: { 'content-type': 'application/ndjson' },
+              body,
+              signal: stopped.signal,
+            }),
+            readRequestUser(req)
+          );
+          res.statusCode = response.status;
+          response.headers.forEach((value, key) => res.setHeader(key, value));
+          if (!response.body) return res.end();
+          await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), res).catch(
+            () => {}
+          );
+        } finally {
+          res.off('close', stop);
+          req.off('aborted', stop);
+        }
       });
       use('/api/locate', async (req, res) => {
         const gh = readQuery(req).get('gh');

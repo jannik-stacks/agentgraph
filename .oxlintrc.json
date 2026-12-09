@@ -126,7 +126,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(workflow|verbs|trace|git|folder|context|graph|store|session|sandbox|output|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "values import values only"
               }
             ]
@@ -152,7 +152,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(git|store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(git|store|session|sandbox|output|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "logic imports values and logic only"
               }
             ]
@@ -168,7 +168,7 @@
           {
             "patterns": [
               {
-                "regex": "^\\./(store|session|sandbox|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
+                "regex": "^\\./(store|session|sandbox|output|runners|github|harnesses|run/[\\w/]+|services|main|instance|status)\\.ts$",
                 "message": "libs import logic and below"
               }
             ]
@@ -177,7 +177,7 @@
       }
     },
     {
-      "files": ["src/store.ts", "src/labels.ts", "src/session.ts", "src/sandbox.ts", "src/tools.ts"],
+      "files": ["src/store.ts", "src/labels.ts", "src/session.ts", "src/sandbox.ts", "src/tools.ts", "src/output.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

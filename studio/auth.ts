@@ -153,6 +153,8 @@ export const makeStudioAuthPlugin = (): Plugin => ({
 
     const gate = async (req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', 'http://studio');
+      if (decodeURIComponent(url.pathname).split(/[/\\]/).includes('.output'))
+        return refuse(res, 403, { error: 'private output metadata' });
       if (!['GET', 'HEAD'].includes(req.method ?? '') && isCrossOrigin(req))
         return refuse(res, 403, { error: 'cross-origin request' });
       if (url.pathname === '/auth/logout' && req.method === 'POST') {
