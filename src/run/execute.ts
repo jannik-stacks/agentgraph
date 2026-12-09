@@ -366,7 +366,9 @@ const openSession = <A, R>(
     let end: Ended = { ended: 'error' };
     let started = false;
     const key = randomUUID().slice(0, 8);
-    if (typeof into !== 'string') yield* store.trace(into.run, { at: new Date().toISOString(), step, command: key });
+    const box = yield* Effect.serviceOption(Sandbox);
+    if (typeof into !== 'string' && Option.isSome(box) && box.value.readOutput)
+      yield* store.trace(into.run, { at: new Date().toISOString(), step, command: key });
     const write = (line: Trace) =>
       typeof into === 'string' ? store.trace(into, line) : Effect.sync(() => void into.lines.push(line));
     const run = store.getRunDir(typeof into === 'string' ? into : into.run);

@@ -543,7 +543,7 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
         isIssueLinkSource(r.run.subject) ? r.repo : undefined,
         target
       );
-      const key = part.prompt?.key ?? part.events[0]?.key ?? part.end?.key;
+      const key = part.prompt?.key ?? part.events[0]?.key;
       return key && !r.data ? { ...row, children: [...(row.children ?? []), outputRow(key)] } : row;
     }
     if ('command' in part && !r.data) return { ...outputRow(part.command), at: part.at };

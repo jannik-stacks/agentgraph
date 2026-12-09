@@ -125,7 +125,8 @@ export const runScriptStep = (
     const started = Date.now();
     const { run: script, tools } = step.does;
     const key = randomUUID().slice(0, 8);
-    yield* store.trace(run.id, { at: new Date().toISOString(), step: step.name, command: key });
+    const sandbox = yield* Sandbox;
+    if (sandbox.readOutput) yield* store.trace(run.id, { at: new Date().toISOString(), step: step.name, command: key });
     const replay = tools.length ? yield* findReplay(work.dir) : undefined;
     const { out, refused, reply } = yield* Effect.scoped(
       Effect.gen(function* () {

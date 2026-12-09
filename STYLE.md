@@ -338,11 +338,12 @@ one without that check.
   Follow up by sharing the sandbox command and replay admission when Studio reads use the same receipt.
   <!-- code: src/sandbox.ts#makeSandbox src/services.ts#makeRunnerCall src/requests.ts#ReplayCommand src/run/execute.ts#runSession src/plugin.ts#readPlugins -->
 
-- **Studio output admission adds 217 engine lines:**
+- **Studio output admission adds 220 engine lines:**
   A read-only local socket connects a served Studio to the original live runner receipt. Discovery is per run and command,
   including buffered judges and scripts, and stays within the workspace scope. The existing wire transport carries frames;
   no second output log or command control API is added. The output module is a port, and layer checks classify it with
   the sandbox and store. Follow up by sharing the remaining command-admission plumbing when other live readers need it.
+  Sessions without live output do not publish command discovery markers.
   <!-- code: src/output.ts#startRunOutput src/output.ts#readRunOutput src/sandbox.ts#makeSandbox src/services.ts#makeProductionLayers src/actions.ts#ReadOutput -->
 
 ## Commits

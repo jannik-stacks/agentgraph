@@ -106,7 +106,7 @@ run waiter and instance scheduler. No new status store is created.
 | Fields after `at` and `step`        | What happened                                                                                                                                      |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prompt`, `sessionEvent`, `session` | Session input, streamed messages and final summary. A `key` joins them. Messages include model choice, text, thinking, tool calls, usage and exit. |
-| `command`                         | A command's session key, written before a script or buffered judge starts so Studio can find its live output. |
+| `command`                         | A command's session key, written before a script or buffered judge starts when live output is available. |
 | `setup`, `env`, `cache`             | Setup duration, exit and resource use, environment choice and count of cached files.                                                               |
 | `applied`, `outcome`, `saved`       | Proposal result, next state and changed fields. `cleared` lists field removals.                                                                    |
 | `inputs`, `event`, `call`           | Start of input recording, received tracker events and verb calls with their source.                                                                |
