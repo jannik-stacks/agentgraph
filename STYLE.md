@@ -346,6 +346,12 @@ one without that check.
   Sessions without live output do not publish command discovery markers.
   <!-- code: src/output.ts#startRunOutput src/output.ts#readRunOutput src/sandbox.ts#makeSandbox src/services.ts#makeProductionLayers src/actions.ts#ReadOutput -->
 
+- **Pending start and scan recovery add 24 engine lines:**
+  Saved start input is verified before materializing the definition or attachments, and the queued call uses that input.
+  A busy run no longer prevents discovery from reaching other runs. Follow up by sharing verified setup reads between
+  restart and pending-start recovery.
+  <!-- code: src/run/start.ts#startPendingRun src/run/scan.ts#scanStoredRuns -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.
