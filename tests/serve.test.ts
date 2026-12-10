@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { loadGraph } from '../src/folder.ts';
@@ -532,6 +532,7 @@ describe('a plugin group', () => {
     const marker = join(data, 'stalled');
     const pid = join(data, 'pid');
     process.env.STALL_MARKER = marker;
+    onTestFinished(() => void delete process.env.STALL_MARKER);
     void readPlugins(
       [],
       { './crash.ts': { container: true }, './stall.ts': {} },
@@ -716,6 +717,7 @@ describe('a plugin group', () => {
       await served.read().then(all => Promise.all(all.map(one => one.graph?.registry.close())));
       Object.assign(process.env, before);
       delete process.env.AGI_STUDIO_DIR;
+      delete process.env.AGI_STUDIO_DATA;
     }
     expect(sockets()).toBe(0);
   });
