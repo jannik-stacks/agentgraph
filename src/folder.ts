@@ -1,6 +1,6 @@
 import { getSha } from './hash.ts';
 import { readOrUndefined } from './read.ts';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
@@ -18,13 +18,25 @@ import {
   type Problem,
   type Workflow,
 } from './workflow.ts';
-import { Agent, Check, GraphSettings, SkillFile } from './schemas.ts';
+import { Agent, Check, type GraphDefinition, GraphSettings, SkillFile } from './schemas.ts';
 import { type Run } from './record.ts';
 import type { SandboxGraph } from './runner.ts';
 import { archiveVerbs, isVerb } from './verbs.ts';
 import shippedClaims from './shipped.json' with { type: 'json' };
 
-export type Graph = SandboxGraph & { registry: Awaited<ReturnType<typeof readPlugins>> };
+export type Graph = SandboxGraph & {
+  registry: Awaited<ReturnType<typeof readPlugins>>;
+  definition?: typeof GraphDefinition.Type;
+  harnesses: readonly HarnessCheck[];
+};
+
+export const makeGraphDefinition = (input: Omit<typeof GraphDefinition.Type, 'hash'>): typeof GraphDefinition.Type => ({
+  ...input,
+  files: Object.fromEntries(Object.entries(input.files).toSorted(([a], [b]) => a.localeCompare(b))),
+  hash: getSha(
+    JSON.stringify({ ...input, files: Object.entries(input.files).toSorted(([a], [b]) => a.localeCompare(b)) })
+  ),
+});
 
 export class GraphError extends Data.TaggedError('GraphError')<{ problems: Problem[] }> {
   override get message() {
@@ -256,7 +268,8 @@ export const loadGraph = (
   harnesses: readonly HarnessCheck[],
   harness: string | undefined,
   plugins: readonly unknown[],
-  data?: string
+  data?: string,
+  registered: Graph['registry'] | undefined = undefined
 ): Effect.Effect<Graph, GraphError> =>
   Effect.gen(function* () {
     const entries = yield* Effect.tryPromise({
@@ -286,7 +299,11 @@ export const loadGraph = (
             .filter(e => e.isFile())
             .map(e => join(e.parentPath, e.name))
             .sort()
-            .map(async p => ({ path: relative(dir, p), text: await readFile(p, 'utf8') }))
+            .map(async p => ({
+              path: relative(dir, p),
+              text: await readFile(p, 'utf8'),
+              executable: ((await stat(p)).mode & 0o111) !== 0,
+            }))
         );
         const texts = [settingsText ?? '', ...scripts.map(f => f.text)];
         texts.push(...Object.values(groups).flatMap(files => files.map(f => f.text)));
@@ -304,21 +321,23 @@ export const loadGraph = (
         path: name,
         message: `nothing reads ${name}/; the engine loads agents, skills, checks and workflows, and a graph script reads a folder through $AGENTGRAPH_DIR`,
       });
-    const registry = settings
-      ? yield* Effect.tryPromise({
-          try: () =>
-            readPlugins(plugins, settings.plugins ?? {}, {
-              dir,
-              ...(data && { data }),
-            }),
-          catch: error => ({ path: 'plugins', message: (error as Error).message }),
-        }).pipe(
-          Effect.match({
-            onFailure: problem => void problems.push(problem),
-            onSuccess: registry => registry,
-          })
-        )
-      : undefined;
+    const registry =
+      registered ??
+      (settings
+        ? yield* Effect.tryPromise({
+            try: () =>
+              readPlugins(plugins, settings.plugins ?? {}, {
+                dir,
+                ...(data && { data }),
+              }),
+            catch: error => ({ path: 'plugins', message: (error as Error).message }),
+          }).pipe(
+            Effect.match({
+              onFailure: problem => void problems.push(problem),
+              onSuccess: registry => registry,
+            })
+          )
+        : undefined);
     const qualify = (names: readonly string[], path: string, field: string, builtin?: HarnessCheck['classify']) =>
       names.map(name => {
         const found = [
@@ -403,6 +422,24 @@ export const loadGraph = (
       ),
       ...rest,
       registry,
+      harnesses,
+      definition: makeGraphDefinition({
+        files: Object.fromEntries([
+          [
+            'settings.yaml',
+            {
+              text: JSON.stringify(Struct.pick(rest, ['setup', 'toolchain', 'image', 'network', 'stacks'])),
+              executable: false,
+            },
+          ],
+          ...Object.values(read.groups)
+            .flat()
+            .map(file => [file.path, { text: file.text, executable: false }] as const),
+          ...read.scripts.map(file => [file.path, { text: file.text, executable: file.executable }] as const),
+        ]),
+        ...(harness && { harness }),
+        ...(harnesses[0] && { defaultHarness: harnesses[0].name }),
+      }),
       ...parts,
       agents,
       workflows,

@@ -888,7 +888,7 @@ async function serveLocked(
 ) {
   let scope = await readInstanceEnv(i, makeHarnessChoice(values.provider), {}, commandEnv);
   scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
-  let { setup, current } = await openTracker(i, scope);
+  const { setup } = await openTracker(i, scope);
   const moved = await ensureMirrorBase(setup, i);
   if (moved) fail(moved, 1);
   const uncommitted = await whyGraphUncommitted(i, scope.settings.graph);
@@ -902,45 +902,40 @@ async function serveLocked(
   if (pool) halted.addEventListener('abort', pool.stop, { once: true });
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
-  const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
-    start(
-      {
-        graph: scope.settings.graph!,
-        issue: 'all',
-        data: i.data,
-        instance: i,
-        ...overrides,
-        setup: { ...scope, tracker: setup },
-        slots,
-        ...(pool && { pool }),
-        ...more,
-      },
-      undefined,
-      halted
-    );
-  const sync = () =>
-    startHere({}).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
-  let loaded: Graph | undefined;
   let unserve: (() => unknown) | undefined;
   try {
-    while (!stopping.signal.aborted) {
-      const graph = scope.settings.graph!;
-      current = scope.settings;
-      await writeIdleRunsCompressed(i.data, current.compress).catch((e: Error) =>
-        console.error(`${tag}compressing idle runs failed: ${e.message}`)
+    const loaded = await loadServedGraph(connection, scope.settings.graph!, i, scope);
+    const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
+      start(
+        {
+          graph: scope.settings.graph!,
+          loaded,
+          issue: 'all',
+          data: i.data,
+          instance: i,
+          ...overrides,
+          setup: { ...scope, tracker: setup },
+          slots,
+          ...(pool && { pool }),
+          ...more,
+        },
+        undefined,
+        halted
       );
-      why ||= await loadServedGraph(connection, graph, i, scope).then(
-        g => ((loaded = g), ''),
-        (e: Error) => e.message
+    const sync = () =>
+      startHere({}).catch((e: unknown) => (halted.aborted ? [] : (console.error(...[tag].filter(Boolean), e), [])));
+    while (!stopping.signal.aborted) {
+      await writeIdleRunsCompressed(i.data, scope.settings.compress).catch((e: Error) =>
+        console.error(`${tag}compressing idle runs failed: ${e.message}`)
       );
       const served = makeServedInstance(
         i,
         setup,
         () => scope,
-        () => loaded!,
+        () => loaded,
         instruction => startHere({ instruction, queue: true })
       );
-      if (loaded && !unserve)
+      if (!unserve)
         unserve = await watching
           .serve(served)
           .catch((e: Error) => (values.once ? fail(e.message, 1) : ((why = e.message), undefined)));
@@ -966,24 +961,11 @@ async function serveLocked(
         }
       }
       if (values.once || stopping.signal.aborted) break;
-      await sleep(current.every * 60_000, undefined, { signal: stopping.signal }).catch(() => {});
+      await sleep(scope.settings.every * 60_000, undefined, { signal: stopping.signal }).catch(() => {});
       if (stopping.signal.aborted) break;
-      const last = scope;
-      try {
-        scope = await applySettings(
-          connection.provider,
-          i,
-          await readInstanceEnv(i, makeHarnessChoice(connection.provider.name), {}, commandEnv)
-        );
-      } catch (e) {
-        scope = last;
-        console.error(`${tag}the settings did not refresh, the next sync keeps the last: ${(e as Error).message}`);
-      }
       try {
         const moved = await ensureMirrorBase(setup, i);
         if (moved) throw new Error(moved);
-        scope.settings.graph = await ensureInstanceGraph(i, values.dir ?? scope.settings.graph);
-        ({ setup } = await openTracker(i, scope));
         why = '';
       } catch (e) {
         why = (e as Error).message;

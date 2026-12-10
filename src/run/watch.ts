@@ -33,8 +33,8 @@ export const makeWatchHost = () => {
     const removed = one ? [one] : [...mine];
     for (const i of removed) mine.delete(i);
     await Promise.all(Array.from(listeners.values(), t => t.last));
-    for (const i of removed) if (serving.get(i.name) === i) serving.delete(i.name);
     await tellInstances().catch((e: Error) => console.error(e.message));
+    for (const i of removed) if (serving.get(i.name) === i) serving.delete(i.name);
   };
   return {
     serve: async (i: ServedInstance) => {

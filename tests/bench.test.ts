@@ -38,6 +38,7 @@ import {
   readBenchCase,
   readArmScope,
   writeAttemptImport,
+  appendBenchResults,
 } from '../bin/bench.ts';
 import { faked } from './fixtures.ts';
 import {
@@ -53,7 +54,7 @@ import {
   readLatestRunChecks,
   readSlotRun,
 } from '../bench/runs.ts';
-import { git, tmp } from './kit.ts';
+import { git, makeRun, tmp } from './kit.ts';
 import { getRounded } from '../src/stats.ts';
 
 const cli = join(import.meta.dirname, '..', 'bin', 'bench.ts');
@@ -82,6 +83,31 @@ const hostDocker = (image = true) => {
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+it('records one timestamp for every result in a score batch', async () => {
+  const data = tmp('bench-batch');
+  dirs.push(data);
+  const times = vi.spyOn(Date.prototype, 'toISOString');
+  let calls = 0;
+  times.mockImplementation(() => `1970-01-01T00:00:0${calls++}.000Z`);
+  try {
+    await appendBenchResults(
+      { data, at: data, run: makeRun({ id: 'one' }) },
+      [
+        { check: 'one', pass: true },
+        { check: 'two', pass: true },
+      ],
+      'v1'
+    );
+    const entries = readFileSync(join(data, 'one', 'checks.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(entries.map(entry => entry.at)).toEqual(['1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z']);
+  } finally {
+    times.mockRestore();
+  }
 });
 
 const diff = `diff --git a/src/a.ts b/src/a.ts

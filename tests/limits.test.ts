@@ -146,6 +146,22 @@ describe('a run at its limits', { timeout: 60_000 }, () => {
     ).toEqual([{ usdPerRun: { value: 0.4 } }]);
   });
 
+  it.each([
+    [0.39, 2, 'Done?'],
+    [0.4, 1, undefined],
+    [0.41, 1, undefined],
+  ])('admits another session after spending $%s', async (usd, sessions, reason) => {
+    const where = world();
+    const usage = [
+      start('t1'),
+      { type: 'usage', input: 1, output: 1, usd } as const,
+      reply({ kind: 'comment', body: 'Brief' }),
+    ];
+    const { specs, run } = services(where, [usage, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);
+    const result = await run(driveStored(w, fresh(), capped));
+    expect([specs.length, result.reason]).toEqual([sessions, reason]);
+  });
+
   it('goes on in the same run once a trusted label raises the limit', async () => {
     const where = world();
     const { specs, run } = services(where, [spent, [start('i1'), reply({ kind: 'ask', question: 'Done?' })]]);

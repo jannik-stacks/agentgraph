@@ -254,6 +254,7 @@ describe('a run branch that moved', () => {
     const where = world();
     const current = {
       ...begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: fresh().started }),
+      definition: small.definition!,
       status: 'waiting' as const,
       reason: 'Which?',
     };

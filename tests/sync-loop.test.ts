@@ -14,7 +14,7 @@ import type { Proposal } from '../src/plugins/proposal.ts';
 import { settings, type Settings } from '../src/services.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { begin } from '../src/workflow.ts';
+import { begin as beginWorkflow } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import type { SessionSpec } from '../src/schemas.ts';
@@ -52,6 +52,7 @@ import {
 
 import { small, issue, merging, waiting } from './tick-fixtures.ts';
 import type { Run } from '../src/record.ts';
+const begin: typeof beginWorkflow = (...args) => ({ ...beginWorkflow(...args), definition: small.definition! });
 const card = (project: string, name: string, trusted: boolean): Event =>
   makeTestEvent({
     issue: 7,

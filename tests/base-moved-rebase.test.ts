@@ -94,7 +94,7 @@ describe('a base that moved', () => {
   });
 
   it.each(['base', 'branch', 'graph'])(
-    'retries a failed catch-up once, then only after its %s changes',
+    'retries a failed catch-up for saved-work changes and ignores definition edits: %s',
     async changed => {
       const where = await moved('other.txt');
       const broken = { ...graph, setup: 'exit 1' };
@@ -120,8 +120,10 @@ describe('a base that moved', () => {
         writeFileSync(file, JSON.stringify({ ...pull, head: git(where.origin, 'rev-parse', branch) }));
       }
       await second.run(syncIssue(changed === 'graph' ? { ...broken, sha: 'next' } : broken));
-      expect(second.commands.filter(c => c.args.includes('exit 1'))).toHaveLength(1);
-      expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'ask')).toHaveLength(3);
+      expect(second.commands.filter(c => c.args.includes('exit 1'))).toHaveLength(changed === 'graph' ? 0 : 1);
+      expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t && t.outcome.kind === 'ask')).toHaveLength(
+        changed === 'graph' ? 2 : 3
+      );
     }
   );
 

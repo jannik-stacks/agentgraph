@@ -7,6 +7,7 @@ import { startWorkflowRun } from '../src/run/start.ts';
 import { tmp, makeIssueSubject } from './kit.ts';
 import { Subjects } from '../src/subjects.ts';
 import { readPlugins } from '../src/plugin.ts';
+import { makeGraphDefinition } from '../src/folder.ts';
 
 const w = {
   name: 'issue',
@@ -30,7 +31,12 @@ it('saves a new run once and finishes only the one it saves', async () => {
   });
 });
 
-const graph = { workflows: { issue: w }, registry: await readPlugins([]) } as unknown as Graph;
+const graph = {
+  workflows: { issue: w },
+  registry: await readPlugins([]),
+  harnesses: [],
+  definition: makeGraphDefinition({ files: { 'settings.yaml': { text: '{}', executable: false } } }),
+} as unknown as Graph;
 const proposal = { kind: 'run', workflow: 'issue', issue: 1 } as const;
 const failing = (dir: string) =>
   Layer.effect(

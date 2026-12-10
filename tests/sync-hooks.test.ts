@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
+import { begin } from '../src/workflow.ts';
 import { Store } from '../src/store.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeCliCall, reply, start } from './fixtures.ts';
@@ -51,17 +52,35 @@ describe('syncIssue on the on: map of a workflow', () => {
     readTrace(where.data, 'run-7').filter(t => JSON.stringify(t).includes('Catch-up failed')).length;
   const stored = (run: ReturnType<typeof services>['run']) => run(Effect.flatMap(Store, s => s.get('run-7')));
 
+  it('continues catch-up when an unrelated old run has no saved definition', async () => {
+    const where = open();
+    const { run } = services(where, []);
+    await run(waiting(where));
+    writeIssueAt(issuePath(where.tracker, 9), '---\ntitle: Other\nstate: open\nauthor: morgan\n---\n\nOther.\n');
+    const old = {
+      ...begin(issue, { id: 'old-9', subject: makeIssueSubject(9), started: '2026-10-15T00:00:00.000Z' }),
+      status: 'done' as const,
+      ended: '2026-10-15T01:00:00.000Z',
+    };
+    await run(Effect.flatMap(Store, store => store.put(old)));
+    await run(syncIssue(merging));
+    expect([catchUps(where), (await run(Effect.flatMap(Store, store => store.get(old.id))))?.status]).toEqual([
+      1,
+      'done',
+    ]);
+  });
+
   it('retries a failing catch-up once, then waits until the base, branch or graph moves', async () => {
     const where = open();
     const { run } = services(where, []);
     await run(waiting(where));
     await syncWithStarts(where, run, merging, { issue: 7 });
-    expect((await stored(run))?.blocked).toMatchObject({ graph: merging.sha, retry: true });
+    expect((await stored(run))?.blocked).toMatchObject({ graph: merging.definition!.hash, retry: true });
     await syncWithStarts(where, run, merging, { issue: 7 });
     await syncWithStarts(where, run, merging, { issue: 7 });
     expect(catchUps(where)).toBe(2);
     const after = await stored(run);
-    expect(after).toMatchObject({ status: 'waiting', blocked: { graph: merging.sha } });
+    expect(after).toMatchObject({ status: 'waiting', blocked: { graph: merging.definition!.hash } });
     expect(after?.blocked?.retry).toBeUndefined();
     expect(after?.retried).toBeUndefined();
   });

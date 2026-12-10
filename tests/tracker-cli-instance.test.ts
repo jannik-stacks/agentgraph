@@ -350,6 +350,7 @@ await runLocked(dir, async () => {
         subject: makeIssueSubject(1),
         started: '2026-10-16T00:00:01.000Z',
       }),
+      definition: graph.definition!,
       status: 'waiting' as const,
       retried: true as const,
       waiting: { on: 'engine' as const },
@@ -401,6 +402,7 @@ await runLocked(dir, async () => {
         subject: makeIssueSubject(1),
         started: '2026-10-16T00:00:01.000Z',
       }),
+      definition: graph.definition!,
       status: 'done' as const,
       ended: '2026-10-16T00:00:02.000Z',
     };
@@ -449,6 +451,7 @@ await runLocked(dir, async () => {
       await store(s =>
         s.put({
           ...begin(graph.workflows[workflow]!, { id, subject: makeIssueSubject(issue), started }),
+          definition: graph.definition!,
           status,
           ...(status === 'done' && { ended: started }),
           ...(id.endsWith('parked') && {

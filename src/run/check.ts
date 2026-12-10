@@ -1,3 +1,5 @@
+import { readRunGraph } from './definition.ts';
+import { runStatusHooks } from './live.ts';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
@@ -11,7 +13,7 @@ import {
   type CheckResult,
 } from '../result.ts';
 import { sandboxPaths, Sandbox } from '../sandbox.ts';
-import type { Graph } from '../folder.ts';
+import { makeRunGraph, type Graph } from '../folder.ts';
 import { Store, StoreError } from '../store.ts';
 import { transcript, formatSqueezed } from '../context.ts';
 import { type Step, formatParagraphs } from '../workflow.ts';
@@ -26,7 +28,7 @@ import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execu
 import { type Check, SessionStop } from '../schemas.ts';
 import { type CheckEntry, Frozen, type Outcome, type Run, type RunRecord, type Trace } from '../record.ts';
 import { type Checkout } from '../types.ts';
-import { type TrackerError } from '../subjects.ts';
+import { Subjects, type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
 const getTraceFiles = (dir: string) => ({
@@ -465,17 +467,82 @@ export const runChecksOnEndedRun = (
     }
   });
 
+export const runPendingChecks = (graph: Graph, accepted: RunRecord) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    if (accepted.subject && accepted.subject.plugin !== (yield* Subjects).tracker.plugin)
+      return yield* new StoreError({
+        path: accepted.id,
+        cause: new Error('check recovery belongs to another source plugin'),
+      });
+    const request = accepted.checkRequest;
+    const definition = request?.definition ?? accepted.definition;
+    const saved = yield* readRunGraph(graph, { id: accepted.id, ...(definition && { definition }) });
+    const completed = new Set(
+      request
+        ? (yield* store.readChecks(accepted.id))
+            .slice(request.after)
+            .filter(
+              entry =>
+                entry.item === undefined &&
+                entry.later &&
+                entry.version === (saved.checks[entry.check.check]?.version ?? '')
+            )
+            .map(entry => entry.check.check)
+        : []
+    );
+    let run = accepted;
+    const settled = (name: string) => {
+      const { pendingChecks = [], checkRequest, ...rest } = run;
+      const left = pendingChecks.filter(check => check !== name);
+      run = { ...rest, ...(left.length && { pendingChecks: left }), ...(checkRequest && { checkRequest }) };
+      return store.put(run);
+    };
+    for (const name of accepted.pendingChecks ?? []) if (completed.has(name)) yield* settled(name);
+    if (run.pendingChecks?.length)
+      yield* runChecksOnEndedRun(request ? saved : makeRunGraph(saved, run), run, run.pendingChecks, {
+        ...(request && { later: true as const }),
+        settled,
+      });
+    if (request && run.checkRequest && !run.pendingChecks?.length) {
+      if (run.subject && !(yield* runStatusHooks(saved, { ...run, subject: run.subject })))
+        return { run, graph: saved };
+      const { checkRequest: _request, ...completed } = run;
+      run = completed;
+      yield* store.put(run);
+    }
+    return { run, graph: saved };
+  });
+
 export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
   Effect.gen(function* () {
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
-    const run = yield* store.getRecord(id);
+    let run = yield* store.getRecord(id);
     if (!run?.ended || run.archived) return;
-    const after = (yield* store.readChecks(id)).filter(e => e.at >= run.ended! && !e.item);
+    if (run.subject && run.subject.plugin !== (yield* Subjects).tracker.plugin)
+      return yield* new StoreError({ path: id, cause: new Error('checks belong to another source plugin') });
+    const ended = run.ended;
+    if (run.pendingChecks?.length || run.checkRequest) run = (yield* runPendingChecks(graph, run)).run;
+    if (run.checkRequest)
+      return yield* new StoreError({
+        path: id,
+        cause: new Error('check completion is waiting for status publication'),
+      });
+    const saved = run.workflow === 'import' ? graph : yield* readRunGraph(graph, run);
+    const history = yield* store.readChecks(id);
+    const after = history.filter(entry => entry.at >= ended && !entry.item);
     const due = names.filter(
-      name => !after.some(e => e.check.check === name && e.version === graph.checks[name]?.version)
+      name => !after.some(entry => entry.check.check === name && entry.version === saved.checks[name]?.version)
     );
     if (due.length === 0) return;
-    yield* runChecksOnEndedRun(graph, run, due, { later: true });
-    return run;
+    if (!saved.definition)
+      return yield* new StoreError({ path: id, cause: new Error('loaded check definition is missing') });
+    run = {
+      ...run,
+      pendingChecks: due,
+      checkRequest: { after: history.length, ...(run.workflow === 'import' && { definition: saved.definition }) },
+    };
+    yield* store.put(run);
+    return (yield* runPendingChecks(saved, run)).run;
   }).pipe(Effect.scoped);

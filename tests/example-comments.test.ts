@@ -301,6 +301,7 @@ describe('resumeRun', () => {
             subject: makeIssueSubject(7),
             started: '2026-10-16T00:00:01.000Z',
           }),
+          definition: small.definition!,
           status: 'waiting',
           retried: true,
           waiting: { on: 'engine' },

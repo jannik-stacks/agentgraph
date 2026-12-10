@@ -218,6 +218,7 @@ it('resumes a parked run through the engine services the host was given', async 
     Effect.flatMap(Store, store =>
       store.put({
         ...begin(flow, { id: 'retro-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' }),
+        definition: graph.definition!,
         status: 'waiting',
         waiting: { on: 'engine' },
         retried: true,

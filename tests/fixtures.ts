@@ -7,14 +7,14 @@ import { Subjects, type TrackerError } from '../src/subjects.ts';
 import { ReadEvents } from '../src/plugins/requests.ts';
 import type { Rpc } from 'effect/rpc';
 import type { PluginRequest } from '../src/requests.ts';
-import type { SessionEvent, Check } from '../src/schemas.ts';
-import { Effect, Layer } from 'effect';
+import { Agent, Check, SkillFile, type SessionEvent } from '../src/schemas.ts';
+import { Effect, Layer, Struct } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { parse } from 'yaml';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
-import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
+import { compileWorkflows, compileTriggers, loadGraph, makeGraphDefinition, type Graph } from '../src/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
 import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
@@ -150,10 +150,11 @@ export const withLimits = (graph: Graph, key: Record<string, number>, max: Recor
 
 export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 'mode'>> = {}): Graph => {
   const f = fixture(graph);
-  return {
+  const made: Graph = {
     dir: join(root, graph),
     repo: `local/${graph}`,
     sha: 'fixture',
+    harnesses,
     agents: Object.fromEntries(
       f.names.agents.map(b => [
         b,
@@ -186,6 +187,37 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
       env: {},
     },
   };
+  const markdown = <T>(fields: T, body: string) => `---\n${JSON.stringify(fields)}\n---\n${body}`;
+  const files = {
+    'settings.yaml': { text: '{}', executable: false },
+    ...Object.fromEntries(
+      [
+        ...Object.values(made.agents).map(agent => [
+          `agents/${agent.name}.md`,
+          markdown(Struct.pick(agent, Struct.keys(Agent.fields)), agent.body),
+        ]),
+        ...Object.values(made.skills).map(skill => [
+          `skills/${skill.name}/SKILL.md`,
+          markdown(Struct.pick(skill, Struct.keys(SkillFile.fields)), skill.body),
+        ]),
+        ...Object.values(made.checks).map(check => [
+          `checks/${check.name}.md`,
+          markdown(
+            {
+              ...Struct.pick(check, Struct.keys(Check.fields)),
+              ...(!check.agent && check.run === undefined && { run: '' }),
+            },
+            check.body
+          ),
+        ]),
+        ...Object.values(f.workflows).map(workflow => [
+          `workflows/${workflow.name}.md`,
+          readFileSync(workflow.path, 'utf8'),
+        ]),
+      ].map(([path, text]) => [path, { text: text!, executable: false }])
+    ),
+  };
+  return { ...made, definition: makeGraphDefinition({ files, defaultHarness: 'opencode' }) };
 };
 
 export const fakeDocker = (out: Record<string, string> = {}) => {

@@ -219,6 +219,17 @@ const makeServed = (plugin: string, name: string) => ({
 });
 
 describe('watch', () => {
+  it('keeps an instance available while its plugin stops polling', async () => {
+    const seen: boolean[] = [];
+    const watching = makeWatchHost();
+    const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {
+      if (!instances.length) seen.push(getServed().some(served => served.name === 'draining'));
+    };
+    await watching.serve({ ...makeServed('folder', 'draining'), instancesChanged: { teller: tell } });
+    await watching.stop();
+    expect([seen, getServed().some(served => served.name === 'draining')]).toEqual([[true], false]);
+  });
+
   it('sends instances.changed in order, refuses a serve the call fails and logs a failed stop', async () => {
     const told: string[][] = [];
     const tell = async ({ instances }: { instances: readonly { name: string }[] }) => {

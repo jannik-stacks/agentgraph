@@ -69,7 +69,7 @@ export const runStatusHooks = (
   run: Run,
   from?: { status: Run['status']; step: string },
   only?: string
-): Effect.Effect<void, StoreError, Store | Subjects> =>
+): Effect.Effect<boolean, StoreError, Store | Subjects> =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(run.id);
     const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
@@ -100,7 +100,7 @@ export const runStatusHooks = (
         held.set(hook.plugin, { watch, total, passing: isPassing(watch, total.value) });
       }
     }
-    if (held.size === 0) return;
+    if (held.size === 0) return !failed.has(runDir);
     const context = yield* Effect.context<Store | Subjects>();
     startTraceWatch(runDir, () =>
       foldWatches(graph, run.id, held).pipe(
@@ -108,11 +108,13 @@ export const runStatusHooks = (
         Effect.catch(e => Effect.logWarning(`watches of run ${run.id}`, e))
       )
     );
+    return !failed.has(runDir);
   });
 
 export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
   Effect.flatMap(Store, store => {
     const isUnasked = (r: Run) =>
+      !r.checkRequest &&
       !!graph.workflows[r.workflow] &&
       (failed.has(store.getRunDir(r.id)) || (!isRunDone(r) && !watched.has(store.getRunDir(r.id))));
     return Effect.forEach(runs.filter(isUnasked), listed =>

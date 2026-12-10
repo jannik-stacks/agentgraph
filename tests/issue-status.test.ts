@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
+import { loginRejected } from '../src/schemas.ts';
 import { TrackerError } from '../src/subjects.ts';
 import { folder } from '../examples/plugins/trackers/folder.ts';
 import { fakeCall, issuePath, makeIssueSubject, makeRun, makeTestHookContext } from './kit.ts';
@@ -51,6 +52,49 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
 };
 
 describe('writeIssueStatus', () => {
+  it('retries a rejected login notice without duplicating a post and keeps the reason on issue and pull', async () => {
+    const stopped = view('run-7', {
+      status: 'stopped',
+      reason: loginRejected,
+      checkout: { branch: 'agentgraph/7', base: 'main' },
+    });
+    const posts = new Map<string, string>();
+    const headers: [number, string][] = [];
+    let failed = false;
+    const { write } = fake(() => [stopped], {
+      find: () =>
+        Effect.succeed([{ ...issue, number: 8, pull: { branch: 'agentgraph/7', base: 'main', head: 'h' } }] as never),
+      read: n => Effect.succeed({ ...issue, number: n } as never),
+      setHeader: (n, { header }) => Effect.sync(() => void headers.push([n, header])),
+      write: (_, proposal, link) =>
+        Effect.gen(function* () {
+          if (!posts.has(link.operation)) posts.set(link.operation, 'body' in proposal ? proposal.body : '');
+          if (!failed) {
+            failed = true;
+            return yield* Effect.fail(new TrackerError({ message: 'receipt lost' }));
+          }
+          return undefined;
+        }),
+    });
+    await expect(write(stopped)).rejects.toThrow('receipt lost');
+    await write(stopped);
+    await write(stopped);
+    expect([...posts.values()]).toEqual([expect.stringContaining(loginRejected)]);
+    expect(headers.filter(([n]) => n === 8).map(([, header]) => header)).toEqual([
+      expect.stringContaining(loginRejected),
+      expect.stringContaining(loginRejected),
+    ]);
+    expect(headers.filter(([n]) => n === 7).map(([, header]) => header)).toEqual([
+      expect.stringContaining(loginRejected),
+      expect.stringContaining(loginRejected),
+    ]);
+    const unsafe = view('run-8', { status: 'stopped', reason: 'secret from stderr' });
+    const other = fake(() => [unsafe]);
+    await other.write(unsafe);
+    expect(JSON.stringify(other.sent)).not.toContain('secret from stderr');
+    expect(other.sent.filter(s => (s as unknown[])[0] === 'comment')).toEqual([]);
+  });
+
   it('finds the merge wait pull by branch and marks it needs-review', async () => {
     const waiting = view('run-7', {
       status: 'waiting',

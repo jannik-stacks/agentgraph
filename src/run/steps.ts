@@ -4,7 +4,7 @@ import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagra
 import { readIssueNumber } from '../event.ts';
 import { type Event, type Issue } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store, type StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import {
   findSubjects,
   ReadBase,
@@ -24,13 +24,12 @@ import { readBaseGain, moveSavedWork, type runCatchUp } from './pull/follow.ts';
 import { runSetup } from './checkout.ts';
 import { runAttempt } from './attempt.ts';
 import { type Outcome, type Run } from '../record.ts';
-import { type SessionStop } from '../schemas.ts';
+import { loginRejected, type SessionStop } from '../schemas.ts';
 import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
+import { readRunGraph } from './definition.ts';
 
-const rejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
-
-export const runSteps = (
+const driveSteps = (
   w: Workflow,
   run: Run,
   graph: Graph,
@@ -173,7 +172,7 @@ export const runSteps = (
       if (e._tag === 'SessionStop' && e.reason === 'human')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));
       if (e._tag === 'SessionStop' && e.reason === 'login')
-        return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: rejected }), 'login');
+        return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: loginRejected }), 'login');
       if (e._tag === 'SessionStop' && e.reason === 'budget' && !admitted)
         return Effect.flatMap(admit(), acted => (acted ? Effect.void : halt(e, true)));
       if ('reason' in e && e.reason === 'timeout' && !admitted)
@@ -224,3 +223,11 @@ export const runSteps = (
         : Effect.succeed(result)
     )
   );
+
+export const runSteps = (...[workflow, run, graph, list, catchUp]: Parameters<typeof driveSteps>) =>
+  Effect.flatMap(readRunGraph(graph, run), saved => {
+    const selected = saved.workflows[workflow.name];
+    return selected
+      ? driveSteps(selected, run, saved, list, catchUp)
+      : Effect.fail(new StoreError({ path: run.id, cause: new Error(`saved workflow ${workflow.name} is missing`) }));
+  });

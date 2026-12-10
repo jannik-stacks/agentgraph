@@ -28,6 +28,7 @@ export const waiting = (where: ReturnType<typeof world>) => {
         subject: makeIssueSubject(7),
         started: '2026-10-16T00:00:01.000Z',
       }),
+      definition: merging.definition!,
       step: 'merge',
       status: 'waiting',
       sessions: { implement: { id: 'a', home: '/homes/a' } },

@@ -126,6 +126,7 @@ export const SessionEvent = Schema.Union([
 export type SessionEvent = typeof SessionEvent.Type;
 
 export const StopReason = Schema.Literals(['timeout', 'stalled', 'budget', 'provider', 'login', 'human', 'sandbox']);
+export const loginRejected = 'the model provider rejected the key or login. Fix it, then start a new run.';
 
 export class SessionStop extends Data.TaggedError('SessionStop')<{
   reason: typeof StopReason.Type;
@@ -148,6 +149,13 @@ export const GraphSettings = Schema.Struct({
   stacks: Schema.optionalKey(Schema.Boolean),
   commands: Schema.optionalKey(CommandSettings),
   limits: Limits.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+});
+
+export const GraphDefinition = Schema.Struct({
+  hash: Schema.NonEmptyString,
+  files: Schema.Record(Schema.String, Schema.Struct({ text: Schema.String, executable: Schema.Boolean })),
+  harness: OptionalText,
+  defaultHarness: OptionalText,
 });
 
 export const SkillFile = Schema.Struct({
