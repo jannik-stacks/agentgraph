@@ -107,7 +107,7 @@ The prompt shows each comment's subject and id, such as `8:123`. A reply or foll
 
 A comment with two failed tries is refused with a reply that names the error and says a new comment tries again. An aside that cannot run refuses its comments without a session: the run is at its `usd-per-run` limit, or no step answers comments. An aside that reaches the limit while it runs refuses its comments the same way, without a second try. The engine posts one plain reply per refused comment, where that comment was said, starting with `agentgraph did not answer this:` and the reason, such as the limit text that names the label to add. A comment is handled once its own reply is posted; a failed write leaves it pending for the next sync. The run stays where it was and nothing parks. <!-- code: src/run/aside.ts#runAside src/run/sync.ts#writeRefusals src/run/sync.ts#runAsideOn -->
 
-When a run ends, its source posts a short notice in each thread it did not answer. It groups comments by their saved thread, so one answer covers comments in that thread. The run keeps the outstanding delivery until the source succeeds; after a restart it retries with the same operation key. <!-- code: src/plugins/status.ts#writeIssueStatus src/run/live.ts#runUnaskedStatusHooks src/workflow.ts#makePendingReplies -->
+When a run ends, its source posts a short notice in each thread it did not answer. It groups comments by their saved thread, so one answer covers comments in that thread. For a change request, the source keeps the line threads and checks that the run accepted the move before sending notices. The source keeps the outstanding delivery in its own files and retries with the same operation key after a restart. Once the source has saved the ending, another plugin's failed status hook does not hold its notices. <!-- code: src/plugins/status.ts#writeIssueStatus src/plugins/starts.ts#takeStartEvents src/run/live.ts#runUnaskedStatusHooks src/plugins/status.ts#runThreadNotices -->
 
 An ended run stays answerable while its workflow has a human wait, or for comments written before it ended. A router run answers nothing. `tellRun` on such a run queues the comment and marks the run with `pendingCalls`; every sync answers it until each queued comment is handled, also after a close and after a day. The aside uses the ended step's return step, the workflow's human wait step when the stored step is gone, or the agent step of a workflow without a human wait. After a merge or close it checks out the base. The prompt says the run has ended, and the engine refuses `back`. The run stays ended and its event cursor never moves back. <!-- code: src/run/sync.ts#answerDoneRun src/run/instruction.ts#tellRun src/run/aside.ts#runAside -->
 
@@ -193,7 +193,7 @@ input-consumer migration remains separate work.
 
 A start without a subject creates a fresh run and keeps script output in its saved reports and history. Nothing is
 posted to a source. Discovery resumes pending starts using their saved definition before driving them, and leaves
-unchanged human waits alone. A repeated start key returns the saved run; changed text or files are refused.
+unchanged human waits alone. A repeated start key returns the saved run, including while its driver is active; changed text or files are refused.
 <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/main.ts#start -->
 
 Archive and unarchive also apply to source-free runs. Each archive-triggered child uses the shared keyed pending-start
@@ -202,7 +202,7 @@ repeated archive calls keep one child per workflow and archive. Existing workspa
 <!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/run/start.ts#startRecordRun -->
 
 A source-free restart records its command before stopping an active parent. It creates a fresh child run from the
-parent's saved definition, then records the parent command's receipt. Discovery resumes an unfinished restart and
+parent's saved definition and original accepted task input and attachments, then records the parent command's receipt. Discovery resumes an unfinished restart and
 reuses any child already accepted under that key. The parent retains its workspace; the child gets a fresh workspace.
 A changed step under the same restart key is refused. Adopting a newer definition explicitly remains separate work.
 External script effects can repeat after interruption within a step; scripts that change other systems must tolerate
@@ -229,3 +229,14 @@ the parent lock, the driver starts the keyed child and runs it without another p
 when acceptance races with the old driver finishing. Retries keep the first accepted time and input, and the parent
 receipt remains pending until child acceptance succeeds. Archive cannot overtake accepted restart intent.
 <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive src/run/archive.ts#writeArchive -->
+
+For a source-free start or command, an active driver keeps ownership of the run. The caller receives the accepted
+record while that driver applies queued work, instead of a lock error or another session. Input mismatches and other
+storage errors remain failures.
+<!-- code: src/run/instruction.ts#runRecordSteps src/run/instruction.ts#runRecordInstruction -->
+
+A source-free restart verifies the retained start setup against the run's input hash before accepting the command.
+The original selected start step carries forward unless the command explicitly selects another step. Workspace progress
+and later answers remain in the parent history. A run with missing or mismatched saved start input refuses restart
+without stopping the parent or accepting a new restart call. This includes older runs whose setup was not retained.
+<!-- code: src/run/start.ts#readRunInput src/run/restart.ts#runStoredRestart -->

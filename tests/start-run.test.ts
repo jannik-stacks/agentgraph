@@ -99,3 +99,17 @@ it('records the listed tracker plugin as the subject of a proposed run', async (
   );
   expect(started?.subject).toEqual({ plugin: 'my-folder', id: '1' });
 });
+
+it('leaves no accepted run when saving its input fails', async () => {
+  const dir = tmp('start-before-save');
+  const failure = new StoreError({ path: run.id, cause: new Error('input save failed') });
+  const result = await Effect.runPromise(
+    Effect.result(startRun(run, Effect.succeed, false, Effect.fail(failure))).pipe(Effect.provide(fileStore(dir)))
+  );
+  expect(result).toMatchObject({ failure: { message: expect.stringContaining('input save failed') } });
+  expect(
+    await Effect.runPromise(
+      Effect.flatMap(Store, store => store.getRecord(run.id)).pipe(Effect.provide(fileStore(dir)))
+    )
+  ).toBeUndefined();
+});

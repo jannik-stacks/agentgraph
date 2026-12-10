@@ -59,6 +59,7 @@ import {
   readIssueStatus,
   writeWantedLabels,
   writeIssueStatus,
+  runThreadNotices,
 } from './status.ts';
 import { takeOutcomeDrafts, makeOutcomeTools, readTrackerKey, TrackerKey } from './outcomes.ts';
 import {
@@ -1657,6 +1658,7 @@ const openStatus = (i: AppHost, dir?: string): StatusTracker => {
     find: reads.find,
     setStatus: (n, payload) => writes.setStatus(payload, makeIssueTarget(n)),
     setHeader: (n, payload) => writes.setHeader(payload, makeIssueTarget(n)),
+    findWrite: (n, proposal, operation) => writes.findWrite({ proposal }, { ...makeIssueTarget(n), operation }),
     write: (n, proposal, link) =>
       Effect.gen(function* () {
         const at = { ...makeIssueTarget(n), operation: link.operation };
@@ -1761,7 +1763,9 @@ export const github = ({
                         discoveryDelay = Math.min(discoveryDelay * 2, 15 * 60_000);
                       });
                 const events = await pickHeld(dir, [...(pending ?? []), ...found], files.dir);
-                await takeStartEvents(starts, events, { dir, since });
+                const targetDir = makePluginFiles(i.data, 'github').dir;
+                await takeStartEvents(starts, events, { dir, since, targetDir });
+                await runThreadNotices(targetDir, i.name, openStatus(i), call);
                 if (pending) discoveryAt = Infinity;
               } finally {
                 await writeWantedLabels(dir, openStatus(i));

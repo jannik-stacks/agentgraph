@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { type StatusTracker, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import { type StatusTracker, runThreadNotices, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
+import {
+  readThreadLedger,
+  takeThreadDelivery,
+  writeThreadAttempt,
+  writeThreadRejected,
+  writeThreadTargets,
+} from '../src/plugins/thread-ledger.ts';
 import { makePluginFiles } from '../src/plugin.ts';
 import { engine, type RunView } from '../src/requests.ts';
 import { loginRejected } from '../src/schemas.ts';
@@ -44,15 +51,155 @@ const fake = (runs: () => View[], more: Partial<StatusTracker> = {}, calls: unkn
     if (request === engine.listCalls) return calls;
     return { at: '' };
   }) as never;
-  const write = (run: View) =>
-    writeIssueStatus(
-      { run },
-      { plugin: 'folder', call, log: () => {}, open: () => tracker, files: { dir }, settings: {} }
-    );
+  const write = (run: View, plugin = 'folder') =>
+    writeIssueStatus({ run }, { plugin, call, log: () => {}, open: () => tracker, files: { dir }, settings: {} });
   return { sent, write, dir, tracker };
 };
 
 describe('writeIssueStatus', () => {
+  it('writes status only through the saved source and excludes a same-number foreign run', async () => {
+    const saved = view('saved', {
+      subject: { plugin: 'github', id: '7' },
+      status: 'waiting',
+    });
+    const foreign = view('foreign', { status: 'running' });
+    const other = fake(() => [saved, foreign]);
+    const owner = fake(() => [saved, foreign]);
+    await other.write(saved);
+    await owner.write(saved, 'github');
+    expect(other.sent).toEqual([]);
+    expect(owner.sent).toContainEqual(['status', 'needs-answer']);
+    expect(owner.sent).toContainEqual(['header', 7, ['saved']]);
+  });
+  it.each([true, false])(
+    'delivers source notices after capture while another hook remains pending (reply present: %s)',
+    async present => {
+      const ended = view('pending-status', {
+        status: 'stopped',
+        ended: '2026-10-16T00:00:04.000Z',
+        pendingStatus: true,
+        ...(present && { replyTo: [{ issue: 8, id: 'remark' }] }),
+      });
+      const state = fake(() => [ended]);
+      await writeReplyTarget(state.dir, { issue: 8, comment: { id: 'remark', under: 'line' } });
+      await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'remark', under: 'line' }]);
+      await runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+      expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(0);
+      await state.write(ended);
+      await runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+      expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    }
+  );
+  it('keeps an accepted thread when a later move carrying the same comment is refused', async () => {
+    const ended = view('two-moves', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'first' }]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'second' }]);
+    await writeThreadRejected(state.dir, ended.id, 'second');
+    const call = (async (request: unknown) =>
+      request === engine.listCalls ? [{ id: 'first', source: { origin: 'folder' } }] : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    expect((await readThreadLedger(state.dir, ended.id)).targets).toHaveLength(2);
+  });
+  it.each([true, false])('notices a change-request thread only if its move was accepted: %s', async accepted => {
+    const ended = view('move-run', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'move-key' }]);
+    if (!accepted) await writeThreadRejected(state.dir, ended.id, 'move-key');
+    const call = (async (request: unknown) =>
+      request === engine.listCalls
+        ? accepted
+          ? [{ id: 'move-key', source: { origin: 'folder' } }]
+          : []
+        : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(accepted ? 1 : 0);
+  });
+  it('keeps an unresolved move candidate until its call receipt is visible', async () => {
+    const ended = view('pending-move', { status: 'stopped' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'line', under: 'line', trigger: 'move-key' }]);
+    let origin: string | undefined;
+    const call = (async (request: unknown) =>
+      request === engine.listCalls
+        ? origin
+          ? [{ id: 'move-key', source: { origin } }]
+          : []
+        : { run: ended }) as never;
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect((await readThreadLedger(state.dir, ended.id)).done).toBeUndefined();
+    origin = 'other';
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect((await readThreadLedger(state.dir, ended.id)).done).toBeUndefined();
+    origin = 'folder';
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('continues other source queues when a saved target is unavailable', async () => {
+    const ended = view('good-run', { status: 'done' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, 'bad-run', [{ issue: 8, id: 'bad', under: null }]);
+    await writeThreadTargets(state.dir, 'good-run', [{ issue: 8, id: 'good', under: 'line' }]);
+    const call = (async (_request: unknown, input: { id: string }) => ({ run: { ...ended, id: input.id } })) as never;
+    await expect(runThreadNotices(state.dir, 'app', state.tracker, call)).rejects.toThrow('target is missing');
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('waits for an in-flight reply before deciding a thread was skipped', async () => {
+    const ended = view('locked-run', { status: 'done' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'one', under: 'line' }]);
+    const release = await takeThreadDelivery(state.dir, ended.id);
+    const polling = runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(state.sent).toEqual([]);
+    release();
+    await polling;
+    expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('keeps same-named runs in separate source data directories', async () => {
+    const ended = view('same-run', { status: 'done' });
+    const left = fake(() => [ended]);
+    const right = fake(() => [ended]);
+    await writeThreadTargets(left.dir, ended.id, [{ issue: 8, id: 'one', under: 'left' }]);
+    await writeThreadTargets(right.dir, ended.id, [{ issue: 8, id: 'two', under: 'right' }]);
+    const call = (async () => ({ run: ended })) as never;
+    await runThreadNotices(left.dir, 'left', left.tracker, call);
+    await runThreadNotices(right.dir, 'right', right.tracker, call);
+    expect(left.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+    expect(right.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('replays a source-owned terminal queue after the notice lands without its receipt', async () => {
+    const ended = view('private-run', { status: 'done' });
+    const posts = new Map<string, unknown>();
+    let crash = true;
+    const state = fake(() => [ended], {
+      findWrite: (_, __, operation) =>
+        Effect.succeed(operation === 'answer-op' ? { proposal: { kind: 'comment' }, ok: true } : undefined),
+      write: (_, proposal, link) =>
+        Effect.gen(function* () {
+          posts.set(link.operation, proposal);
+          if (crash) {
+            crash = false;
+            return yield* Effect.fail(new TrackerError({ message: 'lost receipt' }));
+          }
+          return undefined;
+        }),
+    });
+    await writeThreadTargets(state.dir, ended.id, [
+      { issue: 8, id: 'one', under: 'r1' },
+      { issue: 8, id: 'two', under: 'r1' },
+      { issue: 8, id: 'three', under: 'r2' },
+    ]);
+    await writeThreadAttempt(state.dir, ended.id, { issue: 8, under: 'r1', operation: 'answer-op' });
+    const call = (async () => ({ run: ended })) as never;
+    await expect(runThreadNotices(state.dir, 'app', state.tracker, call)).rejects.toThrow('lost receipt');
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    await runThreadNotices(state.dir, 'app', state.tracker, call);
+    expect([...posts.values()]).toEqual([
+      { kind: 'comment', under: 'r2', body: 'This run ended without answering this thread.' },
+    ]);
+  });
   it.each(['done', 'stopped'] as const)(
     'notices skipped threads once after %s, including a lost receipt',
     async status => {
@@ -66,7 +213,7 @@ describe('writeIssueStatus', () => {
       });
       const posts = new Map<string, unknown>();
       let failed = false;
-      const { write, dir } = fake(() => [ended], {
+      const { write, dir, tracker } = fake(() => [ended], {
         write: (_, proposal, link) =>
           Effect.gen(function* () {
             if (!posts.has(link.operation)) posts.set(link.operation, proposal);
@@ -80,8 +227,11 @@ describe('writeIssueStatus', () => {
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'answered', under: 'r1' } });
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'same-thread', under: 'r1' } });
       await writeReplyTarget(dir, { issue: 8, comment: { id: 'skipped', under: 'r2' } });
-      await expect(write(ended)).rejects.toThrow('receipt lost');
       await write(ended);
+      const { pendingReplies: _migrated, ...settled } = ended;
+      const call = (async () => ({ run: settled })) as never;
+      await expect(runThreadNotices(dir, 'app', tracker, call)).rejects.toThrow('receipt lost');
+      await runThreadNotices(dir, 'app', tracker, call);
       expect([...posts.values()]).toEqual([
         { kind: 'comment', under: 'r2', body: expect.stringContaining('without answering this thread') },
       ]);

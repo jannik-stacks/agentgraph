@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { formatEventKey, PositiveInt, readIssueNumber } from './event.ts';
+import { PositiveInt, readIssueNumber } from './event.ts';
 import { findBranchPull, type Issue } from './plugins/events.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
@@ -191,17 +191,8 @@ export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
 export const isQuiet = (w: Workflow) => w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
-const clearReplyTargets = <R extends RunRecord>(run: R): R =>
+export const removeReplyTargets = <R extends RunRecord>(run: R): R =>
   run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
-
-export const makePendingReplies = <R extends RunRecord>(run: R, answered: readonly string[]): R => {
-  const pending = [...(run.pendingReplies ?? []), ...(run.replyTo ?? [])]
-    .filter((s, i, all) => s.id !== undefined && all.findIndex(t => t.issue === s.issue && t.id === s.id) === i)
-    .map(s => ({ ...s, ...(s.id && answered.includes(formatEventKey(s.issue, s.id)) && { answered: true as const }) }));
-  return pending.length ? { ...clearReplyTargets(run), pendingReplies: pending } : clearReplyTargets(run);
-};
-
-export const removeReplyTargets = <R extends RunRecord>(run: R): R => makePendingReplies(run, []);
 
 const fresh = ({
   feedback: _feedback,

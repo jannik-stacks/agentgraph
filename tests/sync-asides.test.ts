@@ -171,6 +171,40 @@ describe('syncIssue', () => {
     ]);
   });
 
+  it('notices a skipped review thread after accepting a change request and stopping', async () => {
+    const where = world();
+    git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');
+    for (const [id, at] of [
+      ['r1', '2026-10-16T00:00:03.000Z'],
+      ['r2', '2026-10-16T00:00:04.000Z'],
+    ] as const) {
+      const note = comment(8, 'morgan', true, id, at);
+      say(where, { ...note, comment: { ...note.comment!, id, path: `${id}.ts`, line: 1 } });
+    }
+    say(where, {
+      issue: 8,
+      kind: 'changes_requested',
+      actor: 'morgan',
+      trusted: true,
+      at: '2026-10-16T00:00:05.000Z',
+      comment: { id: 'review', author: 'morgan', body: 'see notes', at: '2026-10-16T00:00:05.000Z' },
+    });
+    const { run } = services(where, [
+      [start('a'), wrote('hello.txt', 'hi\n'), reply(push, { kind: 'comment', body: 'Fixed.', under: 'r1' })],
+    ]);
+    await run(waiting(where));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await run(runInstruction(merging, makeCliCall('stop', { issue: 7, run: 'run-7' }), true));
+    await syncWithStarts(where, run, merging, { issue: 7 });
+    await takeStarts(where, run, merging);
+    const comments = (await run(readSubject(8))).events.flatMap(event => event.comment ?? []);
+    const replies = comments.filter(c => c.author === 'agentgraph[bot]').map(c => [c.body, c.under]);
+    expect(replies).toEqual([
+      ['Fixed.', 'r1'],
+      ['This run stopped without answering this thread.', 'r2'],
+    ]);
+  });
+
   it('sends a run parked at merge with its rounds spent back on a new change request', async () => {
     const where = world();
     git(join(where.root, 'seed'), 'push', '-q', where.origin, 'main:agentgraph/7');

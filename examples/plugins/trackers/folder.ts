@@ -37,6 +37,7 @@ import {
   writeWantedLabels,
   readIssueStatus,
   writeIssueStatus,
+  runThreadNotices,
 } from '../../../src/plugins/status.ts';
 import { closedTrigger } from '../../../src/plugins/closed.ts';
 import {
@@ -112,6 +113,7 @@ const openStatus = ({ tracker }: { tracker?: RequestHost['tracker'] }): StatusTr
     find: folder.find,
     setStatus: (n, payload) => folder.setStatus(payload, on(n)),
     setHeader: (n, payload) => folder.setHeader(payload, on(n)),
+    findWrite: (n, proposal, operation) => folder.findWrite({ proposal }, { ...on(n), operation }),
     write: (n, proposal, link) =>
       Effect.gen(function* () {
         const at = { ...on(n), operation: link.operation };
@@ -194,7 +196,9 @@ export const folder = (wrap: WrapWrite = (_, __, send) => send) =>
             const found = await Effect.runPromise(folder.events(since));
             const events = await pickReadyEvents(dir, found, { debounceMs: first ? -Infinity : 1000 });
             first = false;
-            await takeStartEvents(starts, events, { dir, since });
+            const targetDir = makePluginFiles(i.data, 'folder').dir;
+            await takeStartEvents(starts, events, { dir, since, targetDir });
+            await runThreadNotices(targetDir, i.name, openStatus(i)!, call);
           };
           const watch = (poke: () => void) => watchEdits(tracker.dir, poke);
           const from = async () =>

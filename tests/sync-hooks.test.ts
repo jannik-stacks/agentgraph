@@ -9,11 +9,12 @@ import { Sandbox } from '../src/sandbox.ts';
 import { makeCliCall, reply, start } from './fixtures.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
-import { world, services, say, comment, makeTestEvent, readTrace, syncWithStarts } from './world.ts';
+import { world, services, say, comment, makeTestEvent, readTrace, syncWithStarts, takeStarts } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 import { writeReplyTarget } from '../src/plugins/replies.ts';
 import { writeRun } from '../src/run/settle.ts';
 import { readSubject } from '../src/subjects.ts';
+import { writeThreadTargets } from '../src/plugins/thread-ledger.ts';
 
 const ask = (text: string, at: string) =>
   runInstruction(merging, makeCliCall('answer', { issue: 7, run: 'run-7', at, input: { text } }), true);
@@ -32,6 +33,25 @@ const open = () => {
 };
 
 describe('syncIssue on the on: map of a workflow', () => {
+  it('replays a source-owned terminal notice without an engine reply obligation', async () => {
+    const where = open();
+    writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Pull\nstate: open\nauthor: morgan\n---\n\nReview.\n');
+    const note = comment(8, 'morgan', false, 'Please fix', at(3));
+    say(where, { ...note, comment: { ...note.comment!, id: 'line', path: 'a.ts', line: 1 } });
+    const { run } = services(where, []);
+    await run(waiting(where));
+    const current = (await run(Effect.flatMap(Store, store => store.get('run-7'))))!;
+    await run(Effect.flatMap(Store, store => store.put({ ...current, status: 'stopped', ended: at(4) })));
+    await writeThreadTargets(join(where.data, 'plugins', 'folder'), 'run-7', [{ issue: 8, id: 'line', under: 'line' }]);
+    await takeStarts(where, run, merging);
+    const issue = await run(readSubject(8));
+    expect(
+      issue.events.flatMap(event =>
+        event.comment?.body.includes('without answering this thread') ? [event.comment.under] : []
+      )
+    ).toEqual(['line']);
+    expect((await run(Effect.flatMap(Store, store => store.get('run-7'))))?.pendingReplies).toBeUndefined();
+  });
   it('posts one skipped-thread notice when a run stops', async () => {
     const where = open();
     writeIssueAt(issuePath(where.tracker, 8), '---\ntitle: Pull\nstate: open\nauthor: morgan\n---\n\nReview.\n');
@@ -45,7 +65,7 @@ describe('syncIssue on the on: map of a workflow', () => {
     });
     const current = (await run(Effect.flatMap(Store, store => store.get('run-7'))))!;
     await run(writeRun(merging, { ...current, replyTo: [{ issue: 8, id: 'remark' }], status: 'stopped' }));
-    await run(syncIssue(merging, { issue: 7 }));
+    await syncWithStarts(where, run, merging, { issue: 7 });
     const issue = await run(readSubject(8));
     expect(
       issue.events.flatMap(event =>

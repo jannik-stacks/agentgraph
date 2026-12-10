@@ -95,10 +95,14 @@ describe('drive', () => {
     const first = services(where, []);
     await first.run(Effect.flatMap(Store, store => store.put(initial)));
     const ended = await first.run(writeRun(hooked, { ...initial, status: 'done' }));
-    expect(ended.pendingReplies).toEqual([{ issue: 8, id: 'r1' }]);
+    expect([ended.pendingStatus, ended.replyTo, ended.pendingReplies]).toEqual([
+      true,
+      [{ issue: 8, id: 'r1' }],
+      undefined,
+    ]);
     const restarted = services(where, []);
     await restarted.run(runUnaskedStatusHooks(hooked, [ended]));
-    expect((await restarted.run(Effect.flatMap(Store, store => store.get(ended.id))))?.pendingReplies).toBeUndefined();
+    expect((await restarted.run(Effect.flatMap(Store, store => store.get(ended.id))))?.pendingStatus).toBeUndefined();
     expect(attempts).toBe(2);
   });
   beforeAll(() => fakeDocker().restore);

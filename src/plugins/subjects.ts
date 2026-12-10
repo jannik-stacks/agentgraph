@@ -23,6 +23,7 @@ import { type ReadSubjectView } from './subjects/requests.ts';
 import { pickCallOwner } from './place/owner.ts';
 import { pickStart } from './start/label.ts';
 import { readReplyTarget } from './replies.ts';
+import { takeThreadDelivery, writeThreadAttempt } from './thread-ledger.ts';
 import type { PushReceipt } from '../record.ts';
 import { formatParagraphs } from '../workflow.ts';
 import { formatSubjectContext } from './context.ts';
@@ -207,7 +208,9 @@ const settleWrites =
       if (Result.isFailure(decoded)) return { applied: [], start: [], error: decoded.failure };
       const all = writes.map((w, i) => ({ ...w, proposal: decoded.success[i]! }));
       const applied: Applied[] = [];
-      const post = (items: readonly (Pick<(typeof all)[number], 'operation' | 'on'> & { proposal: Proposal })[]) =>
+      const post = (
+        items: readonly (Pick<(typeof all)[number], 'operation' | 'on' | 'answers'> & { proposal: Proposal })[]
+      ) =>
         Effect.gen(function* () {
           const n = Number(host.subject.id);
           const placed = items.map(({ proposal: p, on }): [number, Proposal] => {
@@ -217,25 +220,51 @@ const settleWrites =
           });
           for (const [i, [issue, p]] of placed.entries()) {
             const { operation } = items[i]!;
-            const landed = traced.find(a => a.operation === operation);
-            if (landed) {
-              applied.push(landed);
-              continue;
-            }
-            const reason = items[i]!.on?.under === null ? 'reply target is missing' : whyUnsettled(p, pushed);
-            if (reason) {
-              applied.push({ proposal: p, ok: false, reason, issue, operation });
-              continue;
-            }
-            const proposal =
-              pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
-            const subject = makeSubject(host.subject, issue);
-            const written = yield* Effect.result(
-              write({ proposal, link: { ...link, operation } }, { ...host, subject, operation })
-            );
-            if (Result.isFailure(written)) return written.failure;
-            const { checkout: _checkout, ...done } = written.success;
-            applied.push({ ...done, issue, operation });
+            const send = Effect.gen(function* () {
+              if (p.kind === 'comment')
+                yield* Effect.tryPromise({
+                  try: () =>
+                    writeThreadAttempt(host.files.dir, link.run, {
+                      issue,
+                      operation,
+                      ...(p.under && { under: p.under }),
+                    }),
+                  catch: makeTrackerError,
+                });
+              const landed = traced.find(a => a.operation === operation);
+              if (landed) {
+                applied.push(landed);
+                return undefined;
+              }
+              const reason = items[i]!.on?.under === null ? 'reply target is missing' : whyUnsettled(p, pushed);
+              if (reason) {
+                applied.push({ proposal: p, ok: false, reason, issue, operation });
+                return undefined;
+              }
+              const proposal =
+                pushed?.ok === false && p.kind === 'comment' ? { ...p, body: `${p.body}\n\n${unpushed}` } : p;
+              const subject = makeSubject(host.subject, issue);
+              const written = yield* Effect.result(
+                write({ proposal, link: { ...link, operation } }, { ...host, subject, operation })
+              );
+              if (Result.isFailure(written)) return written.failure;
+              const { checkout: _checkout, ...done } = written.success;
+              applied.push({ ...done, issue, operation });
+              return undefined;
+            });
+            const guarded =
+              p.kind === 'comment'
+                ? Effect.acquireUseRelease(
+                    Effect.tryPromise({
+                      try: () => takeThreadDelivery(host.files.dir, link.run),
+                      catch: makeTrackerError,
+                    }),
+                    () => send,
+                    release => Effect.sync(release)
+                  )
+                : send;
+            const failure = yield* guarded;
+            if (failure) return failure;
           }
           return undefined;
         });
@@ -271,6 +300,7 @@ const settleWrites =
       const formatLink = (a: Applied) => `#${a.proposal.kind === 'issue' ? a.id : a.issue}`;
       const folded = replies.map(({ answers, operation, on }) => ({
         operation,
+        ...(answers && { answers }),
         ...(on && { on }),
         proposal: {
           kind: 'comment' as const,

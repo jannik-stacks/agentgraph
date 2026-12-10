@@ -182,7 +182,7 @@ describe('github starts', () => {
         board: { issues: { column: 'Ready', label: 'board' } },
         retro: { closed: {} },
       };
-      const instances = [{ name: 'a', tracker: { plugin: 'github' }, repo: 'o/r', every: 60, data: 'data', on }];
+      const instances = [{ name: 'a', tracker: { plugin: 'github' }, repo: 'o/r', every: 60, data: host.data, on }];
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
       await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 4000 });
@@ -307,7 +307,7 @@ describe('github starts', () => {
         tracker: { plugin: 'github' },
         repo: 'o/r',
         every: 1 / 60_000,
-        data: 'data',
+        data: host.data,
         on: {
           issue: { issues: { label: 'go' } },
           other: { issues: { label: 'other' } },
@@ -391,7 +391,7 @@ describe('github starts', () => {
           tracker: { plugin: 'github' },
           repo: 'o/r',
           every: 1 / 60_000,
-          data: 'data',
+          data: host.data,
           on: { issue: { issues: { label: 'go' } } },
         },
       ];

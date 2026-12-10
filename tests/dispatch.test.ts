@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeDispatch } from '../src/dispatch.ts';
 import { definePlugin, engine, readPlugins, Refused } from '../src/plugin.ts';
 import { ReadSubject } from '../src/subjects.ts';
+import { ReadEvents } from '../src/plugins/requests.ts';
+import { Event } from '../src/plugins/events.ts';
 import echoPlugin, { Echo, Fail } from './fixtures/remote/echo.ts';
 import overrun from './fixtures/remote/overrun.ts';
 import { fakeCall, makeTestHookContext, tmp } from './kit.ts';
@@ -67,7 +69,71 @@ const open = async (text: string, plugins: unknown[], payload: object = {}, call
 const ask = (text: string, plugins: unknown[], payload: object = {}) =>
   open(text, plugins, payload).then(({ answer }) => answer);
 
+const makeEvent = (source: string, issue: number) => ({
+  source,
+  id: `${source}-1`,
+  issue,
+  kind: 'comment' as const,
+  actor: 'ana',
+  bot: false,
+  trusted: true,
+  at: '2026-10-16T00:00:00.000Z',
+});
+
 describe('calls across plugins', () => {
+  it('composes two source discoveries behind one events owner', async () => {
+    const first = Rpc.make('example.firstEvents', { payload: { cursor: Schema.String }, success: Schema.Array(Event) });
+    const second = Rpc.make('example.secondEvents', {
+      payload: { cursor: Schema.String },
+      success: Schema.Array(Event),
+    });
+    const seen: string[] = [];
+    const left = definePlugin({
+      name: 'left',
+      handles: [first],
+      hooks: {
+        'example.firstEvents': async ({ cursor }) => (seen.push(`left:${cursor}`), [makeEvent('left', 7)]),
+      },
+    });
+    const right = definePlugin({
+      name: 'right',
+      handles: [second],
+      hooks: {
+        'example.secondEvents': async ({ cursor }) => (seen.push(`right:${cursor}`), [makeEvent('right', 7)]),
+      },
+    });
+    const owner = definePlugin({
+      name: 'discovery',
+      handles: [ReadEvents],
+      hooks: {
+        'subjects.events': async ({ cursor }, { call }) => {
+          seen.push('owner');
+          return [...(await call(first, { cursor })), ...(await call(second, { cursor }))];
+        },
+      },
+    });
+    const registry = await readPlugins([left, right, owner]);
+    const answer = await registry.openRequests('engine', { data, env: {} }).call(ReadEvents, { cursor: 'c1' });
+    expect(answer.map(event => [event.source, event.id])).toEqual([
+      ['left', 'left-1'],
+      ['right', 'right-1'],
+    ]);
+    expect(seen).toEqual(['owner', 'left:c1', 'right:c1']);
+    await expect(
+      readPlugins([
+        left,
+        right,
+        owner,
+        definePlugin({
+          name: 'duplicate',
+          handles: [ReadEvents],
+          hooks: {
+            'subjects.events': async () => [],
+          },
+        }),
+      ])
+    ).rejects.toThrow('subjects.events takes one handler, but plugin discovery and plugin duplicate both handle it');
+  });
   it('runs the handler of another plugin in the engine with its own keys, files and the bound subject', async () => {
     const answer = (await ask('hi', [asker, looker()], { subject: '9' })) as { text: string };
     const first = JSON.parse(answer.text);

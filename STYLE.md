@@ -242,8 +242,8 @@ one without that check.
   workspace requirements as capabilities, replacing their current checkout-only refusal.
   <!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
 
-- **Terminal reply recovery adds 48 engine lines and two tracker-word lines:**
-  The engine saves pending reply targets before notifying the source and retries delivery until acknowledged.
+- **Terminal reply recovery adds 27 engine lines:**
+  The engine retries generic terminal status while the source owns reply targets and delivery receipts.
   Follow up by sharing the saved notification boundary with other terminal publications.
   <!-- code: src/run/live.ts#runStatusHooks src/run/settle.ts#writeRun -->
 
@@ -258,9 +258,16 @@ one without that check.
   The existing calls lock accepts restart intent while the driver owns the run lock. Driver acknowledgement leaves
   that call pending until the existing keyed child start succeeds. The parent lock is released before child work runs;
   a scheduler wake covers acceptance racing with driver exit. No new operation store or run field is introduced.
-  Follow up by sharing the repeated busy-lock result handling across generic commands and profiling the existing
-  pending-call trace reads before choosing a narrower cursor.
+  The generic command driver shares one busy-lock result check across starts, restarts and other commands.
+  Follow up by profiling the existing pending-call trace reads before choosing a narrower cursor.
   <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive -->
+
+- **Verified restart input adds 35 engine lines:**
+  Source-free starts retain their existing private setup file and verify its input hash before restart. The creation
+  primitive accepts one before-save effect under its existing run lock, so input persistence precedes the first record
+  and an ID collision cannot overwrite an accepted setup. Source-bound setup cleanup stays unchanged.
+  Follow up by sharing accepted-input reads with the remaining prompt builders as those consumers move to generic runs.
+  <!-- code: src/store.ts#startRun src/run/start.ts#readRunInput src/run/start.ts#startPendingRun src/run/restart.ts#runStoredRestart -->
 
 ## Commits
 

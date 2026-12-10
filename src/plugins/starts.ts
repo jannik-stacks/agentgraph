@@ -15,6 +15,7 @@ import { unmarkedNote } from './context.ts';
 import { IssueTrigger } from './defaults.ts';
 import { takeEachOnce } from './poll.ts';
 import { readReplyTarget, removeReplyTarget, writeReplyTarget } from './replies.ts';
+import { readThreadLedger, writeThreadRejected, writeThreadTargets } from './thread-ledger.ts';
 
 export const settledLookbackMs = 86_400_000;
 
@@ -51,6 +52,7 @@ type Starts = Pick<RequestContext<unknown>, 'call' | 'log'> & {
   read: (issue: number) => Promise<Issue>;
   self: () => Promise<string>;
   command?: (m: Event) => Promise<boolean | undefined>;
+  targetDir?: string;
 };
 
 const usualMoves: Partial<Record<Event['kind'], Move>> = {
@@ -71,7 +73,11 @@ const isLineNote = (l: Event, m: Event, since: string) =>
 
 type Offered = Event & { notes?: readonly Event[] };
 
-const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offered, events: readonly Event[]) => {
+const takeMove = async (
+  { call, log, instance: i, write, read, targetDir }: Starts,
+  m: Offered,
+  events: readonly Event[]
+) => {
   const all = (await call(engine.listRuns, { instance: i.name }))
     .filter(isOnSubject)
     .filter(run => run.subject.plugin === i.tracker?.plugin);
@@ -86,12 +92,37 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
   let taken = true;
   for (const r of runs) {
     const since = r.started;
-    if (isRunDone(r) || m.at < since || merged.includes(r.branch)) continue;
+    if (isRunDone(r)) {
+      if (targetDir && (await readThreadLedger(targetDir, r.id)).targets.some(t => t.trigger === formatKey(m)))
+        await writeThreadRejected(targetDir, r.id, formatKey(m));
+      continue;
+    }
+    if (m.at < since || merged.includes(r.branch)) continue;
     const set = m.bot ? undefined : (i.on[r.workflow]?.[m.kind] as Move | undefined);
     const move = m.kind === 'closed' ? 'stop' : m.kind === 'label' ? 'pass' : (set ?? usualMoves[m.kind]!);
     const notes = (m.notes ?? []).filter(l => l.at > since);
     const why = [m.comment?.body.trim() || m.kind.replace('_', ' '), ...notes.map(formatLineNote)].join('\n');
     const id = { id: r.id, instance: i.name, reply: m.issue, at: m.at, actor: m.actor, key: formatKey(m) };
+    if (notes.length && targetDir && move !== 'none') {
+      for (const note of notes) await writeReplyTarget(targetDir, note);
+      await writeThreadTargets(
+        targetDir,
+        r.id,
+        notes.flatMap(note =>
+          note.comment
+            ? [
+                {
+                  issue: note.issue,
+                  id: note.comment.id,
+                  under: note.comment.under ?? note.comment.id,
+                  at: note.at,
+                  trigger: id.key,
+                },
+              ]
+            : []
+        )
+      );
+    }
     const moved = await (
       move === 'none'
         ? Promise.resolve(undefined)
@@ -100,9 +131,10 @@ const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offe
           : move === 'answer'
             ? call(engine.tellRun, { ...id, text: why })
             : call(engine.moveRun, { ...id, move, ...(move === 'back' && { why }) })
-    ).catch((e: unknown) => {
+    ).catch(async (e: unknown) => {
       if (!(e instanceof Refused)) throw e;
       taken = false;
+      if (targetDir && notes.length) await writeThreadRejected(targetDir, r.id, id.key);
     });
     if (moved && m.kind === 'label')
       await write(m.issue, { kind: 'react' })
@@ -243,7 +275,7 @@ const isOffered = (m: Event) =>
 export const takeStartEvents = (
   starts: Starts,
   events: readonly Event[],
-  { dir, since }: { dir: string; since: string }
+  { dir, since, targetDir = dirname(dir) }: { dir: string; since: string; targetDir?: string }
 ) =>
   takeEachOnce(
     join(dir, 'starts'),
@@ -286,7 +318,15 @@ export const takeStartEvents = (
       },
       take: async m => {
         await writeReplyTarget(dirname(dir), m);
-        return takeEvent(starts, m, events);
+        if (targetDir !== dirname(dir)) await writeReplyTarget(targetDir, m);
+        const taken = await takeEvent({ ...starts, targetDir }, m, events);
+        if (typeof taken === 'string' && m.comment) {
+          const target = await readReplyTarget(targetDir, m.issue, m.comment.id);
+          await writeThreadTargets(targetDir, taken, [
+            { issue: m.issue, id: m.comment.id, at: m.comment.at ?? m.at, ...target },
+          ]);
+        }
+        return taken;
       },
     }
   ).then(() => startOnClose(starts.call, starts.instance, events, { dir, since, self: starts.self }));

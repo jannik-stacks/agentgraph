@@ -99,10 +99,22 @@ const useStartSetup = <A>(dir: string, use: (path: string) => A) =>
 
 const readStartSetup = (dir: string) => useStartSetup(dir, path => parseJson(StartSetup, readRecordSync(path), path));
 
+export const readRunInput = (run: Pick<RunRecord, 'id' | 'startHash'>) =>
+  Effect.gen(function* () {
+    if (!run.startHash) return yield* new TrackerError({ message: `run ${run.id} has no verified saved start input` });
+    const setup = yield* Effect.flatMap(Store, store => readStartSetup(store.getRunDir(run.id))).pipe(
+      Effect.mapError(() => new TrackerError({ message: `run ${run.id} has no readable saved start input` }))
+    );
+    if (getStartHash(setup) !== run.startHash)
+      return yield* new TrackerError({ message: `run ${run.id} saved start input does not match its accepted hash` });
+    return { input: setup.input ?? setup.call?.input ?? {}, files: setup.files ?? {} };
+  });
+
 const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(r.id);
-    const { files = {}, inputs, call } = yield* readStartSetup(runDir);
+    const setup = yield* readStartSetup(runDir);
+    const { files = {}, inputs, call } = setup;
     yield* Effect.forEach(Object.entries(files), ([path, body]) =>
       Effect.tryPromise({
         try: () => writeFileUnder(join(runDir, 'files'), path, body),
@@ -112,17 +124,31 @@ const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
     if (inputs) yield* writeReceivedEvents(r, [], r.started);
     const ready = { ...r };
     delete ready.pendingStart;
-    if (ready.startKey && !ready.startHash)
-      ready.startHash = getStartHash({ files, ...(inputs && { inputs }), ...(call && { call }) });
+    if ((!ready.subject || ready.startKey) && !ready.startHash) ready.startHash = getStartHash(setup);
     yield* runStatusHooks(graph, ready);
     if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
     return ready;
   });
 
-export const startPendingRun = <R extends RunRecord>(graph: Graph, run: R, resume = true) =>
+export const startPendingRun = <R extends RunRecord>(
+  graph: Graph,
+  run: R,
+  resume = true,
+  setup?: typeof StartSetup.Type
+) =>
   Effect.tap(
-    startRun(run, r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)), resume),
-    ready => (ready ? Effect.flatMap(Store, s => useStartSetup(s.getRunDir(run.id), rmSync)) : Effect.void)
+    startRun(
+      run,
+      r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)),
+      resume,
+      setup === undefined
+        ? Effect.void
+        : Effect.flatMap(Store, store =>
+            useStartSetup(store.getRunDir(run.id), path => writeFileAtomic(path, setup, { mode: 0o600 }))
+          )
+    ),
+    ready =>
+      ready?.subject ? Effect.flatMap(Store, store => useStartSetup(store.getRunDir(run.id), rmSync)) : Effect.void
   );
 
 export const startRecordRun = (
@@ -183,17 +209,17 @@ export const startRecordRun = (
         { ...start, ...seed, id: seed.id ?? (subject ? `${start.id}-${getSha(subject.plugin, 12)}` : start.id) },
         step
       );
-      yield* useStartSetup(store.getRunDir(begun.id), path => writeFileAtomic(path, setup));
       const run = yield* startPendingRun(
         graph,
         {
           ...begun,
           ...seed,
-          ...(seed.startKey && { startHash: getStartHash(setup) }),
+          ...((!subject || seed.startKey) && { startHash: getStartHash(setup) }),
           definition: graph.definition,
           pendingStart: true,
         },
-        false
+        false,
+        setup
       );
       if (run) return run;
       yield* Effect.sleep('1 millis');
