@@ -505,7 +505,24 @@ export const makeGithub = (
   projectToken = readProjectToken
 ) => {
   const { trust, studio, fork } = options;
-  const request = requester(options.fetch);
+  const send = requester(options.fetch);
+  const [owner, name] = app.repo.split('/');
+  const upstream = `/repos/${app.repo}`.toLowerCase();
+  const guard =
+    (mutations: boolean): typeof send =>
+    (method, path, auth, body, version) => {
+      const target = (path.startsWith(api) ? path.slice(api.length) : path).toLowerCase();
+      const writesUpstream =
+        method !== 'GET' &&
+        (target === upstream || target.startsWith(`${upstream}/`) || target.startsWith(`${upstream}?`));
+      const mutates =
+        !mutations && target === '/graphql' && /\bmutation\b/.test(String((body as { query?: string })?.query));
+      return fork && (writesUpstream || mutates)
+        ? Effect.fail(new TrackerError({ message: `${app.repo} is read only in fork mode: ${method} ${path}` }))
+        : send(method, path, auth, body, version);
+    };
+  const request = guard(false);
+  const forkRequest = guard(true);
   const search = requester(options.fetch);
   const token = options.token ?? appToken(app, request);
   const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
@@ -522,13 +539,12 @@ export const makeGithub = (
       ),
       Effect.map(({ data }) => data.data!)
     );
-  const [owner, name] = app.repo.split('/');
   const heads = fork?.repo ?? app.repo;
-  const [headOwner, headName] = heads.split('/');
+  const [headOwner] = heads.split('/');
   const ghAs =
-    (as: AppToken) =>
+    (as: AppToken, via = request) =>
     <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
-      authed(as, scope, t => request<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
+      authed(as, scope, t => via<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
   let operator: string | undefined;
   const readOperator = Effect.suspend(() =>
     !fork || operator !== undefined
@@ -602,7 +618,7 @@ export const makeGithub = (
     );
 
     const gh = ghAs(token);
-    const ghHead = ghAs(fork?.token ?? token);
+    const ghHead = ghAs(fork?.token ?? token, forkRequest);
     const gitData = <T>(method: string, path: string, body?: unknown) =>
       ghHead<T>(method, `${headRepo}/git/${path}`, body, method === 'GET' ? 'read' : 'push');
 
@@ -1303,22 +1319,27 @@ export const makeGithub = (
             const note = left.length
               ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
               : '';
-            const head = fork ? { head: `${headOwner}:${p.branch}`, head_repo: headName } : { head: p.branch };
-            const body = { title: p.title, ...head, base: p.base, body: p.body + note };
-            const made = yield* gh<Made>('POST', `${repo}/pulls`, body, 'pull_request').pipe(
+            const body = {
+              title: p.title,
+              head: p.branch,
+              base: p.base,
+              body: p.body + note,
+              ...(fork && { draft: true }),
+            };
+            const made = yield* ghHead<Made>('POST', `${headRepo}/pulls`, body, 'pull_request').pipe(
               Effect.catchIf(
                 e => e.status === 422,
                 e =>
                   Effect.flatMap(
-                    gh<(Made & { body?: string | null })[]>(
+                    ghHead<(Made & { body?: string | null })[]>(
                       'GET',
-                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${headOwner}:${p.branch}` })}`
+                      `${headRepo}/pulls?${new URLSearchParams({ state: 'open', head: `${headOwner}:${p.branch}` })}`
                     ),
                     ([open]) =>
                       open
-                        ? gh<Made>(
+                        ? ghHead<Made>(
                             'PATCH',
-                            `${repo}/pulls/${open.number}`,
+                            `${headRepo}/pulls/${open.number}`,
                             {
                               title: p.title,
                               base: p.base,
@@ -1330,9 +1351,10 @@ export const makeGithub = (
                   )
               )
             );
-            yield* stack(made.number, p.base).pipe(
-              Effect.catch(e => Effect.logWarning(`stack for #${made.number}`, e))
-            );
+            if (!fork)
+              yield* stack(made.number, p.base).pipe(
+                Effect.catch(e => Effect.logWarning(`stack for #${made.number}`, e))
+              );
             return { url: made.html_url };
           });
         case 'merge':
@@ -1464,9 +1486,11 @@ export const makeGithub = (
       issue,
       readEvents,
       readStarts,
-      restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
-        listed.flatMap(i => readSealedRuns(i, seal))
-      ),
+      restore: fork
+        ? Effect.succeed([])
+        : Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
+            listed.flatMap(i => readSealedRuns(i, seal))
+          ),
     };
     return { reads, writes };
   }
@@ -1514,6 +1538,7 @@ const ownEnv = [
   'AGENTGRAPH_APP_KEY',
   'AGENTGRAPH_APP_WEBHOOK_SECRET',
   'AGENTGRAPH_FORK',
+  'AGENTGRAPH_FORK_TOKEN',
   'AGENTGRAPH_PROJECT_TOKEN',
 ];
 const texts = new Map<string, string>();
@@ -1552,6 +1577,7 @@ const readApp = (host: AppHost) => {
     AGENTGRAPH_APP_ID: id,
     AGENTGRAPH_APP_KEY: key,
     AGENTGRAPH_FORK: forkName,
+    AGENTGRAPH_FORK_TOKEN: forkToken,
     AGENTGRAPH_PROJECT_TOKEN: user,
   } = readOwnEnv(readAppFile(host));
   if (!repo) throw new Error('the github tracker needs a repository');
@@ -1559,13 +1585,25 @@ const readApp = (host: AppHost) => {
   const fork = forkName && Redacted.value(forkName).trim();
   if (fork && !/^[\w.-]+\/[\w.-]+$/.test(fork)) throw new Error('AGENTGRAPH_FORK names a repository as owner/name');
   const app = { repo, id: Redacted.value(id), key };
-  const named = getSha(JSON.stringify([repo, fork, app.id, Redacted.value(key), user && Redacted.value(user)]));
+  const named = getSha(
+    JSON.stringify([
+      repo,
+      fork,
+      app.id,
+      Redacted.value(key),
+      user && Redacted.value(user),
+      forkToken && Redacted.value(forkToken),
+    ])
+  );
   const made =
     tokens.get(named) ??
     (fork
       ? {
           token: makeUserToken(user),
-          fork: { repo: fork, token: appToken({ ...app, repo: fork }, requester()) },
+          fork: {
+            repo: fork,
+            token: forkToken ? makeUserToken(forkToken) : appToken({ ...app, repo: fork }, requester()),
+          },
         }
       : { token: appToken(app, requester()) });
   tokens.set(named, made);
