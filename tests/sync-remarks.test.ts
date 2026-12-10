@@ -387,9 +387,9 @@ describe('a plain comment on the pull request of a run', () => {
     });
     await run(
       Effect.updateService(driveStored(bare.workflows.issue, begun, bare), Session, s => ({
-        open: (spec: Parameters<typeof s.open>[0]) => (
+        open: (spec: Parameters<typeof s.open>[0], work: Parameters<typeof s.open>[1]) => (
           say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
-          s.open(spec)
+          s.open(spec, work)
         ),
       }))
     );
@@ -518,9 +518,9 @@ describe('a plain comment on the pull request of a run', () => {
     const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
     const asking = await run(
       Effect.updateService(driveStored(flow, begun, merging), Session, s => ({
-        open: (spec: Parameters<typeof s.open>[0]) => (
+        open: (spec: Parameters<typeof s.open>[0], work: Parameters<typeof s.open>[1]) => (
           say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
-          s.open(spec)
+          s.open(spec, work)
         ),
       }))
     );

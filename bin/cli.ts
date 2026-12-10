@@ -112,7 +112,7 @@ const asPresence = (argv: string[]) => {
 export const readArgs = async (
   argv: string[],
   version: string,
-  verbs: Record<string, { args?: string; flags?: readonly string[]; what: string }> = {}
+  verbs: Record<string, { args?: string; flags?: readonly string[]; description: string }> = {}
 ) => {
   const args = asPresence(argv);
   if (typeof args === 'string') {
@@ -159,7 +159,7 @@ export const readArgs = async (
           const { rest = [], ...flags } = input as { rest?: string[] } & Record<string, string[] | undefined>;
           parsed = { verb: name, values: top as Values, rest: [...rest], flags };
         })
-    ).pipe(Command.withDescription(verb.what))
+    ).pipe(Command.withDescription(verb.description))
   );
   const run = Command.runWith(agi.pipe(Command.withSubcommands([...commands, ...added])), {
     version,

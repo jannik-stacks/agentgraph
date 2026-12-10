@@ -40,7 +40,7 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 
 ## Run count
 
-[run-count](../examples/plugins/run-count.ts) adds one page to Studio. Its `read` calls `readRuns()`, groups the runs by status and returns one `text` view with a line per status. Register it with a settings key. <!-- code: examples/plugins/run-count.ts tests/example-run-count.test.ts -->
+[run-count](../examples/plugins/run-count.ts) adds one page to Studio. Its `read` calls `ListRunRecords`, groups the runs by status and returns one `text` view with a line per status. Register it with a settings key. <!-- code: examples/plugins/run-count.ts tests/example-run-count.test.ts -->
 
 ## Open list
 

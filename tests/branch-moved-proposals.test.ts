@@ -198,8 +198,8 @@ describe('a run branch that moved', () => {
         let completed = 0;
         return {
           ...s,
-          exec: (command: SandboxCommand) =>
-            s.exec(command).pipe(
+          exec: (command: SandboxCommand, work: Parameters<typeof s.exec>[1]) =>
+            s.exec(command, work).pipe(
               Effect.tap(() =>
                 Effect.gen(function* () {
                   if (++completed === names.length) yield* Deferred.succeed(ready, undefined);

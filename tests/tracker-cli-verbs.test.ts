@@ -2,11 +2,12 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { CliHost } from '../src/plugin.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { getServed } from '../src/run/served.ts';
 
-import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
+import { verbs, writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { harnesses, reply, start, wrote, makeCliCall, makeTell, loadShippedGraph } from './fixtures.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
 
@@ -14,7 +15,96 @@ import { makeTrackerWorld as world } from './tracker-cli-fixtures.ts';
 import { type SessionEvent } from '../src/schemas.ts';
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 
+const seedPull = async (w: ReturnType<typeof world>) => {
+  await w.tracker('init', w.seed);
+  await w.tracker('issue', 'Existing');
+  await w.tracker('issue', 'Change');
+  git(w.seed, 'push', '-q', w.origin, 'HEAD:refs/heads/agentgraph/1');
+  writeIssueAt(
+    issuePath(w.dir, 2, 'pull.json'),
+    JSON.stringify({ branch: 'agentgraph/1', base: 'main', head: git(w.seed, 'rev-parse', 'HEAD') })
+  );
+  await w.tracker('comment', '2', 'baseline');
+};
+
 describe('the human verbs on a tracker folder', () => {
+  it.each([
+    ['open', ['New issue'], {}, 'Nothing was filed.'],
+    ['say', ['1', 'Hello'], { label: ['extra'] }, 'Nothing was posted.'],
+    ['say', ['2', 'Hello'], { line: ['hello.txt:1'] }, 'Nothing was posted.'],
+    ['review', ['2', 'changes', 'Revise'], {}, 'Nothing was posted.'],
+  ])('refuses %s before source writes when preparation fails', async (verb, args, flags, message) => {
+    const w = world();
+    const other = world();
+    await seedPull(w);
+    await seedPull(other);
+    const before = [await w.tracker('show', '1'), await other.tracker('show', '1')];
+    const listings = [await w.tracker('show'), await other.tracker('show')];
+    const timelines = [w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'));
+    const prepare = vi.fn(async () => {
+      throw new Error('provider unavailable');
+    });
+    const drive = vi.fn(async () => {});
+    const host: CliHost = {
+      instance: { data: w.data, dir: w.root, checkout: w.seed, owner: 'morgan' },
+      layer: trust => makeFolderLayer(w.dir, 'morgan', trust),
+      sync: async () => {},
+      prepare,
+      drive,
+      report: async () => {},
+      fail: message => {
+        throw new Error(message);
+      },
+    };
+    await expect(verbs[verb]!.run({ args, flags }, host)).rejects.toThrow('provider unavailable');
+    expect(prepare).toHaveBeenCalledWith(message);
+    expect(drive).not.toHaveBeenCalled();
+    expect([await w.tracker('show', '1'), await other.tracker('show', '1')]).toEqual(before);
+    expect([w, other].map(v => readFileSync(issuePath(v.dir, 2, 'events.jsonl'), 'utf8'))).toEqual(timelines);
+    expect([await w.tracker('show'), await other.tracker('show')]).toEqual(listings);
+  });
+
+  it.each([0, 1])('approves on the selected tracker after sync without preparing or driving', async selected => {
+    const w = world();
+    const other = world();
+    await seedPull(w);
+    await seedPull(other);
+    const target = [w, other][selected]!;
+    const untouched = [other, w][selected]!;
+    const before = readFileSync(issuePath(untouched.dir, 2, 'events.jsonl'), 'utf8');
+    const sync = vi.fn(async () => {
+      expect(readFileSync(issuePath(target.dir, 2, 'events.jsonl'), 'utf8')).not.toContain('"approved"');
+    });
+    const prepare = vi.fn(async () => {
+      throw new Error('provider unavailable');
+    });
+    const drive = vi.fn(async () => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const host: CliHost = {
+      instance: { data: target.data, dir: target.root, checkout: target.seed, owner: 'morgan' },
+      layer: trust => makeFolderLayer(target.dir, 'morgan', trust),
+      sync,
+      prepare,
+      drive,
+      report: async () => {},
+      fail: message => {
+        throw new Error(message);
+      },
+    };
+    await verbs.review!.run({ args: ['2', 'approve', 'Looks good'], flags: {} }, host);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(drive).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('approved #2');
+    const events = readFileSync(issuePath(target.dir, 2, 'events.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(events.at(-1)).toMatchObject({ kind: 'approved', comment: { body: 'Looks good' } });
+    expect(readFileSync(issuePath(untouched.dir, 2, 'events.jsonl'), 'utf8')).toBe(before);
+    log.mockRestore();
+  });
+
   it('files an issue, runs it to a pull request, sends it back from the pull request, and merges', async () => {
     const w = world();
     await w.tracker('init', w.seed);

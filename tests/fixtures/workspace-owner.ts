@@ -9,6 +9,7 @@ import { OpenWorkspace, RunCommand, engine } from '../../src/requests.ts';
 import { FindSubjects, ReadSubject, TrackerError, makeSubjectsLayer, type Subjects } from '../../src/subjects.ts';
 import { loadGraph } from '../../src/folder.ts';
 import { type Sandbox, makeSandbox } from '../../src/sandbox.ts';
+import { makeRunnerCall } from '../../src/services.ts';
 import { Store, fileStore } from '../../src/store.ts';
 import { runSteps } from '../../src/run/steps.ts';
 import { startWorkflowRun } from '../../src/run/start.ts';
@@ -55,7 +56,7 @@ const run = async (root: string, owner: string, phase: string) => {
   const sourceLayer = makeSubjectsLayer(host.tracker, (subject, operation) => registry.openRequests('engine', host, undefined, subject, operation), request => registry.handlers.has(request._tag));
   const sandbox = Layer.unwrap(Effect.map(registry.runners.process!(host), runner => makeSandbox({
     openRequests: signal => registry.openRequests('engine', host, signal),
-    run: (payload, signal) => registry.openRequests('engine', host, signal).call(RunCommand, payload), runner,
+    run: makeRunnerCall((payload: typeof RunCommand.payloadSchema.Type, signal) => registry.openRequests('engine', host, signal).call(RunCommand, payload)), runner,
   })));
   const provide = <A, E>(effect: Effect.Effect<A, E, Store | Sandbox | Subjects | Scope.Scope>) => Effect.runPromise(effect.pipe(
     Effect.scoped, Effect.provide(Layer.mergeAll(fileStore(data), sandbox, sourceLayer))));

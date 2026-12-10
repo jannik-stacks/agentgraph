@@ -62,7 +62,7 @@ const runAsideSession = (
             ...(resume && { resume }),
             ...(fork && { fork: true as const }),
           },
-          { aside, fresh, from: work.input }
+          { aside, fresh, from: work.input, work }
         ),
         r =>
           r.ended === 'stop'

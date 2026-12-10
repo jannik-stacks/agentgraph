@@ -50,16 +50,16 @@ const setup = (sessions: number, holdSweep = false) => {
   const session = Layer.effect(
     Session,
     Effect.map(Session, s => ({
-      open: (spec: SessionSpec) => {
+      open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) => {
         opened.push(spec);
         return holdSweep || opened.length === 1
           ? Stream.unwrap(
               Effect.as(
                 Effect.promise(() => held),
-                s.open(spec)
+                s.open(spec, work)
               )
             )
-          : s.open(spec);
+          : s.open(spec, work);
       },
     }))
   ).pipe(Layer.provide(replaySession([asks, asks])));
@@ -538,7 +538,8 @@ describe('loop drives', () => {
     const session = Layer.effect(
       Session,
       Effect.map(Session, s => ({
-        open: (spec: SessionSpec) => Stream.unwrap(Effect.map(slotRankRef, rank => (ranks.push(rank()), s.open(spec)))),
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
+          Stream.unwrap(Effect.map(slotRankRef, rank => (ranks.push(rank()), s.open(spec, work)))),
       }))
     ).pipe(Layer.provide(replaySession([asks])));
     const steps = [flow.steps[0]!, { ...flow.steps[0]!, name: 'second' }];

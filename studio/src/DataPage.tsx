@@ -76,6 +76,7 @@ const DayChart = ({
   kind: 'bar' | 'line';
   height: number;
 }) => {
+  if (!rows.length) return null;
   const dates = readUnique(rows, 'day');
   const series = readUnique(rows, 'series');
   const x = scaleBand().domain(dates).range([left, chartWidth]).padding(0.2);
@@ -171,32 +172,68 @@ const DayChart = ({
   );
 };
 
-const DayTable = ({ days }: { days: Days }) => (
+const readDayRows = (days: Days) => {
+  const indexed = new Map<string, { rows: Array<Days['rows'][number]>; series: Map<string, string[]> }>();
+  for (const row of days.rows) {
+    let entry = indexed.get(row.day);
+    if (!entry) {
+      entry = { rows: [], series: new Map() };
+      indexed.set(row.day, entry);
+    }
+    entry.rows.push(row);
+    const values = entry.series.get(row.series) ?? [];
+    values.push(String(row.value));
+    entry.series.set(row.series, values);
+  }
+  const daily = [...indexed].map(([day, entry]) => ({
+    day,
+    series: days.total,
+    value: sumRows(entry.rows),
+  }));
+  return { indexed, daily, series: readUnique(days.rows, 'series') };
+};
+
+const DayTable = ({
+  days,
+  indexed,
+  daily,
+  series,
+}: {
+  days: Days;
+} & ReturnType<typeof readDayRows>) => (
   <table className="w-full text-xs tabular-nums">
-    <caption className="sr-only">{days.title}, UTC days</caption>
+    <caption className="sr-only">
+      {days.title}, UTC days{days.usd ? ', USD' : ''}
+    </caption>
     <thead className="text-zinc-500">
       <tr>
         <th scope="col" className="py-1 text-left font-medium">
           Day
         </th>
-        {readUnique(days.rows, 'series').map(series => (
-          <th key={series} scope="col" className="py-1 text-right font-medium">
-            {series}
+        {series.map(name => (
+          <th key={name} scope="col" className="py-1 text-right font-medium">
+            {name}
           </th>
         ))}
+        {days.chart === 'counter' ? (
+          <th scope="col" className="py-1 text-right font-medium">
+            Daily total: {days.total}
+          </th>
+        ) : null}
       </tr>
     </thead>
     <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-      {readUnique(days.rows, 'day').map(day => (
+      {[...indexed].map(([day, entry], index) => (
         <tr key={day}>
-          <td className="py-1">{day}</td>
-          {days.rows
-            .filter(row => row.day === day)
-            .map(row => (
-              <td key={row.series} className="py-1 text-right">
-                {formatValue(days, row.value, false)}
-              </td>
-            ))}
+          <th scope="row" className="py-1 text-left font-normal">
+            {day}
+          </th>
+          {series.map(name => (
+            <td key={name} className="py-1 text-right">
+              {entry.series.get(name)?.join(', ')}
+            </td>
+          ))}
+          {days.chart === 'counter' ? <td className="py-1 text-right">{String(daily[index]!.value)}</td> : null}
         </tr>
       ))}
     </tbody>
@@ -204,7 +241,8 @@ const DayTable = ({ days }: { days: Days }) => (
 );
 
 const DaysCard = ({ days }: { days: Days }) => {
-  const totals = readUnique(days.rows, 'series').map(name => {
+  const { indexed, daily, series } = readDayRows(days);
+  const totals = series.map(name => {
     const own = days.rows.filter(row => row.series === name);
     return { name, own, value: sumRows(own) };
   });
@@ -214,6 +252,7 @@ const DaysCard = ({ days }: { days: Days }) => {
         <h2 className="text-[11px] font-medium tracking-wide text-zinc-500 uppercase">{days.title}</h2>
         <p className="text-xs text-zinc-400 dark:text-zinc-500">{days.note}</p>
       </header>
+      {!days.rows.length ? <p className="text-xs text-zinc-500">No daily values.</p> : null}
       {days.chart === 'counter' ? (
         <>
           <EasedValue days={days} value={sumRows(days.rows)} className="block text-3xl" />
@@ -236,18 +275,7 @@ const DaysCard = ({ days }: { days: Days }) => {
           ))}
         </ul>
       )}
-      {days.chart === 'counter' ? (
-        <DayChart
-          days={days}
-          rows={readUnique(days.rows, 'day').map(day => ({
-            day,
-            series: days.total,
-            value: sumRows(days.rows.filter(row => row.day === day)),
-          }))}
-          kind="bar"
-          height={90}
-        />
-      ) : null}
+      {days.chart === 'counter' ? <DayChart days={days} rows={daily} kind="bar" height={90} /> : null}
       {days.chart === 'bar' ? <DayChart days={days} rows={days.rows} kind="bar" height={180} /> : null}
       {days.chart === 'line'
         ? totals.map(({ name, own, value }) => (
@@ -259,14 +287,14 @@ const DaysCard = ({ days }: { days: Days }) => {
             </div>
           ))
         : null}
-      {days.chart === 'table' ? <DayTable days={days} /> : null}
-      {days.chart === 'bar' || days.chart === 'line' ? (
+      {days.chart === 'table' ? <DayTable days={days} indexed={indexed} daily={daily} series={series} /> : null}
+      {days.chart !== 'table' ? (
         <details className="text-xs">
           <summary className="cursor-pointer text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300">
             Daily values
           </summary>
           <div className="mt-2 max-h-80 overflow-auto">
-            <DayTable days={days} />
+            <DayTable days={days} indexed={indexed} daily={daily} series={series} />
           </div>
         </details>
       ) : null}

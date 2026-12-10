@@ -139,7 +139,9 @@ describe('a script step', () => {
       exec: (c: SandboxCommand) => Effect.sync(() => (seen.push(c), { code: 0, output: '' })),
     } as never);
     const mcp = { url: 'http://tools-run.internal:4321/run', secret: 's', host: '127.0.0.1' };
-    await Effect.runPromise(runShell('true', graph, '/w', {}, 'none', mcp).pipe(Effect.provide(box)));
+    await Effect.runPromise(
+      runShell('true', graph, { dir: '/w', input: '' }, {}, 'none', mcp).pipe(Effect.provide(box))
+    );
     expect(seen).toMatchObject([{ network: 'none', tools: { url: mcp.url, host: mcp.host } }]);
   });
   it('replays the tool calls a script prints in a box', async () => {

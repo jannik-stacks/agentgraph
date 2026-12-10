@@ -96,7 +96,7 @@ const session = (
     ...(o.providers && { providers: o.providers }),
   }).pipe(Layer.provide(sandbox));
   const run = Session.pipe(
-    Effect.flatMap(({ open }) => Stream.runCollect(open(s))),
+    Effect.flatMap(({ open }) => Stream.runCollect(open(s, { dir: s.dir, input: '' }))),
     Effect.scoped,
     Effect.provide(layer)
   );

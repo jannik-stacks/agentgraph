@@ -1,8 +1,11 @@
 import { dirname, resolve } from 'node:path';
 import { Config, ConfigProvider, Effect, Layer, Option, Redacted, Schema, Struct } from 'effect';
 import { makeSubjectsLayer, ReadSubject, ReadTracker, Subjects } from './subjects.ts';
-import { makeRequestError, type RunCommandCall } from './command.ts';
-import { CheckLogin, type PluginRequest, RunCommand } from './requests.ts';
+import { makeRequestError } from './command.ts';
+import type { RunnerCheckout } from './runner.ts';
+import { runRunnerCall } from './plugins/runners/serve.ts';
+import { CheckLogin, type PluginRequest, RunCommand, ReplayCommand } from './requests.ts';
+import type { Rpc } from 'effect/rpc';
 import {
   type HarnessSettings,
   harnessChoice,
@@ -119,6 +122,12 @@ export const readAllSettings = Effect.gen(function* () {
 
 export const settings = Effect.flatMap(readAllSettings, s => Effect.map(passed, p => ({ ...s, passed: p })));
 
+export const makeRunnerCall =
+  <P>(run: (payload: P, signal: AbortSignal) => Promise<unknown>) =>
+  (checkout: RunnerCheckout) =>
+  (payload: P, signal: AbortSignal) =>
+    Promise.resolve(runRunnerCall(checkout, signal, () => run(payload, signal) as Promise<AsyncIterable<unknown>>));
+
 export const readConfiguredPlugins = async (config: string, picks?: Partial<ReturnType<typeof readPicks>>) =>
   readPlugins((await Effect.runPromise(readConfigFile(config))).plugins, undefined, {
     picks: { ...readPicks(process.env), ...picks },
@@ -137,10 +146,14 @@ const pickRunner = async (name: string, config: string) => {
   const plugin = registry.runners[name];
   if (problem || !plugin) return { problem: problem ?? `plugin ${name} handles command.run but opens no workspace` };
   return {
-    run:
-      (h: PluginHost): RunCommandCall =>
-      (payload, signal) =>
-        registry.openRequests('engine', h, signal).call(RunCommand, payload),
+    run: (h: PluginHost) =>
+      makeRunnerCall((payload: Rpc.Payload<typeof RunCommand>, signal) =>
+        registry.openRequests('engine', h, signal).call(RunCommand, payload)
+      ),
+    readOutput: (h: PluginHost) =>
+      makeRunnerCall((payload: Rpc.Payload<typeof ReplayCommand>, signal) =>
+        registry.openRequests('engine', h, signal).call(ReplayCommand, payload)
+      ),
     runner: (host: PluginHost & RunnerHost) => plugin(host).pipe(Effect.mapError(makeRequestError(`runner ${name}`))),
   };
 };
@@ -268,6 +281,7 @@ export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrack
         const sandbox = makeSandbox({
           openRequests: signal => registry.openRequests('engine', host, signal),
           run: found.run({ data: s.data, env: s.pluginEnv }),
+          readOutput: found.readOutput({ data: s.data, env: s.pluginEnv }),
           runner: yield* Effect.orDie(found.runner(makeRunnerHost(s))),
         });
         const config = yield* readHarnessFile(s).pipe(

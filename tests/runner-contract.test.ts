@@ -63,20 +63,26 @@ const runners: [string, boolean, (data: string, origin: string) => Layer.Layer<S
 ];
 
 describe.each(runners)('the %s runner', (_name, skip, make) => {
-  const use = <A, E>(f: (s: Sandbox['Service'], dir: string) => Effect.Effect<A, E, Scope.Scope>) =>
+  const use = <A, E>(
+    f: (
+      s: Sandbox['Service'],
+      dir: string,
+      work: Effect.Success<ReturnType<Sandbox['Service']['checkout']>>
+    ) => Effect.Effect<A, E, Scope.Scope>
+  ) =>
     Effect.runPromiseExit(
       Sandbox.pipe(
-        Effect.flatMap(s => Effect.flatMap(s.checkout({ from: 'main' }), work => f(s, work.dir))),
+        Effect.flatMap(s => Effect.flatMap(s.checkout({ from: 'main' }), work => f(s, work.dir, work))),
         Effect.scoped,
         Effect.provide(make(tmp('data'), origin()))
       )
     );
 
   it.skipIf(skip)('passes output and the exit code through, and brings written files back', async () => {
-    const exit = await use((s, dir) =>
+    const exit = await use((s, dir, work) =>
       Effect.gen(function* () {
-        const first = yield* s.exec(sh(dir, 'echo out; echo b > b.txt; exit 3'));
-        const second = yield* s.exec(sh(dir, 'cat b.txt'));
+        const first = yield* s.exec(sh(dir, 'echo out; echo b > b.txt; exit 3'), work);
+        const second = yield* s.exec(sh(dir, 'cat b.txt'), work);
         return { first, second, host: readFileSync(join(dir, 'b.txt'), 'utf8') };
       })
     );
@@ -90,9 +96,9 @@ describe.each(runners)('the %s runner', (_name, skip, make) => {
   });
 
   it.skipIf(skip)('never lets a read-only command change the work tree', async () => {
-    const exit = await use((s, dir) =>
+    const exit = await use((s, dir, work) =>
       Effect.gen(function* () {
-        const out = yield* s.exec(sh(dir, 'echo x > a.txt', { readonly: true }));
+        const out = yield* s.exec(sh(dir, 'echo x > a.txt', { readonly: true }), work);
         return { failed: out.code !== 0, file: readFileSync(join(dir, 'a.txt'), 'utf8') };
       })
     );

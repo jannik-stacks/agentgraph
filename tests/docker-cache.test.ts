@@ -195,7 +195,7 @@ describe('docker with a stand-in docker client', () => {
       Effect.gen(function* () {
         const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
         const task = command(work.dir, { readonly: true });
-        yield* streamed ? Stream.runDrain(s.lines(task)) : s.exec(task);
+        yield* streamed ? Stream.runDrain(s.lines(task, work)) : s.exec(task, work);
         return {
           exists: ['node_modules', 'packages/app/node_modules'].map(p => existsSync(join(work.dir, p))),
           args: logged(),
@@ -214,7 +214,7 @@ describe('docker with a stand-in docker client', () => {
       Effect.gen(function* () {
         const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
         symlinkSync(outside, join(work.dir, 'node_modules'));
-        return yield* s.exec(command(work.dir, { readonly: true }));
+        return yield* s.exec(command(work.dir, { readonly: true }), work);
       })
     );
     expect(Exit.isFailure(exit)).toBe(true);
@@ -269,7 +269,7 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
         const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps' });
-        yield* s.exec(command(work.dir));
+        yield* s.exec(command(work.dir), work);
         return { ready: work.ready, args: logged() };
       })
     );
@@ -295,7 +295,7 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
         const work = yield* s.checkout({ from: 'main' }, { setup: 'withdeps', readonly: true });
-        yield* s.exec(command(work.dir));
+        yield* s.exec(command(work.dir), work);
         return { work, args: logged() };
       })
     );
@@ -435,7 +435,7 @@ describe('docker images and sandbox setups shared by concurrent callers', () => 
   it('builds a missing sandbox image once for concurrent checkouts, then runs their commands', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
       Effect.all(
-        [1, 2].map(() => Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(command(work.dir)))),
+        [1, 2].map(() => Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(command(work.dir), work))),
         { concurrency: 'unbounded' }
       )
     );

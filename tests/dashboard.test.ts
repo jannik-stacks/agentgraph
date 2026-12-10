@@ -8,7 +8,7 @@ import { seeded } from './fixtures.ts';
 import { removeAfter } from './world.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { makeInstanceHost } from '../src/engine.ts';
-import { PageData, readPlugins } from '../src/plugin.ts';
+import { PageData, ReadRunFacts, readPlugins } from '../src/plugin.ts';
 import { findIssueDir, writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { DashboardSettings } from '../examples/plugins/dashboard/data.ts';
 import dashboard from '../examples/plugins/dashboard/dashboard.ts';
@@ -66,6 +66,66 @@ const makeTracker = async (events: { kind: string; at: string }[]) => {
     origin: { origin: join(tracker, 'origin.git'), local: true },
   };
 };
+
+it('keeps check and usage facts separate for matching run ids in different instances', async () => {
+  const first = makeData();
+  const second = makeData();
+  const facts = [
+    { data: first, pass: true, input: 12, usd: 0.5 },
+    { data: second, pass: false, input: 30, usd: 2 },
+  ];
+  facts.forEach(({ data, pass, input, usd }) => {
+    const dir = join(data, 'r1');
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, 'run.json'),
+      JSON.stringify(makeRun({ id: 'r1', workflow: 'issue', step: 'build', started: '2026-11-09T01:00:00Z' }))
+    );
+    writeFileSync(
+      join(dir, 'checks.jsonl'),
+      JSON.stringify({
+        at: '2026-11-09T01:00:00Z',
+        step: 'build',
+        check: { check: 'tests', pass, ms: 0 },
+        version: 'v1',
+        usd: 0,
+      }) + '\n'
+    );
+    writeFileSync(
+      join(dir, 'trace.jsonl'),
+      JSON.stringify({
+        at: '2026-11-09T01:00:00Z',
+        step: 'build',
+        sessionEvent: { type: 'usage', input, output: 1, usd },
+      }) + '\n'
+    );
+  });
+  const snapshots = await Promise.all(facts.map(({ data }) => read(makeSettings(), makeInstanceHost({ data }))));
+  expect(
+    snapshots.map(snapshot =>
+      readWidgets(snapshot)
+        .slice(1, 4)
+        .map(widget => widget.rows.filter(row => row.value).map(row => [row.series, row.value]))
+    )
+  ).toEqual([
+    [
+      [['pass', 1]],
+      [
+        ['input', 12],
+        ['output', 1],
+      ],
+      [['USD', 0.5]],
+    ],
+    [
+      [['fail', 1]],
+      [
+        ['input', 30],
+        ['output', 1],
+      ],
+      [['USD', 2]],
+    ],
+  ]);
+});
 
 it('aggregates current run cohorts and dated events, with missing cost counted', async () => {
   const data = makeData();
@@ -194,6 +254,37 @@ it('serves the example page, reuses settings and reads a changed run', async () 
 });
 
 const atHour = (hour: number) => `2026-11-09T${String(hour).padStart(2, '0')}:00:00.000Z`;
+
+it('keeps waiting transitions and clears in projected trace facts', async () => {
+  const data = makeData();
+  mkdirSync(join(data, 'r1'));
+  writeFileSync(
+    join(data, 'r1', 'run.json'),
+    JSON.stringify(makeRun({ id: 'r1', started: atHour(1), ended: atHour(6), status: 'done' }))
+  );
+  writeFileSync(
+    join(data, 'r1', 'trace.jsonl'),
+    [
+      { at: atHour(1), step: 'build', inputs: { since: atHour(1) } },
+      { at: atHour(2), step: 'build', saved: { status: 'waiting' } },
+      { at: atHour(3), step: 'build', saved: { waiting: { why: 'policy' } } },
+      { at: atHour(4), step: 'build', saved: {}, cleared: ['waiting'] },
+      { at: atHour(5), step: 'build', saved: { status: 'running' } },
+    ]
+      .map(row => `${JSON.stringify(row)}\n`)
+      .join('')
+  );
+  const settings = Schema.decodeUnknownSync(DashboardSettings)({
+    widgets: [{ title: 'waits', type: 'table', source: 'waiting', days: 1 }],
+  });
+  const facts = await makePageHost(makeInstanceHost({ data }), 'dashboard').call(ReadRunFacts, { id: 'r1' });
+  expect(facts.trace[2]).toEqual({ at: atHour(3), step: 'build', saved: { waiting: true } });
+  expect(facts.trace[3]).toEqual({ at: atHour(4), step: 'build', saved: {}, cleared: ['waiting'] });
+  const snapshot = await read(settings, makeInstanceHost({ data }));
+  expect(readWidgets(snapshot)[0]!.rows.filter(row => row.value)).toEqual([
+    { day: '2026-11-09', series: 'minutes', value: 120 },
+  ]);
+});
 
 it('counts what people did during fully recorded runs and how long runs waited for them', async () => {
   const data = makeData();

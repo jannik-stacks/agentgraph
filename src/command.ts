@@ -38,12 +38,13 @@ export const makeRequestError = (request: string) => (e: unknown) =>
   e instanceof SandboxError ? e : makeInfraError(`${request}: ${String(e)}`);
 const infra = makeRequestError('command.run');
 
-export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
+export const readCommandLines = (run: RunCommandCall, c: SandboxCommand, session?: string) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const controller = new AbortController();
       const credentials = yield* holdCredentials(controller.signal, c.secrets);
       const payload = {
+        session: session ?? randomUUID(),
         argv: [c.cmd, ...c.args] as const,
         workspace: { work: c.dir, ...Struct.pick(c, ['home', 'graph', 'input', 'output']) },
         profile: { ...Struct.pick(c, ['network', 'limits', 'tools']), ...(c.readonly && { readonly: true as const }) },

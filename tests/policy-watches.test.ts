@@ -159,7 +159,9 @@ describe('registered policy watches', () => {
       agent: 'implementor',
       minutes: 1,
     };
-    const outcome = await test.run(runSession(graph, 'run-7', 'triage', spec, { aside: {} }).pipe(Effect.exit));
+    const outcome = await test.run(
+      runSession(graph, 'run-7', 'triage', spec, { aside: {}, work: { dir: spec.dir, input: '' } }).pipe(Effect.exit)
+    );
     expect(Exit.isFailure(outcome)).toBe(true);
     expect(test.specs).toHaveLength(0);
     expect(await test.run(Effect.flatMap(Store, store => store.get('run-7')))).toMatchObject(human);
@@ -225,7 +227,11 @@ describe('registered policy watches', () => {
     };
     await test.set('cap', 0);
     const lines: Trace[] = [];
-    const blocked = await test.run(runSession(graph, { run: 'run-7', lines }, 'triage', spec).pipe(Effect.exit));
+    const blocked = await test.run(
+      runSession(graph, { run: 'run-7', lines }, 'triage', spec, { work: { dir: spec.dir, input: '' } }).pipe(
+        Effect.exit
+      )
+    );
     expect(Exit.isFailure(blocked)).toBe(true);
     expect(test.specs).toHaveLength(0);
     await test.set('cap', 1);
@@ -242,7 +248,7 @@ describe('registered policy watches', () => {
         ),
     });
     const crossed = await test.run(
-      runSession(graph, { run: 'run-7', lines }, 'triage', spec).pipe(
+      runSession(graph, { run: 'run-7', lines }, 'triage', spec, { work: { dir: spec.dir, input: '' } }).pipe(
         Effect.provideService(Session, session),
         Effect.exit
       )
@@ -281,7 +287,10 @@ describe('registered policy watches', () => {
       minutes: 1,
     };
     const active = test.run(
-      runSession(graph, 'run-7', 'triage', spec).pipe(Effect.provideService(Session, session), Effect.exit)
+      runSession(graph, 'run-7', 'triage', spec, { work: { dir: spec.dir, input: '' } }).pipe(
+        Effect.provideService(Session, session),
+        Effect.exit
+      )
     );
     await opening;
     const stale = await test.set('cap', 0);
@@ -290,7 +299,7 @@ describe('registered policy watches', () => {
     expect(closed).toBe(1);
     await test.set('cap', 2);
     await test.call(engine.removeWatch, { id: 'run-7', instance: test.instance, key: 'cap', revision: stale.revision });
-    const next = await test.run(runSession(graph, 'run-7', 'triage', spec));
+    const next = await test.run(runSession(graph, 'run-7', 'triage', spec, { work: { dir: spec.dir, input: '' } }));
     expect(next.ended).toBe('stop');
     expect(
       readTrace(test.where.data, 'run-7').filter(line => 'session' in line && line.session.ended === 'budget')
@@ -657,7 +666,10 @@ describe('instance published policy measures', () => {
       minutes: 1,
     };
     const active = test.run(
-      runSession(graph, 'run-7', 'triage', spec).pipe(Effect.provideService(Session, session), Effect.exit)
+      runSession(graph, 'run-7', 'triage', spec, { work: { dir: spec.dir, input: '' } }).pipe(
+        Effect.provideService(Session, session),
+        Effect.exit
+      )
     );
     await opening;
     await test.usage(1);
@@ -693,7 +705,10 @@ describe('instance published policy measures', () => {
       minutes: 1,
     };
     const active = test.run(
-      runSession(graph, 'run-7', 'triage', spec).pipe(Effect.provideService(Session, session), Effect.exit)
+      runSession(graph, 'run-7', 'triage', spec, { work: { dir: spec.dir, input: '' } }).pipe(
+        Effect.provideService(Session, session),
+        Effect.exit
+      )
     );
     await opening;
     await vi.advanceTimersByTimeAsync(100);

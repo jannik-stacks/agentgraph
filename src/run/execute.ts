@@ -58,7 +58,7 @@ export const makeAgentSessionSpec = (
 export const runShell = (
   script: string,
   graph: Graph,
-  dir: string,
+  work: Workspace,
   env: Record<string, string>,
   network: 'none' | 'proxy' = 'none',
   mcp?: { url: string; secret: string; host: string },
@@ -66,21 +66,24 @@ export const runShell = (
 ) =>
   Effect.flatMap(Sandbox, s =>
     Effect.scoped(
-      s.exec({
-        ...options,
-        limits: graph.limits,
-        cmd: 'sh',
-        args: ['-c', script],
-        dir,
-        graph: graph.dir,
-        env: { ...env, ...(mcp && { AGENTGRAPH_TOOL_URL: mcp.url }) },
-        ...(mcp && {
-          secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(mcp.secret) },
-          tools: { url: mcp.url, host: mcp.host },
-        }),
-        network,
-        minutes: graph.limits.minutes,
-      })
+      s.exec(
+        {
+          ...options,
+          limits: graph.limits,
+          cmd: 'sh',
+          args: ['-c', script],
+          dir: work.dir,
+          graph: graph.dir,
+          env: { ...env, ...(mcp && { AGENTGRAPH_TOOL_URL: mcp.url }) },
+          ...(mcp && {
+            secrets: { AGENTGRAPH_TOOL_SECRET: Redacted.make(mcp.secret) },
+            tools: { url: mcp.url, host: mcp.host },
+          }),
+          network,
+          minutes: graph.limits.minutes,
+        },
+        work
+      )
     ).pipe(waitForSlot(graph, 'parallel'))
   );
 
@@ -218,7 +221,7 @@ export const runSession = <A = never, R = never>(
   into: string | { run: string; lines: Trace[] },
   step: string,
   spec: SessionSpec,
-  o: Parameters<typeof openSession<A, R>>[4] & { fresh?: string } = {}
+  o: Parameters<typeof openSession<A, R>>[4] & { fresh?: string }
 ) => {
   const { fresh, ...rest } = o;
   if (fresh === undefined || !spec.resume) return openSession(graph, into, step, spec, rest);
@@ -293,6 +296,7 @@ export const runAgentStep = (
           ...(resume && { resume }),
         },
         {
+          work,
           from: work.input,
           fresh: prompt,
           until: () => interrupt,
@@ -332,7 +336,8 @@ const openSession = <A, R>(
     dropped,
     from,
     started: onStart,
-  }: Partial<{
+    work,
+  }: { work: Workspace } & Partial<{
     item: string | undefined;
     until: ((input: string) => Effect.Effect<A, never, R>) | undefined;
     first: (input: string) => Effect.Effect<A | undefined, never, R>;
@@ -428,7 +433,9 @@ const openSession = <A, R>(
                     tools: spec.tools.filter(name => !custom.includes(name)),
                     ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
                   }
-                : spec
+                : spec,
+              work,
+              key
             )
       ).pipe(
         Stream.runForEach(event => {
@@ -540,7 +547,7 @@ export const runJudge = (
   into: { run: string; lines: Trace[] },
   step: string,
   spec: SessionSpec,
-  o: { item: string | undefined; from: string },
+  o: { item: string | undefined; from: string; work: Workspace },
   fresh = spec.prompt
 ) => {
   const { resume: _, ...unresumed } = spec;

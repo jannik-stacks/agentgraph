@@ -134,7 +134,7 @@ describe('a base that moved', () => {
     const { run } = services(where, []);
     const pushing = Effect.updateService(syncIssue(broken), Sandbox, sandbox => ({
       ...sandbox,
-      exec: (c: SandboxCommand) =>
+      exec: (c: SandboxCommand, work: Parameters<typeof sandbox.exec>[1]) =>
         Effect.andThen(
           Effect.sync(() => {
             if (!c.args.includes('exit 1')) return;
@@ -145,7 +145,7 @@ describe('a base that moved', () => {
             git(mover, 'commit', '-qm', 'Pushed');
             git(mover, 'push', '-q', 'origin', 'agentgraph/7');
           }),
-          sandbox.exec(c)
+          sandbox.exec(c, work)
         ),
     }));
     await run(pushing);

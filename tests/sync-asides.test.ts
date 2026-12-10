@@ -101,7 +101,9 @@ describe('syncIssue', () => {
     const specs: SessionSpec[] = [];
     const recording = Layer.effect(
       Session,
-      Effect.map(Session, s => ({ open: (spec: SessionSpec) => (specs.push(spec), s.open(spec)) }))
+      Effect.map(Session, s => ({
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) => (specs.push(spec), s.open(spec, work)),
+      }))
     ).pipe(
       Layer.provide(
         replaySession([
@@ -457,7 +459,9 @@ describe('syncIssue', () => {
     );
     const recording = Layer.effect(
       Session,
-      Effect.map(Session, s => ({ open: (spec: SessionSpec) => (specs.push(spec), s.open(spec)) }))
+      Effect.map(Session, s => ({
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) => (specs.push(spec), s.open(spec, work)),
+      }))
     ).pipe(
       Layer.provide(
         replaySession([

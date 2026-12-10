@@ -813,8 +813,8 @@ describe('scanIssuesAndRunningRuns', () => {
     const dying = Layer.effect(
       Session,
       Effect.map(Session, s => ({
-        open: (spec: SessionSpec) =>
-          spec.prompt.includes('Dies.') ? Stream.die(new Error('spawn E2BIG')) : s.open(spec),
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
+          spec.prompt.includes('Dies.') ? Stream.die(new Error('spawn E2BIG')) : s.open(spec, work),
       }))
     ).pipe(Layer.provide(replaySession([[start('s'), reply({ kind: 'ask', question: 'Which file?' })]])));
     const layer = Layer.mergeAll(

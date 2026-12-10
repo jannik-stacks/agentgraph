@@ -1,11 +1,17 @@
-import { isAbsolute } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { promisify } from 'node:util';
+import { zstdDecompress } from 'node:zlib';
 import type { Plugin } from 'vite';
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Schema, Struct } from 'effect';
 import { JsonValue } from '../src/meta.ts';
 import { PageData } from '../src/page.ts';
+import { CheckEntry, RunRecord, Trace } from '../src/record.ts';
+import { parseJson, parseJsonlRows } from '../src/read.ts';
 import { TrackerError } from '../src/subjects.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeHandler, makePluginFiles, ReadEvents } from '../src/plugin.ts';
+import { ListRunRecords, makeHandler, makePluginFiles, ReadEvents, ReadRunFacts, Refused } from '../src/plugin.ts';
 import type { InstanceHost } from '../src/store.ts';
 import type * as PluginModule from '../src/plugin.ts';
 import type { PageHost } from '../src/plugin.ts';
@@ -29,6 +35,70 @@ import {
 } from './served.ts';
 
 const manifest = 'virtual:agentgraph-pages';
+
+const readPageRun = async (data: string, id: string, journals: boolean) => {
+  if (!id || id === '.' || id === '..' || /[/\\\0]/.test(id)) return;
+  const root = await realpath(data).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (!root) return;
+  const dir = join(root, id);
+  const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw error;
+  });
+  if (!info?.isDirectory() || info.isSymbolicLink()) return;
+  const directory = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const opened = await directory.stat();
+    if (opened.dev !== info.dev || opened.ino !== info.ino) throw new Error('changed');
+    const same = async () => {
+      const current = await lstat(dir);
+      if (!current.isDirectory() || current.dev !== opened.dev || current.ino !== opened.ino)
+        throw new Error('changed');
+    };
+    const read = async (name: string) => {
+      await same();
+      const file = await open(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return undefined;
+          throw error;
+        }
+      );
+      if (!file) return;
+      try {
+        if (!(await file.stat()).isFile()) throw new Error('not a file');
+        const bytes = await file.readFile();
+        await same();
+        return bytes;
+      } finally {
+        await file.close();
+      }
+    };
+    const raw = await read('run.json');
+    if (!raw) return;
+    let run: typeof RunRecord.Type;
+    try {
+      run = parseJson(RunRecord, raw.toString('utf8'), 'run');
+    } catch (error) {
+      if (!journals) return;
+      throw error;
+    }
+    if (!journals) return { run };
+    const lines = async (name: string) => {
+      const raw = await read(name);
+      if (raw) return raw.toString('utf8');
+      const compressed = await read(`${name}.zst`);
+      if (compressed) return (await promisify(zstdDecompress)(compressed)).toString('utf8');
+      return (await read(name))?.toString('utf8') ?? '';
+    };
+    const [checks, trace] = await Promise.all([lines('checks.jsonl'), lines('trace.jsonl')]);
+    return { run, checks: parseJsonlRows('checks', checks, CheckEntry), trace: parseJsonlRows('trace', trace, Trace) };
+  } finally {
+    await directory.close();
+  }
+};
 
 export type StudioPage = {
   name: string;
@@ -82,13 +152,72 @@ const readBenchPages = async (one: ServedGraph): Promise<StudioPage[]> => {
 };
 
 export const makePageHost = (
-  { store, tracker, data }: Pick<InstanceHost, 'store' | 'tracker' | 'data'>,
+  { tracker, data }: Pick<InstanceHost, 'store' | 'tracker' | 'data'>,
   caller: string
 ): PageHost => {
-  const handles = makeHandler(ReadEvents, ({ cursor, on }) => {
-    if (on !== undefined) throw new TrackerError({ message: 'page event reads do not accept trigger filters' });
-    return Effect.runPromise(tracker.readEvents(cursor));
-  });
+  const handles = {
+    ...makeHandler(ReadEvents, ({ cursor, on }) => {
+      if (on !== undefined) throw new TrackerError({ message: 'page event reads do not accept trigger filters' });
+      return Effect.runPromise(tracker.readEvents(cursor));
+    }),
+    ...makeHandler(ListRunRecords, async () => {
+      try {
+        const entries = await readdir(data, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return [];
+          throw error;
+        });
+        const runs = await Effect.runPromise(
+          Effect.forEach(
+            entries.filter(entry => entry.isDirectory()),
+            entry => Effect.promise(() => readPageRun(data, entry.name, false)),
+            { concurrency: 8 }
+          )
+        );
+        return runs.flatMap(result =>
+          result ? [Struct.pick(result.run, ['id', 'workflow', 'step', 'status', 'started', 'ended'])] : []
+        );
+      } catch {
+        throw new Refused({ reason: 'run data unavailable' });
+      }
+    }),
+    ...makeHandler(ReadRunFacts, async ({ id }) => {
+      const result = await readPageRun(data, id, true).catch(() => {
+        throw new Refused({ reason: 'run data unavailable' });
+      });
+      if (!result) throw new Refused({ reason: 'no run' });
+      const { checks = [], trace = [] } = result;
+      return {
+        checks: checks.map(({ at, step, check }) => ({ at, step, check: { pass: check.pass } })),
+        trace: [...trace].flatMap<(typeof ReadRunFacts.successSchema.Type.trace)[number]>(line => {
+          const { at, step } = line;
+          if ('sessionEvent' in line && line.sessionEvent.type === 'usage')
+            return [{ at, step, sessionEvent: Struct.pick(line.sessionEvent, ['type', 'input', 'output', 'usd']) }];
+          if ('event' in line)
+            return [
+              { at, step, event: Struct.pick(line.event, ['issue', 'id', 'kind', 'review', 'bot', 'source', 'at']) },
+            ];
+          if ('inputs' in line) return [{ at, step, inputs: line.inputs }];
+          if ('saved' in line)
+            return [
+              {
+                at,
+                step,
+                saved: {
+                  ...('status' in line.saved && { status: line.saved.status }),
+                  ...('waiting' in line.saved && { waiting: line.saved.waiting !== undefined }),
+                },
+                ...(line.cleared && {
+                  cleared: line.cleared.filter(
+                    (key): key is 'status' | 'waiting' => key === 'status' || key === 'waiting'
+                  ),
+                }),
+              },
+            ];
+          return [];
+        }),
+      };
+    }),
+  };
   const requests = makeDispatch(
     { handlers: new Map(Object.entries(handles).map(([tag, handle]) => [tag, { ...handle, plugin: 'engine' }])) },
     plugin => ({
@@ -99,17 +228,7 @@ export const makePageHost = (
       signal: new AbortController().signal,
     })
   )(caller, { caller: 'engine', subject: undefined, operation: caller });
-  return {
-    call: requests.call,
-    readRuns: () => Effect.runPromise(store.listRecords()),
-    readRun: run =>
-      Effect.runPromise(
-        Effect.all({
-          checks: store.readChecks(run),
-          trace: Effect.map(Stream.runCollect(store.read(run)), lines => [...lines]),
-        })
-      ),
-  };
+  return { call: requests.call };
 };
 
 const unserved = { views: [{ view: 'text', text: 'No instance with run data is served.', tone: 'muted' }] };

@@ -3,7 +3,16 @@ import type { RequestHook, RequestHost } from './define.ts';
 import { subjectWrites } from './plugins/subjects/requests.ts';
 import { getSha } from './hash.ts';
 import { ReadSubject, SettleSubject, WriteSubject } from './subjects.ts';
-import { type Binding, type PluginRequest, engine, readDigest, Refused, RunCommand, runRequest } from './requests.ts';
+import {
+  type Binding,
+  type PluginRequest,
+  engine,
+  readDigest,
+  Refused,
+  RunCommand,
+  ReplayCommand,
+  runRequest,
+} from './requests.ts';
 
 type Handles = Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
 type RequestHandler = { plugin: string } & Handles[string];
@@ -42,6 +51,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'call' | 'send' | keyof
       const why =
         plugin !== 'engine' &&
         (tag === RunCommand._tag ||
+          tag === ReplayCommand._tag ||
           tag === SettleSubject._tag ||
           (tag === WriteSubject._tag && Predicate.hasProperty(input, 'checkout')))
           ? '; only the engine sends it'

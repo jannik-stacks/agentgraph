@@ -82,7 +82,7 @@ export const PluginFile = Schema.Struct({
       Schema.Struct({
         args: Schema.optionalKey(Schema.String),
         flags: Schema.optionalKey(Schema.Array(Schema.String)),
-        what: Schema.String,
+        description: Schema.String,
         run: Fn<CliRun>(),
       })
     )

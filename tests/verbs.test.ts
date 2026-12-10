@@ -32,10 +32,10 @@ const makeEngine = (where: ReturnType<typeof world>, during: (spec: SessionSpec)
       const context = yield* Effect.context<Subjects | Store | Sandbox | Session>();
       const s = yield* Session;
       return {
-        open: (spec: SessionSpec) =>
+        open: (spec: SessionSpec, work: Parameters<typeof s.open>[1]) =>
           during(spec)
-            ? Stream.unwrap(Effect.as(Effect.provide(replayStop, context).pipe(Effect.orDie), s.open(spec)))
-            : s.open(spec),
+            ? Stream.unwrap(Effect.as(Effect.provide(replayStop, context).pipe(Effect.orDie), s.open(spec, work)))
+            : s.open(spec, work),
       };
     })
   ).pipe(Layer.provide(Layer.mergeAll(base, replaySession([asks('a'), asks('b')]))));
