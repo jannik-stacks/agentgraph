@@ -18,7 +18,8 @@ import { makeRunnerCall } from '../src/services.ts';
 import { fileStore, Store, StoreError } from '../src/store.ts';
 import type { SandboxCommand } from '../src/exec.ts';
 import type { RunRecord } from '../src/record.ts';
-import { startHeartbeat } from '../src/owner.ts';
+import { createLock, startHeartbeat } from '../src/owner.ts';
+import { runStoredRestart } from '../src/run/restart.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { spendMeasures } from '../src/result.ts';
 import { callAs, tmp } from './kit.ts';
@@ -95,6 +96,15 @@ const setup = async (
   };
   return { data, registry, call, run, record, load, commands, graph: { ...graph, registry } };
 };
+
+const makeScanStart = (id: string) => ({
+  id,
+  at: '2026-12-01T10:00:00.000Z',
+  verb: 'start',
+  workflow: 'plain',
+  input: {},
+  source: { origin: 'operator', actor: 'operator', trusted: true },
+});
 
 describe('plain workspaces', () => {
   it('executes through the normal command protocol with no Git or source plugin', async () => {
@@ -1459,6 +1469,135 @@ describe('plain workspaces', () => {
     expect(held).toMatchObject({ status: 'waiting', step: 'review' });
     const stopped = await call(engine.stopRun, { instance: 'plain-stop', id: held.id, why: 'Done' });
     expect(stopped).toMatchObject({ status: 'stopped', reason: 'Done' });
+  });
+
+  it.each(['attachment', 'hash'])('refuses a pending start with a changed %s before side effects', async mode => {
+    const test = await setup();
+    const configured = await test.load({ review: { wait: 'human' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const call = {
+      id: 'pending-integrity',
+      at: '2026-12-01T10:00:00.000Z',
+      verb: 'start',
+      workflow: 'plain',
+      input: { text: 'Accepted.' },
+      files: { 'notes.txt': 'accepted' },
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, call, true).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: run => Effect.andThen(store.put(run), run.pendingStart ? Effect.die('interrupted') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('interrupted');
+    const pending = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      r => r.startKey === call.id
+    )!;
+    const dir = await test.run(Effect.map(Store, store => store.getRunDir(pending.id)));
+    if (mode === 'attachment') {
+      const setup = JSON.parse(readFileSync(join(dir, 'start.json'), 'utf8'));
+      setup.files['notes.txt'] = 'tampered';
+      writeFileSync(join(dir, 'start.json'), JSON.stringify(setup));
+    } else await test.run(Effect.flatMap(Store, store => store.put({ ...pending, startHash: 'forged' })));
+    const before = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(pending.id))));
+    expect(existsSync(join(dir, 'definition'))).toBe(false);
+    await expect(test.run(scanStoredRuns(configured))).rejects.toThrow('saved start input');
+    const after = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(pending.id))));
+    expect(after).toEqual(before);
+    expect(existsSync(join(dir, 'files', 'notes.txt'))).toBe(false);
+    expect(existsSync(join(dir, 'definition'))).toBe(false);
+    expect((await test.run(Effect.flatMap(Store, store => store.getRecord(pending.id))))?.pendingStart).toBe(true);
+  });
+
+  it('queues the verified input when the saved call copy diverges', async () => {
+    const test = await setup();
+    const configured = await test.load({ review: { wait: 'human' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const call = {
+      id: 'pending-copy',
+      at: '2026-12-01T10:00:00.000Z',
+      verb: 'start',
+      workflow: 'plain',
+      input: { text: 'Accepted.' },
+      source: { origin: 'operator', actor: 'operator', trusted: true },
+    };
+    await expect(
+      test.run(
+        runInstruction(configured, call, true).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: run => Effect.andThen(store.put(run), run.pendingStart ? Effect.die('interrupted') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('interrupted');
+    const pending = (await test.run(Effect.flatMap(Store, store => store.listRecords()))).find(
+      r => r.startKey === call.id
+    )!;
+    const dir = await test.run(Effect.map(Store, store => store.getRunDir(pending.id)));
+    const saved = JSON.parse(readFileSync(join(dir, 'start.json'), 'utf8'));
+    saved.input = { text: 'Accepted.' };
+    saved.call.input.text = 'Tampered.';
+    writeFileSync(join(dir, 'start.json'), JSON.stringify(saved));
+    await test.run(scanStoredRuns(configured));
+    const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(pending.id))));
+    expect(lines.flatMap(line => ('call' in line && line.call.verb === 'start' ? [line.call.input.text] : []))).toEqual(
+      ['Accepted.']
+    );
+  });
+
+  it.each(['drive', 'restart'])('continues scanning other runs when a %s lock is held', async mode => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf advanced' }, review: { wait: 'human' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const [first] = await test.run(runInstruction(configured, makeScanStart('first'), mode === 'drive'));
+    const [second] = await test.run(runInstruction(configured, makeScanStart('second'), true));
+    if (mode === 'restart')
+      await test.run(
+        runStoredRestart(configured, { ...makeScanStart('restart'), verb: 'restart', run: first!.id }, true)
+      );
+    mkdirSync(join(test.data, '.locks'), { recursive: true });
+    const release = await createLock(join(test.data, '.locks', `${first!.id}.lock`));
+    onTestFinished(release);
+    const changed = await test.run(scanStoredRuns(configured));
+    expect(changed).toMatchObject([{ id: second!.id, status: 'waiting' }]);
+  });
+
+  it('still propagates a scan lock failure that is not contention', async () => {
+    const test = await setup();
+    const configured = await test.load({ write: { run: 'printf advanced' } });
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, status: 'done' })));
+    const [queued] = await test.run(
+      runInstruction(
+        configured,
+        {
+          id: 'disk-error',
+          at: '2026-12-01T10:00:00.000Z',
+          verb: 'start',
+          workflow: 'plain',
+          input: {},
+          source: { origin: 'operator', actor: 'operator', trusted: true },
+        },
+        true
+      )
+    );
+    await expect(
+      test.run(
+        scanStoredRuns(configured).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            lock: (id, kind) =>
+              id === queued!.id && kind === undefined
+                ? Effect.fail(new StoreError({ path: id, cause: new Error('disk failed') }))
+                : store.lock(id, kind),
+          }))
+        )
+      )
+    ).rejects.toThrow('disk failed');
   });
 
   it('recovers a source-free archive child after its pending start was saved', async () => {

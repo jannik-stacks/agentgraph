@@ -189,43 +189,6 @@ two",
 ]
 `;
 
-exports[`prompt text > hands the checks of a try and of a catch-up the issue context 1`] = `
-[
-  "## #7 Add a greeting
-
-Add hello.txt.
-
-## Pull request #8 Add hello
-
-agentgraph/7 into main
-
-Closes #7
-
-## Timeline
-
-#7 @morgan: /agent
-
-#8 @ana: mind the edge case",
-  "## #7 Add a greeting
-
-Add hello.txt.
-
-## Pull request #8 Add hello
-
-agentgraph/7 into main
-
-Closes #7
-
-## Timeline
-
-#7 @morgan: /agent
-
-#7 @agentgraph[bot]: Brief
-
-#8 @agentgraph[bot]: Looks right.",
-]
-`;
-
 exports[`prompt text > lists the open follow-up and graph issues only with the filing grant 1`] = `
 [
   "You are implement.
@@ -398,6 +361,44 @@ Use /scratch for large temporary files, isolated source trees and build outputs 
 People may comment while you work: /input/news.md holds what is new. Read it before you finish.
 
 Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself."
+`;
+
+exports[`prompt text > still hands checks the issue context after a base change 1`] = `
+"## #7 Add a greeting
+
+Add hello.txt.
+
+## Pull request #8 Add hello
+
+agentgraph/7 into main
+
+Closes #7
+
+## Timeline
+
+#7 @morgan: /agent
+
+#7 @agentgraph[bot]: Brief
+
+#8 @agentgraph[bot]: Looks right."
+`;
+
+exports[`prompt text > still hands checks the issue context after an attempt 1`] = `
+"## #7 Add a greeting
+
+Add hello.txt.
+
+## Pull request #8 Add hello
+
+agentgraph/7 into main
+
+Closes #7
+
+## Timeline
+
+#7 @morgan: /agent
+
+#8 @ana: mind the edge case"
 `;
 
 exports[`prompt text > writes the full issue file for a shell step and asks a wait step without a pull request 1`] = `

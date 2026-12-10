@@ -7,6 +7,7 @@ import { Subjects, type TrackerError } from '../subjects.ts';
 import { Store, StoreError } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
+import type { ReadOutput } from '../actions.ts';
 import type { Graph } from '../folder.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
@@ -62,7 +63,8 @@ export const runShell = (
   env: Record<string, string>,
   network: 'none' | 'proxy' = 'none',
   mcp?: { url: string; secret: string; host: string },
-  options: Pick<SandboxCommand, 'readonly'> = {}
+  options: Pick<SandboxCommand, 'readonly'> = {},
+  command?: Omit<typeof ReadOutput.payloadSchema.Type, 'after'>
 ) =>
   Effect.flatMap(Sandbox, s =>
     Effect.scoped(
@@ -82,7 +84,9 @@ export const runShell = (
           network,
           minutes: graph.limits.minutes,
         },
-        work
+        work,
+        command?.session,
+        command?.id
       )
     ).pipe(waitForSlot(graph, 'parallel'))
   );
@@ -362,6 +366,9 @@ const openSession = <A, R>(
     let end: Ended = { ended: 'error' };
     let started = false;
     const key = randomUUID().slice(0, 8);
+    const box = yield* Effect.serviceOption(Sandbox);
+    if (typeof into !== 'string' && Option.isSome(box) && box.value.readOutput)
+      yield* store.trace(into.run, { at: new Date().toISOString(), step, command: key });
     const write = (line: Trace) =>
       typeof into === 'string' ? store.trace(into, line) : Effect.sync(() => void into.lines.push(line));
     const run = store.getRunDir(typeof into === 'string' ? into : into.run);
@@ -435,7 +442,8 @@ const openSession = <A, R>(
                   }
                 : spec,
               work,
-              key
+              key,
+              typeof into === 'string' ? into : into.run
             )
       ).pipe(
         Stream.runForEach(event => {

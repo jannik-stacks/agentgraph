@@ -10,6 +10,7 @@ import { RunResultBadge, RunResultLines } from '../results/ResultTable.tsx';
 import { dataParam, makeInstanceHref, runAction, runAtom, runResultsAtom, shown } from '../state.ts';
 import { accent, Badge, cx, Disclosure, Link, Live, Tooltip } from '../ui.tsx';
 import { Raw, ToolBody, formatToolName, formatToolSummary } from './tools.tsx';
+import { CommandOutput } from './CommandOutput.tsx';
 import {
   makeRunLink,
   formatOutcome,
@@ -527,17 +528,25 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
   const { run } = r;
   const visits = splitTraceIntoVisitedSteps(trace);
   let by: string | undefined;
+  const outputRow = (session: string): Row => ({
+    key: `output:${session}`,
+    summary: <Badge>command output</Badge>,
+    body: <CommandOutput id={run.id} session={session} instance={r.instance} />,
+  });
   const partRow = (part: SessionTraceLines | TimelineLine): Row => {
     if ('events' in part) {
       by ??= part.prompt?.prompt.agent ?? 'the agent';
-      return sessionRow(
+      const row = sessionRow(
         part,
         r.run.status === 'running',
         expand,
         isIssueLinkSource(r.run.subject) ? r.repo : undefined,
         target
       );
+      const key = part.prompt?.key ?? part.events[0]?.key;
+      return key && !r.data ? { ...row, children: [...(row.children ?? []), outputRow(key)] } : row;
     }
+    if ('command' in part && !r.data) return { ...outputRow(part.command), at: part.at };
     const row = lineRow(part, by);
     if ('outcome' in part) by = undefined;
     return {
@@ -573,7 +582,19 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
   };
   return visits.map((visit, i) => {
     const last = i === visits.length - 1;
-    const key = [by, run.status, last, expand, target, r.repo, run.subject?.plugin, r.data, r.instance, ...visit.lines];
+    const key = [
+      by,
+      run.id,
+      run.status,
+      last,
+      expand,
+      target,
+      r.repo,
+      run.subject?.plugin,
+      r.data,
+      r.instance,
+      ...visit.lines,
+    ];
     const cached = visitRows.get(visit.lines[0]!);
     if (cached?.key.length === key.length && cached.key.every((part, k) => part === key[k])) {
       by = cached.by;

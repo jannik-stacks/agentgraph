@@ -83,6 +83,7 @@ const toolTests = [
   'tests/sized.test.ts',
   'tests/skill.test.ts',
   'tests/studio-auth.test.ts',
+  'tests/studio-output.test.ts',
   'tests/studio-controls.e2e.test.ts',
   'tests/studio-instances.test.ts',
   'tests/studio-pages.test.ts',

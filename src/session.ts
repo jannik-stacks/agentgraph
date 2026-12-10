@@ -8,7 +8,8 @@ export class Session extends Context.Service<
     open: (
       spec: SessionSpec,
       work: Workspace,
-      command?: string
+      command?: string,
+      id?: string
     ) => Stream.Stream<SessionEvent, SessionStop, Scope.Scope>;
   }
 >()('agentgraph/Session') {}

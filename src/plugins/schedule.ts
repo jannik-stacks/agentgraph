@@ -31,7 +31,7 @@ export default definePlugin({
         const last = new Map<string, number>(
           Object.entries(JSON.parse((await readFileUnder(files.dir, 'slots.json')) ?? '{}'))
         );
-        for (const { name, on } of instances)
+        for (const { name, on, tracker } of instances)
           for (const [workflow, keys] of Record.toEntries(on)) {
             if (keys.schedule === undefined) continue;
             const key = `${name}/${workflow}`;
@@ -42,9 +42,18 @@ export default definePlugin({
               while (slot <= now) [due, slot] = [slot, findNextSlot(plan, slot)];
               wake = Math.min(wake, slot);
               if (due === undefined) continue;
+              if (!tracker) throw new Error(`schedule requires a subject owner`);
               const subject = String(plan.issue);
               const at = new Date(due).toISOString();
-              if (!(await call(engine.listRuns, { instance: name, workflow, subject })).some(r => r.started >= at))
+              if (
+                !(
+                  await call(engine.listRuns, {
+                    instance: name,
+                    workflow,
+                    subject: { plugin: tracker.plugin, id: subject },
+                  })
+                ).some(r => r.started >= at)
+              )
                 await call(engine.startRun, { instance: name, workflow, subject, key: `${key}/${at}` });
               last.set(key, due);
             } catch (error) {

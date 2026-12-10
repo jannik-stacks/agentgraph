@@ -222,10 +222,12 @@ export const makeWireClient = async (path: string, secret: string, requests: Wir
       RpcSerialization.layerNdjson,
     ])
   );
+  const scope = Scope.makeUnsafe();
   const client = await Effect.runPromise(
-    RpcClient.make(makeWireGroup(requests)).pipe(Scope.provide(Scope.makeUnsafe()), Effect.provide(protocol))
+    RpcClient.make(makeWireGroup(requests)).pipe(Scope.provide(scope), Effect.provide(protocol))
   );
   return {
+    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
     call: (tag: string, payload: unknown, headers: Record<string, string>, signal: AbortSignal, end = () => {}) => {
       const sent = (client as Record<string, (payload: unknown, options: object) => unknown>)[tag]!(payload, {
         headers,

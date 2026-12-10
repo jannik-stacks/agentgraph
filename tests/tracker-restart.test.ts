@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest';
+import { Effect } from 'effect';
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
 import { readSubject } from '../src/subjects.ts';
+import { Store } from '../src/store.ts';
+import { begin } from '../src/workflow.ts';
 import {
   answerAfterRestart,
   questionGraph as graph,
@@ -10,6 +13,7 @@ import {
   resultTurns,
 } from './tracker-restart-fixtures.ts';
 import { bodies, services, syncWithStarts, world } from './world.ts';
+import { makeIssueSubject } from './kit.ts';
 
 it('delivers one folder result after the engine restarts at a human question', async () => {
   const where = world();
@@ -30,7 +34,26 @@ it('delivers one folder result after the engine restarts at a human question', a
   expect(bodies(await first.run(readSubject(number))).filter(body => body.includes('Selected blue.'))).toEqual([
     'Selected blue.',
   ]);
-  const replay = await replayLostReceipt(settled[0]!, number, first, () => services(where, []));
+});
+
+it('recovers one folder post after the engine restarts without its receipt', async () => {
+  const where = world();
+  const number = await writeTriggeringIssue(
+    graph,
+    makeFolderLayer(where.tracker, 'morgan'),
+    'Choose a color',
+    'morgan'
+  );
+  const first = services(where, []);
+  const started = '2026-10-16T00:00:01.000Z';
+  const ended = {
+    ...begin(graph.workflows.issue, { id: 'run-receipt', subject: makeIssueSubject(number), started }),
+    status: 'done' as const,
+    ended: started,
+  };
+  await first.run(Effect.flatMap(Store, store => store.put(ended)));
+  const saved = await first.run(Effect.flatMap(Store, store => store.get(ended.id)));
+  const replay = await replayLostReceipt(saved!, number, first, () => services(where, []));
   expect(replay.before.some(a => a.operation === replay.operation)).toBe(false);
   expect(replay.replayed).toMatchObject({ ok: true, id: replay.posted.id, issue: number, operation: replay.operation });
   expect(replay.receipts.filter(a => a.operation === replay.operation)).toEqual([replay.replayed]);

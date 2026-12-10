@@ -1,4 +1,5 @@
 import { runStoredRestart } from './restart.ts';
+import { LockHeldError } from '../owner.ts';
 import { findUntakenCalls } from '../verbs.ts';
 import { Cache, Effect, Semaphore, Stream } from 'effect';
 import { makeOpenListing, Subjects, type TrackerError } from '../subjects.ts';
@@ -97,7 +98,13 @@ export const scanStoredRuns = (graph: Graph) =>
       const restart = findUntakenCalls(yield* Stream.runCollect(store.read(parent.id))).find(
         call => call.verb === 'restart'
       );
-      if (restart) yield* runStoredRestart(graph, restart);
+      if (restart)
+        yield* runStoredRestart(graph, restart).pipe(
+          Effect.catchIf(
+            e => e._tag === 'TrackerError' && e.busy === true && e.message === `run ${parent.id} is busy`,
+            () => Effect.void
+          )
+        );
     }
     yield* startArchivedRuns(
       graph,
@@ -113,8 +120,13 @@ export const scanStoredRuns = (graph: Graph) =>
       const saved = yield* readRunGraph(graph, run);
       const workflow = saved.workflows[run.workflow];
       if (!workflow) return yield* new StoreError({ path: run.id, cause: new Error(`no workflow ${run.workflow}`) });
-      const result = yield* runSteps(workflow, run, saved);
-      if (result.drove) changed.push(result.run);
+      const result = yield* runSteps(workflow, run, saved).pipe(
+        Effect.catchIf(
+          e => e.cause instanceof LockHeldError,
+          () => Effect.succeed(undefined)
+        )
+      );
+      if (result?.drove) changed.push(result.run);
     }
     return changed;
   });

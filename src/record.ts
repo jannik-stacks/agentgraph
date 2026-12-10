@@ -171,6 +171,7 @@ export const Frozen = Schema.Struct({
 });
 
 export const Trace = Schema.Union([
+  Schema.Struct({ ...LineFields, command: Schema.String }),
   Schema.Struct({
     ...LineFields,
     prompt: SessionSpec,

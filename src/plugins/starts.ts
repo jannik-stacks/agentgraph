@@ -162,7 +162,10 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
     : [];
   const runs = pulled.length
     ? pulled
-    : (await call(engine.listRuns, { instance: i.name, subject: String(m.issue) }))
+    : (i.tracker
+        ? await call(engine.listRuns, { instance: i.name, subject: { plugin: i.tracker.plugin, id: String(m.issue) } })
+        : []
+      )
         .filter(isOnSubject)
         .filter(run => run.subject.plugin === i.tracker?.plugin);
   const owners = runs
@@ -208,7 +211,11 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[]) =
       events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) ||
       ((await starts.command?.(m)) ?? tellOwner(starts, m))
     );
-  const runs = (await call(engine.listRuns, { instance: i.name, subject: String(m.issue) }))
+  const runs = (
+    i.tracker
+      ? await call(engine.listRuns, { instance: i.name, subject: { plugin: i.tracker.plugin, id: String(m.issue) } })
+      : []
+  )
     .filter(isOnSubject)
     .filter(run => run.subject.plugin === i.tracker?.plugin);
   if (m.kind === 'unlabel') {

@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Record, Stream, Struct, type Scope } from 'effect';
+import { Context, Effect, Layer, Record, Stream, Struct, Scope } from 'effect';
+import type { startRunOutput } from './output.ts';
 import type { Rpc } from 'effect/rpc';
 import type { RequestHost } from './define.ts';
 import type { SandboxRunner, RunnerCheckout, Replay } from './runner.ts';
@@ -33,7 +34,12 @@ export class Sandbox extends Context.Service<
   Sandbox,
   GitCalls &
     Pick<RunnerCheckout, 'tools'> & {
-      lines: (command: SandboxCommand, work?: Workspace, session?: string) => ReturnType<RunnerCheckout['lines']>;
+      lines: (
+        command: SandboxCommand,
+        work?: Workspace,
+        session?: string,
+        id?: string
+      ) => ReturnType<RunnerCheckout['lines']>;
       readOutput?: (
         work: Workspace,
         session: string,
@@ -52,7 +58,12 @@ export class Sandbox extends Context.Service<
         at: Omit<Rpc.Payload<typeof OpenCheckout>, 'owner'>,
         graph?: Parameters<SandboxRunner['open']>[1]
       ) => Effect.Effect<Checkout, SandboxError, Scope.Scope>;
-      exec: (command: SandboxCommand, work?: Workspace) => Effect.Effect<CommandExit, SandboxError, Scope.Scope>;
+      exec: (
+        command: SandboxCommand,
+        work?: Workspace,
+        session?: string,
+        id?: string
+      ) => Effect.Effect<CommandExit, SandboxError, Scope.Scope>;
     }
 >()('agentgraph/Sandbox') {}
 
@@ -63,6 +74,7 @@ export const makeSandbox = (o: {
     checkout: RunnerCheckout
   ) => (payload: Rpc.Payload<typeof ReplayCommand>, signal: AbortSignal) => Promise<unknown>;
   runner: SandboxRunner;
+  publish?: (checkout: RunnerCheckout, dir: string) => ReturnType<typeof startRunOutput>;
 }): Layer.Layer<Sandbox> => {
   const send = <R extends PluginRequest>(request: R, input: Rpc.Payload<R>) =>
     Effect.tryPromise({
@@ -70,7 +82,14 @@ export const makeSandbox = (o: {
       catch: makeRequestError(request._tag),
     });
   return Layer.sync(Sandbox, () => {
-    const opened = new Map<string, RunnerCheckout>();
+    const opened = new Map<
+      string,
+      {
+        checkout: RunnerCheckout;
+        scope: Scope.Scope;
+        publish: Effect.Effect<Effect.Success<ReturnType<typeof startRunOutput>>, SandboxError> | undefined;
+      }
+    >();
     const authority = Symbol('workspace');
 
     const open = <W extends typeof Workspace.Type>(
@@ -81,25 +100,38 @@ export const makeSandbox = (o: {
       Effect.gen(function* () {
         const work = yield* Effect.acquireRelease(acquired, work => Effect.orDie(close(work)), { interruptible: true });
         const found = { ...(yield* o.runner.open(work, graph)) };
-        const result = Object.assign({ ...work, [authority]: found }, Struct.omit(found, ['lines', 'tools', 'replay']));
-        yield* Effect.addFinalizer(() => Effect.sync(() => opened.get(work.dir) === found && opened.delete(work.dir)));
-        opened.set(work.dir, found);
+        const scope = yield* Scope.Scope;
+        const entry = {
+          checkout: found,
+          scope,
+          publish: o.publish ? yield* Effect.cached(Scope.provide(o.publish(found, work.dir), scope)) : undefined,
+        };
+        const result = Object.assign({ ...work, [authority]: entry }, Struct.omit(found, ['lines', 'tools', 'replay']));
+        yield* Effect.addFinalizer(() => Effect.sync(() => opened.get(work.dir) === entry && opened.delete(work.dir)));
+        opened.set(work.dir, entry);
         return result;
       });
 
     const find = (dir: string) =>
       Effect.suspend(() => Effect.fromNullishOr(opened.get(dir))).pipe(
+        Effect.map(entry => entry.checkout),
         Effect.mapError(() => makeInfraError(`${dir} is not a checkout of this sandbox`))
       );
 
-    const lines = (c: SandboxCommand, work?: Workspace, session?: string) =>
+    const lines = (c: SandboxCommand, work?: Workspace, session?: string, id?: string) =>
       Stream.unwrap(
         Effect.gen(function* () {
           if (!work) return yield* makeInfraError('the command has no live workspace receipt');
           const capability = (work as Effect.Success<ReturnType<typeof open>>)[authority];
           if (!capability || opened.get(work.dir) !== capability || c.dir !== work.dir)
             return yield* makeInfraError('the command has no live workspace receipt');
-          return readCommandLines(o.run(capability), c, session);
+          if (id !== undefined && session !== undefined && capability.publish) {
+            yield* Scope.provide(
+              Effect.flatMap(capability.publish, publish => publish({ id, session })),
+              capability.scope
+            );
+          }
+          return readCommandLines(o.run(capability.checkout), c, session);
         })
       );
 
@@ -151,7 +183,7 @@ export const makeSandbox = (o: {
             yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
             const frames = yield* Effect.tryPromise({
               try: () =>
-                o.readOutput!(capability)({ dir: work.dir, session, after }, controller.signal) as Promise<
+                o.readOutput!(capability.checkout)({ dir: work.dir, session, after }, controller.signal) as Promise<
                   AsyncIterable<Rpc.SuccessChunk<typeof ReplayCommand>>
                 >,
               catch: makeRequestError('command.replay'),
@@ -169,10 +201,10 @@ export const makeSandbox = (o: {
               : makeInfraError('this runner cannot serve host tools'))
         ),
       replay: dir => Effect.map(find(dir), box => box.replay),
-      exec: (c, work) =>
+      exec: (c, work, session, id) =>
         Effect.scoped(
           Stream.runFold(
-            lines(c, work),
+            lines(c, work, session, id),
             (): CommandExit => ({ code: 0, output: '' }),
             (exit, piece) =>
               typeof piece === 'string'

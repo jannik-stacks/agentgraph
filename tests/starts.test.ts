@@ -1,3 +1,4 @@
+import type { Subject } from '../src/event.ts';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { Effect } from 'effect';
@@ -105,6 +106,8 @@ describe('takeEachOnce', () => {
 describe('a tracker poll that takes what it reads', () => {
   it('delivers a held burst once and starts from it after the live run ends, past the lookback', async () => {
     const dir = intakeDir('poll-take');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     const label = makeTestEvent({
       id: 'l1',
       issue: 7,
@@ -150,11 +153,24 @@ describe('a tracker poll that takes what it reads', () => {
       },
       { everyMs: 3_600_000, gapMs: 5, lookbackMs: 50 }
     );
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    live = false;
-    poll.poke();
-    await vi.waitFor(() => expect(started).toHaveLength(1));
-    await poll.stop();
+    try {
+      await poll.first;
+      expect(delivered).toEqual([]);
+      expect(JSON.parse(readFileSync(join(dir, 'held.json'), 'utf8'))).toMatchObject({
+        due: now + 300,
+        events: [{ id: 'l1' }, { id: 'm2' }],
+      });
+      clock.mockReturnValue(now + 300);
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect(started).toEqual([]);
+      live = false;
+      clock.mockReturnValue(now + 310);
+      poll.poke();
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+    } finally {
+      await poll.stop();
+      clock.mockRestore();
+    }
     expect([delivered, started]).toEqual([[['l1', 'm2']], ['issue']]);
   });
 });
@@ -230,8 +246,10 @@ describe('pull request moves', () => {
         return view;
       };
     const call = fakeCall({
-      listRuns: async ({ subject }: { subject?: string }) =>
-        (bare ? [] : [view, ...others]).filter(r => subject === undefined || r.subject.id === subject),
+      listRuns: async ({ subject }: { subject?: Subject }) =>
+        (bare ? [] : [view, ...others]).filter(
+          r => subject === undefined || (r.subject.id === subject.id && r.subject.plugin === subject.plugin)
+        ),
       stopRun: record('stopRun'),
       moveRun: record('moveRun'),
       tellRun: record('tellRun'),
@@ -410,8 +428,8 @@ describe('pull request moves', () => {
     let runs: Run[] = [];
     const calls: string[][] = [];
     const call = fakeCall({
-      listRuns: async ({ subject }: { subject?: string }) =>
-        runs.filter(r => subject === undefined || r.subject.id === subject),
+      listRuns: async ({ subject }: { subject?: Subject }) =>
+        runs.filter(r => subject === undefined || (r.subject.id === subject.id && r.subject.plugin === subject.plugin)),
       startRun: async ({ workflow }: { workflow: string }) => {
         calls.push(['startRun', workflow]);
         const started = { ...restored, id: 'review-1', workflow, started: ago(0) };

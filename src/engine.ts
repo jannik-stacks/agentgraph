@@ -11,7 +11,7 @@ import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
 import { findRouter, queueVerbCall, readRunSpend, runCallWaiters, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
-import { type Instruction, isRunOn, type VerbCall } from './event.ts';
+import { type Instruction, isRunOn, isSameSubject, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
@@ -22,6 +22,7 @@ import { ReadEvents } from './plugins/requests.ts';
 import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
 import { isOnSubject, type Run, type RunRecord } from './record.ts';
+import { readRunOutput } from './output.ts';
 
 export const readEngineErrors = (data: string, runs: readonly Run[]) =>
   runs.flatMap(run =>
@@ -46,6 +47,7 @@ export const makeInstanceHost = (
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
   const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
   const actions = Actions.of({
+    output: input => readRunOutput(data, input),
     runs: () => refuse,
     run: () => refuse,
     results: () => refuse,
@@ -122,11 +124,13 @@ export const makeActionWebHandler = (
           const user = given.startsWith(`${key}:`) ? given.slice(key.length + 1) : '';
           const why = !user
             ? 'log in first'
-            : readOnly && writeActions.has(rpc._tag)
-              ? `${rpc._tag} refused: a store read through ?data= is read-only`
-              : user !== 'local' && localActions.has(rpc._tag)
-                ? `${rpc._tag} runs only from the agi CLI`
-                : undefined;
+            : readOnly && rpc._tag === 'output'
+              ? 'live output requires a served instance'
+              : readOnly && writeActions.has(rpc._tag)
+                ? `${rpc._tag} refused: a store read through ?data= is read-only`
+                : user !== 'local' && localActions.has(rpc._tag)
+                  ? `${rpc._tag} runs only from the agi CLI`
+                  : undefined;
           return why ? Effect.fail(ActionError.make({ message: why })) : effect;
         }),
         RpcSerialization.layerNdjson,
@@ -428,7 +432,7 @@ export const engineHandles = {
         listNamed(instance).map(async i =>
           Promise.all(
             (await Effect.runPromise(readStore(i).listRecords(workflow ? { workflow } : {})))
-              .filter(r => subject === undefined || r.subject?.id === subject)
+              .filter(r => subject === undefined || (isOnSubject(r) && isSameSubject(r, { subject })))
               .filter(r => live === undefined || live !== isRunDone(r))
               .map(r => view(i, r))
           )

@@ -11,6 +11,7 @@ import { studioDir, studioModule } from './studio.ts';
 import { type Run, type Trace } from '../src/record.ts';
 
 type Row = {
+  key?: string;
   at?: string;
   summary?: unknown;
   body?: { props: { r: ServedRun } };
@@ -272,9 +273,15 @@ describe('sessions in a trace', () => {
     const ended = { ...own.at(-1)!, key: 'c' } as Trace;
     const sessions = findSessionRows([...a.flatMap((line, i) => [line, b[i]!]), ended] as Trace[]);
     expect(sessions).toHaveLength(3);
-    expect(sessions.slice(0, 2).map(s => s.children?.map(c => (c.raw as { key: string }).key))).toEqual([
-      a.slice(0, -1).map(() => 'a'),
-      b.slice(0, -1).map(() => 'b'),
+    expect(
+      sessions
+        .slice(0, 2)
+        .map(s => s.children?.filter(c => c.raw !== undefined).map(c => (c.raw as { key: string }).key))
+    ).toEqual([a.slice(0, -1).map(() => 'a'), b.slice(0, -1).map(() => 'b')]);
+    expect(sessions.map(s => s.children?.filter(c => c.raw === undefined).map(c => [c.key, text(c).trim()]))).toEqual([
+      [['output:a', 'command output']],
+      [['output:b', 'command output']],
+      [],
     ]);
     expect(text(sessions[1])).toMatch(/auditor .*judges scope .*on scope\.ts .*[\d.]+k? in, \d+ out .*ended stop/);
     expect(sessions[2]?.children).toEqual([]);

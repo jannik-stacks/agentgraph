@@ -34,9 +34,19 @@ const server = {
 const allow = ['./', '../src/', '../bench/', '../node_modules/'].map(dir =>
   fileURLToPath(new URL(dir, import.meta.url))
 );
-const deny = ['.env', '.env.*', '*.env', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**'];
+const deny = [
+  '.env',
+  '.env.*',
+  '*.env',
+  '*.{crt,pem,key,p12,pfx,cer,der}',
+  '.npmrc',
+  '.yarnrc.yml',
+  '**/.git/**',
+  '**/.output/**',
+];
 
 export default defineConfig({
+  publicDir: false,
   appType: 'spa',
   envPrefix: [],
   cacheDir: `node_modules/.vite-${server.port}`,

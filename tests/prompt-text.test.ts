@@ -147,7 +147,7 @@ describe('prompt text', { timeout: 30_000 }, () => {
     expect([shown(where, readFileSync(copy, 'utf8')), asked.reason, open.reason]).toMatchSnapshot();
   });
 
-  it('hands the checks of a try and of a catch-up the issue context', async () => {
+  it('still hands checks the issue context after an attempt', async () => {
     const where = world();
     pullRequest(where);
     say(where, comment(8, 'ana', true, 'mind the edge case', at(2)));
@@ -158,7 +158,10 @@ describe('prompt text', { timeout: 30_000 }, () => {
     };
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
     await run(driveStored(flow, begun(), copying));
-    const tried = readFileSync(copy, 'utf8');
+    expect(shown(where, readFileSync(copy, 'utf8'))).toMatchSnapshot();
+  });
+
+  it('still hands checks the issue context after a base change', async () => {
     const moved = await parked();
     const caught = join(moved.root, 'context.md');
     const mover = join(moved.root, 'mover');
@@ -173,7 +176,7 @@ describe('prompt text', { timeout: 30_000 }, () => {
       },
     };
     await services(moved, []).run(syncIssue(merging({ checks: ['copy'] }, catching)));
-    expect([shown(where, tried), shown(moved, readFileSync(caught, 'utf8'))]).toMatchSnapshot();
+    expect(shown(moved, readFileSync(caught, 'utf8'))).toMatchSnapshot();
   });
 
   it('asks with the start an archived run queued', async () => {

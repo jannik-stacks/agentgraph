@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Effect, Exit } from 'effect';
+import { basename, dirname, join } from 'node:path';
+import { Effect, Exit, Stream } from 'effect';
+import { Sandbox } from '../src/sandbox.ts';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { makeRunStart, pickCallRun, readOwner, startWorkflowRun } from '../src/run/start.ts';
@@ -103,56 +104,67 @@ describe('session input and output', () => {
     expect(existsSync(outputs[0]!)).toBe(false);
   });
 
-  it('takes a judge value from result.json over the result tool, and reads a bad file as unreadable', async () => {
-    const where = world();
-    const dir = join(where.root, 'work');
-    mkdirSync(dir);
-    mkdirSync(join(where.root, 'input'));
-    const left = {
-      run: 'run-7',
-      subject: makeIssueSubject(7),
-      context: 'the context',
-      reply: '',
-      dir,
-      base: 'HEAD',
-      git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
-      input: join(where.root, 'input'),
-      proposals: [],
-    };
-    const outputs = [JSON.stringify({ pass: false, why: 'from the file' }), '[1]'];
-    const { run } = services(
-      where,
-      [
-        [start('j'), result({ pass: true, why: 'from the tool' })],
-        [start('k'), result({ pass: true, why: 'from the tool' })],
-      ],
-      spec => {
-        expect(readFileSync(join(spec.input!, 'context.md'), 'utf8')).toBe('the context');
-        writeFileSync(join(spec.output!, 'result.json'), outputs.shift()!);
-      }
-    );
-    const checks = {
-      ...graph.checks,
-      claims: { ...graph.checks.claims!, mode: 'warn' as const },
-      again: { ...graph.checks.claims!, name: 'again', mode: 'warn' as const },
-    };
-    await run(
-      runStepChecks({ name: 'implement', does: { agent: 'implementor' }, checks: ['claims'], tries: 1 }, left, {
-        ...graph,
-        checks,
-      })
-    );
-    await run(
-      runStepChecks({ name: 'implement', does: { agent: 'implementor' }, checks: ['again'], tries: 1 }, left, {
-        ...graph,
-        checks,
-      })
-    );
-    expect(readChecks(where.data, 'run-7').map(e => [e.check.pass, e.check.findings])).toEqual([
-      [false, 'from the file'],
-      [false, 'unreadable: result.json: not a JSON object'],
-    ]);
-  });
+  it.each([true, false])(
+    'takes a judge value from result.json over the result tool, and reads a bad file as unreadable',
+    async live => {
+      const where = world();
+      const dir = join(where.root, 'work');
+      mkdirSync(dir);
+      mkdirSync(join(where.root, 'input'));
+      const left = {
+        run: 'run-7',
+        subject: makeIssueSubject(7),
+        context: 'the context',
+        reply: '',
+        dir,
+        base: 'HEAD',
+        git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
+        input: join(where.root, 'input'),
+        proposals: [],
+      };
+      const outputs = [JSON.stringify({ pass: false, why: 'from the file' }), '[1]'];
+      const visible: string[][] = [];
+      const keys: string[] = [];
+      const { run } = services(
+        where,
+        [
+          [start('j'), result({ pass: true, why: 'from the tool' })],
+          [start('k'), result({ pass: true, why: 'from the tool' })],
+        ],
+        spec => {
+          keys.push(basename(dirname(spec.input!)));
+          visible.push(readTrace(where.data, 'run-7').flatMap(line => ('command' in line ? [line.command] : [])));
+          expect(readFileSync(join(spec.input!, 'context.md'), 'utf8')).toBe('the context');
+          writeFileSync(join(spec.output!, 'result.json'), outputs.shift()!);
+        }
+      );
+      const checks = {
+        ...graph.checks,
+        claims: { ...graph.checks.claims!, mode: 'warn' as const },
+        again: { ...graph.checks.claims!, name: 'again', mode: 'warn' as const },
+      };
+      const withOutput = Effect.updateService(Sandbox, sandbox =>
+        live ? { ...sandbox, readOutput: () => Stream.empty } : sandbox
+      );
+      await run(
+        runStepChecks({ name: 'implement', does: { agent: 'implementor' }, checks: ['claims'], tries: 1 }, left, {
+          ...graph,
+          checks,
+        }).pipe(withOutput)
+      );
+      await run(
+        runStepChecks({ name: 'implement', does: { agent: 'implementor' }, checks: ['again'], tries: 1 }, left, {
+          ...graph,
+          checks,
+        }).pipe(withOutput)
+      );
+      expect(readChecks(where.data, 'run-7').map(e => [e.check.pass, e.check.findings])).toEqual([
+        [false, 'from the file'],
+        [false, 'unreadable: result.json: not a JSON object'],
+      ]);
+      expect(visible).toEqual(live ? [[keys[0]], [keys[0], keys[1]]] : [[], []]);
+    }
+  );
 
   it('starts one run when two starts on one issue check and create at once', async () => {
     const where = world();

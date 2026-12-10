@@ -76,8 +76,17 @@ export const comments = () =>
           .find(Boolean);
         if (denied) return { refused: denied };
         const { text } = command;
-        const pulled = branch ? (await call(engine.listRuns, { instance })).filter(r => r.branch === branch) : [];
-        const listed = pulled.length ? pulled : await call(engine.listRuns, { instance, subject });
+        const pulled =
+          branch && served?.tracker
+            ? (await call(engine.listRuns, { instance })).filter(
+                r => r.subject?.plugin === served.tracker?.plugin && r.branch === branch
+              )
+            : [];
+        const listed = pulled.length
+          ? pulled
+          : served?.tracker
+            ? await call(engine.listRuns, { instance, subject: { plugin: served.tracker.plugin, id: subject } })
+            : [];
         const runs = listed
           .filter(r => at === undefined || Date.parse(r.started) < Date.parse(at))
           .toSorted((a, b) => a.started.localeCompare(b.started));

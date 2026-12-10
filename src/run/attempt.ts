@@ -124,18 +124,33 @@ export const runScriptStep = (
     const store = yield* Store;
     const started = Date.now();
     const { run: script, tools } = step.does;
+    const key = randomUUID().slice(0, 8);
+    const sandbox = yield* Sandbox;
+    if (sandbox.readOutput) yield* store.trace(run.id, { at: new Date().toISOString(), step: step.name, command: key });
     const replay = tools.length ? yield* findReplay(work.dir) : undefined;
     const { out, refused, reply } = yield* Effect.scoped(
       Effect.gen(function* () {
         const mcp = yield* startRunTools(graph, tools, {
           id: run.id,
           step: step.name,
-          key: randomUUID().slice(0, 8),
+          key,
           dir: work.dir,
           write: line => store.trace(run.id, line),
         });
         const env = makeScriptEnv(work, run.subject);
-        const out = yield* runShell(script, graph, work, env, 'none', replay ? undefined : mcp);
+        const out = yield* runShell(
+          script,
+          graph,
+          work,
+          env,
+          'none',
+          replay ? undefined : mcp,
+          {},
+          {
+            id: run.id,
+            session: key,
+          }
+        );
         const { refused, reply } =
           replay && mcp ? yield* replay.take(out.output, mcp) : { refused: [], reply: out.output };
         return { out, refused, reply };

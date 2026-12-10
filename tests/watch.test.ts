@@ -144,23 +144,47 @@ describe('pollEvery', () => {
   });
 
   it('delivers a comment deleted during the wait', async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const dir = tmp();
     const source = [said(1, 7, 50), said(2, 7, 0)];
-    const { delivered, poll, readCount } = pollQuietly(tmp(), source);
-    await vi.waitFor(() => expect(readCount()).toBe(1));
-    source.splice(1, 1);
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    await poll.stop();
-    expect(delivered).toEqual([['m1', 'm2']]);
+    const { delivered, poll } = pollQuietly(dir, source);
+    try {
+      await poll.first;
+      expect(JSON.parse(readFileSync(join(dir, 'held.json'), 'utf8'))).toMatchObject({
+        due: now + 300,
+        events: [{ id: 'm1' }, { id: 'm2' }],
+      });
+      source.splice(1, 1);
+      expect(delivered).toEqual([]);
+      clock.mockReturnValue(now + 300);
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect(delivered).toEqual([['m1', 'm2']]);
+    } finally {
+      await poll.stop();
+      clock.mockRestore();
+    }
   });
 
   it('holds a burst from a full scan reading the tracker during the wait', async () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const dir = tmp();
     const source = [said(1, 7, 50), said(2, 7, 0)];
-    const { delivered, poll, read, readCount } = pollQuietly(tmp(), source);
-    await vi.waitFor(() => expect(readCount()).toBe(1));
-    const scanned = await read('');
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
-    await poll.stop();
-    expect([scanned, delivered]).toEqual([[], [['m1', 'm2']]]);
+    const { delivered, poll, read } = pollQuietly(dir, source);
+    try {
+      await poll.first;
+      const cursor = readFileSync(join(dir, 'cursor'), 'utf8');
+      const scanned = await read('');
+      expect(readFileSync(join(dir, 'cursor'), 'utf8')).toBe(cursor);
+      expect(delivered).toEqual([]);
+      clock.mockReturnValue(now + 300);
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      expect([scanned, delivered]).toEqual([[], [['m1', 'm2']]]);
+    } finally {
+      await poll.stop();
+      clock.mockRestore();
+    }
   });
 
   it('counts comments on a pull request and on its issue as one burst', async () => {

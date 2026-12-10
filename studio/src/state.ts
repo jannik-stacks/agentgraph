@@ -16,7 +16,8 @@ const prefix = makeInstanceHref('');
 export const runAction = <A, E>(
   use: Parameters<typeof runActions<A, E>>[2],
   data?: string | null,
-  instance = shown?.name
+  instance = shown?.name,
+  signal?: AbortSignal
 ) =>
   Effect.runPromise(
     runActions(
@@ -24,7 +25,8 @@ export const runAction = <A, E>(
         .href,
       (input, init) => fetch(input, init),
       use
-    )
+    ),
+    signal ? { signal } : undefined
   );
 
 const readLocation = () => ({

@@ -111,10 +111,9 @@ export const readRunInput = (run: Pick<RunRecord, 'id' | 'startHash'>) =>
     return { input: setup.input ?? setup.call?.input ?? {}, files: setup.files ?? {} };
   });
 
-const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
+const initializeRun = <R extends RunRecord>(graph: Graph, r: R, setup: typeof StartSetup.Type) =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(r.id);
-    const setup = yield* readStartSetup(runDir);
     const { files = {}, inputs, call } = setup;
     yield* Effect.forEach(Object.entries(files), ([path, body]) =>
       Effect.tryPromise({
@@ -127,7 +126,13 @@ const initializeRun = <R extends RunRecord>(graph: Graph, r: R) =>
     delete ready.pendingStart;
     if (!ready.startHash) ready.startHash = getStartHash(setup);
     yield* runStatusHooks(graph, ready);
-    if (call) yield* queueVerbCall(r, { ...call, at: r.started, ...(call.verb === 'answer' && { run: r.id }) });
+    if (call)
+      yield* queueVerbCall(r, {
+        ...call,
+        input: setup.input ?? call.input,
+        at: r.started,
+        ...(call.verb === 'answer' && { run: r.id }),
+      });
     return ready;
   });
 
@@ -139,7 +144,14 @@ export const startPendingRun = <R extends RunRecord>(
 ) =>
   startRun(
     run,
-    r => Effect.flatMap(readRunGraph(graph, r), saved => initializeRun(saved, r)),
+    r =>
+      Effect.gen(function* () {
+        const setup = yield* Effect.flatMap(Store, store => readStartSetup(store.getRunDir(r.id)));
+        if (r.startHash && getStartHash(setup) !== r.startHash)
+          return yield* new TrackerError({ message: `run ${r.id} saved start input does not match its accepted hash` });
+        const saved = yield* readRunGraph(graph, r);
+        return yield* initializeRun(saved, r, setup);
+      }),
     resume,
     setup === undefined
       ? Effect.void

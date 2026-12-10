@@ -28,9 +28,7 @@ export const startOnClose = async (
     key: c => `${c.close.id}/${c.workflow}`,
     take: async ({ close: m, workflow }, tried) => {
       const subject = String(m.issue);
-      const runs = (await call(engine.listRuns, { instance: name, subject })).filter(
-        run => run.subject?.plugin === tracker.plugin
-      );
+      const runs = await call(engine.listRuns, { instance: name, subject: { plugin: tracker.plugin, id: subject } });
       const started = tried && runs.find(r => r.workflow === workflow && Date.parse(r.started) >= Date.parse(tried));
       if (started) return started.id;
       const work = runs.reduce<(typeof runs)[number] | undefined>(
