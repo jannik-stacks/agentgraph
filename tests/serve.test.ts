@@ -526,6 +526,46 @@ describe('a plugin group', () => {
     expect(readdirSync(join(data, 'sockets'))).toEqual([]);
   });
 
+  it('closes an earlier group on abort while a later module import stalls', async () => {
+    const data = tmp('stalled');
+    const controller = new AbortController();
+    const marker = join(data, 'stalled');
+    const pid = join(data, 'pid');
+    process.env.STALL_MARKER = marker;
+    void readPlugins(
+      [],
+      { './crash.ts': { container: true }, './stall.ts': {} },
+      {
+        dir,
+        data,
+        stopMs: 50,
+        signal: controller.signal,
+        launch: options => ['sh', '-c', `echo $$ > "${pid}"; exec "$@"`, 'sh', ...makeProcessArgs(options)],
+      }
+    ).catch(() => {});
+    await readMarker(marker);
+    controller.abort();
+    const child = Number(readFileSync(pid, 'utf8'));
+    expect(await waitGone(child)).toBe(true);
+    for (let i = 0; i < 100 && readdirSync(join(data, 'sockets')).length; i++) await sleep(50);
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+  });
+
+  it('keeps a returned registry open when its signal aborts later', async () => {
+    const controller = new AbortController();
+    const registry = await readPlugins(
+      [],
+      { './crash.ts': { group: 'one' } },
+      { dir, data, signal: controller.signal }
+    );
+    controller.abort();
+    try {
+      expect(await registry.openRequests('engine', { data, env: {} }).call(Pid, undefined)).toBeTypeOf('number');
+    } finally {
+      await registry.close();
+    }
+  });
+
   it('routes late callbacks to the registry that owns the group', async () => {
     const data = tmp('owners');
     const calls: string[] = [];

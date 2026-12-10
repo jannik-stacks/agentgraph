@@ -352,7 +352,7 @@ one without that check.
   restart and pending-start recovery.
   <!-- code: src/run/start.ts#startPendingRun src/run/scan.ts#scanStoredRuns -->
 
-- **Registry-owned plugin groups add 55 engine lines:**
+- **Registry-owned plugin groups add 58 engine lines:**
   Each registry owns its group processes and callback routes. Failed loads close acquired sockets and processes;
   a graph that borrowed a registry leaves it open. Published registries keep their groups through handler use.
   <!-- code: src/plugin.ts#readPlugins src/serve.ts#makeGroups src/folder.ts#loadGraph -->

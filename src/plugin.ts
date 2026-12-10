@@ -138,6 +138,8 @@ export const readPlugins = async (
   const { startGroup, close } = makeGroups(signal);
   await using rollback = new AsyncDisposableStack();
   rollback.defer(close);
+  const stop = () => void close();
+  signal?.addEventListener('abort', stop, { once: true });
   if (Object.hasOwn(selected, ReplayCommand._tag) && selected[ReplayCommand._tag] !== selected[RunCommand._tag])
     throw new Error('command.replay must use the command.run runner');
   const picks = selected[RunCommand._tag]
@@ -352,6 +354,7 @@ export const readPlugins = async (
     openRequests,
     env,
   };
+  signal?.removeEventListener('abort', stop);
   signal?.throwIfAborted();
   rollback.move();
   return registry;
