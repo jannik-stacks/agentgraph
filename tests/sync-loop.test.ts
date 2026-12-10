@@ -326,7 +326,7 @@ describe('syncIssue', () => {
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
     expect(touched.map(r => [r.id, r.status, r.replyTo])).toEqual([
-      ['issue-7-20261016000005000', 'done', [{ issue: 7 }]],
+      ['issue-7-20261016000005000-034a00624882', 'done', [{ issue: 7 }]],
     ]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('@morgan: /agent where is the PR?');
@@ -348,7 +348,7 @@ describe('syncIssue', () => {
       workflows: { issue: { ...issue, steps: [...issue.steps, { ...issue.steps[0]!, name: 'again' }] } },
     };
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
-    const id = 'issue-7-20261016000005000';
+    const id = 'issue-7-20261016000005000-034a00624882';
     const pins: unknown[] = [];
     const once = (p: Proposal) => {
       if (p.kind !== 'comment' || pins.length) return false;
@@ -380,7 +380,7 @@ describe('syncIssue', () => {
     };
     where.human('/agent where is the PR?', '2026-10-16T00:00:05.000Z');
     const touched = await syncWithStarts(where, run, twice);
-    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000', 'done']]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000005000-034a00624882', 'done']]);
     expect(specs).toHaveLength(1);
     expect(specs[0]!.prompt).toContain('When a later reply already settles it, call no tool');
   });
@@ -405,7 +405,7 @@ describe('syncIssue', () => {
     where.human('/agent:restart:implement', '2026-10-16T00:01:00.000Z');
     const touched = await syncWithStarts(where, run, graph);
     expect(touched.map(r => [r.id, r.step, r.status, r.answers])).toEqual([
-      ['issue-7-20261016000100000', 'implement', 'waiting', answers],
+      ['issue-7-20261016000100000-034a00624882', 'implement', 'waiting', answers],
     ]);
     expect(specs.map(s => s.agent)).toEqual(['implementor']);
   });
@@ -435,7 +435,7 @@ describe('syncIssue', () => {
     await syncWithStarts(where, run, graph);
     const stored = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored.map(r => [r.id, r.step, r.status, r.reason]).sort()).toEqual([
-      ['issue-7-20261016000100000', 'triage', 'waiting', 'Which file?'],
+      ['issue-7-20261016000100000-034a00624882', 'triage', 'waiting', 'Which file?'],
       ['run-7', 'implement', 'stopped', 'a human restarted it'],
     ]);
     expect(stored.find(r => r.id !== 'run-7')!.answers).toEqual(answers);
@@ -763,7 +763,7 @@ describe('scanIssuesAndRunningRuns', () => {
     );
     where.human('/agent use gh-pages', '2026-10-17T00:00:00.000Z');
     const touched = await syncWithStarts(where, run, small);
-    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
+    expect(touched.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000-034a00624882', 'done']]);
     expect(specs[0]!.prompt).toContain('use gh-pages');
     expect(readFileSync(issuePath(where.tracker, 7, 'events.jsonl'), 'utf8')).toContain('gh-pages it is.');
   });

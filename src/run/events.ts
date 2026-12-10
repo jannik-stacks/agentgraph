@@ -1,5 +1,5 @@
 import type { Rpc } from 'effect/rpc';
-import { Effect, Option, Schema, Stream, Struct } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventKey, makeSubject, readIssueNumber, type VerbCall } from '../event.ts';
 import { type Issue, type Event, findBranchPull } from '../plugins/events.ts';
 import { type RequestHost, readPluginHost } from '../plugin.ts';
@@ -12,6 +12,7 @@ import { type Workflow, findRunPull, formatRunBranch, isRunDone, getStepTools, i
 import { findCalls, findUntakenCalls, getCallOutcome, makeCallEvent, mergeOutcomes } from '../verbs.ts';
 import {
   findSubjects,
+  runSubjectEffect,
   getEvents,
   type IssueWithPull,
   readSubject,
@@ -165,33 +166,36 @@ export const makeRunContext = (graph: Graph, plugin: string) => ({
 
 export const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
-    const subjects = yield* Subjects;
+    const subjects = Option.getOrUndefined(yield* Effect.serviceOption(Subjects));
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<Subjects | Store>());
-    const write = (run: Run, issue: number, proposal: typeof Draft.Type) =>
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<Store>());
+    const write = (run: RunRecord, issue: number, proposal: typeof Draft.Type) =>
       Effect.gen(function* () {
-        const applied = yield* writeSubject(makeSubject(run.subject, issue), proposal);
+        if (!run.subject || !subjects) return { proposal, ok: false, reason: 'this run has no source binding' };
+        const applied = yield* writeSubject(makeSubject(run.subject, issue), proposal).pipe(
+          Effect.provideService(Subjects, subjects)
+        );
         yield* (yield* Store).trace(run.id, { at: new Date().toISOString(), step: run.step, applied });
         return applied;
       }).pipe(
         Effect.tapErrorTag('TrackerError', e => Effect.logWarning(`${proposal.kind} for run ${run.id}`, e)),
         Effect.catchTag('TrackerError', e => Effect.succeed({ proposal, ok: false, reason: e.message }))
       );
-    const open = (run: Run, signal: AbortSignal, bound: readonly number[]) => (plugin: string) => ({
+    const open = (run: RunRecord, signal: AbortSignal, bound: readonly number[]) => (plugin: string) => ({
       ...graph.registry.contexts[plugin]!(host),
       signal,
       repo: graph.repo,
-      tracker: subjects.tracker,
+      ...(subjects && { tracker: subjects.tracker }),
       ...makeRunContext(graph, plugin),
       key: readKey(graph.keys, plugin, run),
       write: async (issue: number, proposal: typeof Draft.Type) =>
-        [readIssueNumber(run.subject), ...bound].includes(issue)
+        run.subject && [readIssueNumber(run.subject), ...bound].includes(issue)
           ? runPromise(write(run, issue, proposal))
           : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
     });
     return graph.registry.hooks.map(hook => ({
       ...hook,
-      context: (run: Run, signal: AbortSignal, bound: readonly number[], input: unknown) =>
+      context: (run: RunRecord, signal: AbortSignal, bound: readonly number[], input: unknown) =>
         makeDispatch(graph.registry, open(run, signal, bound))(hook.plugin, {
           caller: 'engine',
           subject: run.subject,
@@ -212,9 +216,9 @@ export const readRunSpend = (id: string) =>
 
 export const runHook = <A, I>(
   hook: {
-    context: (run: Run, signal: AbortSignal, bound: readonly number[], input: I) => RequestHost;
+    context: (run: RunRecord, signal: AbortSignal, bound: readonly number[], input: I) => RequestHost;
   },
-  run: Run,
+  run: RunRecord,
   result: Schema.Codec<A, unknown>,
   call: (input: I, context: RequestHost) => unknown,
   bound: readonly number[],
@@ -227,9 +231,11 @@ export const runHook = <A, I>(
 
 type SessionFacts = Pick<Rpc.Payload<Requests['session.checked']>, 'labels' | 'events' | 'stop'>;
 
-export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
+export const runSessionHooks = <R extends RunRecord>(graph: Graph, run: R, input: SessionFacts) =>
   Effect.gen(function* () {
-    const current: Run = Struct.omit(run, ['minutes', 'costNote']);
+    const current = { ...run };
+    delete current.minutes;
+    delete current.costNote;
     const served = yield* findRunInstance(graph, run.id);
     const instance = served.name;
     const spend = yield* readRunSpend(run.id);
@@ -240,7 +246,7 @@ export const runSessionHooks = (graph: Graph, run: Run, input: SessionFacts) =>
     for (const hook of yield* readHooks(graph)) {
       if (
         !hook.session ||
-        (hook.plugin !== run.subject.plugin && graph.registry.handlers.get(ReadSubject._tag)?.plugin === hook.plugin)
+        (hook.plugin !== run.subject?.plugin && graph.registry.handlers.get(ReadSubject._tag)?.plugin === hook.plugin)
       )
         continue;
       const patch = yield* runHook(hook, current, SessionResult, hook.session, [], hookInput).pipe(
@@ -272,9 +278,14 @@ export const readCallOutcome = (w: Workflow, run: RunRecord) =>
     return outcome && { outcome, at, events: kept };
   });
 
-export const readQueuedOutcome = (graph: Graph, w: Workflow, run: Run, issue: boolean) =>
+export const readQueuedOutcome = (graph: Graph, w: Workflow, run: RunRecord, source: boolean) =>
   Effect.gen(function* () {
-    const t = issue ? Option.getOrUndefined(yield* Effect.option(readIssueWithPull(graph, run))) : undefined;
+    const t =
+      source && run.subject
+        ? Option.getOrUndefined(
+            yield* Effect.option(runSubjectEffect(readIssueWithPull(graph, { ...run, subject: run.subject })))
+          )
+        : undefined;
     if (t) yield* writeReceivedEvents(run, getEvents(t));
     return { t, queued: yield* readCallOutcome(w, run) };
   });

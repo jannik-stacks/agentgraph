@@ -58,6 +58,9 @@ export const Checkpoint = Schema.Struct({
   restarted: Flag,
   retried: Flag,
   replyTo: Schema.optionalKey(Schema.mutable(Schema.Array(ReplyPlace))),
+  pendingReplies: Schema.optionalKey(
+    Schema.mutable(Schema.Array(ReplyPlace.mapFields(fields => ({ ...fields, answered: Flag }))))
+  ),
   stackBase: Schema.optionalKey(
     Schema.Struct({
       pull: PositiveInt,
@@ -93,6 +96,7 @@ export const RunMetadata = Schema.Record(
 );
 
 const RunFields = {
+  workspace: Schema.optionalKey(Schema.Struct({ owner: Schema.String, dir: Schema.String })),
   metadata: Schema.optionalKey(Schema.Record(Schema.String, RunMetadata)),
   checkRequest: Schema.optionalKey(
     Schema.Struct({ after: NonNegativeInt, definition: Schema.optionalKey(GraphDefinition) })
@@ -110,7 +114,9 @@ const RunFields = {
   ),
   reported: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   answers: Schema.optionalKey(
-    Schema.mutable(Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, retried: Flag })))
+    Schema.mutable(
+      Schema.Array(Schema.Struct({ question: Schema.String, answer: Schema.String, call: OptionalText, retried: Flag }))
+    )
   ),
   reason: OptionalText,
   minutes: Schema.optionalKey(Positive),
@@ -126,6 +132,7 @@ const RunFields = {
   archived: OptionalText,
   pendingStarts: Schema.optionalKey(Strings),
   startKey: OptionalText,
+  startHash: OptionalText,
   pendingStart: Flag,
 };
 export const Run = Schema.Struct({ ...RunFields, subject: Subject });

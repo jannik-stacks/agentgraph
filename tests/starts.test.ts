@@ -24,6 +24,26 @@ const take = (dir: string, items: Event[], took: (m: Event, tried?: string) => P
   takeEachOnce(dir, items, { since: ago(300_000), key: m => m.id, take: took });
 const readTaken = (dir: string) => JSON.parse(readFileSync(join(dir, 'taken.json'), 'utf8'));
 
+it('keeps the newest held comment and its due time across a stale read and restart', async () => {
+  const dir = tmp('held-edit');
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const first = said(1, 200);
+    const edited = { ...first, at: new Date(now - 100).toISOString(), comment: { ...first.comment!, body: 'edited' } };
+    expect(await pickReadyEvents(dir, [edited], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 50);
+    expect(await pickReadyEvents(dir, [first], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 199);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([]);
+    clock.mockReturnValue(now + 200);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([edited]);
+    expect(await pickReadyEvents(dir, [], { debounceMs: 300 })).toEqual([]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 describe('takeEachOnce', () => {
   it('offers items in time order until one call takes them, also when a later read no longer has them', async () => {
     const dir = tmp('take');
@@ -101,7 +121,12 @@ describe('a tracker poll that takes what it reads', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -211,6 +236,7 @@ describe('pull request moves', () => {
       call,
       log: () => {},
       instance: {
+        tracker: { plugin: 'folder' },
         name: 'a',
         data,
         on: { issue: on, router: {} } as Record<string, Record<string, unknown>>,
@@ -311,7 +337,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open', pull: { branch: 'b' } }) as never,
       self: async () => 'agentgraph[bot]',
@@ -336,7 +367,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: { issues: { label: 'go' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: { issues: { label: 'go' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -371,7 +407,12 @@ describe('pull request moves', () => {
     const starts = {
       call,
       log: () => {},
-      instance: { name: 'a', data: tmp('runs'), on: { issue: {}, review: { issues: { label: 'approved' } } } },
+      instance: {
+        tracker: { plugin: 'folder' },
+        name: 'a',
+        data: tmp('runs'),
+        on: { issue: {}, review: { issues: { label: 'approved' } } },
+      },
       write: async () => {},
       read: async (n: number) => ({ number: n, state: 'open' }) as never,
       self: async () => 'agentgraph[bot]',
@@ -418,6 +459,17 @@ describe('pull request moves', () => {
     expect(
       (await takeMoves([event('approved', { issue: 8 })], { issue: { pull: { branch: 'other' } } })).calls
     ).toEqual([]);
+  });
+
+  it('does not move another source owner run on the same pull request branch', async () => {
+    const foreign = {
+      ...begin(small.workflows.issue!, { id: 'foreign', subject: { plugin: 'other', id: '7' }, started: ago(60_000) }),
+      status: 'waiting' as const,
+      branch: 'agentgraph/7',
+    };
+    expect((await takeMoves([event('approved', { issue: 8 })], { others: [foreign] })).calls).toEqual([
+      ['moveRun', { ...id, reply: 8, move: 'pass' }],
+    ]);
   });
 
   it.each([
@@ -509,7 +561,7 @@ describe('pull request moves', () => {
     expect(duplicate.calls).toEqual([]);
   });
 
-  it.each(['pending', 'reply', 'write'] as const)(
+  it.each(['pending', 'reply', 'notice', 'write'] as const)(
     'retains a target referenced by %s and prunes it after that reference ends',
     async reference => {
       const dir = tmp('retained-target');
@@ -526,6 +578,7 @@ describe('pull request moves', () => {
             ...begun,
             status: 'done',
             ...(reference === 'reply' && { replyTo: [{ issue: 7, id: 'l' }] }),
+            ...(reference === 'notice' && { pendingReplies: [{ issue: 7, id: 'l' }] }),
             ...(reference === 'write' && { attempt: 'a1', passed: { tree: 't', head: 'h', base: 'b' } }),
           })
         )

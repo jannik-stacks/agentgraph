@@ -5,10 +5,10 @@ import { startPolicyWatch } from './policy.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { FreezeDrafts, sent } from '../requests.ts';
-import { startTraceWatch, Store, type StoreError } from '../store.ts';
+import { readLockedRun, startTraceWatch, Store, type StoreError } from '../store.ts';
 import { Subjects } from '../subjects.ts';
 import { formatCause } from '../read.ts';
-import { type Run } from '../record.ts';
+import { type Run, type RunRecord } from '../record.ts';
 import { SessionStop } from '../schemas.ts';
 import { makeInfraError } from '../exec.ts';
 import { runHook, readHooks, runSessionHooks } from './events.ts';
@@ -32,7 +32,7 @@ type Watched = Map<string, { watch: Watch; total: Total; passing: boolean }>;
 const watched = new Map<string, Watched>();
 const failed = new Set<string>();
 
-export const readRunView = (graph: Graph, run: Run) =>
+const readRunView = <R extends RunRecord>(graph: Graph, run: R) =>
   Effect.flatMap(findRunInstance(graph, run.id), served => makeRunView(served, run));
 
 export const runDraftHooks = (
@@ -67,14 +67,15 @@ export const runDraftHooks = (
 
 export const runStatusHooks = (
   graph: Graph,
-  run: Run,
+  run: RunRecord,
   from?: { status: Run['status']; step: string },
   only?: string
-): Effect.Effect<boolean, StoreError, Store | Subjects> =>
+): Effect.Effect<boolean, StoreError, Store> =>
   Effect.gen(function* () {
     const runDir = (yield* Store).getRunDir(run.id);
     const input = { run: yield* readRunView(graph, run), ...(from && { from }) };
     const held: Watched = watched.get(runDir) ?? new Map();
+    let sourceDelivered = !isRunDone(run) || !run.pendingReplies?.length || !run.subject;
     watched.set(runDir, held);
     if (only === undefined) failed.delete(runDir);
     for (const hook of yield* readHooks(graph)) {
@@ -94,6 +95,7 @@ export const runStatusHooks = (
         })
       );
       if (!('result' in answer)) continue;
+      if (hook.plugin === run.subject?.plugin) sourceDelivered = true;
       const watch = answer.result?.watch;
       if (!watch) held.delete(hook.plugin);
       else {
@@ -101,15 +103,15 @@ export const runStatusHooks = (
         held.set(hook.plugin, { watch, total, passing: isPassing(watch, total.value) });
       }
     }
-    if (held.size === 0) return !failed.has(runDir);
-    const context = yield* Effect.context<Store | Subjects>();
+    if (held.size === 0) return sourceDelivered && !failed.has(runDir);
+    const context = yield* Effect.context<Store>();
     startTraceWatch(runDir, () =>
       foldWatches(graph, run.id, held).pipe(
         Effect.provide(context),
         Effect.catch(e => Effect.logWarning(`watches of run ${run.id}`, e))
       )
     );
-    return !failed.has(runDir);
+    return sourceDelivered && !failed.has(runDir);
   });
 
 export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
@@ -117,10 +119,24 @@ export const runUnaskedStatusHooks = (graph: Graph, runs: readonly Run[]) =>
     const isUnasked = (r: Run) =>
       !r.checkRequest &&
       !!graph.workflows[r.workflow] &&
-      (failed.has(store.getRunDir(r.id)) || (!isRunDone(r) && !watched.has(store.getRunDir(r.id))));
+      (failed.has(store.getRunDir(r.id)) ||
+        (isRunDone(r) && !!r.pendingReplies?.length) ||
+        (!isRunDone(r) && !watched.has(store.getRunDir(r.id))));
     return Effect.forEach(runs.filter(isUnasked), listed =>
       Effect.flatMap(store.get(listed.id), r =>
-        r && isUnasked(r) ? runStatusHooks(graph, r, { status: r.status, step: r.step }) : Effect.void
+        !r || !isUnasked(r)
+          ? Effect.void
+          : isRunDone(r) && r.pendingReplies?.length
+            ? Effect.scoped(
+                Effect.flatMap(readLockedRun(r.id), locked =>
+                  locked && isRunDone(locked) && locked.pendingReplies?.length
+                    ? Effect.flatMap(runStatusHooks(graph, locked, { status: locked.status, step: locked.step }), ok =>
+                        ok ? store.put(Struct.omit(locked, ['pendingReplies'])) : Effect.void
+                      )
+                    : Effect.void
+                )
+              )
+            : runStatusHooks(graph, r, { status: r.status, step: r.step })
       )
     );
   });
@@ -134,7 +150,7 @@ const foldWatches = (graph: Graph, id: string, held: Watched) =>
       if (isPassing(w.watch, w.total.value) === w.passing) continue;
       w.passing = !w.passing;
       yield* writeTotal(runDir, w.total);
-      const run = yield* store.get(id);
+      const run = yield* store.getRecord(id);
       if (run) yield* runStatusHooks(graph, run, { status: run.status, step: run.step }, plugin);
     }
   });

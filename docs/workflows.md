@@ -107,6 +107,8 @@ The prompt shows each comment's subject and id, such as `8:123`. A reply or foll
 
 A comment with two failed tries is refused with a reply that names the error and says a new comment tries again. An aside that cannot run refuses its comments without a session: the run is at its `usd-per-run` limit, or no step answers comments. An aside that reaches the limit while it runs refuses its comments the same way, without a second try. The engine posts one plain reply per refused comment, where that comment was said, starting with `agentgraph did not answer this:` and the reason, such as the limit text that names the label to add. A comment is handled once its own reply is posted; a failed write leaves it pending for the next sync. The run stays where it was and nothing parks. <!-- code: src/run/aside.ts#runAside src/run/sync.ts#writeRefusals src/run/sync.ts#runAsideOn -->
 
+When a run ends, its source posts a short notice in each thread it did not answer. It groups comments by their saved thread, so one answer covers comments in that thread. The run keeps the outstanding delivery until the source succeeds; after a restart it retries with the same operation key. <!-- code: src/plugins/status.ts#writeIssueStatus src/run/live.ts#runUnaskedStatusHooks src/workflow.ts#makePendingReplies -->
+
 An ended run stays answerable while its workflow has a human wait, or for comments written before it ended. A router run answers nothing. `tellRun` on such a run queues the comment and marks the run with `pendingCalls`; every sync answers it until each queued comment is handled, also after a close and after a day. The aside uses the ended step's return step, the workflow's human wait step when the stored step is gone, or the agent step of a workflow without a human wait. After a merge or close it checks out the base. The prompt says the run has ended, and the engine refuses `back`. The run stays ended and its event cursor never moves back. <!-- code: src/run/sync.ts#answerDoneRun src/run/instruction.ts#tellRun src/run/aside.ts#runAside -->
 
 While a step works, it hears engine calls, not the tracker. `tellRun` on a working session goes into its news file and gives the session one more turn with the text before the checks. That turn drops the tool calls made before it, so the session makes all of them again; between sessions the text is feedback for the next session of the step. `endSession` and `stopRun` cut the session at once, and win over the outcome of a try that ends at the same time. A call is taken once, by its id. A plugin that wants a comment to cancel the try calls `endSession`, then `tellRun`. Comments and other tracker events reach the run when the try ends; a `tellRun` that hands over a comment during the session waits for the try too, and answers the question the try ends with. Answers combine in time order. The first non-answer outcome takes precedence. <!-- code: src/run/attempt.ts#runAttempt src/run/steps.ts#runSteps src/run/events.ts#readCallOutcome src/verbs.ts#mergeOutcomes -->
@@ -173,3 +175,57 @@ on: { schedule: { every: 48h, issue: 12 } }
 `archived` starts the workflow once per archive of an ended run, on the run's subject, through `archiveRun` or `agi archive`. The run keeps the workflows the archive has not started in `pendingStarts`. A start that a live run of the workflow holds, or that fails, stays pending: a repeated archive and each engine pass start it, under a run id made from the workflow, the run and the archive time, so it starts once. An unarchive drops what is pending, and a new archive starts the workflows again. The start text names the run and how it ended. The `commands` settings apply to the archive and to each workflow it starts; a workflow the caller may not use is not started. <!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/verbs.ts#findCommandRefusal -->
 
 `closed` starts the workflow on the issue once per close by a trusted user or by the tracker's own bot, after the runs on it end, and retries a start the engine refused. A start whose answer was lost is not repeated. A run of a workflow that starts only on `closed` does not count as work on the issue. The start text names the run and how it ended. An agent with `reads: traces` gets the traces of the runs on its issue in `/input/traces.md`, so a scheduled retro sees only its own issue. An agent with read-only tools skips setup. <!-- code: src/plugins/closed.ts#startOnClose src/run/check.ts#writeTraces src/run/steps.ts#runSteps -->
+
+The stored-run driver can execute script steps and stop at human wait steps without a source or harness plugin. Agent steps need their configured harness, but do not require a source or Git repository.
+It opens the saved plain workspace, applies the registered admission gates and stores command results through the same
+path as Git-backed scripts. Plain execution supports script checks on steps and at workflow completion. It currently refuses check fan-out, custom plugin tools, trace-reading agents, parallel steps, agent back steps and workflow Git settings.
+The public start command accepts an omitted subject, and stored-run discovery drives accepted source-free work. The [plain-folder CLI](local.md#plain-workflows) uses these same start and discovery paths. Queued input does not imply passing a human gate;
+a workflow or plugin must resolve that outcome.
+<!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/run/settle.ts#runAdmission src/run/live.ts#runStatusHooks -->
+
+The stored-run driver delivers queued `run.input` text when it reaches a human wait. It saves each text in
+`answers` with the input's call identity, then records delivery. Recovery keeps one saved answer per input even
+when interrupted between those writes. Delivery preserves the human wait and its gates; it does not mean pass or back.
+A workflow or plugin must explicitly choose that outcome. Active steps keep queued text for the next human wait;
+live steering remains unsupported. This applies to the shared stored-run driver; the source-driven start and
+input-consumer migration remains separate work.
+<!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord src/engine.ts#engineHandles -->
+
+A start without a subject creates a fresh run and keeps script output in its saved reports and history. Nothing is
+posted to a source. Discovery resumes pending starts using their saved definition before driving them, and leaves
+unchanged human waits alone. A repeated start key returns the saved run; changed text or files are refused.
+<!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/main.ts#start -->
+
+Archive and unarchive also apply to source-free runs. Each archive-triggered child uses the shared keyed pending-start
+record, and keeps its parent run identity. An interrupted child initialization remains pending and discovery resumes it;
+repeated archive calls keep one child per workflow and archive. Existing workspace contents stay in their run folders.
+<!-- code: src/run/archive.ts#writeArchive src/run/archive.ts#startArchivedRuns src/run/start.ts#startRecordRun -->
+
+A source-free restart records its command before stopping an active parent. It creates a fresh child run from the
+parent's saved definition, then records the parent command's receipt. Discovery resumes an unfinished restart and
+reuses any child already accepted under that key. The parent retains its workspace; the child gets a fresh workspace.
+A changed step under the same restart key is refused. Adopting a newer definition explicitly remains separate work.
+External script effects can repeat after interruption within a step; scripts that change other systems must tolerate
+reruns. This recovery boundary prevents duplicate child runs and saved input, without promising exactly-once external effects.
+<!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns src/run/start.ts#startRecordRun -->
+
+Plain script checks use the same pass, block, stop and informational results as Git-backed checks. End checks reopen the
+saved workspace through its recorded owner and ask the runner to make check commands read-only; they do not create a
+Git snapshot or run setup again. Manual `check --runs` uses the saved workflow and existing pending-check checkpoints.
+Recovery after acceptance retries unfinished checks; recovery after a saved result drains its checkpoint without
+executing or saving that result twice. External effects before a result is saved can repeat, so checks must tolerate reruns.
+<!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runLaterChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
+
+Plain agent steps use the existing session execution path, limits, usage trace and policy watches. The engine saves the session
+identity when the harness starts, so a policy wait retains it for resume along with the same workspace and step.
+Accepted start input, workflow and skill text, previous reports and delivered answers form the prompt. A blocking script
+check retries through that saved session. The existing stop command wakes the running session and receives its normal
+queued-call receipt. Provider calls and filesystem effects before their checkpoints can repeat after interruption.
+<!-- code: src/run/execute.ts#runAgentStep src/run/execute.ts#runSession src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
+
+A restart can be accepted while its parent is active. The response returns the parent until a child is accepted.
+The active agent is interrupted; a script reaches its command boundary before the restart continues. After releasing
+the parent lock, the driver starts the keyed child and runs it without another poll. The existing scheduler also wakes
+when acceptance races with the old driver finishing. Retries keep the first accepted time and input, and the parent
+receipt remains pending until child acceptance succeeds. Archive cannot overtake accepted restart intent.
+<!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive src/run/archive.ts#writeArchive -->

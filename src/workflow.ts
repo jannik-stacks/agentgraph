@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { parse } from 'yaml';
-import { PositiveInt, readIssueNumber } from './event.ts';
+import { formatEventKey, PositiveInt, readIssueNumber } from './event.ts';
 import { findBranchPull, type Issue } from './plugins/events.ts';
 import { isRecord } from './meta.ts';
 import { type Agent, Strings } from './schemas.ts';
@@ -191,10 +191,25 @@ export const isHumanWaitStep = (step: Step) => 'wait' in step.does;
 export const isQuiet = (w: Workflow) => w.on.conflict !== undefined;
 const entered = (step: Step): Run['status'] => (isHumanWaitStep(step) ? 'waiting' : 'running');
 
-export const removeReplyTargets = (run: Run): Run =>
+const clearReplyTargets = <R extends RunRecord>(run: R): R =>
   run.replyTo ? { ...run, replyTo: run.replyTo.slice(0, 1).map(s => ({ issue: s.issue })) } : run;
 
-const fresh = ({ feedback: _feedback, reason: _reason, waiting: _waiting, retried: _retried, ...run }: Run): Run => run;
+export const makePendingReplies = <R extends RunRecord>(run: R, answered: readonly string[]): R => {
+  const pending = [...(run.pendingReplies ?? []), ...(run.replyTo ?? [])]
+    .filter((s, i, all) => s.id !== undefined && all.findIndex(t => t.issue === s.issue && t.id === s.id) === i)
+    .map(s => ({ ...s, ...(s.id && answered.includes(formatEventKey(s.issue, s.id)) && { answered: true as const }) }));
+  return pending.length ? { ...clearReplyTargets(run), pendingReplies: pending } : clearReplyTargets(run);
+};
+
+export const removeReplyTargets = <R extends RunRecord>(run: R): R => makePendingReplies(run, []);
+
+const fresh = ({
+  feedback: _feedback,
+  reason: _reason,
+  waiting: _waiting,
+  retried: _retried,
+  ...run
+}: RunRecord): RunRecord => run;
 
 const unapplied =
   'Nothing from this reply was applied: fix what failed, then send every proposal again, not only the fixed ones. Only you see these findings, so answer them by changing the code.';
@@ -222,11 +237,11 @@ const readable = (findings: string) =>
 const formatReports = (step: Step, reported: Run['reported']) =>
   formatParagraphs((step.reads ?? []).map(n => reported?.[n] && `## What the ${n} step reported\n\n${reported[n]}`));
 
-export function begin(
+export function begin<R extends Pick<RunRecord, 'id' | 'subject' | 'started' | 'reported'>>(
   w: Workflow,
-  run: Pick<Run, 'id' | 'subject' | 'started' | 'reported'>,
+  run: R,
   first = w.steps[0]!
-): Run {
+): RunRecord & R {
   const report = formatReports(first, run.reported);
   return {
     ...run,
@@ -240,11 +255,13 @@ export function begin(
   };
 }
 
-export function transition(w: Workflow, run: Run, o: Outcome): Run {
+export function transition(w: Workflow, run: Run, o: Outcome): Run;
+export function transition(w: Workflow, run: RunRecord, o: Outcome): RunRecord;
+export function transition(w: Workflow, run: RunRecord, o: Outcome): RunRecord {
   const step = w.steps.find(s => s.name === run.step);
   if (!step) return run;
   const pendingChecks = w.checks.length > 0 && { pendingChecks: w.checks };
-  const stop = (why: string): Run => ({
+  const stop = (why: string): RunRecord => ({
     ...fresh(run),
     status: 'stopped',
     reason: why,
@@ -252,12 +269,12 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     ...(o.kind === 'stop' && o.restarted && { restarted: o.restarted }),
     ...(run.retried && run.waiting && 'on' in run.waiting && run.waiting.on === 'engine' && { retried: true }),
   });
-  const ask = (question: string, waiting?: Run['waiting']): Run =>
+  const ask = (question: string, waiting?: RunRecord['waiting']): RunRecord =>
     isQuiet(w)
       ? stop(question)
       : { ...fresh(run), status: 'waiting', ...(waiting ? { waiting } : { reason: question }) };
 
-  const forward = (): Run => {
+  const forward = (): RunRecord => {
     const next = w.steps[w.steps.indexOf(getStepsTogether(w.steps, step.name).at(-1)!) + 1];
     const given = o.kind === 'pass' ? Object.entries(o.reported ?? {}).filter(([, text]) => text) : [];
     const reported = { ...run.reported, ...Object.fromEntries(given) };
@@ -277,7 +294,7 @@ export function transition(w: Workflow, run: Run, o: Outcome): Run {
     };
   };
 
-  const back = (why: string): Run => {
+  const back = (why: string): RunRecord => {
     if (!step.back) return run;
     const taken = run.rounds[step.name] ?? 0;
     if (step.back.rounds !== undefined && taken >= step.back.rounds) return ask(why);

@@ -7,7 +7,8 @@ import { runInstruction } from './run/instruction.ts';
 import type { Instruction } from './event.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
-import { scanIssuesAndRunningRuns } from './run/scan.ts';
+import { runSubjectEffect, ReadSubject } from './subjects.ts';
+import { scanStoredRuns, scanIssuesAndRunningRuns } from './run/scan.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
@@ -127,7 +128,7 @@ export const start = (
     base?: string;
     instance?: Instance;
     setup: Awaited<ReturnType<typeof readInstanceEnv>> & {
-      tracker: Awaited<ReturnType<typeof makeTrackerSetup>>;
+      tracker?: Awaited<ReturnType<typeof makeTrackerSetup>>;
     };
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
@@ -157,8 +158,15 @@ export const start = (
       const driven = one.instruction
         ? runInstruction(graph, one.instruction, one.queue, pool?.gates, fork)
         : one.issue === 'all'
-          ? scanIssuesAndRunningRuns(graph, fork, pool?.gates)
-          : syncIssue(graph, { issue: one.issue, marked: one.marked, fork });
+          ? Effect.flatMap(scanStoredRuns(graph), records =>
+              graph.registry.handlers.has(ReadSubject._tag)
+                ? Effect.map(runSubjectEffect(scanIssuesAndRunningRuns(graph, fork, pool?.gates)), source => [
+                    ...records,
+                    ...source,
+                  ])
+                : Effect.succeed(records)
+            )
+          : runSubjectEffect(syncIssue(graph, { issue: one.issue, marked: one.marked, fork }));
       return Effect.provide(
         !Object.keys(labels).length
           ? driven

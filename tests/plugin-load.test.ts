@@ -33,7 +33,7 @@ describe('a plugin listed in the process', () => {
       ['git', 'undefined'],
       ['workflow', 'undefined'],
     ]);
-    expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [], workflow: [] });
+    expect(registry.env).toEqual({ peek: ['PEEK_KEY'], git: [], workflow: [], workspace: [] });
     expect(Object.keys(registry.contexts.peek!(host).env)).toEqual(['PEEK_KEY']);
   });
 

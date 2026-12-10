@@ -30,7 +30,7 @@ import type { SandboxRunner } from '../../runner.ts';
 import { sandboxPaths } from '../../sandbox.ts';
 import { engineRoot, isAgentBranch, makeHostEnv, readGit } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
-import { type Checkout } from '../../types.ts';
+import { Checkout } from '../../types.ts';
 import {
   type SandboxCommand,
   type CommandExit,
@@ -608,83 +608,85 @@ export const makeDockerRunner = (o: RunnerHost): Effect.Effect<SandboxRunner> =>
         const found = yield* readImage(graph, image);
         const box = found.id;
         const { scratch } = getCheckoutPaths(o.data, basename(work.dir));
-        const base = work.base;
-        const prepared = base
-          ? yield* Effect.gen(function* () {
-              const mirror = work.git.GIT_DIR;
-              const rev = work.head ?? base;
-              yield* roomy(box);
-              const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
-              const { cache: repoCache, env } =
-                graph && cache && !graph.readonly
-                  ? yield* Effect.gen(function* () {
-                      const local = mirror !== join(o.data, 'mirror.git');
-                      const trusted = yield* readTrustedCommits(mirror, local, graph.workflows);
-                      const origin = yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url']);
-                      return yield* Effect.tryPromise({
-                        try: () =>
-                          readSandboxSetup({
-                            repo: graph.repo ?? '',
-                            origin: URL.canParse(origin) ? origin : resolve(origin),
-                            image: box,
-                            git: mirror,
-                            base,
-                            cache,
-                            trusted: trusted.filter(Boolean),
-                            ...(setup && { setup }),
-                            ...(graph.toolchain && { toolchain: graph.toolchain }),
-                          }),
-                        catch: e => makeInfraError((e as Error).message),
-                      });
-                    })
-                  : { cache: '', env: undefined };
-              yield* Effect.sync(() =>
-                writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
-              );
-              const match = env
-                ? yield* Effect.promise(() =>
-                    readSetupInputKey(mirror, rev, env.mode).then(
-                      i => i === env.inputs,
-                      () => false
+        const checkout = Schema.is(Checkout)(work) ? work : undefined;
+        const base = checkout?.base;
+        const prepared =
+          checkout && base
+            ? yield* Effect.gen(function* () {
+                const mirror = checkout.git.GIT_DIR;
+                const rev = checkout.head ?? base;
+                yield* roomy(box);
+                const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
+                const { cache: repoCache, env } =
+                  graph && cache && !graph.readonly
+                    ? yield* Effect.gen(function* () {
+                        const local = mirror !== join(o.data, 'mirror.git');
+                        const trusted = yield* readTrustedCommits(mirror, local, graph.workflows);
+                        const origin = yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url']);
+                        return yield* Effect.tryPromise({
+                          try: () =>
+                            readSandboxSetup({
+                              repo: graph.repo ?? '',
+                              origin: URL.canParse(origin) ? origin : resolve(origin),
+                              image: box,
+                              git: mirror,
+                              base,
+                              cache,
+                              trusted: trusted.filter(Boolean),
+                              ...(setup && { setup }),
+                              ...(graph.toolchain && { toolchain: graph.toolchain }),
+                            }),
+                          catch: e => makeInfraError((e as Error).message),
+                        });
+                      })
+                    : { cache: '', env: undefined };
+                yield* Effect.sync(() =>
+                  writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
+                );
+                const match = env
+                  ? yield* Effect.promise(() =>
+                      readSetupInputKey(mirror, rev, env.mode).then(
+                        i => i === env.inputs,
+                        () => false
+                      )
                     )
-                  )
-                : false;
-              const sharedMounts = repoCache
-                ? yield* Effect.acquireRelease(
-                    Effect.tryPromise({
-                      try: async () =>
-                        createSharedMounts(
-                          env ?? { image: box, outputs: [] },
-                          basename(work.dir),
-                          work.dir,
-                          await dependencyDirs(mirror, rev),
-                          repoCache
-                        ),
-                      catch: e => makeInfraError((e as Error).message),
-                    }),
-                    mounts => Effect.promise(() => removeSharedMounts(mounts))
-                  )
-                : [];
-              const admin = yield* Effect.try({
-                try: () => readWorktreeAdmin(mirror, work.dir),
-                catch: e => makeInfraError((e as Error).message),
-              });
-              return {
-                image: env?.image ?? box,
-                cache: repoCache,
-                sharedMounts,
-                mounts: [
-                  { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
-                  { src: admin, dst: admin },
-                ],
-                checkout: {
-                  ...(env?.complete && setup && !work.saved && match && { ready: true }),
-                  ...(env && { env: { key: env.key, mode: env.mode, match } }),
-                  written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
-                },
-              };
-            })
-          : undefined;
+                  : false;
+                const sharedMounts = repoCache
+                  ? yield* Effect.acquireRelease(
+                      Effect.tryPromise({
+                        try: async () =>
+                          createSharedMounts(
+                            env ?? { image: box, outputs: [] },
+                            basename(work.dir),
+                            work.dir,
+                            await dependencyDirs(mirror, rev),
+                            repoCache
+                          ),
+                        catch: e => makeInfraError((e as Error).message),
+                      }),
+                      mounts => Effect.promise(() => removeSharedMounts(mounts))
+                    )
+                  : [];
+                const admin = yield* Effect.try({
+                  try: () => readWorktreeAdmin(mirror, work.dir),
+                  catch: e => makeInfraError((e as Error).message),
+                });
+                return {
+                  image: env?.image ?? box,
+                  cache: repoCache,
+                  sharedMounts,
+                  mounts: [
+                    { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
+                    { src: admin, dst: admin },
+                  ],
+                  checkout: {
+                    ...(env?.complete && setup && !checkout.saved && match && { ready: true }),
+                    ...(env && { env: { key: env.key, mode: env.mode, match } }),
+                    written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
+                  },
+                };
+              })
+            : undefined;
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             made.set(work.dir, {

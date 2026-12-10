@@ -30,6 +30,36 @@ The first command in a repository creates an instance under `~/.agentgraph`. Kee
 
 The initial base follows the checkout branch, then the remote default for a detached HEAD, then `main`. Use `--base` for one command. When the two bases diverge, the CLI prints the commit to merge. <!-- code: src/instance.ts#ensureBase bin/run.ts -->
 
+## Plain workflows
+
+A workflow folder can run without a source or Git repository. Select a configuration with no source plugin:
+
+```ts
+import { local } from '@jannik-stacks/agi/runners';
+
+export default { harnesses: [], plugins: [local()] };
+```
+
+This uses the Docker runner. Plain execution supports script steps, script checks, agent steps and human waits. The configuration above needs no harness for scripts; add the selected harness for agent steps. Give each command the
+same `--dir`, `--config` and `--data`; the data path is this workflow's run store.
+
+```sh
+agi start --workflow plain --dir ./workflow --config ./plain.config.ts --data ./.agi
+agi show <run> --dir ./workflow --config ./plain.config.ts --data ./.agi
+agi answer <run> 'Keep reviewing' --dir ./workflow --config ./plain.config.ts --data ./.agi
+agi move <run> pass --dir ./workflow --config ./plain.config.ts --data ./.agi
+agi check <check> --runs --workflow plain --dir ./workflow --config ./plain.config.ts --data ./.agi
+agi loop --once --dir ./workflow --config ./plain.config.ts --data ./.agi
+```
+
+`show` reads retained output and input without starting discovery hooks. `answer` records input and preserves a human
+wait. `move` exposes the existing engine move command: a person explicitly chooses `pass` or `back`, because input alone
+does not resolve the gate. `check --runs` checks ended runs against their saved workflow, with file checks running read-only. Each run keeps its saved workflow after files change; a fresh start loads the current files.
+Foreground loops and `--once` are supported. Detached loops and loop stop/restart controls remain separate work. Restart, archive and unarchive use the same
+commands as other runs. A restart creates a fresh child workspace using the parent's saved workflow; its files remain
+with the parent. Agents, checks and custom tools also remain unsupported on this path.
+<!-- code: bin/run.ts#runPlainFolder bin/run.ts#instructed bin/cli.ts bin/instance.ts#readInstanceVerbs src/run/served.ts#findServedInstance -->
+
 ## Named instances and settings
 
 `--instance <name>` selects a record under the data root. The default name is the checkout basename. To create a named instance, supply `--repo` as well. Each name identifies one checkout. Flags override settings in the instance env file, then the instance record, shell and provider defaults in that order. [Instance fields](runs.md#instanceyaml). <!-- code: src/instance.ts#readPickedInstance src/instance.ts#ensureInstance src/main.ts#readInstanceEnv -->

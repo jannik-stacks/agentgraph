@@ -43,6 +43,37 @@ The agentgraph bot, humans and Claude Code meet one bar here: the rules above, t
 - Private notes live in the operator's private repo, not here: UNSURE, CAVEATS and PAPERCUTS files, plans, review
   loops, run data and repo-specific setups.
 
+## Coordinating parallel work
+
+While an authorized queue has actionable work, a finished slice is a handoff, not a stopping point.
+
+- Give each worker a bounded current task and a next independent task before dispatch. Include ownership,
+  acceptance checks and dependencies. Keep the queue, owners, last evidence and next actions in private notes.
+- On every completion, blocker or failed check, immediately inspect the result and dispatch the next action.
+  Queue finished commits for integration; do not leave a worker idle while independent authorized work exists.
+- Keep one integration and check owner for the life of the queue. Workers send ready commits, test results and
+  dependencies directly to that owner, who consumes them after the frozen gate without waiting for coordinator
+  acknowledgement. Evidence gates remain required; a handoff is not an approval gate. During a running check,
+  review the next bundle or update independent documentation.
+- During active coordination, inspect workers and running checks at least every five minutes. Check actual
+  command output, commits and test results, not just a running status. If evidence has not advanced across
+  two checks, ask for the blocker and diagnose, narrow or reassign the task; do not blindly restart useful work.
+- A blocked worker reports the exact dependency and continues its independent task. A failed gate immediately
+  gets a diagnosis owner; independent implementation continues against a frozen validation snapshot.
+- Run independent checks in parallel. A frozen validation checkout does not block integration on its branch;
+  report the checked commit separately from branch HEAD. Do not restart a full check merely because another
+  commit arrives. Reuse check evidence for an unchanged commit, group fixes, and keep the last green commit
+  visible. Include affected consumers, fixtures, declarations and docs with each changed seam.
+- Keep network retries bounded and off the local implementation path. Hand off a compact commit, files, tests,
+  dependencies and next action so the next owner can continue without reconstructing the session.
+- Before ending a coordination turn, account for every worker and queued commit. Continue coordinating while
+  actionable work remains; a progress report alone is not completion. Respect user pauses and quota limits.
+- Review avoidable idle time, repeated checks and handoff overhead at each checkpoint. Change assignments
+  or batch boundaries when evidence shows wasted time, without weakening acceptance checks.
+- A scheduled continuation is verified only after unattended delivery resumes the intended session and
+  records a receipt. Never use the user's composer, infer success from queued text, or claim instructions
+  alone provide a running timer. Report any scheduling limitation explicitly.
+
 ## Releasing
 
 The package is `@jannik-stacks/agi` on npm. `npm run build` bundles the CLI into `dist/`, and `npm pack --dry-run`

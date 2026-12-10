@@ -20,15 +20,14 @@ import { type Step, formatParagraphs } from '../workflow.ts';
 import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getSha } from '../hash.ts';
-import type { Session } from '../session.ts';
 import type { Subject } from '../event.ts';
 import { readRunSpend } from './events.ts';
 import { EachFailed, findFanOutItems, readCheckoutDiff, defaultEachMax, runSetup } from './checkout.ts';
-import { formatFailure, makeAgentSessionSpec, runShell, runJudge } from './execute.ts';
+import { formatFailure, makeAgentSessionSpec, runShell, runJudge, runSessionEffect } from './execute.ts';
 import { type Check, SessionStop } from '../schemas.ts';
 import { type CheckEntry, Frozen, type Outcome, type Run, type RunRecord, type Trace } from '../record.ts';
-import { type Checkout } from '../types.ts';
-import { Subjects, type TrackerError } from '../subjects.ts';
+import { type Checkout, type Workspace } from '../types.ts';
+import { Subjects, runSubjectEffect, type TrackerError } from '../subjects.ts';
 import { type CommandExit, type SandboxError, makeInfraError } from '../exec.ts';
 
 const getTraceFiles = (dir: string) => ({
@@ -59,13 +58,16 @@ const getCheckFiles = (dir: string) => ({
   ...getTraceFiles(dir),
 });
 
-export const makeScriptEnv = (work: Pick<AttemptOutput, 'base' | 'moved'>, subject: Subject | undefined) => ({
-  AGENTGRAPH_BASE: work.base,
+export const makeScriptEnv = (
+  work: Partial<Pick<Checkout, 'base'>> & Pick<AttemptOutput, 'moved'>,
+  subject: Subject | undefined
+) => ({
+  ...(work.base !== undefined && { AGENTGRAPH_BASE: work.base }),
   ...(work.moved && { AGENTGRAPH_FROM: work.moved.from }),
   ...(subject && { AGENTGRAPH_ISSUE: subject.id }),
 });
 
-export const writeTraces = (subject: Subject, run: string, work: Checkout) =>
+export const writeTraces = (subject: Subject, run: string, work: Pick<Workspace, 'input'>) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const runs = (yield* store.list({ subject })).toSorted((a, b) => a.started.localeCompare(b.started));
@@ -89,7 +91,8 @@ export const writeTraces = (subject: Subject, run: string, work: Checkout) =>
 
 export const tracesPrompt = `The traces of the runs on this issue are in \`${getTraceFiles(sandboxPaths.input).AGENTGRAPH_TRACES}\`, an absolute path outside the checkout: open it exactly as written. Per session they hold the prompt, thinking, tool calls and replies, then checks, proposals and moves. Read it in pages and grep it; cite entries by run and line.`;
 
-type AttemptOutput = Checkout & {
+type AttemptOutput = (Workspace | Checkout) & {
+  readonly?: true;
   run: string;
   subject?: Subject;
   context: string;
@@ -160,9 +163,13 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    const base = { ...makeScriptEnv(work, work.subject), ...getCheckFiles(sandboxPaths.input) };
+    if ((check.agent || check.each) && !('git' in work))
+      return yield* makeInfraError('plain workspace checks currently support scripts without fan-out or agents');
+    const base = { ...makeScriptEnv('base' in work ? work : {}, work.subject), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
-      ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
+      ? 'git' in work
+        ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
+        : new EachFailed({ detail: 'check fan-out requires a Git checkout' })
       : [undefined];
     const items = listed instanceof EachFailed ? [] : listed;
     const max = check.max ?? defaultEachMax;
@@ -176,7 +183,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
             ].join('\n')
           : undefined;
     const where = { step, version: check.version, ...(later && { later }) };
-    const diff = check.agent && !check.reads ? yield* readCheckoutDiff(work) : '';
+    const diff = check.agent && !check.reads && 'git' in work ? yield* readCheckoutDiff(work) : '';
     const same = check.agent !== undefined && graph.agents[check.agent]?.session === 'same';
     const earlier = same ? work.judges?.[check.name] : undefined;
     let judge = earlier;
@@ -220,10 +227,25 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const one = (item: string | undefined) =>
       Effect.gen(function* () {
         const env = { ...base, ...(item !== undefined && { AGENTGRAPH_ITEM: item }) };
-        const out = check.run ? yield* runShell(check.run, graph, work.dir, env) : undefined;
+        const out = check.run
+          ? yield* runShell(
+              check.run,
+              graph,
+              work.dir,
+              env,
+              undefined,
+              undefined,
+              work.readonly ? { readonly: true } : {}
+            )
+          : undefined;
         if (out?.code === 127) {
           const command = check.run?.match(/^[\t ]*([A-Za-z0-9_./][A-Za-z0-9_./-]*)(?:\s|$)/)?.[1];
-          if (command && (yield* runShell(`command -v '${command}'`, graph, work.dir, env)).code !== 0)
+          if (
+            command &&
+            (yield* runShell(`command -v '${command}'`, graph, work.dir, env, undefined, undefined, {
+              ...(work.readonly && { readonly: true }),
+            })).code !== 0
+          )
             return yield* makeInfraError(`${check.name}: command not found: ${formatSqueezed(out.output, 400)}`);
         }
         if (!check.agent) {
@@ -249,20 +271,22 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
         const lines: Trace[] = [];
         const transcript = () => lines.map(line => JSON.stringify(line) + '\n').join('');
         const cost = () => sumSpend(lines.flatMap(line => ('session' in line ? [line.session] : [])));
-        const judged = yield* runJudge(
-          graph,
-          { run, lines },
-          step,
-          {
-            ...makeAgentSessionSpec(graph, check.agent, work),
-            check: check.name,
-            returns,
-            prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
-            ...(judge && { resume: judge }),
-            ...(reads && { read: [sandboxPaths.input] }),
-          },
-          { item, from: work.input },
-          prompt
+        const judged = yield* runSessionEffect(
+          runJudge(
+            graph,
+            { run, lines },
+            step,
+            {
+              ...makeAgentSessionSpec(graph, check.agent, 'base' in work ? work : { dir: work.dir }),
+              check: check.name,
+              returns,
+              prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
+              ...(judge && { resume: judge }),
+              ...(reads && { read: [sandboxPaths.input] }),
+            },
+            { item, from: work.input },
+            prompt
+          )
         ).pipe(
           Effect.catchTag('SessionStop', e =>
             (check.mode === 'warn' || info) && e.reason !== 'human' ? Effect.succeed(e) : Effect.fail(e)
@@ -360,7 +384,7 @@ export const runStepChecks = (
 ): Effect.Effect<
   { outcome: Outcome; judges?: NonNullable<Run['judges']> },
   SandboxError | SessionStop | StoreError,
-  Sandbox | Session | Store
+  Sandbox | Store
 > =>
   Effect.gen(function* () {
     const graph = step.limits ? { ...given, limits: { ...given.limits, ...step.limits } } : given;
@@ -401,12 +425,17 @@ const caught = <A, R>(e: Effect.Effect<A, SandboxError | SessionStop | TrackerEr
 const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, drafts: readonly unknown[]) =>
   Effect.gen(function* () {
     const sandbox = yield* Sandbox;
-    const made = yield* sandbox.checkout(traces ? {} : { run: run.id }, graph);
-    const work = { ...made, base: run.startCommit ?? made.base };
-    if (!traces) yield* runSetup(graph, work, run);
-    const ready = traces ? '' : yield* sandbox.readSnapshot({ work });
+    const work = run.workspace
+      ? yield* sandbox.open({ run: run.id }, graph)
+      : yield* Effect.map(sandbox.checkout(traces ? {} : { run: run.id }, graph), made => ({
+          ...made,
+          base: run.startCommit ?? made.base,
+        }));
+    if (!traces && 'git' in work) yield* runSetup(graph, work, run);
+    const ready = !traces && 'git' in work ? yield* sandbox.readSnapshot({ work }) : undefined;
     const left: AttemptOutput = {
       ...work,
+      ...(!('git' in work) && { readonly: true as const }),
       run: run.id,
       ...(run.subject && { subject: run.subject }),
       context: formatParagraphs([run.title, run.body]),
@@ -415,7 +444,7 @@ const reopen = (graph: Graph, run: RunRecord, traces: boolean, reply: string, dr
       ...(run.answers && { answers: run.answers }),
     };
     yield* writeCheckFiles(left, true);
-    const restore = traces ? Effect.void : sandbox.restoreWorkspace({ work, to: ready });
+    const restore = ready !== undefined && 'git' in work ? sandbox.restoreWorkspace({ work, to: ready }) : Effect.void;
     return { left, restore };
   });
 
@@ -443,7 +472,7 @@ export const runChecksOnEndedRun = (
         if (!check) return { findings: `the graph has no check ${name}` };
         if ('findings' in frozen) return frozen;
         if (check.reads === 'traces' && !traced) return { na: true as const, findings: 'the run has no trace' };
-        if (check.reads !== 'traces' && run.startCommit === undefined)
+        if (check.reads !== 'traces' && run.startCommit === undefined && !run.workspace)
           return { na: true as const, findings: 'the run kept no change' };
         const open = yield* opened[check.reads === 'traces' ? 'traces' : 'files'];
         if ('findings' in open) return open;
@@ -470,7 +499,10 @@ export const runChecksOnEndedRun = (
 export const runPendingChecks = (graph: Graph, accepted: RunRecord) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    if (accepted.subject && accepted.subject.plugin !== (yield* Subjects).tracker.plugin)
+    if (
+      accepted.subject &&
+      accepted.subject.plugin !== (yield* runSubjectEffect(Effect.map(Subjects, source => source.tracker.plugin)))
+    )
       return yield* new StoreError({
         path: accepted.id,
         cause: new Error('check recovery belongs to another source plugin'),
@@ -505,8 +537,7 @@ export const runPendingChecks = (graph: Graph, accepted: RunRecord) =>
         settled,
       });
     if (request && run.checkRequest && !run.pendingChecks?.length) {
-      if (run.subject && !(yield* runStatusHooks(saved, { ...run, subject: run.subject })))
-        return { run, graph: saved };
+      if (!(yield* runStatusHooks(saved, run))) return { run, graph: saved };
       const { checkRequest: _request, ...completed } = run;
       run = completed;
       yield* store.put(run);
@@ -520,7 +551,10 @@ export const runLaterChecks = (graph: Graph, id: string, names: string[]) =>
     if (!(yield* Effect.isSuccess(store.lock(id)))) return;
     let run = yield* store.getRecord(id);
     if (!run?.ended || run.archived) return;
-    if (run.subject && run.subject.plugin !== (yield* Subjects).tracker.plugin)
+    if (
+      run.subject &&
+      run.subject.plugin !== (yield* runSubjectEffect(Effect.map(Subjects, source => source.tracker.plugin)))
+    )
       return yield* new StoreError({ path: id, cause: new Error('checks belong to another source plugin') });
     const ended = run.ended;
     if (run.pendingChecks?.length || run.checkRequest) run = (yield* runPendingChecks(graph, run)).run;

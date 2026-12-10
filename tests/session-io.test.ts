@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
-import { makeRunStart, pickCallRun, startWorkflowRun } from '../src/run/start.ts';
+import { makeRunStart, pickCallRun, readOwner, startWorkflowRun } from '../src/run/start.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store, writeFileAtomic } from '../src/store.ts';
 import { Subjects } from '../src/subjects.ts';
@@ -15,6 +15,7 @@ import { makeCliCall, reply, result, start } from './fixtures.ts';
 import { fresh, graph, readChecks, readTrace, services, w, world, driveStored } from './world.ts';
 import type { SessionSpec } from '../src/schemas.ts';
 import { makeIssueSubject } from './kit.ts';
+import { getSha } from '../src/hash.ts';
 
 const ask = (question: string) => ({ kind: 'ask', question });
 
@@ -165,6 +166,63 @@ describe('session input and output', () => {
     expect(started.filter(r => r !== undefined)).toHaveLength(1);
   });
 
+  it('keeps starts and named writes separate for owners with the same issue number', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const foreign = {
+      ...begin(w, { id: 'foreign-run', subject: { plugin: 'other', id: '7' }, started: '2026-11-04T10:00:00.000Z' }),
+      definition: graph.definition!,
+      startKey: 'same-key',
+    };
+    await run(Effect.flatMap(Store, s => s.put(foreign)));
+    const call = makeCliCall('start', { id: 'same-key', issue: 7, workflow: 'issue' });
+    const [started] = await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Effect.flatMap(Store, s => s.lock(getSha(JSON.stringify(foreign.subject)), 'issues'));
+          return yield* runInstruction(graph, call);
+        })
+      )
+    );
+    expect(started?.subject).toEqual(makeIssueSubject(7));
+    expect(started?.id).not.toBe(foreign.id);
+    const refusal = await run(Effect.flip(runInstruction(graph, makeCliCall('stop', { run: foreign.id, issue: 7 }))));
+    expect(refusal.message).toContain('belongs to another subject owner');
+    expect(await run(Effect.flatMap(Store, s => s.get(foreign.id)))).toEqual(foreign);
+  });
+
+  it('passes only the current owner runs to call placement', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const at = '2026-11-04T10:00:00.000Z';
+    const local = {
+      ...begin(w, { id: 'local', subject: makeIssueSubject(7), started: at }),
+      definition: graph.definition!,
+    };
+    const foreign = { ...local, id: 'foreign', subject: { plugin: 'other', id: '7' } };
+    let seen: string[] = [];
+    await run(
+      Effect.gen(function* () {
+        const [store, subjects] = yield* Effect.all([Store, Subjects]);
+        yield* store.put(local);
+        yield* store.put(foreign);
+        return yield* readOwner(graph, makeCliCall('answer', { issue: 7 })).pipe(
+          Effect.provideService(
+            Subjects,
+            Subjects.of({
+              ...subjects,
+              send: (request, payload, subject, operation) => {
+                if (request._tag === 'call.place') seen = (payload as { runs: { id: string }[] }).runs.map(r => r.id);
+                return subjects.send(request, payload, subject, operation);
+              },
+            })
+          )
+        );
+      })
+    );
+    expect(seen).toEqual(['local']);
+  });
+
   it('finishes a start that crashed before its setup from the saved setup, on a retry or a sync', async () => {
     const where = world();
     const { run } = services(where, []);
@@ -299,6 +357,50 @@ describe('session input and output', () => {
     expect(again.map(r => r.id)).toEqual([first!.id]);
   });
 
+  it('checks a keyed start again after setup and a service restart', async () => {
+    const where = world();
+    const first = services(where, []);
+    const call = makeCliCall('start', {
+      id: 'key',
+      at: '2026-11-04T10:00:00.000Z',
+      issue: 7,
+      workflow: 'issue',
+      input: { text: 'hello', extra: 'one' },
+    });
+    const [started] = await first.run(runInstruction(graph, { ...call, files: { 'b.md': 'B', 'a.md': 'A' } }));
+    const restarted = services(where, []);
+    const [same] = await restarted.run(
+      runInstruction(graph, { ...call, input: { extra: 'one', text: 'hello' }, files: { 'a.md': 'A', 'b.md': 'B' } })
+    );
+    const changed = await restarted.run(
+      Effect.flip(
+        runInstruction(graph, { ...call, input: { ...call.input, extra: 'two' }, files: { 'a.md': 'A', 'b.md': 'B' } })
+      )
+    );
+    const changedFile = await restarted.run(
+      Effect.flip(runInstruction(graph, { ...call, files: { 'a.md': 'changed', 'b.md': 'B' } }))
+    );
+    expect([same?.id, changed.message, changedFile.message]).toEqual([
+      started?.id,
+      'start key was asked before with other files or text',
+      'start key was asked before with other files or text',
+    ]);
+  });
+
+  it('refuses an unverifiable retry of a legacy completed keyed start', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const call = makeCliCall('start', { id: 'old', at: '2026-11-04T10:00:00.000Z', issue: 7, workflow: 'issue' });
+    const legacy = {
+      ...begin(w, { ...makeRunStart(w, makeIssueSubject(7), call.at), id: 'old-run' }),
+      startKey: 'old',
+      status: 'done' as const,
+    };
+    await run(Effect.flatMap(Store, store => store.put(legacy)));
+    const refused = await run(Effect.flip(runInstruction(graph, call)));
+    expect(refused.message).toBe('start old has no saved input identity; cannot verify retry');
+  });
+
   it('queues an answer on a run that started after the call was placed', async () => {
     const where = world();
     const { run } = services(where, []);
@@ -360,7 +462,7 @@ describe('session input and output', () => {
         Effect.gen(function* () {
           const store = yield* Store;
           yield* store.lock('issue-7');
-          yield* store.lock('7', 'issues');
+          yield* store.lock(getSha(JSON.stringify(makeIssueSubject(7))), 'issues');
           return yield* Effect.flip(runInstruction(graph, makeCliCall('start', { issue: 7, workflow: 'issue' })));
         })
       )

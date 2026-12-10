@@ -24,7 +24,7 @@ import { PullExport, runPullRequest } from '../src/plugins/pulls.ts';
 import { makeDrivePool } from '../src/run/pool.ts';
 import { makeSlots } from '../src/run/execute.ts';
 import type { Graph } from '../src/folder.ts';
-import type { PluginRequest } from '../src/requests.ts';
+import { engine, type PluginRequest } from '../src/requests.ts';
 import { ReadTrackerNotes } from '../src/plugins/subjects/catalog.ts';
 import { Subjects } from '../src/subjects.ts';
 import { readHarnessFile, readConfiguredGraph, splitNames, type Provider } from '../src/harnesses.ts';
@@ -47,14 +47,20 @@ import {
 } from './instance.ts';
 import { parseJson } from '../src/read.ts';
 import { removeShellSettings, readInstanceEnv, start } from '../src/main.ts';
-import type { ServedInstance } from '../src/run/served.ts';
+import { findServedInstance, useFallback, type ServedInstance } from '../src/run/served.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { createLoopLock, LockHeldError, readLoopHolder } from '../src/owner.ts';
 import { findRunsWaitingOnPeople, formatInstanceFlags, formatShellWord } from '../src/status.ts';
 import { formatNextSteps } from '../src/plugins/next.ts';
 import { runServed, startServed } from './foreground.ts';
 import { findLoginProvider, formatIssueList, formatIssueTimeline } from './status.ts';
-import { makeTrackerSetup, readHostSettings, makeRunner, whyRunnerRefuses } from '../src/services.ts';
+import {
+  makeProductionLayers,
+  makeTrackerSetup,
+  readHostSettings,
+  makeRunner,
+  whyRunnerRefuses,
+} from '../src/services.ts';
 import { fileStore, Store, writeIdleRunsCompressed } from '../src/store.ts';
 import { parseLabelPatch, writeStoredRunLabels } from '../src/labels.ts';
 import { formatReason, type RunRecord, isOnSubject } from '../src/record.ts';
@@ -119,6 +125,15 @@ const printRuns = (runs: readonly RunRecord[], tag = '') => {
   for (const run of runs)
     console.log([`${tag}${run.id} ${run.step} ${run.status}`, formatReason(run)].filter(Boolean).join(': '));
 };
+const printPlainRuns = (runs: readonly RunRecord[]) => {
+  printRuns(runs);
+  for (const run of runs) {
+    if (run.archived) console.log(`archived ${run.archived}`);
+    for (const [step, text] of Object.entries(run.reported ?? {})) console.log(`${step}\n${text}`);
+    for (const answer of run.answers ?? []) console.log(`input\n${answer.answer}`);
+  }
+};
+
 const makeHarnessChoice = (provider: string | undefined) => ({
   provider,
   harness: values.harness,
@@ -277,9 +292,9 @@ const trapInterrupt = (release?: () => Promise<void>) => {
 
 let trackerSetup: Awaited<ReturnType<typeof makeTrackerSetup>>;
 
-const callVerbs = new Set(['stop', 'cancel', 'restart', 'answer', 'resume', 'archive', 'unarchive']);
-const instruction =
-  (verb === 'check' && values.runs) || callVerbs.has(verb) || verb === 'start' ? instructed() : undefined;
+const callVerbs = new Set(['stop', 'cancel', 'restart', 'answer', 'resume', 'archive', 'unarchive', 'move']);
+const needsInstruction = (verb === 'check' && values.runs) || callVerbs.has(verb) || verb === 'start';
+let instruction: Instruction | undefined;
 const host = await readHostSettings({ data: values.data }).catch((e: Error) => fail(e.message));
 const root = host.data;
 const commandEnv = {
@@ -288,6 +303,15 @@ const commandEnv = {
   ...(values.config !== undefined && { AGENTGRAPH_CONFIG: resolve(values.config) }),
 };
 const named = values.instance ?? [];
+if (values.dir && !named.length && !values.repo && (verb !== 'check' || values.runs)) {
+  const plain = await readInstanceEnv(undefined, makeHarnessChoice(values.provider), {}, commandEnv);
+  if (!plain.settings.tracker) {
+    instruction = needsInstruction ? instructed(true) : undefined;
+    await runPlainFolder(resolve(values.dir), plain);
+    process.exit(0);
+  }
+}
+instruction = needsInstruction ? instructed() : undefined;
 if (verb === 'loop' && rest.length && !['stop', 'restart'].includes(rest[0]!))
   fail(`loop takes stop or restart\n${usage}`);
 const control = verb === 'loop' ? rest[0] : undefined;
@@ -359,6 +383,77 @@ if (!i) {
   await runOnInstance(values.base === undefined ? i : { ...i, base: values.base }, await openTracker(i, scope), graph);
 }
 
+async function runPlainFolder(dir: string, scope: InstanceEnv) {
+  if (!['start', 'show', 'loop', 'check', ...callVerbs].includes(verb))
+    fail(`${verb} is not supported without a source`);
+  if (values.base !== undefined || values['read-only']) fail('plain folders do not support --base or --read-only');
+  if (values.detach || (verb === 'loop' && rest.length))
+    fail('source-free loops currently run in the foreground; use --once or Ctrl-C');
+  const loaded = await Effect.runPromise(readConfiguredGraph(dir, scope.settings));
+  const data = root;
+  const name = basename(data);
+  const services = makeProductionLayers();
+  let awakened = new AbortController();
+  const run = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'> = {}) =>
+    start({ graph: dir, loaded, issue: 'all', data, setup: scope, ...more }, services, stopping.signal);
+  const served: ServedInstance = {
+    name,
+    data,
+    repo: loaded.repo,
+    every: scope.settings.every,
+    graph: loaded,
+    drive: call => run({ instruction: call }),
+    poke: () => awakened.abort(),
+    instancesChanged: Object.fromEntries(
+      Object.entries(loaded.registry.instancesChanged).map(([plugin, hook]) => [
+        plugin,
+        more => hook({ data, env: scope.settings.pluginEnv, ...more }),
+      ])
+    ),
+  };
+  const call = loaded.registry.openRequests('engine', { data, env: scope.settings.pluginEnv }).call;
+  if (verb === 'show') {
+    await Effect.runPromise(
+      Effect.promise(async () => {
+        findServedInstance({ name, data, repo: loaded.repo, graph: loaded });
+        if (rest[0] === 'graph') {
+          console.log(`graph ${dir}`);
+          for (const file of Object.keys(loaded.definition!.files).toSorted()) console.log(`  ${file}`);
+        } else {
+          printPlainRuns(
+            rest[0]
+              ? [(await call(engine.readRun, { id: rest[0], instance: name })).run]
+              : await call(engine.listRuns, { instance: name })
+          );
+        }
+      }).pipe(useFallback(data))
+    );
+    return;
+  }
+  const watching = makeWatchHost();
+  const lock = verb === 'loop' ? await createLoopLock(data) : undefined;
+  trapInterrupt(lock?.release);
+  try {
+    await watching.serve(served);
+    if (instruction) {
+      printPlainRuns(await run({ instruction, queue: !!readLoopHolder(data) }));
+      return;
+    }
+    do {
+      const wake = awakened;
+      awakened = new AbortController();
+      printPlainRuns(await run());
+      if (values.once) break;
+      await sleep(scope.settings.every * 60000, undefined, {
+        signal: AbortSignal.any([wake.signal, stopping.signal]),
+      }).catch(() => {});
+    } while (!stopping.signal.aborted);
+  } finally {
+    await watching.stop();
+    await lock?.release();
+  }
+}
+
 async function openTracker(instance: Instance, scope: InstanceEnv) {
   const current = scope.settings;
   const setup = await makeTrackerSetup(current, stopping.signal).catch((e: Error) => fail(e.message, 1));
@@ -369,7 +464,7 @@ async function openTracker(instance: Instance, scope: InstanceEnv) {
   return { setup, current };
 }
 
-function instructed() {
+function instructed(runTarget = false) {
   const call = {
     id: randomUUID(),
     at: new Date().toISOString(),
@@ -384,15 +479,23 @@ function instructed() {
     return rest.length === 1 ? { ...call, verb, run: rest[0]!, input: {} } : fail(`usage: agi ${verb} <run id>`);
   if (verb === 'start') {
     const issue = Number(values.issue);
-    if (!isIssueNumber(issue) || !values.workflow) fail(`start takes --issue <n> and --workflow <name>\n${usage}`);
+    if (!values.workflow || (!runTarget && !isIssueNumber(issue)))
+      fail(`start takes --workflow <name>${runTarget ? '' : ' and --issue <n>'}\n${usage}`);
+    if (runTarget && values.issue !== undefined) fail('this graph has no source; omit --issue');
     const text = rest.join(' ').trim();
     return {
       ...call,
       verb,
-      issue,
+      ...(!runTarget && { issue }),
       workflow: values.workflow!,
       input: { ...(values.step && { step: values.step }), ...(text && { text }) },
     };
+  }
+  if (verb === 'move') {
+    const move = rest[1];
+    if (!rest[0] || (move !== 'pass' && move !== 'back')) fail('usage: agi move <run|issue> pass|back [why]');
+    const input = { move, ...(rest.length > 2 && { why: rest.slice(2).join(' ') }) };
+    return runTarget ? { ...call, verb, run: rest[0], input } : { ...call, verb, issue: numbered(), input };
   }
   if (verb !== 'check') {
     const text = readText();
@@ -404,7 +507,9 @@ function instructed() {
           : verb === 'restart' && text
             ? { step: text }
             : {};
-    return { ...call, verb, issue: numbered(), input };
+    return runTarget
+      ? { ...call, verb, run: rest[0] ?? fail(`${verb} takes a run id`), input }
+      : { ...call, verb, issue: numbered(), input };
   }
   if (!values.runs || rest.length === 0) fail('usage: agi check <check>... --runs [--workflow <name>] [--issue <n>]');
   const issue = Number(values.issue);

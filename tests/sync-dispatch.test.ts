@@ -142,12 +142,12 @@ describe('syncIssue', () => {
       [start('b'), reply({ kind: 'comment', body: 'Nothing left to do.' })],
     ]);
     const first = await syncWithStarts(where, run, small);
-    expect(first.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000000000', 'done']]);
+    expect(first.map(r => [r.id, r.status])).toEqual([['issue-7-20261016000000000-034a00624882', 'done']]);
     expect(git(where.origin, 'show', 'agentgraph/7:hello.txt')).toBe('hello');
     expect(await syncWithStarts(where, run, small)).toEqual([]);
     where.human('/agent once more', '2026-10-17T00:00:00.000Z');
     const second = await syncWithStarts(where, run, small);
-    expect(second.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000', 'done']]);
+    expect(second.map(r => [r.id, r.status])).toEqual([['issue-7-20261017000000000-034a00624882', 'done']]);
     expect(specs).toHaveLength(2);
     expect(specs[1]!.prompt).toContain('@morgan: /agent once more');
   });

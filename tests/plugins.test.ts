@@ -13,6 +13,7 @@ import { readPluginEnv } from '../src/read.ts';
 import { makeJsonSchema } from '../src/define.ts';
 import { git, github } from '../src/plugins/index.ts';
 import { OpenWorkspace } from '../src/requests.ts';
+import { OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { whyRunnerRefuses } from '../src/services.ts';
 import { makeTestGraph } from './fixtures.ts';
@@ -295,7 +296,12 @@ exports.cjsScalar = require('effect/Schema').String;
   it('refuses a plugin name that is not lowercase, and the engine name', async () => {
     await expect(readPlugins([hook('Mine')])).rejects.toThrow();
     await expect(readPlugins([hook('engine')])).rejects.toThrow();
-    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual(['my-plugin_2', 'git', 'workflow']);
+    expect(Object.keys((await readPlugins([hook('my-plugin_2')])).env)).toEqual([
+      'my-plugin_2',
+      'git',
+      'workspace',
+      'workflow',
+    ]);
   });
 
   it('gives each plugin the env it declares, shared or not', async () => {
@@ -304,7 +310,14 @@ exports.cjsScalar = require('effect/Schema').String;
     expect(
       loaded.hooks.map(h => Redacted.value(loaded.contexts[h.plugin]!(host).env.AGENTGRAPH_X ?? Redacted.make('')))
     ).toEqual(['secret', 'secret', '', '', '']);
-    expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [], git: [], workflow: [] });
+    expect(loaded.env).toEqual({
+      a: ['AGENTGRAPH_X'],
+      b: ['AGENTGRAPH_X'],
+      c: [],
+      git: [],
+      workspace: [],
+      workflow: [],
+    });
   });
 
   it('reads a declared env name from its _FILE form', async () => {
@@ -444,7 +457,7 @@ it('builds every shipped plugin a settings key can name', async () => {
 
 it('adds the shipped git plugin when the list has none, also when settings serve it', async () => {
   const handler = async (...args: Parameters<typeof readPlugins>) =>
-    (await readPlugins(...args)).handlers.get(OpenWorkspace._tag)?.plugin;
+    (await readPlugins(...args)).handlers.get(OpenCheckout._tag)?.plugin;
   expect(await handler([])).toBe('git');
   expect(await handler([git()])).toBe('git');
   expect(await handler([], { git: { group: 'gitbox' } }, { launch: makeProcessArgs })).toBe('git');
@@ -457,9 +470,8 @@ it('adds no git plugin when a listed plugin already opens workspaces', async () 
     hooks: {
       'workspace.open': async () => ({
         dir: '/w',
-        base: '',
-        git: { GIT_DIR: '/w/.git', GIT_WORK_TREE: '/w' },
         input: '/i',
+        lease: 'opaque-test-lease',
       }),
     },
   });

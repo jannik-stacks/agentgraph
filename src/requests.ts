@@ -7,8 +7,8 @@ import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
 import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
-import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
-import { Checkout } from './types.ts';
+import { Checkpoint, Frozen, Run, RunRecord, RunMetadata, Write } from './record.ts';
+import { Workspace } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
 
@@ -108,7 +108,7 @@ const Spend = Schema.Struct({
   unpriced: OptionalText,
 });
 
-export const RunView = Run.mapFields(f => ({
+export const RunRecordView = RunRecord.mapFields(f => ({
   ...f,
   instance: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
@@ -116,9 +116,11 @@ export const RunView = Run.mapFields(f => ({
   spend: Schema.optionalKey(Spend),
 }));
 
+export const RunView = RunRecordView.mapFields(fields => ({ ...fields, subject: Run.fields.subject }));
+
 const StatusChanged = Rpc.make('status.changed', {
   payload: {
-    run: RunView,
+    run: RunRecordView,
     from: Schema.optionalKey(Schema.Struct({ status: Run.fields.status, step: Schema.String })),
   },
   success: Schema.Union([Schema.Struct({ watch: Schema.optionalKey(Watch) }), Schema.Void]),
@@ -239,7 +241,7 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
       key: OptionalText,
       ...input,
     },
-    success: RunView,
+    success: RunRecordView,
     error: Refused,
   });
 
@@ -280,7 +282,7 @@ export const engine = {
     payload: {
       instance: Schema.String,
       workflow: Schema.String,
-      subject: SubjectNumber,
+      subject: Schema.optionalKey(SubjectNumber),
       text: Schema.optionalKey(Schema.NonEmptyString),
       comment: Schema.optionalKey(CommentId),
       actor: OptionalText,
@@ -288,7 +290,7 @@ export const engine = {
       key: OptionalText,
       ...Step,
     },
-    success: RunView,
+    success: RunRecordView,
     error: Refused,
   }),
   restoreRuns: Rpc.make('runs.restore', {
@@ -317,7 +319,7 @@ export const engine = {
   resumeRun: changeRun('run.resume', {}),
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
-  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunRecordView }), error: Refused }),
   setRunMetadata: Rpc.make('run.metadata.set', {
     payload: { ...RunId, metadata: RunMetadata },
     error: Refused,
@@ -339,7 +341,7 @@ export const engine = {
       workflow: Schema.optionalKey(Schema.String),
       live: Schema.optionalKey(Schema.Boolean),
     },
-    success: Schema.Array(RunView),
+    success: Schema.Array(RunRecordView),
     error: Refused,
   }),
 };
@@ -376,12 +378,15 @@ export const RunCommand = Rpc.make('command.run', {
 });
 
 export const OpenWorkspace = Rpc.make('workspace.open', {
-  payload: { run: OptionalText, from: OptionalText, branch: OptionalText, owner: Schema.String },
-  success: Checkout,
+  payload: { run: OptionalText, restore: OptionalText, owner: Schema.String },
+  success: Workspace.mapFields(fields => ({ ...fields, lease: Schema.NonEmptyString })),
   error: SandboxError,
 });
 
-export const CloseWorkspace = Rpc.make('workspace.close', { payload: { work: Reference }, error: SandboxError });
+export const CloseWorkspace = Rpc.make('workspace.close', {
+  payload: { work: Reference, lease: Schema.NonEmptyString },
+  error: SandboxError,
+});
 
 export const ReadCredential = Rpc.make('credential.read', {
   payload: { reference: Reference },

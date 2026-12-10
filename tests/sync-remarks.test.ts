@@ -1480,7 +1480,9 @@ describe('a plain comment on the pull request of a run', () => {
     await syncWithStarts(where, run, merging, { issue: 7, marked: true });
     await run(
       Effect.flatMap(Store, s =>
-        Effect.flatMap(s.get('issue-7-20261016000500000'), r => s.put({ ...r!, step: 'merge', status: 'waiting' }))
+        Effect.flatMap(s.get('issue-7-20261016000500000-034a00624882'), r =>
+          s.put({ ...r!, step: 'merge', status: 'waiting' })
+        )
       )
     );
     const later = services(where, [[start('g'), reply(answer)]]);

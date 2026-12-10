@@ -4,7 +4,7 @@ import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Redacted, Result } from 'effect';
 import { Subjects, type TrackerError } from '../subjects.ts';
-import { getRunInstance, Store } from '../store.ts';
+import { getRunInstance, Store, StoreError } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
@@ -14,18 +14,26 @@ import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { startPolicyWatch } from './policy.ts';
 import { startSessionWatch } from './live.ts';
-import { makeRunContext } from './events.ts';
+import { makeRunContext, readCallOutcome, waitForCall } from './events.ts';
 import { readPluginHost } from '../plugin.ts';
 import { isRecord } from '../meta.ts';
 import { readKey } from '../keys.ts';
 import { removeNonFilesUnder, readFileUnder, formatCause } from '../read.ts';
 import { formatRedactedText, formatSqueezed } from '../context.ts';
-import { type Trace } from '../record.ts';
-import { type Checkout } from '../types.ts';
-import { type SessionSpec, SessionStop } from '../schemas.ts';
-import { type SandboxError } from '../exec.ts';
+import { type RunRecord, type Trace } from '../record.ts';
+import { type Checkout, type Workspace } from '../types.ts';
+import { type SessionSpec, type SessionEvent, SessionStop } from '../schemas.ts';
+import { type Step, formatParagraphs } from '../workflow.ts';
+import { type SandboxError, type SandboxCommand } from '../exec.ts';
 
 export type Services = Subjects | Store | Session | Sandbox;
+
+export const runSessionEffect = <A, E, R>(effect: Effect.Effect<A, E, R | Session>) =>
+  Effect.flatMap(Effect.serviceOption(Session), (session): Effect.Effect<A, E | StoreError, Exclude<R, Session>> =>
+    Option.isSome(session)
+      ? Effect.provideService(effect, Session, session.value)
+      : Effect.fail(new StoreError({ path: 'session', cause: new Error('this workflow requires a harness') }))
+  );
 
 export const makeAgentSessionSpec = (
   graph: Graph,
@@ -52,11 +60,13 @@ export const runShell = (
   dir: string,
   env: Record<string, string>,
   network: 'none' | 'proxy' = 'none',
-  mcp?: { url: string; secret: string; host: string }
+  mcp?: { url: string; secret: string; host: string },
+  options: Pick<SandboxCommand, 'readonly'> = {}
 ) =>
   Effect.flatMap(Sandbox, s =>
     Effect.scoped(
       s.exec({
+        ...options,
         limits: graph.limits,
         cmd: 'sh',
         args: ['-c', script],
@@ -221,6 +231,91 @@ export const runSession = <A = never, R = never>(
   );
 };
 
+export const runAgentStep = (
+  step: Step & { does: { agent: string; skill?: string } },
+  run: RunRecord,
+  graph: Graph,
+  work: Workspace
+) =>
+  Effect.gen(function* () {
+    const store = yield* Store;
+    const agent = graph.agents[step.does.agent]!;
+    const workflow = graph.workflows[run.workflow]!;
+    const skill = graph.skills[step.does.skill ?? ''];
+    const given = step.limits ? { ...graph, limits: { ...graph.limits, ...step.limits } } : graph;
+    const request = (yield* Stream.runCollect(store.read(run.id))).find(
+      line => 'call' in line && line.call.verb === 'start'
+    );
+    const prompt = formatParagraphs([
+      request && 'call' in request && `Run input:\n${JSON.stringify(request.call.input, null, 2)}`,
+      run.title,
+      run.body,
+      `Files supplied with the start are under ${sandboxPaths.input}/files.`,
+      workflow.body,
+      skill?.body,
+      ...(skill?.uses ?? []).map(name => graph.skills[name]?.body),
+      run.feedback,
+      ...(run.answers ?? []).map(answer => (answer.question ? `${answer.question}\n${answer.answer}` : answer.answer)),
+    ]);
+    const interrupt = Effect.gen(function* () {
+      for (;;) {
+        const queued = yield* readCallOutcome(workflow, run);
+        if (queued && queued.outcome.kind !== 'answer') return queued;
+        yield* Effect.raceFirst(waitForCall(store.getRunDir(run.id)), Effect.sleep('1 minute'));
+      }
+    }).pipe(
+      Effect.catch(cause => Effect.andThen(Effect.logWarning(`interrupt for run ${run.id}`, cause), Effect.never))
+    );
+    let current = run;
+    const save = (id: string, home: string) => {
+      current = {
+        ...current,
+        sessions: {
+          ...current.sessions,
+          [step.name]: { id, home, harness: agent.harness, ...(agent.session === 'same' && { same: true as const }) },
+        },
+      };
+      return store.put(current);
+    };
+    const resume = current.sessions[step.name];
+    const result = yield* runSessionEffect(
+      runSession(
+        given,
+        run.id,
+        step.name,
+        {
+          ...makeAgentSessionSpec(given, step.does.agent, work),
+          prompt,
+          read: [sandboxPaths.input],
+          ...(resume && { resume }),
+        },
+        {
+          from: work.input,
+          fresh: prompt,
+          until: () => interrupt,
+          started: event => save(event.session, event.home ?? work.dir),
+        }
+      ).pipe(Effect.catchTag('SessionStop', failure => Effect.succeed({ failure })))
+    );
+    if ('failure' in result) return { run: current, checks: [], failure: result.failure, reply: '', refused: [] };
+    if (result.id !== undefined) yield* save(result.id, result.home);
+    const failure =
+      !result.cut && result.ended !== 'stop'
+        ? new SessionStop({
+            reason: result.ended === 'login' ? 'login' : 'provider',
+            detail: `session ended ${result.ended} (exit ${result.exit ?? 0}), final: ${formatSqueezed(result.final, 200)}`,
+          })
+        : undefined;
+    return {
+      run: current,
+      checks: [],
+      failure,
+      reply: result.final,
+      refused: result.refused,
+      ...(result.cut && { cut: result.cut }),
+    };
+  });
+
 const openSession = <A, R>(
   graph: Graph,
   into: string | { run: string; lines: Trace[] },
@@ -233,6 +328,7 @@ const openSession = <A, R>(
     aside,
     dropped,
     from,
+    started: onStart,
   }: Partial<{
     item: string | undefined;
     until: ((input: string) => Effect.Effect<A, never, R>) | undefined;
@@ -240,6 +336,7 @@ const openSession = <A, R>(
     aside: Extract<Trace, { prompt: unknown }>['aside'];
     dropped: string;
     from: string;
+    started: (event: Extract<SessionEvent, { type: 'start' }>) => Effect.Effect<unknown, StoreError, Store>;
   }>,
   droppable = false
 ) =>
@@ -348,7 +445,13 @@ const openSession = <A, R>(
               ...pickUsed(event),
             };
           }
-          return Effect.andThen(write({ at: new Date().toISOString(), step, sessionEvent: event, key }), watch.check);
+          return Effect.andThen(
+            Effect.andThen(
+              write({ at: new Date().toISOString(), step, sessionEvent: event, key }),
+              event.type === 'start' && onStart ? onStart(event) : Effect.void
+            ),
+            watch.check
+          );
         }),
         Effect.scoped,
         Effect.raceFirst(watch.until),

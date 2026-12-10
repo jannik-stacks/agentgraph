@@ -23,14 +23,15 @@ import { createLock, isOwnerRunning, LockHeldError } from '../owner.ts';
 import { makePluginFiles } from '../plugin.ts';
 import { readDirOrEmpty, readOrUndefined, readSyncOrUndefined } from '../read.ts';
 import type { Sandbox } from '../sandbox.ts';
-import { CloseWorkspace, engine, OpenWorkspace, Refused } from '../requests.ts';
-import { type Run } from '../record.ts';
+import { engine, Refused } from '../requests.ts';
+import { isOnSubject, type Run } from '../record.ts';
 import { type Checkout } from '../types.ts';
 import { type SandboxError, makeInfraError } from '../exec.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { takeRunDrafts, makeDraftTool } from './drafts.ts';
 import * as push from './git/push.ts';
 import * as requests from './git/requests.ts';
+import { OpenCheckout, CloseCheckout } from './git/workspace.ts';
 
 export const writeCheckoutOwner = (dir: string, owner: string) => {
   mkdirSync(dirname(dir), { recursive: true });
@@ -270,7 +271,7 @@ const workspaceCalls = {
       if (from === onto || tree === (yield* readGit(work.git, ['rev-parse', `${onto}^{tree}`]))) return undefined;
       return { from, head: yield* writeCommit(work.git, tree, [from], 'Saved work') };
     }),
-} satisfies Partial<Sandbox['Service']>;
+} satisfies Partial<Omit<Sandbox['Service'], 'open'>>;
 
 const whyUnpushable = (path: string, modes: string[]) =>
   modes.some(mode => !['100644', '100755', '000000'].includes(mode))
@@ -734,7 +735,7 @@ export const makeGitCalls = (o: {
     from: ref,
     branch,
     owner,
-  }: Rpc.Payload<typeof OpenWorkspace>): Effect.Effect<Checkout, SandboxError> =>
+  }: Rpc.Payload<typeof OpenCheckout>): Effect.Effect<Checkout, SandboxError> =>
     Effect.gen(function* () {
       if (ref === undefined)
         return yield* run === undefined ? empty(owner) : prepare({ from: `refs/agentgraph/runs/${run}`, owner });
@@ -790,7 +791,7 @@ export const makeGitCalls = (o: {
   return {
     ...workspaceCalls,
     mirror,
-    open: (at: Rpc.Payload<typeof OpenWorkspace>) =>
+    open: (at: Rpc.Payload<typeof OpenCheckout>) =>
       at.branch ? getBranchLock(mirror, at.branch).withPermits(1)(prepare(at)) : prepare(at),
     readHead: ({ ref }) =>
       Effect.gen(function* () {
@@ -802,7 +803,7 @@ export const makeGitCalls = (o: {
     removeBranch: ({ branch, base, head }) =>
       lock.withPermits(1)(removeMirrorBranch(mirror, branch, toRef(base), head, o.data)),
     writeGraph: ({ dir }) => ensureGraphRef(mirror, dir),
-  } satisfies Partial<Sandbox['Service']> & Record<'open' | 'mirror', unknown>;
+  } satisfies Partial<Omit<Sandbox['Service'], 'open'>> & Record<'open' | 'mirror', unknown>;
 };
 
 const runGit = <A>(effect: Effect.Effect<A, SandboxError>, { signal }: { signal: AbortSignal }) =>
@@ -839,7 +840,7 @@ const openMirror = async (
 
 export default definePlugin({
   name: 'git',
-  handles: [OpenWorkspace, CloseWorkspace, ...Object.values(requests), ...Object.values(push)],
+  handles: [OpenCheckout, CloseCheckout, ...Object.values(requests), ...Object.values(push)],
   tools: {
     push: makeDraftTool(
       'Commit the changes in the checkout with this message and push them to the run branch.',
@@ -857,9 +858,9 @@ export default definePlugin({
       for (const data of new Set([readDataDir(files), ...instances.map(i => i.data)]))
         if (!recovered.has(data) && !(await Effect.runPromise(removeDeadCheckouts(data)))) recovered.add(data);
     },
-    'workspace.open': async (at, context) =>
+    'git.workspace.open': async (at, context) =>
       openWorkspace((await openMirror(context)).open(at), readDataDir(context.files), context.signal),
-    'workspace.close': ({ work }, context) => runGit(closeCheckout(readDataDir(context.files), work), context),
+    'git.workspace.close': ({ work }, context) => runGit(closeCheckout(readDataDir(context.files), work), context),
     'git.readBranches': async (_, context) => runGit((await openMirror(context)).readBranches(), context),
     'git.readHead': async (input, context) => runGit((await openMirror(context)).readHead(input), context),
     'git.removeBranch': async (input, context) => runGit((await openMirror(context)).removeBranch(input), context),
@@ -878,7 +879,9 @@ export default definePlugin({
           await Promise.all(
             instances.filter(i => i.repo === repo).map(i => context.call(engine.listRuns, { instance: i.name }))
           )
-        ).flat();
+        )
+          .flat()
+          .filter(isOnSubject);
       await runGit(
         removeIdleMirrorBranches({
           ...calls,

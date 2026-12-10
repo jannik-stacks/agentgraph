@@ -45,7 +45,7 @@ it('composes a scoped runner with settings, streams commands and unregisters clo
     Effect.scoped(
       Effect.gen(function* () {
         const runner = yield* registry.runners.fixture!(host);
-        yield* runner.open({ dir, base: 'main', git: { GIT_DIR: dir, GIT_WORK_TREE: dir }, input: '' });
+        yield* runner.open({ dir, input: '' });
         return yield* Stream.runCollect(lines());
       })
     )

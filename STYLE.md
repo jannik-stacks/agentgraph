@@ -193,6 +193,75 @@ one without that check.
   graph-size readers consume the saved definition manifest, preserving existing archives.
   <!-- code: src/run/definition.ts#readRunGraph src/run/steps.ts#runSteps src/run/sync.ts#syncIssue src/run/steps.ts#driveSteps -->
 
+- **Plain workspace admission raises the engine ceiling by 54 lines:**
+  The sandbox retains a run's opener identity and folder before command execution. Common runner workspaces
+  no longer require Git fields; the Git plugin owns its checkout-specific open and close requests.
+  Follow up by sharing the remaining workflow workspace setup and command paths after source-independent
+  step execution lands, replacing the older checkout-only entry points within that functionality.
+  <!-- code: src/sandbox.ts#makeSandbox src/types.ts#Workspace -->
+
+- **Source-independent script steps raise the engine ceiling by 163 lines:**
+  The existing driver selects plain or Git preparation and uses one script executor and transition loop.
+  Script steps apply their CPU and memory limits at the shared runner boundary.
+  Admission and status hooks accept records without a subject; source-backed hooks retain their binding.
+  Follow up by folding the remaining Git preparation into its owning plugin and giving agent and fan-out checks explicit workspace capabilities instead of requiring a checkout.
+  <!-- code: src/run/steps.ts#runSteps src/run/attempt.ts#runScriptStep src/requests.ts#RunRecordView src/subjects.ts#runSubjectEffect -->
+
+- **Durable input delivery raises the engine ceiling by 26 lines:**
+  Human waits retain each delivered input's existing call identity in the saved answer. Recovery skips that
+  identity before acknowledging its queued call, preserving the wait and any independently registered gates.
+  Follow up by sharing this receipt boundary with the remaining source-driven input consumers.
+  <!-- code: src/run/steps.ts#runSteps src/record.ts#RunRecord -->
+
+- **Source-independent end-check selection adds four engine lines:**
+  An unscoped check includes ended records without a subject and still excludes records owned by another source.
+  <!-- code: src/run/instruction.ts#dispatchInstruction -->
+- **Source-free fresh starts add 158 engine lines:**
+  The existing start record, input hash and pending setup serve runs with or without a subject. Generic discovery,
+  commands and production layers can reach the same plain driver without constructing a source service.
+  Follow up by sharing the remaining
+  source command placement and extending the standalone CLI through this boundary.
+  <!-- code: src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns src/run/execute.ts#runSessionEffect -->
+
+- **Shared archive starts add ten engine lines:**
+  Archive-triggered children use the existing keyed pending-start primitive, including source-free parents.
+  The parent retains pending workflow names until child initialization succeeds; discovery resumes saved children.
+  <!-- code: src/run/archive.ts#writeArchive src/run/start.ts#startRecordRun src/run/scan.ts#scanStoredRuns -->
+
+- **Source-free restart recovery adds 101 engine lines:**
+  An existing queued call owns restart intent until a keyed child start succeeds. Discovery replays unfinished calls;
+  the parent receipt follows child acceptance. Archive checks the same intent under the parent lock. No extra operation
+  store or state schema is introduced.
+  Follow up by reading restart calls through existing trace tail offsets when long-history profiling warrants it.
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/scan.ts#scanStoredRuns -->
+
+- **Plain script checks add 58 engine lines:**
+  Step and end checks share their existing result handling with plain workspaces. End checks reopen the saved owner
+  and ask the runner for read-only commands; accepted manual checks retain their checkpoints through status publication.
+  The existing check selector serves both source-bound and independent runs. Follow up by expressing agent and fan-out
+  workspace requirements as capabilities, replacing their current checkout-only refusal.
+  <!-- code: src/run/check.ts#runStepChecks src/run/check.ts#runPendingChecks src/run/execute.ts#runShell -->
+
+- **Terminal reply recovery adds 48 engine lines and two tracker-word lines:**
+  The engine saves pending reply targets before notifying the source and retries delivery until acknowledged.
+  Follow up by sharing the saved notification boundary with other terminal publications.
+  <!-- code: src/run/live.ts#runStatusHooks src/run/settle.ts#writeRun -->
+
+- **Source-free agent steps add 115 engine lines:**
+  The existing stored-run loop calls the shared session execution path. Its owner saves the normal session checkpoint on
+  start and retains it through policy waits; the existing queued-call wakeup handles active stops. No source or Git
+  service is constructed. Follow up by sharing the small source and independent-session interrupt readers and giving
+  custom tools an optional source binding instead of adding another execution path.
+  <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
+
+- **Queued active restarts add 60 engine lines:**
+  The existing calls lock accepts restart intent while the driver owns the run lock. Driver acknowledgement leaves
+  that call pending until the existing keyed child start succeeds. The parent lock is released before child work runs;
+  a scheduler wake covers acceptance racing with driver exit. No new operation store or run field is introduced.
+  Follow up by sharing the repeated busy-lock result handling across generic commands and profiling the existing
+  pending-call trace reads before choosing a narrower cursor.
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/steps.ts#runSteps src/engine.ts#drive -->
+
 ## Commits
 
 56. Small linear commits, one change each; no merge commits; never rewrite pushed history.

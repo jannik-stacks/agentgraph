@@ -8,7 +8,7 @@ import { parseJson, readFileUnder } from '../read.ts';
 import { engine, type Event, type Issue, type Move, Refused, type RequestContext } from '../plugin.ts';
 import type { Proposal } from './proposal.ts';
 import { TrackerError } from '../subjects.ts';
-import { Frozen, type Checkpoint, type Run } from '../record.ts';
+import { Frozen, isOnSubject, type Checkpoint, type Run } from '../record.ts';
 import { isRunDone } from '../workflow.ts';
 import { startOnClose } from './closed.ts';
 import { unmarkedNote } from './context.ts';
@@ -30,7 +30,7 @@ const formatVersionKey = (m: Event) =>
         .slice(0, 16)}`
     : formatKey(m);
 
-type Instance = Pick<Rpc.Success<typeof engine.readInstances>[number], 'name' | 'data' | 'on'>;
+type Instance = Pick<Rpc.Success<typeof engine.readInstances>[number], 'name' | 'data' | 'on' | 'tracker'>;
 
 const readIssues = (i: Pick<Instance, 'on'>, workflow: string) => {
   const t = i.on[workflow]?.issues;
@@ -72,7 +72,9 @@ const isLineNote = (l: Event, m: Event, since: string) =>
 type Offered = Event & { notes?: readonly Event[] };
 
 const takeMove = async ({ call, log, instance: i, write, read }: Starts, m: Offered, events: readonly Event[]) => {
-  const all = await call(engine.listRuns, { instance: i.name });
+  const all = (await call(engine.listRuns, { instance: i.name }))
+    .filter(isOnSubject)
+    .filter(run => run.subject.plugin === i.tracker?.plugin);
   if (!all.length) return false;
   const own = all.filter(r => r.subject.id === String(m.issue));
   const issue = await read(m.issue);
@@ -121,8 +123,16 @@ const tellOwner = async ({ call, log, instance: i, write, read }: Starts, m: Eve
   const c = m.comment!;
   const at = c.at ?? m.at;
   const branch = (await read(m.issue)).pull?.branch;
-  const pulled = branch ? (await call(engine.listRuns, { instance: i.name })).filter(r => r.branch === branch) : [];
-  const runs = pulled.length ? pulled : await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
+  const pulled = branch
+    ? (await call(engine.listRuns, { instance: i.name }))
+        .filter(isOnSubject)
+        .filter(r => r.subject.plugin === i.tracker?.plugin && r.branch === branch)
+    : [];
+  const runs = pulled.length
+    ? pulled
+    : (await call(engine.listRuns, { instance: i.name, subject: String(m.issue) }))
+        .filter(isOnSubject)
+        .filter(run => run.subject.plugin === i.tracker?.plugin);
   const owners = runs
     .filter(r => r.started < at && r.workflow in i.on)
     .toSorted((a, b) => b.started.localeCompare(a.started) || b.id.localeCompare(a.id));
@@ -166,7 +176,9 @@ const takeEvent = async (starts: Starts, m: Offered, events: readonly Event[]) =
       events.some(n => n.kind === 'changes_requested' && isLineNote(m, n, '')) ||
       ((await starts.command?.(m)) ?? tellOwner(starts, m))
     );
-  const runs = await call(engine.listRuns, { instance: i.name, subject: String(m.issue) });
+  const runs = (await call(engine.listRuns, { instance: i.name, subject: String(m.issue) }))
+    .filter(isOnSubject)
+    .filter(run => run.subject.plugin === i.tracker?.plugin);
   if (m.kind === 'unlabel') {
     const marked = new Set(workflows.filter(w => m.label !== undefined && readIssues(i, w)?.label === m.label));
     for (const r of runs.filter(r => marked.has(r.workflow) && !isRunDone(r) && m.at > r.started))
@@ -255,7 +267,8 @@ export const takeStartEvents = (
           const run = readRunSync(data, listed.id);
           if (
             pending.some(call => call.input.comment === c.id && (call.on ?? call.issue) === issue) ||
-            run?.replyTo?.some(s => s.issue === issue && s.id === c.id)
+            run?.replyTo?.some(s => s.issue === issue && s.id === c.id) ||
+            run?.pendingReplies?.some(s => s.issue === issue && s.id === c.id)
           )
             return false;
           const text =

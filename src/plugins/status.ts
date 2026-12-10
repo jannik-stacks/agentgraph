@@ -7,14 +7,15 @@ import { type Event, findBranchPull, type Issue } from './events.ts';
 import { getSha } from '../hash.ts';
 import type { Proposal } from './proposal.ts';
 import { readFileUnder, writeFileUnder } from '../read.ts';
-import { engine, RunView } from '../requests.ts';
+import { engine, RunView, type RunRecordView } from '../requests.ts';
 import { getEvents, type IssueWithPull, type SubjectFilter, TrackerError } from '../subjects.ts';
 import { formatSpend } from '../trace.ts';
-import { Checkpoint, formatReason } from '../record.ts';
+import { Checkpoint, formatReason, isOnSubject } from '../record.ts';
 import { loginRejected } from '../schemas.ts';
 import { makeCallEvent } from '../verbs.ts';
 import { formatParagraphs, formatTemplate } from '../workflow.ts';
 import { runLocked } from './drafts.ts';
+import { readReplyTarget } from './replies.ts';
 
 export const issueStatuses = ['working', 'needs-review', 'needs-answer', 'done', 'stopped'] as const;
 export const Status = Schema.Literals(issueStatuses);
@@ -218,7 +219,9 @@ const readIssueState = async (given: View, open: Open) => {
   if (!opened || isQuiet(given)) return undefined;
   const { instance, tracker } = opened;
   const { call } = open;
-  const listed = await call(engine.listRuns, { instance: instance.name, subject: given.subject.id });
+  const listed = (await call(engine.listRuns, { instance: instance.name, subject: given.subject.id }))
+    .filter(isOnSubject)
+    .filter(run => run.subject.plugin === given.subject.plugin);
   const run = listed.find(r => r.id === given.id) ?? given;
   const runs = [...listed.filter(r => r.id !== run.id && !isQuiet(r)), run];
   const calls = await call(engine.listCalls, { id: run.id, instance: instance.name }).catch(() => []);
@@ -231,11 +234,41 @@ const readIssueState = async (given: View, open: Open) => {
 export const readIssueStatus = async (run: View, open: Open) => (await readIssueState(run, open))?.to;
 
 export const writeIssueStatus = async (
-  { run: given, from }: { run: View; from?: Pick<View, 'status'> },
+  { run: given, from }: { run: typeof RunRecordView.Type; from?: Pick<View, 'status'> },
   context: Open & { files: { dir: string }; log: (line: string) => void; settings: typeof StatusSettings.Type }
 ) => {
+  if (!isOnSubject(given)) return;
   const n = Number(given.subject.id);
   await runLocked(`${join(context.files.dir, given.instance ?? '')}#${n}`, async () => {
+    if (isDone(given) && given.subject.plugin === context.plugin && given.pendingReplies?.length) {
+      const opened = await findTracker(given, context);
+      if (!opened) throw new Error(`cannot deliver pending replies for ${given.id}: source is unavailable`);
+      const targets = await Promise.all(
+        given.pendingReplies.map(async reply => ({
+          ...reply,
+          ...(await readReplyTarget(context.files.dir, reply.issue, reply.id)),
+        }))
+      );
+      const key = (reply: (typeof targets)[number]) => JSON.stringify([reply.issue, reply.under]);
+      const answered = new Set(targets.filter(reply => reply.answered).map(key));
+      const sent = new Set<string>();
+      for (const target of targets) {
+        const destination = key(target);
+        if (answered.has(destination) || sent.has(destination)) continue;
+        if (target.under === null) throw new Error(`cannot deliver pending reply ${target.id}: target is missing`);
+        const operation = getSha(JSON.stringify([given.id, 'skipped-reply', target.issue, target.under]));
+        const body =
+          given.status === 'done'
+            ? 'This run ended without answering this thread.'
+            : 'This run stopped without answering this thread.';
+        const proposal = { kind: 'comment' as const, body, ...(target.under !== undefined && { under: target.under }) };
+        const applied = await Effect.runPromise(
+          opened.tracker.write(target.issue, proposal, { run: given.id, step: given.step, operation })
+        );
+        if (applied && !applied.ok) throw new Error(applied.reason ?? `could not deliver pending reply ${target.id}`);
+        sent.add(destination);
+      }
+    }
     const state = await readIssueState(given, context);
     if (!state) return;
     const { run, instance, tracker, runs, t, pulled, to } = state;
@@ -315,10 +348,11 @@ const readShown = async (dir: string) =>
   );
 
 export const writeChangedStatus = async (
-  run: View,
+  run: typeof RunRecordView.Type,
   { call, files }: Pick<RequestContext<unknown>, 'call' | 'files'>,
   send: (to: IssueStatus) => Promise<unknown>
 ) => {
+  if (!isOnSubject(run)) return;
   const to = await call(ReadStatus, { run });
   const key = `${run.instance}#${run.subject.id}`;
   if (to === undefined || (await readShown(files.dir))[key] === to) return;

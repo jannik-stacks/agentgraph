@@ -23,6 +23,7 @@ import {
   wrote,
   wrapRequest,
   readSubjectEvents,
+  addTestHook,
 } from './fixtures.ts';
 import { folder, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
@@ -45,6 +46,7 @@ import { readEngineVersion } from '../src/git.ts';
 import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { board, github, limits } from '../src/plugins/index.ts';
 import { writeRun } from '../src/run/settle.ts';
+import { runUnaskedStatusHooks } from '../src/run/live.ts';
 import { type Run } from '../src/record.ts';
 import { type Checkout } from '../src/types.ts';
 import { type SessionEvent } from '../src/schemas.ts';
@@ -57,6 +59,48 @@ const writeStatusHook = (name: string, body: string) =>
   );
 
 describe('drive', () => {
+  it('replays a saved terminal reply obligation after a restart', async () => {
+    const where = world();
+    const pending = { ...fresh(), status: 'stopped' as const, pendingReplies: [{ issue: 8, id: 'r1' }] };
+    const seen: unknown[] = [];
+    const hooked = addTestHook(
+      graph,
+      { name: 'folder', on: { status: ({ run }: { run: Run }) => void seen.push(run.pendingReplies) } },
+      hook => hook.plugin !== 'folder'
+    );
+    await services(where, []).run(Effect.flatMap(Store, store => store.put(pending)));
+    const restarted = services(where, []);
+    await restarted.run(runUnaskedStatusHooks(hooked, [pending]));
+    const saved = await restarted.run(Effect.flatMap(Store, store => store.get(pending.id)));
+    expect(seen).toEqual([[{ issue: 8, id: 'r1' }]]);
+    expect(saved?.pendingReplies).toBeUndefined();
+  });
+
+  it('keeps a terminal reply obligation when its source hook fails', async () => {
+    const where = world();
+    const initial = { ...fresh(), replyTo: [{ issue: 8, id: 'r1' }] };
+    let attempts = 0;
+    const hooked = addTestHook(
+      graph,
+      {
+        name: 'folder',
+        on: {
+          status: () => {
+            if (!attempts++) throw new Error('source down');
+          },
+        },
+      },
+      hook => hook.plugin !== 'folder'
+    );
+    const first = services(where, []);
+    await first.run(Effect.flatMap(Store, store => store.put(initial)));
+    const ended = await first.run(writeRun(hooked, { ...initial, status: 'done' }));
+    expect(ended.pendingReplies).toEqual([{ issue: 8, id: 'r1' }]);
+    const restarted = services(where, []);
+    await restarted.run(runUnaskedStatusHooks(hooked, [ended]));
+    expect((await restarted.run(Effect.flatMap(Store, store => store.get(ended.id))))?.pendingReplies).toBeUndefined();
+    expect(attempts).toBe(2);
+  });
   beforeAll(() => fakeDocker().restore);
 
   it.each(['docker', 'host'])('preserves the checkout and index when saving work fails: %s', async kind => {

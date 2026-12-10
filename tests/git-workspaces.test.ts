@@ -11,7 +11,7 @@ import gitPlugin, { makeGitCalls } from '../src/plugins/git.ts';
 import { createLock } from '../src/owner.ts';
 import { readPlugins } from '../src/plugin.ts';
 import { readGit } from '../src/git.ts';
-import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
+import { CloseCheckout, OpenCheckout } from '../src/plugins/git/workspace.ts';
 import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import type { Checkout } from '../src/types.ts';
 import { type GitOrigin, git, openGitRequests, runInProcess, tmp } from './kit.ts';
@@ -82,7 +82,7 @@ it('closes a checkout that finished opening after its caller was stopped', async
     requests => signal => ({
       call: (async (request, input) => {
         const answer = await requests(signal).call(request, input as never);
-        if (request._tag !== OpenWorkspace._tag) return answer;
+        if (request._tag !== OpenCheckout._tag) return answer;
         opened.resolve((answer as { dir: string }).dir);
         await gate.promise;
         return answer;
@@ -116,7 +116,7 @@ it('saves work on top of what a copy of the checkout published', async () => {
 
 it('refuses to close a checkout it did not open', async () => {
   const requests = openGitRequests({ data: tmp('workspaces-data'), origin: makeOrigin() });
-  await expect(requests().call(CloseWorkspace, { work: '/no/such/checkout' })).rejects.toThrow('/no/such/checkout');
+  await expect(requests().call(CloseCheckout, { work: '/no/such/checkout' })).rejects.toThrow('/no/such/checkout');
 });
 
 it('leaves no checkout paths behind when stopped while making them', async () => {
@@ -179,16 +179,16 @@ it('writes no attempt after its save was interrupted', async () => {
 it('finishes a close that was stopped while it saved the run', async () => {
   const origin = makeOrigin();
   const requests = openGitRequests({ data: tmp('workspaces-data'), origin, mirror: origin });
-  const work = (await requests().call(OpenWorkspace, { run: '1', from: 'main', owner: 'test' })) as Checkout;
+  const work = (await requests().call(OpenCheckout, { run: '1', from: 'main', owner: 'test' })) as Checkout;
   writeFileSync(join(work.dir, 'b.txt'), 'b\n');
   const release = await createLock(`${work.git.GIT_INDEX_FILE}.write.lock`);
   const stop = new AbortController();
-  const stopped = requests(stop.signal).call(CloseWorkspace, { work: work.dir });
+  const stopped = requests(stop.signal).call(CloseCheckout, { work: work.dir });
   await new Promise(resolve => setTimeout(resolve, 300));
   stop.abort();
   await stopped.catch(() => undefined);
   await release();
-  await requests().call(CloseWorkspace, { work: work.dir });
+  await requests().call(CloseCheckout, { work: work.dir });
   expect(git(origin, 'ls-tree', '--name-only', 'refs/agentgraph/runs/1')).toBe('a.txt\nb.txt');
   expect(existsSync(work.dir)).toBe(false);
 });

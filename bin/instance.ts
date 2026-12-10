@@ -1,3 +1,4 @@
+import { ReadSubject } from '../src/subjects.ts';
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -71,6 +72,11 @@ export const readInstanceVerbs = async (argv: string[]) => {
     const at = head.findIndex(arg => arg === `--${flag}` || arg.startsWith(`--${flag}=`));
     return at < 0 ? undefined : head[at]!.includes('=') ? head[at]!.slice(flag.length + 3) : head[at + 1];
   });
+  if (!name && !repo && head.some(arg => arg === '--dir' || arg.startsWith('--dir='))) {
+    const env = await readEngineEnv([process.env, ...(config ? [{ AGENTGRAPH_CONFIG: resolve(config) }] : [])]);
+    const listed = await readConfiguredPlugins(env.AGENTGRAPH_CONFIG ?? '');
+    if (!listed.handlers.has(ReadSubject._tag)) return listed.verbs;
+  }
   const root = await readHostSettings({ data }).then(
     host => host.data,
     () => undefined

@@ -7,14 +7,14 @@ import { basename, join } from 'node:path';
 import { Effect, Exit, Fiber, type Layer, Redacted, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { makeRemoteRunner } from '../src/plugins/runners/remote.ts';
+import { makeBoxRunner, makeRemoteRunner } from '../src/plugins/runners/remote.ts';
 import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { git, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/exec.ts';
+import { makeInfraError, type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -101,9 +101,20 @@ describe('remote sandbox', () => {
   const graph = makeTestGraph('graph');
   const agent = Object.values(graph.agents)[0]!;
   const flow = Object.values(graph.workflows)[0]!;
+  it.each(['custom:1', ''])('refuses image %j at workspace open before calling the provider', async image => {
+    const open = vi.fn(() => Effect.die('the provider must not open'));
+    const work = { dir: '/work', input: '/input', base: 'base', git: { GIT_DIR: '/git', GIT_WORK_TREE: '/work' } };
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(Effect.flatMap(makeBoxRunner(tmp('data'), open), runner => runner.open(work, { image })))
+    );
+    expect(exit).toEqual(Exit.fail(makeInfraError(`a box runs one image; the graph names ${image}`)));
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{}, undefined],
     [{ image: 'custom:1' }, 'a box runs one image; the graph names custom:1'],
+    [{ image: '' }, 'a box runs one image; the graph names '],
     [{ limits: { ...graph.limits, memory: '8g' } }, 'a box cannot enforce memory or cpus limits'],
     [{ limits: { ...graph.limits, cpus: 4 } }, 'a box cannot enforce memory or cpus limits'],
     [

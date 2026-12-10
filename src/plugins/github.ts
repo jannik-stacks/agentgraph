@@ -1415,7 +1415,10 @@ export const makeGithub = (
         if (p.kind === 'issue')
           return Effect.gen(function* () {
             const post = find(
-              yield* gh<Posted[]>('GET', `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`)
+              yield* all<Posted>(
+                `${repo}/issues?state=all&sort=created&direction=desc&per_page=100`,
+                page => !find(page)
+              )
             );
             if (!post) return undefined;
             const reason = p.parent === undefined ? undefined : yield* repairParent(p.parent, post, refuseOnFork(p));

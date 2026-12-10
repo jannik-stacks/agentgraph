@@ -1,5 +1,5 @@
 import { dirname, resolve } from 'node:path';
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { Instruction } from '../event.ts';
 import type { Graph } from '../folder.ts';
@@ -14,7 +14,7 @@ export type ServedInstance = {
   every: number;
   dir?: string;
   instancesChanged?: Record<string, (more: Rpc.Payload<Requests['instances.changed']>) => Promise<unknown>>;
-  tracker: string;
+  tracker?: string;
   unready?: string;
   initializing?: true;
   poke?: () => void;
@@ -34,7 +34,7 @@ export const getServed = () => {
   );
 };
 
-const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
+export const findServedInstance = (i: Omit<ServedInstance, 'every' | 'drive'>) => {
   const known = [...serving.values()].find(s => s.data === i.data && !unserved.has(s));
   if (known) return known;
   const local: ServedInstance = {
@@ -65,14 +65,14 @@ export const useFallback = (data: string) => {
 
 export const findRunInstance = (graph: Graph, id: string) =>
   Effect.gen(function* () {
-    const { tracker } = yield* Subjects;
+    const source = yield* Effect.serviceOption(Subjects);
+    const tracker = Option.getOrUndefined(source)?.tracker;
     const runDir = (yield* Store).getRunDir(id);
     return findServedInstance({
       name: getRunInstance(runDir),
       repo: graph.repo,
       data: dirname(runDir),
       graph,
-      tracker: tracker.plugin,
-      ...(tracker.dir !== undefined && { dir: tracker.dir }),
+      ...(tracker && { tracker: tracker.plugin, ...(tracker.dir !== undefined && { dir: tracker.dir }) }),
     });
   });

@@ -46,7 +46,7 @@ const own = {
   parked: flag('parked'),
 };
 const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[], what: string][] = [
-  ['start', 'text', ['workflow', 'issue', 'step'], 'starts --workflow on --issue n, asked the text'],
+  ['start', 'text', ['workflow', 'issue', 'step'], 'starts --workflow, optionally on --issue n, asked the text'],
   ['label', 'run|<store>/<run> key=value|key-', [], 'sets or removes labels on a run and prints them'],
   [
     'loop',
@@ -54,11 +54,12 @@ const table: [verb: string, args: string | undefined, flags: (keyof typeof own)[
     ['once', 'parallel', 'detach', 'force'],
     'drives every open issue of one or more instances, again every AGENTGRAPH_EVERY minutes; loop stop stops the loops and waits until they let go (--force ends them now); loop restart stops them, then starts one in the background',
   ],
-  ['stop', 'n why', [], 'stops the live run on issue n'],
+  ['move', 'run pass|back why', [], 'explicitly passes or returns a human wait step'],
+  ['stop', 'run|n why', [], 'stops a run, or the live run on issue n'],
   ['cancel', 'n', [], 'cancels the session of the running run on issue n; the run then waits for an answer'],
   ['restart', 'n step', [], 'stops the run on issue n and starts its workflow again, at the step when given'],
-  ['answer', 'n text', [], 'answers the run on issue n, or starts one when none is live'],
-  ['show', 'n|graph', [], 'what needs you and every issue, one issue in full, or the graph'],
+  ['answer', 'run|n text', [], 'answers the run on issue n, or starts one when none is live'],
+  ['show', 'run|n|graph', [], 'what needs you and every issue, one issue in full, or the graph'],
   ['check', 'check', ['runs', 'issue', 'workflow'], 'validates the graph, or runs checks again on ended runs'],
   ['resume', 'run', ['parked'], 'resumes runs parked by engine errors'],
   ['archive', 'run', [], 'archives an ended run and starts the on: archived workflows on its issue'],

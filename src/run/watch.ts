@@ -41,7 +41,7 @@ export const makeWatchHost = () => {
       i.initializing = true;
       serving.set(i.name, i);
       mine.add(i);
-      if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
+      if (i.tracker !== undefined && Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
         i.unready = `plugin ${i.tracker} has not answered instances.changed`;
       for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
         if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });

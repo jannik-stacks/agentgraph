@@ -1,42 +1,42 @@
-import { Effect } from 'effect';
+import { Effect, Stream } from 'effect';
 import { type Graph } from '../folder.ts';
 import { type VerbCall } from '../event.ts';
-import { readLockedRun, startRun, Store } from '../store.ts';
-import { begin, isRunDone } from '../workflow.ts';
-import { findCommandRefusal } from '../verbs.ts';
-import { queueVerbCall, writeReceivedEvents } from './events.ts';
-import { runStatusHooks } from './live.ts';
-import { isOnSubject, type Run } from '../record.ts';
+import { Store } from '../store.ts';
+import { isRunDone } from '../workflow.ts';
+import { findCommandRefusal, findUntakenCalls } from '../verbs.ts';
+import { startRecordRun } from './start.ts';
+import { type RunRecord } from '../record.ts';
 import { TrackerError } from '../subjects.ts';
 
 const refuse = (why: string, busy?: true) => new TrackerError({ message: why, ...(busy && { busy }) });
 
-const startPendingRuns = (graph: Graph, run: Run, source: VerbCall['source']) =>
+const startPendingRuns = (graph: Graph, run: RunRecord, source: VerbCall['source']) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const runs = yield* store.list({ subject: run.subject });
+    const runs = run.subject ? yield* store.list({ subject: run.subject }) : [];
     const text = `Run ${run.id} of ${run.workflow} was archived. It ended ${run.status}${run.reason ? `: ${run.reason}` : ''}.`;
     const pending = yield* Effect.filter(run.pendingStarts ?? [], name =>
       Effect.gen(function* () {
         const w = graph.workflows[name];
         const id = `${name}-${run.id}-${run.archived!.replace(/\D/g, '')}`;
-        if (!w?.on.archived || (yield* store.getRecord(id))) return false;
-        if (runs.some(r => r.workflow === name && !isRunDone(r))) return true;
-        if (!graph.definition) return yield* refuse('loaded workflow definition is missing');
-        const child = {
-          ...begin(w, { id, subject: run.subject, started: new Date().toISOString() }),
-          definition: graph.definition,
-        };
-        const call = { id: `${id}-start`, verb: 'start', workflow: name, input: { text }, at: child.started, source };
-        const ready = (r: Run) =>
-          Effect.as(
-            Effect.andThen(
-              writeReceivedEvents(r, [], r.started),
-              Effect.andThen(runStatusHooks(graph, r), queueVerbCall(r, call))
-            ),
-            r
-          );
-        return !(yield* startRun(child, ready)) && !(yield* store.getRecord(id));
+        const existing = yield* store.getRecord(id);
+        if (!w?.on.archived || (existing && !existing.pendingStart)) return false;
+        if (runs.some(r => r.id !== id && r.workflow === name && !isRunDone(r))) return true;
+        const at = existing?.started ?? new Date().toISOString();
+        const call = { id: `${id}-start`, verb: 'start', workflow: name, input: { text }, at, source };
+        const child = yield* startRecordRun(
+          graph,
+          { workflow: name },
+          {
+            id,
+            started: at,
+            parent: run.id,
+            startKey: `${id}-archive`,
+            ...(run.subject && { subject: run.subject }),
+          },
+          { call, input: call.input, inputs: true }
+        );
+        return !child;
       })
     );
     const { pendingStarts: _pendingStarts, ...kept } = run;
@@ -49,8 +49,15 @@ export const writeArchive = (graph: Graph, call: VerbCall, id = call.run ?? '') 
   Effect.gen(function* () {
     const store = yield* Store;
     if (!(yield* Effect.isSuccess(store.lock(id)))) return yield* refuse(`run ${id} is busy`, true);
-    const run = yield* store.get(id);
-    if (!run || !isOnSubject(run)) return yield* refuse(`no run ${id}`);
+    const run = yield* store.getRecord(id);
+    if (!run) return yield* refuse(`no run ${id}`);
+    if (!run.subject && !(yield* Effect.isSuccess(store.lock(id, 'calls'))))
+      return yield* refuse(`run ${id} is busy`, true);
+    if (
+      !run.subject &&
+      findUntakenCalls(yield* Stream.runCollect(store.read(id))).some(call => call.verb === 'restart')
+    )
+      return yield* refuse(`run ${id} is finishing a restart`, true);
     const refused = findCommandRefusal(graph, call.source.actor, call.verb);
     if (refused) return yield* refuse(refused);
     const { archived, pendingStarts: _pendingStarts, ...kept } = run;
@@ -66,11 +73,17 @@ export const writeArchive = (graph: Graph, call: VerbCall, id = call.run ?? '') 
     return [yield* startPendingRuns(graph, next, call.source)];
   }).pipe(Effect.scoped);
 
-export const startArchivedRuns = (graph: Graph, runs: readonly Run[]) =>
+export const startArchivedRuns = (graph: Graph, runs: readonly RunRecord[]) =>
   Effect.gen(function* () {
     const owing = runs.filter(r => r.pendingStarts);
     const source = { origin: 'engine', actor: 'engine', trusted: true };
-    const start = (r: Run | undefined) => (r?.pendingStarts ? startPendingRuns(graph, r, source) : Effect.void);
     const warn = (id: string) => Effect.catch((e: unknown) => Effect.logWarning(`archived starts for run ${id}`, e));
-    yield* Effect.forEach(owing, r => Effect.flatMap(readLockedRun(r.id), start).pipe(Effect.scoped, warn(r.id)));
+    const store = yield* Store;
+    yield* Effect.forEach(owing, listed =>
+      Effect.gen(function* () {
+        if (!(yield* Effect.isSuccess(store.lock(listed.id)))) return;
+        const run = yield* store.getRecord(listed.id);
+        if (run?.pendingStarts) yield* startPendingRuns(graph, run, source);
+      }).pipe(Effect.scoped, warn(listed.id))
+    );
   });

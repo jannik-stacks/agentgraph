@@ -10,7 +10,10 @@ import { github } from '../src/plugins/github.ts';
 import { ReadTracker } from '../src/subjects.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { makeProcessArgs } from '../src/serve.ts';
-import { defineFakeEngine, makeIssueSubject, makeRun, tmp } from './kit.ts';
+import { defineFakeEngine, makeRun, tmp } from './kit.ts';
+import { makeSubject } from '../src/event.ts';
+
+const makeIssueSubject = (n: number) => makeSubject({ plugin: 'github' }, n);
 
 const fixtures = new URL('./fixtures/remote/', import.meta.url).pathname;
 const { privateKey } = generateKeyPairSync('rsa', {
@@ -179,7 +182,7 @@ describe('github starts', () => {
         board: { issues: { column: 'Ready', label: 'board' } },
         retro: { closed: {} },
       };
-      const instances = [{ name: 'a', repo: 'o/r', every: 60, data: 'data', on }];
+      const instances = [{ name: 'a', tracker: { plugin: 'github' }, repo: 'o/r', every: 60, data: 'data', on }];
       stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
       await registry.instancesChanged.github!({ ...host, instances });
       await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 4000 });
@@ -301,6 +304,7 @@ describe('github starts', () => {
     const instances = [
       {
         name: 'a',
+        tracker: { plugin: 'github' },
         repo: 'o/r',
         every: 1 / 60_000,
         data: 'data',
@@ -382,7 +386,14 @@ describe('github starts', () => {
       const host = { data: tmp('github-discovery-failure'), env: {} };
       const dir = join(host.data, 'plugins', 'github', 'a');
       const instances = [
-        { name: 'a', repo: 'o/r', every: 1 / 60_000, data: 'data', on: { issue: { issues: { label: 'go' } } } },
+        {
+          name: 'a',
+          tracker: { plugin: 'github' },
+          repo: 'o/r',
+          every: 1 / 60_000,
+          data: 'data',
+          on: { issue: { issues: { label: 'go' } } },
+        },
       ];
       const searches = () => calls.filter(path => path === '/search/issues').length;
       const reads = () => calls.filter(path => path === '/repos/o/r/issues/events').length;
@@ -519,7 +530,7 @@ describe('github starts', () => {
     const dir = join(host.data, 'plugins', 'github', 'a');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'labels.json'), JSON.stringify({ 5: { wanted: { to: 'working' } } }));
-    const instances = [{ name: 'a', repo: 'o/r', every: 60, data, on: {} }];
+    const instances = [{ name: 'a', tracker: { plugin: 'github' }, repo: 'o/r', every: 60, data, on: {} }];
     stops.push(() => registry.instancesChanged.github!({ ...host, instances: [] }));
     await registry.instancesChanged.github!({ ...host, instances });
     const labeled = () => github.calls.findIndex(c => c.includes('/issues/5/labels'));
