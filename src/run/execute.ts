@@ -12,6 +12,7 @@ import { pickUsed } from '../trace.ts';
 import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
+import { startPolicyWatch } from './policy.ts';
 import { startSessionWatch } from './live.ts';
 import { makeRunContext } from './events.ts';
 import { readPluginHost } from '../plugin.ts';
@@ -121,7 +122,7 @@ export const startRunTools = (
               Effect.runPromise(
                 at.write({ at: new Date().toISOString(), step: at.step, sessionEvent: event, key: at.key })
               ),
-            { save: (bytes, signal) => Effect.runPromise(store.putFile(bytes, signal)), session: at.key },
+            { session: at.key },
             route,
             Object.values(host.env).flatMap(value => (value ? [value] : []))
           );
@@ -315,18 +316,20 @@ const openSession = <A, R>(
     });
     const replay = server ? yield* findReplay(spec.dir) : undefined;
     const brief = replay && server ? yield* stopOnSandbox(replay.brief(server)) : '';
-    const watching = typeof into === 'string' ? startSessionWatch(graph, into) : Effect.succeed(Effect.void);
+    const watching = typeof into === 'string' ? startSessionWatch(graph, into) : startPolicyWatch(into.run, into.lines);
     const opened = Effect.flatMap(watching, watch =>
       Stream.suspend(() =>
-        session.open(
-          server
-            ? {
-                ...spec,
-                tools: spec.tools.filter(name => !custom.includes(name)),
-                ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
-              }
-            : spec
-        )
+        !watch.isCurrent()
+          ? Stream.fail(new SessionStop({ reason: 'budget', detail: 'Policy changed before session admission' }))
+          : session.open(
+              server
+                ? {
+                    ...spec,
+                    tools: spec.tools.filter(name => !custom.includes(name)),
+                    ...(replay ? { prompt: `${spec.prompt}\n\n${brief}` } : { mcp: server }),
+                  }
+                : spec
+            )
       ).pipe(
         Stream.runForEach(event => {
           if (event.type === 'start') {
@@ -345,9 +348,10 @@ const openSession = <A, R>(
               ...pickUsed(event),
             };
           }
-          return Effect.andThen(write({ at: new Date().toISOString(), step, sessionEvent: event, key }), watch);
+          return Effect.andThen(write({ at: new Date().toISOString(), step, sessionEvent: event, key }), watch.check);
         }),
         Effect.scoped,
+        Effect.raceFirst(watch.until),
         Effect.as(undefined)
       )
     );

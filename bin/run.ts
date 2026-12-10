@@ -903,6 +903,7 @@ async function serveLocked(
   const selected = formatInstanceFlags(i.checkout, root, basename(i.dir));
   let why = '';
   let unserve: (() => unknown) | undefined;
+  let awakened = new AbortController();
   try {
     const loaded = await loadServedGraph(connection, scope.settings.graph!, i, scope);
     const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
@@ -935,6 +936,7 @@ async function serveLocked(
         () => loaded,
         instruction => startHere({ instruction, queue: true })
       );
+      served.poke = () => awakened.abort();
       if (!unserve)
         unserve = await watching
           .serve(served)
@@ -961,7 +963,10 @@ async function serveLocked(
         }
       }
       if (values.once || stopping.signal.aborted) break;
-      await sleep(scope.settings.every * 60_000, undefined, { signal: stopping.signal }).catch(() => {});
+      await sleep(scope.settings.every * 60_000, undefined, {
+        signal: AbortSignal.any([stopping.signal, awakened.signal]),
+      }).catch(() => {});
+      awakened = new AbortController();
       if (stopping.signal.aborted) break;
       try {
         const moved = await ensureMirrorBase(setup, i);

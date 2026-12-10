@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { hash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -42,7 +42,7 @@ const magicBytes = [
 
 const makeFiles = (
   trace: (event: Extract<SessionEvent, { type: 'tool' }>) => void | Promise<void>,
-  { save, session }: { save: (bytes: Uint8Array, signal: AbortSignal) => Promise<string>; session: string }
+  { session }: { session: string }
 ) => {
   const note = (action: 'put' | 'read', input: Record<string, unknown>) =>
     trace({ type: 'tool', id: randomUUID(), name: `file_${action}`, input: { ...input, session }, ok: true });
@@ -51,22 +51,45 @@ const makeFiles = (
   let total = 0;
   let received = 0;
   let closed = false;
+  const held = new Set<string>();
   const ensureOpen = (signal: AbortSignal, message = 'File upload: session closed') => {
     signal.throwIfAborted();
     if (closed) throw new Error(message);
   };
+  const prepare = async (ref: string, signal: AbortSignal) => {
+    try {
+      signal.throwIfAborted();
+      const file = files.get(ref);
+      if (closed || !file || held.has(ref)) throw new Error('unknown, expired or outside this session');
+      held.add(ref);
+      const discard = () => {
+        held.delete(ref);
+        if (files.delete(ref)) total -= file.bytes.length;
+      };
+      return {
+        type: file.type,
+        bytes: new Uint8Array(file.bytes),
+        discard,
+        received: async () => {
+          ensureOpen(signal, 'session closed');
+          await note('read', { ref, bytes: file.bytes.length, type: file.type, hash: file.hash });
+          discard();
+        },
+      };
+    } catch (error) {
+      throw new Error(`File ${ref}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    }
+  };
   return {
+    prepare,
     read: async (ref: string, signal: AbortSignal) => {
+      const file = await prepare(ref, signal);
       try {
-        signal.throwIfAborted();
-        const file = files.get(ref);
-        if (closed || !file) throw new Error('unknown, expired or outside this session');
-        await note('read', { ref, bytes: file.bytes.length, type: file.type, hash: file.hash });
+        await file.received();
         ensureOpen(signal, 'session closed');
-        if (!files.delete(ref)) throw new Error('unknown, expired or outside this session');
-        total -= file.bytes.length;
-        return { type: file.type, bytes: new Uint8Array(file.bytes) };
+        return { bytes: file.bytes, type: file.type };
       } catch (error) {
+        file.discard();
         throw new Error(`File ${ref}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
       }
     },
@@ -94,11 +117,11 @@ const makeFiles = (
         const ref = `file_${randomBytes(32).toString('hex')}`;
         total += size;
         try {
-          const hash = await save(bytes, signal);
+          const digest = hash('sha256', bytes, 'hex');
           ensureOpen(signal);
-          await note('put', { ref, bytes: size, type, hash });
+          await note('put', { ref, bytes: size, type, hash: digest });
           ensureOpen(signal);
-          files.set(ref, { bytes, type, hash });
+          files.set(ref, { bytes, type, hash: digest });
           return ref;
         } catch (error) {
           if (!closed) total -= size;
@@ -111,6 +134,7 @@ const makeFiles = (
     close: () => {
       closed = true;
       files.clear();
+      held.clear();
       total = 0;
     },
   };
@@ -254,7 +278,9 @@ export const startTools = async (
             { ...context.run, session: storage.session, input },
             {
               ...context.open(entry.plugin, call, controller.signal),
-              readFile: ref => track(calls, files.read(ref, controller.signal)),
+              readFile: Object.assign((ref: string) => track(calls, files.read(ref, controller.signal)), {
+                prepare: (ref: string) => track(calls, files.prepare(ref, controller.signal)),
+              }),
             }
           );
         });

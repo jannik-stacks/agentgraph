@@ -1,6 +1,6 @@
 import { expect, it, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileStore, Store } from '../src/store.ts';
 import { serveTestTool, tmp } from './kit.ts';
@@ -18,13 +18,14 @@ const open = async (trace: Parameters<typeof startTools>[2] = () => {}) => {
     const file = await ctx.readFile!(ref);
     return { bytes: [...file.bytes.subarray(0, image.length)], type: file.type };
   });
-  const endpoint = await startTools({ read: entry }, context, trace, {
-    save: (bytes, signal) =>
+  const storage = {
+    session: 'test-session',
+    save: (bytes: Uint8Array, signal: AbortSignal) =>
       Effect.runPromise(
         Effect.flatMap(Store, store => store.putFile(bytes, signal)).pipe(Effect.provide(fileStore(data)))
       ),
-    session: 'test-session',
-  });
+  };
+  const endpoint = await startTools({ read: entry }, context, trace, storage);
   sessions.push(endpoint);
   const headers = { Authorization: `Bearer ${endpoint.secret}` };
   return {
@@ -203,16 +204,23 @@ it('reserves bytes before tracing concurrent puts near the session quota', async
 it.each([
   ['PNG', image],
   ['JPEG', new Uint8Array([255, 216, 255])],
-])('keeps acknowledged %s bytes after close and a new process', async (_name, bytes) => {
+])('keeps old archived bytes and releases new %s uploads', async (_name, bytes) => {
   const events: Parameters<Parameters<typeof startTools>[2]>[0][] = [];
   const files = await open(event => {
     events.push(event);
   });
+  const archived = new Uint8Array([1, 2, 3]);
+  const oldHash = await Effect.runPromise(
+    Effect.flatMap(Store, store => store.putFile(archived, new AbortController().signal)).pipe(
+      Effect.provide(fileStore(files.data))
+    )
+  );
   await files.put(bytes);
   sessions.splice(sessions.indexOf(files.endpoint), 1);
   await files.endpoint.close();
   const hash = createHash('sha256').update(bytes).digest('hex');
-  expect([...readFileSync(join(files.data, 'files', hash))]).toEqual([...bytes]);
+  expect([...readFileSync(join(files.data, 'files', oldHash))]).toEqual([...archived]);
+  expect(existsSync(join(files.data, 'files', hash))).toBe(false);
   expect(events[0]?.input).toEqual({
     ref: expect.stringMatching(/^file_/),
     hash,
@@ -222,11 +230,11 @@ it.each([
   });
 });
 
-it('keeps published bytes but refuses acknowledgment when tracing fails', async () => {
+it('does not archive or acknowledge an upload when tracing fails', async () => {
   const files = await open(() => {
     throw new Error('trace unavailable');
   });
   await expect(files.put()).rejects.toThrow('trace unavailable');
   const hash = createHash('sha256').update(image).digest('hex');
-  expect([...readFileSync(join(files.data, 'files', hash))]).toEqual([...image]);
+  expect(existsSync(join(files.data, 'files', hash))).toBe(false);
 });

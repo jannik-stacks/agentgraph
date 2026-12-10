@@ -16,7 +16,7 @@ import {
   Exit,
   type JsonSchema,
   Layer,
-  Record,
+  Record as Dict,
   Schema,
   Scope,
   SchemaRepresentation,
@@ -51,7 +51,7 @@ registerHooks({
 });
 
 type WireRun = (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => Promise<unknown>;
-type WireRequests = Record.ReadonlyRecord<string, { stream?: true }>;
+type WireRequests = Dict.ReadonlyRecord<string, { stream?: true }>;
 
 export const SchemaDocument = Schema.declare(
   (value): value is JsonSchema.Document<'draft-2020-12'> => isRecord(value) && value.dialect === 'draft-2020-12'
@@ -104,7 +104,7 @@ type GroupLaunch = {
 
 const makeWireGroup = (requests: WireRequests) =>
   RpcGroup.make(
-    ...Record.collect(requests, (tag, { stream }) => {
+    ...Dict.collect(requests, (tag, { stream }) => {
       const fields = { payload: Schema.Any, error: Schema.Any };
       return stream
         ? Rpc.make(tag, { ...fields, success: Schema.Any, stream: true })
@@ -118,9 +118,9 @@ const settle = (promise: Promise<unknown>) =>
     (error: unknown) => (error instanceof RequestFailure ? Exit.fail(error.failure) : Exit.die(error))
   );
 
-export const makeWireHandler = (requests: Record.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
+export const makeWireHandler = (requests: Dict.ReadonlyRecord<string, { stream?: true; run: WireRun }>) => {
   const group = makeWireGroup(requests);
-  const handlers = Record.map(
+  const handlers = Dict.map(
     requests,
     ({ stream, run }) =>
       (payload: unknown, { headers }: { headers: Record<string, string> }) => {
@@ -292,7 +292,13 @@ type GroupSpec = {
   stopMs: number;
 };
 
-export const callRoutes = { call: {}, 'call.stream': { stream: true }, claim: {} } as const;
+export const callRoutes = {
+  call: {},
+  'call.stream': { stream: true },
+  claim: {},
+  'file.read': {},
+  'file.received': {},
+} as const;
 
 const openGroup = async (
   spec: GroupSpec,
@@ -312,7 +318,7 @@ const openGroup = async (
     cwd: readWorkdir(files),
     env: {
       PATH: process.env.PATH ?? '',
-      ...Record.fromEntries(
+      ...Dict.fromEntries(
         (container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))
       ),
       AGENTGRAPH_PLUGIN_SECRET: secret,
@@ -352,14 +358,15 @@ const openGroup = async (
     if (known && !isDeepStrictEqual(descriptions, known))
       throw new Error(`plugin group ${spec.name} describes other plugins since it started again`);
     for (const { name, handles } of descriptions)
-      for (const [tag, { digest }] of Record.toEntries(handles))
+      for (const [tag, { digest }] of Dict.toEntries(handles))
         if (Object.hasOwn(sent, tag) && digest !== readDigest(sent[tag as keyof typeof sent].request))
           throw new Error(`plugin ${name} handles ${tag} with another schema than this engine sends`);
     const handles = descriptions.flatMap(({ name, handles }) =>
-      Record.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
+      Dict.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
     );
-    const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Record.fromEntries(handles));
+    const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Dict.fromEntries(handles));
     const calls = new Map<string, RequestHost>();
+    const transfers = new Map<string, Map<string, { received: () => Promise<void>; discard: () => void }>>();
     const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
       const { plugin, tag, digest, input } = payload as Record<'plugin' | 'tag' | 'digest', string> & {
         input: unknown;
@@ -373,12 +380,48 @@ const openGroup = async (
       const { at, name, key, step } = payload as Record<'name' | 'key', string> & { at: KeyLocation; step?: string };
       return calls.get(headers[callHeader] ?? '')?.claim?.(at, name, key, step);
     };
-    const called = makeWireHandler({ call: { run }, 'call.stream': { stream: true, run }, claim: { run: claim } });
+    const read = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const call = headers[callHeader] ?? '';
+      const host = calls.get(call);
+      const prepare = (
+        host?.readFile as
+          | (NonNullable<RequestHost['readFile']> & {
+              prepare?: (
+                ref: string
+              ) => Promise<{ bytes: Uint8Array; type: string; received: () => Promise<void>; discard: () => void }>;
+            })
+          | undefined
+      )?.prepare;
+      if (!prepare || typeof payload !== 'string') throw new Error('file read is unavailable');
+      const file = await prepare(payload);
+      if (!calls.has(call)) {
+        file.discard();
+        throw new Error('file call ended');
+      }
+      const held = transfers.get(call) ?? new Map();
+      transfers.set(call, held);
+      held.set(payload, file);
+      return { type: file.type, base64: Buffer.from(file.bytes).toString('base64') };
+    };
+    const received = async (payload: unknown, headers: Readonly<Record<string, string>>) => {
+      const held = transfers.get(headers[callHeader] ?? '');
+      const file = typeof payload === 'string' ? held?.get(payload) : undefined;
+      if (!file) throw new Error('unknown file transfer');
+      await file.received();
+      held!.delete(payload as string);
+    };
+    const called = makeWireHandler({
+      call: { run },
+      'call.stream': { stream: true, run },
+      claim: { run: claim },
+      'file.read': { run: read },
+      'file.received': { run: received },
+    });
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
     const crashed = exited.then(() => running.has(sockets));
     void exited.then(() => (server.close(), close()));
-    return { descriptions, calls, call: plugin.call, crashed };
+    return { descriptions, calls, transfers, call: plugin.call, crashed };
   } catch (error) {
     await close();
     throw error;
@@ -408,18 +451,22 @@ const makeServedPlugin = (
         key: host.key,
       };
       const headers = { [callHeader]: call, [contextHeader]: JSON.stringify(context) };
-      return group.call(`${name}/${tag}`, payload, headers, host.signal, () => group.calls.delete(call));
+      return group.call(`${name}/${tag}`, payload, headers, host.signal, () => {
+        group.calls.delete(call);
+        for (const file of group.transfers.get(call)?.values() ?? []) file.discard();
+        group.transfers.delete(call);
+      });
     };
-  const on = Record.fromEntries(
-    Record.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
+  const on = Dict.fromEntries(
+    Dict.collect(sent, (tag, { hook }) => (Object.hasOwn(handles, tag) ? [[hook, send(tag)] as const] : [])).flat()
   );
   return {
     name,
     ...(settings && { settingsSchema: readSchema(settings) }),
     ...(claims.length > 0 && { claims: claims.map(claim => ({ ...claim, schema: readSchema(claim.schema) })) }),
-    ...(!Record.isEmptyRecord(on) && { on }),
-    handles: Record.fromEntries(
-      Record.collect(handles, (tag, handle) =>
+    ...(!Dict.isEmptyRecord(on) && { on }),
+    handles: Dict.fromEntries(
+      Dict.collect(handles, (tag, handle) =>
         Object.hasOwn(sent, tag) ? [] : [[tag, { ...handle, hook: send(tag) }] as const]
       ).flat()
     ),

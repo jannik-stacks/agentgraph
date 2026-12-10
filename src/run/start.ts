@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { Effect, Option, Schedule, Schema, Stream, Struct } from 'effect';
+import { Effect, Option, Schedule, Schema, Struct } from 'effect';
 import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, readBranchTemplates } from '../workflow.ts';
@@ -10,7 +10,7 @@ import { startRun, Store, StoreError, writeFileAtomic } from '../store.ts';
 import { LockHeldError } from '../owner.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
-import { findRouter, writeReceivedEvents } from './events.ts';
+import { findRouter, queueVerbCall, writeReceivedEvents } from './events.ts';
 import { runStatusHooks } from './live.ts';
 import { isCommand, pickVerbTarget } from '../verbs.ts';
 import { PlaceCall } from '../plugins/place/requests.ts';
@@ -190,12 +190,4 @@ export const readOwner = (graph: Graph, call: VerbCall, list = findSubjects({ st
     const sent = { call, ...read, listing: yield* list, ...(router && { router: router.name }) };
     const { run, ...owned } = yield* runSubjectRequest(PlaceCall, place, sent);
     return { call: { ...call, ...owned }, placed: runs.find(r => r.id === run) };
-  });
-
-export const queueVerbCall = (run: Run, call: VerbCall) =>
-  Effect.gen(function* () {
-    const store = yield* Store;
-    const trace = yield* Stream.runCollect(store.read(run.id));
-    if (!trace.some(t => 'call' in t && t.call.id === call.id))
-      yield* store.trace(run.id, { at: call.at, step: run.step, call });
   });

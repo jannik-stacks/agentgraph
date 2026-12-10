@@ -21,6 +21,7 @@ const exempt = new Set([
   'token',
   'password',
   'board',
+  'budgets',
   'comments',
   'defaults',
   'eyes',

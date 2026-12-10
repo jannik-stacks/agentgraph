@@ -6,8 +6,8 @@ import { Event } from './plugins/events.ts';
 import { getSha } from './hash.ts';
 import { isRecord, JsonValue } from './meta.ts';
 import { type Draft, CommentId, OptionalText } from './proposal.ts';
-import { Watch } from './result.ts';
-import { Checkpoint, Frozen, Run, Write } from './record.ts';
+import { PolicyWatch, UsageCursor, UsageSample, Watch } from './result.ts';
+import { Checkpoint, Frozen, Run, RunMetadata, Write } from './record.ts';
 import { Checkout } from './types.ts';
 import { StopReason, Positive } from './schemas.ts';
 import { CommandLimits, Flag, ResourceUsage, SandboxError } from './exec.ts';
@@ -173,6 +173,16 @@ export const SessionResult = Schema.UndefinedOr(
 );
 
 const RunId = { id: Schema.String, instance: Schema.optionalKey(Schema.String) };
+const PolicyScope = { id: OptionalText, instance: OptionalText };
+const makePolicyScope = <F extends Schema.Struct.Fields>(fields: F) =>
+  Schema.Struct({ ...PolicyScope, ...fields }).check(
+    Schema.makeFilter(
+      scope => ('id' in scope && !!scope.id) || ('instance' in scope && !!scope.instance) || 'name a run or instance',
+      {
+        representation: { id: 'policy-scope', payload: {} },
+      }
+    )
+  );
 
 const SessionChecked = Rpc.make('session.checked', {
   payload: {
@@ -234,6 +244,37 @@ const changeRun = <T extends string, F extends Schema.Struct.Fields>(tag: T, inp
   });
 
 export const engine = {
+  listWatches: Rpc.make('watch.list', {
+    payload: makePolicyScope({}),
+    success: Schema.Array(Schema.Struct({ key: Schema.String, revision: Schema.String })),
+    error: Refused,
+  }),
+  readUsage: Rpc.make('usage.read', {
+    payload: { instance: Schema.String, after: Schema.optionalKey(UsageCursor) },
+    success: Schema.Struct({ samples: Schema.Array(UsageSample), through: UsageCursor }),
+    error: Refused,
+  }),
+  setMeasure: Rpc.make('measure.set', {
+    payload: {
+      instance: Schema.String,
+      key: Schema.NonEmptyString,
+      value: Schema.Finite,
+      through: UsageCursor,
+      validForMs: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 86400000 })),
+    },
+    success: Schema.Struct({ revision: Schema.NonEmptyString }),
+    error: Refused,
+  }),
+  setWatch: Rpc.make('watch.set', {
+    payload: makePolicyScope({ key: Schema.NonEmptyString, ...PolicyWatch.fields }),
+    success: Schema.Struct({ revision: Schema.NonEmptyString }),
+    error: Refused,
+  }),
+  removeWatch: Rpc.make('watch.remove', {
+    payload: makePolicyScope({ key: Schema.NonEmptyString, revision: Schema.NonEmptyString }),
+    success: Schema.Struct({ removed: Schema.Boolean }),
+    error: Refused,
+  }),
   readInstances: Rpc.make('instances.read', { success: ServedInstances, error: Refused }),
   startRun: Rpc.make('run.start', {
     payload: {
@@ -259,6 +300,16 @@ export const engine = {
     text: Schema.NonEmptyString,
     comment: Schema.optionalKey(CommentId),
   }),
+  inputRun: Rpc.make('run.input', {
+    payload: {
+      ...RunId,
+      text: Schema.NonEmptyString,
+      key: Schema.NonEmptyString,
+      mode: Schema.optionalKey(Schema.Literals(['queue', 'steer'])),
+    },
+    success: Schema.Struct({ id: Schema.String, status: Schema.Literal('queued') }),
+    error: Refused,
+  }),
   endSession: changeRun('session.end', Why),
   stopRun: changeRun('run.stop', Why),
   moveRun: changeRun('run.move', { move: Schema.Literals(['pass', 'back']), why: OptionalText }),
@@ -267,6 +318,10 @@ export const engine = {
   archiveRun: changeRun('run.archive', {}),
   unarchiveRun: changeRun('run.unarchive', {}),
   readRun: Rpc.make('run.read', { payload: RunId, success: Schema.Struct({ run: RunView }), error: Refused }),
+  setRunMetadata: Rpc.make('run.metadata.set', {
+    payload: { ...RunId, metadata: RunMetadata },
+    error: Refused,
+  }),
   listCalls: Rpc.make('call.list', { payload: RunId, success: Schema.Array(VerbCall), error: Refused }),
   writeTrace: Rpc.make('trace.write', {
     payload: Schema.Union([

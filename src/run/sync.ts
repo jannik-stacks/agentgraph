@@ -33,10 +33,11 @@ import {
   getReplyKey,
   writeHandled,
   findUnansweredCalls,
+  queueVerbCall,
 } from './events.ts';
 import { pickMovedRun, writeRun, runEndChecks, writeOnce, useRunLink } from './settle.ts';
 import { runUnaskedStatusHooks } from './live.ts';
-import { findResumedStart, startPendingRun, queueVerbCall, startWorkflowRun } from './start.ts';
+import { findResumedStart, startPendingRun, startWorkflowRun } from './start.ts';
 import { runAside } from './aside.ts';
 import { PickStart } from '../plugins/start/requests.ts';
 import { runCatchUp, runFollow } from './pull/follow.ts';
@@ -115,10 +116,10 @@ const readSync = (
       used: new Set<VerbCall>(),
       traceAsk: (r: Run, question: string) => store.trace(r.id, makeOutcomeLine(r.step, { kind: 'ask', question }, r)),
       findReplyThreads: (ms: readonly VerbCall[]): NonNullable<Run['replyTo']> => {
-        const places = ms.map(m => ({
-          issue: m.on ?? m.issue ?? 0,
-          ...(m.input.comment && { id: m.input.comment }),
-        }));
+        const places = ms.flatMap(m => {
+          const issue = m.on ?? m.issue;
+          return issue === undefined ? [] : [{ issue, ...(m.input.comment && { id: m.input.comment }) }];
+        });
         return places.filter((s, i) => places.findIndex(t => t.id === s.id && t.issue === s.issue) === i);
       },
       writeCallLine: (run: Run, m: VerbCall) =>
@@ -218,7 +219,7 @@ const answerRuns = (s: SyncState) =>
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
           const fresh = [...events, ...received].filter(
             m =>
-              isRunOn(run, m.issue ?? 0) &&
+              (m.run !== undefined ? m.run === run.id : m.issue !== undefined && isRunOn(run, m.issue)) &&
               queued.some(q => q.id === m.id) &&
               !used.has(m) &&
               (isParked(run)

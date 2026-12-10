@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { getSha } from './hash.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Effect, Layer, Schedule, Semaphore, Stream, Struct } from 'effect';
+import { readOwnedWatches, startPolicyNotices, writeMeasure, writeWatch } from './run/policy.ts';
+import { readUsageSamples } from './run/usage.ts';
 import { makeHandler } from './define.ts';
 import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
-import { findRouter, readRunSpend, writeReceivedEvents } from './run/events.ts';
+import { findRouter, queueVerbCall, readRunSpend, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
 import { type Instruction, isRunOn, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
@@ -180,14 +183,21 @@ const findInstance = (name: string) => {
   return i;
 };
 const listNamed = (instance?: string) => getServed().filter(i => (instance ?? i.name) === i.name);
-const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
+const findRunRecord = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
   const found = (
-    await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
+    await Promise.all(
+      listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).getRecord(id)) }))
+    )
   ).flatMap(({ i, run }) => (run ? [{ i, run }] : []));
   if (found.length > 1)
     throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
   if (!found[0]) throw new Refused({ reason: `no run ${id}` });
   return found[0];
+};
+const findRun = async (given: Parameters<typeof findRunRecord>[0]) => {
+  const { i, run } = await findRunRecord(given);
+  if (!isOnSubject(run)) throw new Refused({ reason: `no subject-bound run ${given.id}` });
+  return { i, run };
 };
 const drive = async (i: ServedInstance, instruction: Instruction) => {
   if (i.unready !== undefined && !('source' in instruction && instruction.source.origin === i.tracker))
@@ -222,6 +232,51 @@ const change = (request: PluginRequest, verb: string) =>
     return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
   });
 export const engineHandles = {
+  ...makeHandler(engine.listWatches, async ({ id, instance }, { caller }) => {
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    return readOwnedWatches(id === undefined ? i.data : readStore(i).getRunDir(id), caller);
+  }),
+  ...makeHandler(engine.readUsage, async ({ instance, after }) => {
+    const i = findInstance(instance);
+    return Effect.runPromise(readUsageSamples(after).pipe(Effect.provideService(Store, readStore(i)))).catch(error => {
+      throw new Refused({ reason: String(error) });
+    });
+  }),
+  ...makeHandler(engine.setMeasure, async ({ instance, ...input }, { caller }) => {
+    const i = findInstance(instance);
+    try {
+      await Effect.runPromise(readUsageSamples(input.through).pipe(Effect.provideService(Store, readStore(i))));
+      const { revision, changed } = writeMeasure(i.data, caller, input);
+      if (changed) i.poke?.();
+      return { revision };
+    } catch (error) {
+      throw new Refused({ reason: String(error) });
+    }
+  }),
+  ...makeHandler(engine.setWatch, async ({ id, instance, key, ...watch }, host) => {
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    if (watch.when.measure.op === 'published' && watch.action.kind === 'request')
+      throw new Refused({ reason: 'published measure notifications are not supported; use a policy-wait action' });
+    if (id === undefined && (watch.when.measure.op !== 'published' || watch.action.kind !== 'command'))
+      throw new Refused({ reason: 'instance watches require a published measure and policy-wait action' });
+    const store = readStore(i);
+    const dir = id === undefined ? i.data : store.getRunDir(id);
+    const before = readOwnedWatches(dir, host.caller).find(watch => watch.key === key)?.revision;
+    const revision = writeWatch(dir, host.caller, key, watch) as string;
+    if ('request' in watch.action && id !== undefined)
+      await Effect.runPromise(
+        startPolicyNotices(id, dir, revision, host, i.name).pipe(Effect.provideService(Store, store))
+      );
+    if (before !== revision) i.poke?.();
+    return { revision };
+  }),
+  ...makeHandler(engine.removeWatch, async ({ id, instance, key, revision }, { caller }) => {
+    const i = id === undefined ? findInstance(instance!) : (await findRun({ id, instance })).i;
+    const removed =
+      writeWatch(id === undefined ? i.data : readStore(i).getRunDir(id), caller, key, { revision }) === true;
+    if (removed) i.poke?.();
+    return { removed };
+  }),
   ...makeHandler(engine.readInstances, async () => getServed().map(readOn)),
   ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
     const i = findInstance(instance);
@@ -250,6 +305,37 @@ export const engineHandles = {
     );
   }),
   ...change(engine.tellRun, 'answer'),
+  ...makeHandler(engine.inputRun, async ({ id, instance, text, key, mode }, { caller }) => {
+    if (mode === 'steer') throw new Refused({ reason: 'live steering is not supported' });
+    const { i } = await findRunRecord({ id, instance });
+    const store = readStore(i);
+    const callId = getSha(JSON.stringify([caller, id, key]));
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        if (!(yield* Effect.isSuccess(store.lock(id, 'calls'))))
+          return yield* new Refused({ reason: `run ${id} input is busy`, busy: true });
+        const run = yield* store.getRecord(id);
+        if (!run) return yield* new Refused({ reason: `no run ${id}` });
+        const prior = (yield* Stream.runCollect(store.read(id))).find(t => 'call' in t && t.call.id === callId);
+        if (prior && 'call' in prior) {
+          if (prior.call.input.text !== text)
+            return yield* new Refused({ reason: 'input key already used with different text' });
+        } else {
+          if (isRunDone(run) || run.archived || run.pendingStart)
+            return yield* new Refused({ reason: `run ${id} cannot accept input while ${run.status}` });
+          yield* queueVerbCall(run, {
+            id: callId,
+            at: new Date().toISOString(),
+            verb: 'input',
+            run: id,
+            input: { text },
+            source: { origin: caller, actor: caller, trusted: true },
+          }).pipe(Effect.provideService(Store, store));
+        }
+        return { id: callId, status: 'queued' as const };
+      }).pipe(Effect.scoped)
+    );
+  }),
   ...change(engine.endSession, 'cancel'),
   ...change(engine.stopRun, 'stop'),
   ...change(engine.moveRun, 'move'),
@@ -260,6 +346,30 @@ export const engineHandles = {
   ...makeHandler(engine.readRun, async given => {
     const { i, run } = await findRun(given);
     return { run: await view(i, run) };
+  }),
+  ...makeHandler(engine.setRunMetadata, async ({ id, instance, metadata }, { caller }) => {
+    if (Object.keys(metadata).length > 32 || Buffer.byteLength(JSON.stringify(metadata)) > 16_384)
+      throw new Refused({ reason: 'run metadata exceeds its limit' });
+    for (const entry of Object.values(metadata)) {
+      if (!entry.url) continue;
+      try {
+        const url = new URL(entry.url);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('unsafe');
+      } catch {
+        throw new Refused({ reason: 'run metadata contains an invalid URL' });
+      }
+    }
+    const { i } = await findRunRecord({ id, instance });
+    const store = readStore(i);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        if (!(yield* Effect.isSuccess(store.lock(id))))
+          return yield* new Refused({ reason: `run ${id} is busy`, busy: true });
+        const run = yield* store.getRecord(id);
+        if (!run) return yield* new Refused({ reason: `no run ${id}` });
+        yield* store.put({ ...run, metadata: { ...run.metadata, [caller]: metadata } });
+      }).pipe(Effect.scoped)
+    );
   }),
   ...makeHandler(engine.listCalls, async given => {
     const { i } = await findRun(given);

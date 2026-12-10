@@ -13,7 +13,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { transition } from '../src/workflow.ts';
 import { addTestHook, fakeDocker, makeCliCall, reply, start } from './fixtures.ts';
-import { queueVerbCall } from '../src/run/start.ts';
+import { queueVerbCall } from '../src/run/events.ts';
 import { driveStored, fresh, graph, services, w, world } from './world.ts';
 
 beforeAll(() => fakeDocker().restore);

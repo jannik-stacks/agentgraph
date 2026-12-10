@@ -175,9 +175,20 @@ one without that check.
   are also the values of `AGENTGRAPH_AUTH`. The harness schema helper `some` reads as
   `some(Str, 'type', 'id')`, a list of optional fields. `bin/style.mjs` exempts these names.
 
-- **Saved definitions and check recovery raise the engine ceiling to 11,616 lines:**
+- **Display metadata raises the engine ceiling by 43 lines and the tracker-line count by one:**
+  The engine stores bounded display facts under the calling plugin's name, while plugins retain private state.
+  The added tracker-line match is the generic `label` field, not tracker behavior.
+  <!-- code: src/record.ts#RunMetadata src/engine.ts#engineHandles -->
+
+- **Queued run input raises the engine ceiling by 45 lines:**
+  The input request keeps a caller-keyed call until a human wait and refuses live steering.
+  Input receipt and delivery selection use saved run identity; legacy source-bound requests retain
+  their subject check.
+  <!-- code: src/engine.ts#engineHandles src/verbs.ts#getCallOutcome -->
+
+- **Saved definitions, check recovery and served transfers raise the engine ceiling to 11,690 lines:**
   Durable source capture and recovery belong to the engine. Source pinning adds 141 lines, and
-  accepted manual-check recovery adds 75, including owner isolation and status acknowledgment. The other ratchets stay unchanged. Follow up by selecting and materializing one saved graph
+  accepted manual-check recovery adds 75, including owner isolation and status acknowledgment. The served transfer receipt adds 73 lines. The other ratchets stay unchanged. Follow up by simplifying transfer receipt handling and selecting and materializing one saved graph
   per drive instead of repeating it at adjacent entry points. Retire the older `graphTree` writer once
   graph-size readers consume the saved definition manifest, preserving existing archives.
   <!-- code: src/run/definition.ts#readRunGraph src/run/steps.ts#runSteps src/run/sync.ts#syncIssue src/run/steps.ts#driveSteps -->

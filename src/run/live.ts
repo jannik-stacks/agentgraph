@@ -1,6 +1,7 @@
 import { Context, Effect, Option, Struct } from 'effect';
 import type { Rpc } from 'effect/rpc';
 import type { Graph } from '../folder.ts';
+import { startPolicyWatch } from './policy.ts';
 import { readTotal, readTotalTail, type Total, writeTotal } from './totals.ts';
 import { findMismatch, type Watch } from '../result.ts';
 import { FreezeDrafts, sent } from '../requests.ts';
@@ -138,19 +139,18 @@ const foldWatches = (graph: Graph, id: string, held: Watched) =>
     }
   });
 
-type Live<A> = Effect.Effect<A, SessionStop | StoreError, Store>;
-
-export const startSessionWatch = (graph: Graph, id: string): Live<Live<unknown>> =>
+export const startSessionWatch = (graph: Graph, id: string) =>
   Effect.gen(function* () {
+    const policy = yield* startPolicyWatch(id);
     const runDir = (yield* Store).getRunDir(id);
     const subjects = yield* Effect.serviceOption(Subjects);
-    if (Option.isNone(subjects)) return Effect.void;
+    if (Option.isNone(subjects)) return policy;
     const services = Context.make(Subjects, subjects.value);
     const watches = yield* askHooks(graph, id, services);
     const watched = yield* Effect.forEach(Object.values(watches), w =>
       Effect.map(readTotal(runDir, w.measures), total => ({ ...w, total, passing: isPassing(w, total.value) }))
     );
-    return Effect.forEach(watched, w =>
+    const check = Effect.forEach(watched, w =>
       Effect.gen(function* () {
         w.total = yield* readTotalTail(runDir, w.total);
         if (isPassing(w, w.total.value) === w.passing) return;
@@ -159,4 +159,6 @@ export const startSessionWatch = (graph: Graph, id: string): Live<Live<unknown>>
         yield* askHooks(graph, id, services);
       })
     );
+    yield* policy.admit;
+    return { ...policy, check: Effect.andThen(check, policy.check) };
   });

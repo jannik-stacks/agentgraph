@@ -83,7 +83,17 @@ export const Checkpoint = Schema.Struct({
   ended: OptionalText,
 });
 
+export const RunMetadata = Schema.Record(
+  Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
+  Schema.Struct({
+    label: Schema.String.check(Schema.isPattern(/^\P{Cc}{1,128}$/u)),
+    value: Schema.String.check(Schema.isPattern(/^\P{Cc}{1,512}$/u)),
+    url: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^https?:\/\/[^\s\\]{1,2040}$/))),
+  })
+);
+
 const RunFields = {
+  metadata: Schema.optionalKey(Schema.Record(Schema.String, RunMetadata)),
   checkRequest: Schema.optionalKey(
     Schema.Struct({ after: NonNegativeInt, definition: Schema.optionalKey(GraphDefinition) })
   ),

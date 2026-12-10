@@ -173,8 +173,7 @@ const driveSteps = (
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));
       if (e._tag === 'SessionStop' && e.reason === 'login')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: loginRejected }), 'login');
-      if (e._tag === 'SessionStop' && e.reason === 'budget' && !admitted)
-        return Effect.flatMap(admit(), acted => (acted ? Effect.void : halt(e, true)));
+      if (e._tag === 'SessionStop' && e.reason === 'budget' && !admitted) return Effect.asVoid(admit());
       if ('reason' in e && e.reason === 'timeout' && !admitted)
         return Effect.flatMap(admit(undefined, 'timeout'), waits => (waits ? Effect.void : halt(e, true)));
       const host = e._tag === 'SandboxError' && e.reason === 'host';

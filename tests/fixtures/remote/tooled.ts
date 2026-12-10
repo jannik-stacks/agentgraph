@@ -6,6 +6,14 @@ export default definePlugin({
   name: 'tooled',
   env: ['TOOLED_KEY'],
   tools: {
+    image: {
+      description: 'Read an image',
+      input: Schema.Struct({ query: Schema.String }),
+      run: async ({ query }, { readFile }) => {
+        const file = await readFile!(query);
+        return { type: file.type, bytes: [...file.bytes] };
+      },
+    },
     shout: {
       description: 'Shout the text',
       input: Schema.Struct({ text: Schema.String }),

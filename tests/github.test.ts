@@ -26,7 +26,13 @@ import type { SubjectBinding } from '../src/plugins/subjects.ts';
 import { makeProductionLayers, makeTrackerSetup, readConfiguredPlugins, settings } from '../src/services.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { answerAfterRestart, questionGraph, questionTurns, resultTurns } from './tracker-restart-fixtures.ts';
+import {
+  answerAfterRestart,
+  questionGraph,
+  questionTurns,
+  replayLostReceipt,
+  resultTurns,
+} from './tracker-restart-fixtures.ts';
 import { fakeCall, makeRun, tmp } from './kit.ts';
 import { makeDrivePool, syncTracker } from '../src/run/pool.ts';
 import { runSteps } from '../src/run/steps.ts';
@@ -433,6 +439,14 @@ it('delivers one GitHub result after the engine restarts at a human question', a
       expect(prompts).toEqual([expect.stringContaining('Use blue.')]);
       expect(settled).toMatchObject([{ status: 'done' }]);
       expect(posted.filter(row => row.body.startsWith('Selected blue.'))).toHaveLength(1);
+      const replay = await replayLostReceipt(settled[0]!, 7, first, () => boot([]));
+      expect(replay.before.some(a => a.operation === replay.operation)).toBe(false);
+      expect(replay.replayed).toMatchObject({ ok: true, id: replay.posted.id, issue: 7, operation: replay.operation });
+      expect(replay.receipts.filter(a => a.operation === replay.operation)).toEqual([replay.replayed]);
+      expect(posted.filter(row => row.body.startsWith('Recovered reply.'))).toHaveLength(1);
+      expect(
+        f.calls.filter(c => c.method === 'POST' && c.body?.body?.startsWith('Recovered reply.')).map(c => c.path)
+      ).toEqual(['/repos/o/r/issues/7/comments']);
     });
   } finally {
     vi.unstubAllGlobals();

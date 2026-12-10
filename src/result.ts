@@ -1,5 +1,6 @@
 import { Option, Predicate, Schema, type Types } from 'effect';
 import { Flag } from './exec.ts';
+import { JsonValue } from './meta.ts';
 import { OptionalText } from './proposal.ts';
 
 export const CheckMode = Schema.Literals(['info', 'warn', 'block', 'stop']);
@@ -54,6 +55,40 @@ export type Measure = typeof Measure.Type;
 
 export const Watch = Schema.Struct({ measures: Schema.Record(Schema.String, Measure), pass: ResultType });
 export type Watch = typeof Watch.Type;
+
+export const PolicyWatch = Schema.Struct({
+  when: Schema.Struct({
+    measure: Schema.Union([
+      Measure,
+      Schema.Struct({ op: Schema.Literal('published'), plugin: Schema.NonEmptyString, key: Schema.NonEmptyString }),
+    ]),
+    comparison: Schema.Literals(['above', 'atLeast', 'below', 'atMost', 'equal', 'notEqual']),
+    value: Schema.Finite,
+  }),
+  action: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal('command'),
+      command: Schema.Literal('session.wait'),
+      why: Schema.NonEmptyString,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal('request'),
+      request: Schema.NonEmptyString,
+      digest: Schema.NonEmptyString,
+      input: JsonValue,
+      debounce: Schema.optionalKey(
+        Schema.Struct({
+          waitMs: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2147483647 })),
+          maxWaitMs: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 2147483647 })),
+        }).check(
+          Schema.makeFilter(value => value.maxWaitMs >= value.waitMs || 'maxWaitMs must be at least waitMs', {
+            representation: { id: 'debounce-order', payload: {} },
+          })
+        )
+      ),
+    }),
+  ]),
+});
 
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
@@ -206,3 +241,27 @@ export const CheckResult = Schema.Struct({
 });
 
 export type CheckResult = Types.Mutable<typeof CheckResult.Type>;
+
+export const PolicyMatch = Schema.Struct({
+  instance: Schema.NonEmptyString,
+  run: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+  sequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  key: Schema.NonEmptyString,
+  revision: Schema.NonEmptyString,
+  first: Schema.Struct({ at: Schema.String, value: Schema.Finite }),
+  latest: Schema.Struct({ at: Schema.String, value: Schema.Finite, matched: Schema.Boolean }),
+  crossings: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+
+const UsageOffset = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const UsageCursor = Schema.Record(Schema.String, Schema.Struct({ trace: UsageOffset, checks: UsageOffset }));
+export const UsageSample = Schema.Struct({
+  run: Schema.String,
+  record: Schema.Literals(['trace', 'checks']),
+  offset: Schema.Int.check(Schema.isGreaterThan(0)),
+  at: Schema.String,
+  session: OptionalText,
+  usd: Schema.Finite,
+  unpriced: OptionalText,
+});

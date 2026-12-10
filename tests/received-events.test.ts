@@ -3,8 +3,13 @@ import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { Effect, Stream } from 'effect';
 import { expect, it } from 'vitest';
 import { Store, fileStore, startRun } from '../src/store.ts';
-import { queueVerbCall } from '../src/run/start.ts';
-import { readCallOutcome, readIssueWithPull, readQueuedOutcome, writeReceivedEvents } from '../src/run/events.ts';
+import {
+  queueVerbCall,
+  readCallOutcome,
+  readIssueWithPull,
+  readQueuedOutcome,
+  writeReceivedEvents,
+} from '../src/run/events.ts';
 
 import type { Event } from '../src/plugins/events.ts';
 import { sumHumanInteractions } from '../src/plugins/interactions.ts';

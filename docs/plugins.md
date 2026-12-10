@@ -109,6 +109,21 @@ A failed status hook logs a warning, and the next sync calls it again. A failed 
 
 ## Reactive totals
 
+The `budgets` plugin applies daily and weekly USD limits across the runs of each configured instance. List instance names in the shared plugin settings:
+
+```yaml
+plugins:
+  budgets:
+    instances:
+      demo: { dailyUsd: 100, weeklyUsd: 500, timezone: UTC }
+```
+
+Time windows use UTC and weeks start on Monday. `timezone` may be omitted and currently accepts only `UTC`. When a process serves several instances, give each instance's graph the same map. Instance names are matched exactly; an entry for an instance outside this process does not create gates, and an instance without an entry has no budget from this plugin. The plugin saves its per-run usage cursors and daily totals in its own files and renews its measures while the instance runs. Admission waits until the measures cover saved usage. Unpriced usage holds admission. Delayed usage can exceed a limit; the budget does not reserve spending. <!-- code: src/plugins/budgets.ts src/plugins/budgets/state.ts -->
+
+Keep the engine's run traces and checks records available for replay. A first replay cannot distinguish an absent checks file from one removed outside the engine. A saved cursor that moves backwards stops budget publication. <!-- code: src/plugins/budgets/state.ts#makeBudgetState -->
+
+To remove a budget, remove its instance entry and restart with the `budgets` plugin still registered. The plugin removes its gates. If the plugin itself is removed first, its gates stay and block after their measurements expire; restore the plugin and remove the instance entry to clear them. <!-- code: src/plugins/budgets.ts -->
+
 ```ts
 export const spendMeasures = {
   usd: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
@@ -251,7 +266,7 @@ Two shipped plugins always load and offer tools any agent can select. `git.push`
 
 A `run` step gets the same endpoint when its `tools` lists plugin tools. The script calls one with `agi tool workflow.start '{"workflow":"issue","issue":7}'`; the tool's reply goes to stdout, and a refusal exits nonzero with the reason on stderr. Such a step still has no network. Local Docker gives its container an internal network of its own that holds only the tool relay, so the script reaches the tool endpoint and nothing else. In a box the script prints its calls instead, as a box session does. <!-- code: infra/local/sandbox/tool.ts#runTool src/run/execute.ts#startRunTools src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/remote.ts -->
 
-In the sandbox, `agi file put /tmp/screenshot.png` returns a handle for a PNG or JPEG. A tool of a plugin that runs in the engine process can consume it once with `ctx.readFile(ref)`; a plugin in a group or container gets no `readFile`. Each upload allows 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB received. Unread handles expire when the session closes. The store keeps the bytes by hash. <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore infra/local/sandbox/file.ts#runFile -->
+In the sandbox, `agi file put /tmp/screenshot.png` returns a handle for a PNG or JPEG. A tool consumes it once with `ctx.readFile(ref)`, whether its plugin runs in the engine process or in a group or container. A served plugin host acknowledges receipt after it has the complete bytes. The receipt records that transfer; cancellation after delivery can prevent the tool from finishing even when the receipt is recorded. Each upload allows 10 MiB. A session allows 32 unread handles, 64 MiB held and 256 MiB received. Unread handles expire when the session closes. Trace metadata retains the content hash; session uploads are not archived by the engine. <!-- code: src/tools.ts#makeFiles src/store.ts#fileStore infra/local/sandbox/file.ts#runFile -->
 
 ## Runners
 
@@ -303,3 +318,63 @@ These decisions are not implemented yet.
 A `session.checked` hook returns `{ wait: why }` to refuse work. All refusal reasons stay visible together. Base following and review catch-up also check before checkout. A failed check also supplies a reason. The engine persists `status: waiting` with `waiting: { why }`, checks again on every sync and restores step entry when all checks pass. Release preserves feedback, tries, rounds and answers. A person's answer is workflow input and does not clear a plugin refusal. Stop remains available, and quiet workflows also wait on admission. Plugin waits do not count as human waiting time. <!-- code: src/requests.ts#SessionResult src/run/events.ts#runSessionHooks src/run/steps.ts#runSteps src/run/pull/follow.ts#runFollow src/run/pull/follow.ts#runCatchUp src/run/settle.ts#runAdmission src/workflow.ts#transition src/record.ts#isWaitingOnPeople -->
 
 The folder and GitHub trackers check dependencies and stack bases in `session.checked`, before checkout. A tracker's session hook runs only for subjects that tracker owns; other plugins' session hooks still run. Admission refuses auxiliary work without replacing an existing human wait, child wait or engine recovery wait. Open dependencies refuse work even after checkout. A stack without a base pull request waits before checkout; a closed parent without a merged pull request also waits. An unreadable parent or failed branch lookup counts as landed. <!-- code: src/plugins/checkout.ts#readCheckoutWait src/run/events.ts#runSessionHooks src/run/settle.ts#runAdmission -->
+
+## Numeric policy gates
+
+A plugin can register a per-run gate through `engine.setWatch`. The engine evaluates the existing trace/check measure selector without calling the plugin on each sample. Supported comparisons are `above`, `atLeast`, `below`, `atMost`, `equal` and `notEqual`; thresholds must be finite numbers. Every matching gate blocks session admission, including agent judges and asides. A replacement also interrupts a quiet active session. <!-- code: src/run/policy.ts#readPolicyWait src/run/live.ts#startSessionWatch -->
+
+```ts
+const { revision } = await call(engine.setWatch, {
+  id: run.id,
+  instance: run.instance,
+  key: 'run-budget',
+  when: {
+    measure: { op: 'sum', of: ['sessionEvent.usd', 'usd'] },
+    comparison: 'atLeast',
+    value: 40,
+  },
+  action: { kind: 'command', command: 'session.wait', why: 'Run budget reached' },
+});
+await call(engine.removeWatch, { id: run.id, instance: run.instance, key: 'run-budget', revision });
+```
+
+The authenticated caller owns its keys. Replacement is atomic; an identical retry keeps its revision. Removal with an older revision returns `removed: false`. Other owners and keys remain independent. Gates survive restart in the run's `watches.json`; they do not capture credentials or grant permission to bypass other admission checks. A policy wait preserves the step, feedback and retry count. Clearing it rechecks the remaining gates and human waits. <!-- code: src/run/policy.ts#writeWatch src/run/settle.ts#runAdmission -->
+
+Missing `last`, `min` or `max` measurements hold admission. An empty recorded sum or count starts at zero. Delayed usage reports can overshoot a cap; concurrent sessions have no spending reservation. Cross-run daily or weekly aggregates are separate work. The current action is only a saved policy wait, not an arbitrary engine command. <!-- code: src/run/policy.ts#readPolicyWait -->
+
+The first implementation keeps registrations beside each run to avoid changing active run checkpoints from an RPC callback. Follow-up simplification should combine duplicate legacy live-watch evaluation once policy notifications replace it, and share the registration read across gates selecting the same measure. Keep one saved policy owner; neither follow-up requires a second event store.
+
+
+### Match notifications
+
+`PolicyWatch` in src/result.ts also accepts a request action. Declare its payload with an `input` field for your own data and `match: PolicyMatch`, then use `makeWatchAction` to check the pair and send its request tag, schema digest and JSON input. This uses the existing plugin handler declaration. <!-- code: src/result.ts#PolicyWatch src/result.ts#PolicyMatch src/define.ts#makeWatchAction -->
+
+```ts
+const budgetReached = Rpc.make('budget.reached', {
+  payload: { input: Schema.Struct({ cap: Schema.Finite }), match: PolicyMatch },
+});
+const action = makeWatchAction(budgetReached, { cap: 40 }, {
+  waitMs: 100,
+  maxWaitMs: 500,
+});
+await call(engine.setWatch, { id: run.id, instance: run.instance, key: 'budget-note',
+  when: { measure: spendMeasures.usd, comparison: 'atLeast', value: 40 }, action });
+```
+
+The initial matched value creates a notice. Further notices require clearing and matching again. Optional debounce waits for quiet, bounded by `maxWaitMs`: the deadline is the earlier of the latest measurement change plus `waitMs`, or the first pending crossing plus `maxWaitMs`. Both default to zero; max wait must be at least quiet wait. This delays handler delivery only. Direct waits and admission stay immediate. Unchanged values and unrelated trace rows do not restart the quiet period. <!-- code: src/run/policy.ts#readPolicyWait -->
+
+A notice contains its instance and run, registration revision, first crossing, latest value and match state, crossing count, stable ID and delivery sequence. A transient crossing remains visible even if the latest value clears. Timestamps use UTC RFC 3339. Failed delivery retries the saved ID and sequence; handlers must tolerate repeats. If observations advance during delivery, another delivery carries the newer sequence. Replacement and removal cancel queued old-revision notices. A handler notification grants no authority to target a later session; use direct policy gates for safety. <!-- code: src/run/policy.ts#startPolicyNotices -->
+
+Pending notices share `watches.json` with the registration. After an engine or plugin restart, repeat the registration to reconnect its handler; an identical registration retains its revision and pending notice. Configured plugin initialization must finish before work is admitted. No functions or process credentials are saved in the registry. <!-- code: src/run/policy.ts#startPolicyNotices -->
+
+### Published instance measures
+
+An instance policy omits `id` and supplies `instance`. Its measure selector is `{ op: 'published', plugin, key }`; its action is a direct policy wait. Published measures currently reject request notifications, including when scoped to one run. Native trace and check selectors support those notifications; published-measure notifications remain follow-up work. `engine.setMeasure({ instance, key, value, through, validForMs })` publishes only the authenticated caller's key. `engine.listWatches({ instance, id? })` returns only that caller's keys and revisions, so startup can remove obsolete registrations safely even after a crash lost the registration reply. <!-- code: src/engine.ts#engineHandles src/run/policy.ts#writeMeasure src/run/policy.ts#readOwnedWatches -->
+
+`engine.readUsage({ instance, after? })` returns timestamped `UsageSample` records and a `UsageCursor` called `through`. Each cursor maps a run to trace and check row positions; zero means no sampled row. Replay includes ended, archived and subjectless runs. Trace usage increments and saved check costs count once; session summaries are not counted again. Unpriced usage is explicit, never silently skipped as free. A plugin saves its own aggregate and cursor together, then publishes through that boundary. Future and regressing publication positions are refused. <!-- code: src/result.ts#UsageSample src/result.ts#UsageCursor src/run/usage.ts#readUsageSamples -->
+
+The discovery listener is the one replay and publication owner. Its plugin controls the polling cadence and calendar windows; there is no second publisher in each run's session hook. New sessions require a publication covering current saved usage. Active sessions tolerate ordinary replay lag while monitoring is leased, and stop on a matching published threshold or expired monitoring. No exact spending reservation is promised. <!-- code: src/run/policy.ts#readPolicyWait -->
+
+A publisher explicitly renews `validForMs`, a finite duration from one millisecond through one day. The budget plugin uses a thirty-second grace with periodic renewal. The engine schedules expiry with a local monotonic clock, fences replaced timers and marks saved values unknown on process restart until republished. Identical current renewals do not wake sessions or poll the engine. A changed value, advanced replay boundary or restored availability pokes the existing instance scheduler; a waiting run rechecks without an unrelated source event. Configured plugin initialization also holds session admission until all initialization callbacks finish. <!-- code: src/run/policy.ts#writeMeasure src/run/watch.ts#makeWatchHost src/run/events.ts#runSessionHooks -->
+
+Engine storage retains trace and check history; pruning output logs does not remove usage. Replay fails on missing traces, invalid records, or cursor regression against a saved position. On its first replay it cannot distinguish a never-created check file from an out-of-band deletion of that file. This API does not prove arbitrary filesystem integrity. Old plugin caches can be retained when startup order changes; the new active owner rebuilds from authoritative usage. Removing an entire policy plugin does not erase its durable gates: reconcile its owned keys before disabling it. <!-- code: src/run/usage.ts#readUsageSamples -->

@@ -5,7 +5,7 @@ import { dataParam, makeQueryParamAtom, runAtom } from '../state.ts';
 import { NotFound } from '../NotFound.tsx';
 import { Live } from '../ui.tsx';
 import { Rows, runRow } from './rows.tsx';
-import type { ServedRun } from '../../../src/actions.ts';
+import type { OpenedRun as OpenedRunData } from '../../../src/actions.ts';
 import { findLineAt } from './trace.ts';
 
 const atParam = makeQueryParamAtom('at');
@@ -20,7 +20,7 @@ export const RunPage = ({ id }: { id: string }) => {
   );
 };
 
-const OpenedRun = ({ r }: { r: ServedRun }) => {
+const OpenedRun = ({ r }: { r: OpenedRunData }) => {
   const [expand, setExpand] = useAtom(expandAtom);
   const at = useAtomValue(atParam);
   const target = useMemo(() => findLineAt(r.trace ?? [], at), [r, at]);
@@ -41,6 +41,26 @@ const OpenedRun = ({ r }: { r: ServedRun }) => {
         <input type="checkbox" checked={expand} onChange={e => setExpand(e.target.checked)} />
         Open every session{r.run.status === 'running' && ' and follow the newest events'}
       </label>
+      {r.run.metadata && (
+        <dl className="space-y-1 text-sm">
+          {Object.entries(r.run.metadata).flatMap(([owner, entries]) =>
+            Object.entries(entries).map(([key, entry]) => (
+              <div key={`${owner}/${key}`} className="flex gap-2">
+                <dt className="text-zinc-500">{entry.label}</dt>
+                <dd>
+                  {entry.url ? (
+                    <a className="text-sky-600 underline" href={entry.url} target="_blank" rel="noreferrer">
+                      {entry.value}
+                    </a>
+                  ) : (
+                    entry.value
+                  )}
+                </dd>
+              </div>
+            ))
+          )}
+        </dl>
+      )}
       <Rows rows={[runRow(r, true, expand, target)]} />
       <div ref={end} />
     </>

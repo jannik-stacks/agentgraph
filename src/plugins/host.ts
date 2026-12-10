@@ -106,6 +106,23 @@ const serveGroup = async (modules: string[]) => {
         signal,
         settings: decoded,
         env,
+        readFile: async ref => {
+          const file = (await engine.call('file.read', ref, call, signal)) as {
+            type: 'image/png' | 'image/jpeg';
+            base64: string;
+          };
+          if (
+            !file ||
+            !['image/png', 'image/jpeg'].includes(file.type) ||
+            typeof file.base64 !== 'string' ||
+            file.base64.length > 14 * 1024 * 1024
+          )
+            throw new Error('invalid file transfer');
+          const bytes = new Uint8Array(Buffer.from(file.base64, 'base64'));
+          if (bytes.length > 10 * 1024 * 1024) throw new Error('file transfer exceeds 10 MiB');
+          await engine.call('file.received', ref, call, signal);
+          return { type: file.type, bytes };
+        },
         claim: (at, name, key, step) =>
           engine.call('claim', { at, name, key, ...(step !== undefined && { step }) }, call, signal),
         call: ((request, input) =>

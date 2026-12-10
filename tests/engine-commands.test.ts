@@ -1,13 +1,14 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createLock } from '../src/owner.ts';
 import { join } from 'node:path';
-import { Effect, Result, Semaphore, Stream } from 'effect';
+import { Effect, Result, Schema, Semaphore, Stream } from 'effect';
+import { Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
-import { readDataDir, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readDataDir, readPlugins } from '../src/plugin.ts';
 import { makeProcessArgs } from '../src/serve.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readCallOutcome } from '../src/run/events.ts';
+import { queueVerbCall, readCallOutcome, writeHandled } from '../src/run/events.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
@@ -15,7 +16,6 @@ import type { VerbCall } from '../src/event.ts';
 import { Store } from '../src/store.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 import { begin } from '../src/workflow.ts';
-import { queueVerbCall } from '../src/run/start.ts';
 import { isOnSubject, type Run } from '../src/record.ts';
 import commander from './fixtures/remote/commander.ts';
 import { merging, small, waiting } from './tick-fixtures.ts';
@@ -56,6 +56,116 @@ const endRun = (id: string) =>
   Effect.flatMap(Store, s => Effect.flatMap(s.get(id), r => s.put({ ...r!, status: 'done', ended: r!.started })));
 
 describe('engine commands', () => {
+  it('delivers plugin-selected queued input through sync after reconstruction', async () => {
+    const where = world();
+    git(where.origin, 'update-ref', 'refs/heads/agentgraph/7', 'main');
+    const first = services(where, []);
+    await first.run(waiting(where));
+    await first.run(
+      Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'running' })))
+    );
+    const Send = Rpc.make('test.input', {
+      payload: { text: Schema.String },
+      success: engine.inputRun.successSchema,
+      error: engine.inputRun.errorSchema,
+    });
+    const selector = definePlugin({
+      name: 'selector',
+      handles: [Send],
+      hooks: {
+        'test.input': ({ text }, { call }) => call(engine.inputRun, { id: 'run-7', key: 'chosen', text }),
+      },
+    });
+    const registry = await readPlugins([selector]);
+    const send = () =>
+      registry.openRequests('selector', { data: where.data, env: {} }).call(Send, { text: 'Use blue.' });
+    const watching = makeWatchHost();
+    const serve = (run: typeof first.run) =>
+      watching.serve({
+        name: 'input',
+        repo: 'acme/app',
+        every: 5,
+        data: where.data,
+        graph: merging,
+        tracker: 'folder',
+        drive: instruction => run(runInstruction(merging, instruction, true)),
+      });
+    await serve(first.run);
+    const accepted = await send();
+    await watching.stop();
+    const restarted = services(where, [
+      [start('delivery'), reply({ kind: 'comment', body: 'Selected blue.' }, { kind: 'back', why: 'Use blue.' })],
+      asks,
+    ]);
+    await restarted.run(
+      Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'waiting' })))
+    );
+    const again = makeWatchHost();
+    await again.serve({
+      name: 'input',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      drive: instruction => restarted.run(runInstruction(merging, instruction, true)),
+    });
+    expect(await send()).toEqual(accepted);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const sessions = restarted.specs.length;
+    expect(await send()).toEqual(accepted);
+    await restarted.run(syncIssue(merging, { issue: 7, marked: true }));
+    const trace = readTrace(where.data, 'run-7');
+    expect(trace.filter(t => 'call' in t && t.call.id === accepted.id)).toHaveLength(1);
+    expect(trace.filter(t => 'handled' in t && t.handled.events.includes(accepted.id))).toHaveLength(1);
+    expect(restarted.specs.map(spec => spec.prompt).join('\n')).toContain('Use blue.');
+    expect(restarted.specs).toHaveLength(sessions);
+    await again.stop();
+  });
+  it('queues keyed input across restart until a human wait without interrupting an active step', async () => {
+    const where = world();
+    const first = services(where, []);
+    await first.run(waiting(where));
+    await first.run(
+      Effect.flatMap(Store, s => Effect.flatMap(s.get('run-7'), r => s.put({ ...r!, status: 'running' })))
+    );
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'input',
+      repo: 'acme/app',
+      every: 5,
+      data: where.data,
+      graph: merging,
+      tracker: 'folder',
+      drive: instruction => first.run(runInstruction(merging, instruction, true)),
+    });
+    const call = callAs('sender');
+    const input = { id: 'run-7', key: 'one', text: 'Keep this input.' };
+    const accepted = await call(engine.inputRun, input);
+    expect(await call(engine.inputRun, input)).toEqual(accepted);
+    await expect(call(engine.inputRun, { ...input, text: 'Different.' })).rejects.toThrow('different text');
+    await expect(call(engine.inputRun, { ...input, mode: 'steer' })).rejects.toThrow('steering is not supported');
+    const active = await first.run(Effect.flatMap(Store, s => s.get('run-7')));
+    expect(active).toMatchObject({ status: 'running', step: 'merge' });
+    expect(await first.run(readCallOutcome(merging.workflows.issue, active!))).toBeUndefined();
+    await first.run(Effect.flatMap(Store, s => s.put({ ...active!, status: 'stopped' })));
+    await expect(call(engine.inputRun, { ...input, key: 'two' })).rejects.toThrow('cannot accept input');
+    expect(await call(engine.inputRun, input)).toEqual(accepted);
+    expect((await first.run(Effect.flatMap(Store, s => s.get('run-7'))))?.status).toBe('stopped');
+    await watching.stop();
+    const restarted = services(where, []);
+    await restarted.run(Effect.flatMap(Store, s => s.put({ ...active!, status: 'waiting' })));
+    const queued = await restarted.run(readCallOutcome(merging.workflows.issue, { ...active!, status: 'waiting' }));
+    expect(queued).toMatchObject({
+      outcome: { kind: 'answer', text: input.text },
+      events: [{ id: accepted.id, verb: 'input' }],
+    });
+    await restarted.run(writeHandled(active!, queued!.events));
+    expect(
+      await restarted.run(readCallOutcome(merging.workflows.issue, { ...active!, status: 'waiting' }))
+    ).toBeUndefined();
+    expect(readTrace(where.data, 'run-7').filter(t => 'call' in t && t.call.id === accepted.id)).toHaveLength(1);
+  });
   it.each([
     ['in process', () => readPlugins([commander])],
     ['served', () => readPlugins([], { './commander.ts': { container: true } }, { dir, launch: makeProcessArgs })],

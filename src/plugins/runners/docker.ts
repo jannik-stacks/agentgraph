@@ -112,7 +112,7 @@ export const dockerArgs = (
   '--name',
   name,
   '--network',
-  c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : c.tools ? `${name}-tools` : 'none',
+  c.network === 'proxy' ? networks[network] : c.tools ? `${name}-tools` : c.network === 'open' ? 'bridge' : 'none',
   '--read-only',
   '--tmpfs',
   `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
@@ -477,7 +477,7 @@ export const makeDockerRunner = (o: RunnerHost): Effect.Effect<SandboxRunner> =>
             catch: error => makeInfraError(String(error)),
           });
           const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
-          const alone = c.network === 'none' && `${name}-tools`;
+          const alone = c.network !== 'proxy' && `${name}-tools`;
           const owned = `agentgraph.layer=${startHeartbeat()}`;
           if (alone)
             yield* Effect.acquireRelease(
@@ -488,7 +488,7 @@ export const makeDockerRunner = (o: RunnerHost): Effect.Effect<SandboxRunner> =>
                 'com.docker.compose.project=agentgraph',
                 '--label',
                 owned,
-                '--internal',
+                ...(c.network === 'none' ? ['--internal'] : []),
                 alone,
               ]),
               () => docker(['network', 'rm', alone]).pipe(Effect.orElseSucceed(() => ''))

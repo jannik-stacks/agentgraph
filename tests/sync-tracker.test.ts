@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Subjects } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { syncIssue } from '../src/run/sync.ts';
 import { findRunInstance, getServed, useFallback, serving } from '../src/run/served.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runInstruction } from '../src/run/instruction.ts';
@@ -116,14 +117,33 @@ const setup = (sessions: number, holdSweep = false) => {
         Effect.provideService(slotsRef, slots)
       )
     );
+  let firstPoll = true;
   const poll = () =>
-    takeStarts(where, services(where, []).run, graph, instruction =>
-      Effect.runPromise(
-        syncTracker(drives, fork => runInstruction(graph, instruction, true, drives.gates, fork)).pipe(
-          Effect.provide(layer),
-          Effect.provideService(slotsRef, slots)
-        )
-      )
+    takeStarts(
+      where,
+      services(where, []).run,
+      graph,
+      instruction =>
+        Effect.runPromise(
+          syncTracker(drives, fork => runInstruction(graph, instruction, true, drives.gates, fork)).pipe(
+            Effect.provide(layer),
+            Effect.provideService(slotsRef, slots)
+          )
+        ),
+      holdSweep && firstPoll
+        ? async () => {
+            firstPoll = false;
+            await vi.waitFor(() => expect(drives.settled.length + opened.length).toBeGreaterThanOrEqual(2), {
+              timeout: 20_000,
+            });
+            await Effect.runPromise(
+              syncTracker(drives, fork =>
+                Effect.all([7, 9].map(issue => syncIssue(graph, { issue, marked: true, fork })))
+              ).pipe(Effect.provide(layer), Effect.provideService(slotsRef, slots))
+            );
+            await vi.waitFor(() => expect(opened).toHaveLength(2), { timeout: 20_000 });
+          }
+        : undefined
     );
   const runsOn = (n: number) =>
     Effect.runPromise(

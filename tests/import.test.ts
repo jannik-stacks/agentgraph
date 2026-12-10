@@ -1,14 +1,21 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { ensureInstance } from '../src/instance.ts';
 import { writeImportedRun } from '../bin/instance.ts';
+import { readRunResults } from '../bin/results.ts';
 import { fileStore, Store } from '../src/store.ts';
-import { seeded } from './fixtures.ts';
+import { runLaterChecks } from '../src/run/check.ts';
+import { makeTestGraph, seeded } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
 import { runStudioAction, startStudioServer } from './studio.ts';
+import { services } from './world.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { engine } from '../src/requests.ts';
+import { serving } from '../src/run/served.ts';
 
 const dirs: string[] = [];
 const servers: { close: () => Promise<void> }[] = [];
@@ -26,8 +33,118 @@ const serveStudio = async (data: string) => {
   return {
     runs: () => runStudioAction(`${base}/api/actions`, actions => actions.runs()),
     opened: (id: string) => runStudioAction(`${base}/api/actions`, actions => actions.run({ id })),
+    results: () => runStudioAction(`${base}/api/actions`, actions => actions.results()),
   };
 };
+
+it('keeps bounded display metadata under the calling plugin across reads', async () => {
+  const w = seeded('metadata', { 'README.md': 'hi\n' });
+  dirs.push(w.root);
+  const i = await ensureInstance(join(w.root, 'agentgraph'), 'test', w.seed);
+  const id = await writeImportedRun(i, 'HEAD', { from: 'HEAD' });
+  const graph = makeTestGraph('kit');
+  serving.set(i.data, {
+    name: 'metadata',
+    repo: 'local/test',
+    every: 1,
+    data: i.data,
+    graph,
+    tracker: 'folder',
+    drive: async () => [],
+  });
+  onTestFinished(() => void serving.delete(i.data));
+  const registry = await readPlugins([definePlugin({ name: 'alpha' }), definePlugin({ name: 'beta' })]);
+  const call = (plugin: string) => registry.openRequests(plugin, { data: i.data, env: {} }).call;
+  await call('alpha')(engine.setRunMetadata, {
+    id,
+    metadata: { ticket: { label: 'Ticket', value: '32', url: 'https://example.com/32' } },
+  });
+  await call('beta')(engine.setRunMetadata, { id, metadata: { status: { label: 'Status', value: 'Ready' } } });
+  await call('alpha')(engine.setRunMetadata, {
+    id,
+    metadata: { link: { label: 'Reference', value: 'See item', url: 'https://example.com/item' } },
+  });
+  await expect(
+    call('beta')(engine.setRunMetadata, {
+      id,
+      metadata: { bad: { label: 'Bad', value: 'Bad', url: 'javascript:alert(1)' } },
+    })
+  ).rejects.toThrow();
+  await expect(
+    call('beta')(engine.setRunMetadata, { id, metadata: { bad: { label: 'Bad', value: 'x'.repeat(513) } } })
+  ).rejects.toThrow();
+  await expect(
+    call('beta')(engine.setRunMetadata, {
+      id,
+      metadata: { bad: { label: 'Bad', value: 'Bad', url: 'https://user:pass@example.com/' } },
+    })
+  ).rejects.toThrow();
+  const metadata = {
+    alpha: { link: { label: 'Reference', value: 'See item', url: 'https://example.com/item' } },
+    beta: { status: { label: 'Status', value: 'Ready' } },
+  };
+  const record = await Effect.runPromise(
+    Effect.flatMap(Store, store => store.getRecord(id)).pipe(Effect.provide(fileStore(i.data)))
+  );
+  expect(record?.metadata).toEqual(metadata);
+  const studio = await serveStudio(i.data);
+  expect((await studio.opened(id))?.run.metadata).toEqual(metadata);
+});
+
+it('scores a source-less imported change and reads its history after restart', async () => {
+  const w = seeded('import-scored', { 'README.md': 'hi\n' });
+  dirs.push(w.root);
+  const i = await ensureInstance(join(w.root, 'agentgraph'), 'test', w.seed);
+  const base = git(w.seed, 'rev-parse', 'HEAD');
+  writeFileSync(join(w.seed, 'hello.txt'), 'hello\n');
+  git(w.seed, 'add', 'hello.txt');
+  git(w.seed, 'commit', '-qm', 'add hello');
+  const id = await writeImportedRun(i, 'HEAD', { from: base });
+  const graph = makeTestGraph('kit', {
+    types: { run: 'test -f hello.txt' },
+    safety: { run: 'test ! -f missing.txt' },
+  });
+  const where = { data: i.data, tracker: i.tracker, origin: join(i.tracker, 'origin.git') };
+  await services(where, []).run(runLaterChecks(graph, id, ['types']));
+  await services(where, []).run(runLaterChecks(graph, id, ['safety']));
+  const restarted = services(where, []);
+  const [record, history] = await restarted.run(
+    Effect.flatMap(Store, store => Effect.all([store.getRecord(id), store.readChecks(id)]))
+  );
+  expect(record).toMatchObject({ id, workflow: 'import', status: 'done' });
+  expect(record).not.toHaveProperty('subject');
+  expect(history.map(entry => [entry.check.check, entry.check.pass, entry.later])).toEqual([
+    ['types', true, true],
+    ['safety', true, true],
+  ]);
+  const cli = (...args: string[]) =>
+    spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, '..', 'bin', 'run.ts'), 'label', join(i.data, id), ...args],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_OPTIONS: '' },
+      }
+    );
+  expect([cli('purpose=review').status, cli().stdout]).toEqual([0, 'purpose=review\n']);
+  const projected = readRunResults(i.data).runs.find(run => run.key === id);
+  expect(projected).toMatchObject({
+    axes: { workflow: 'import', status: 'done', purpose: 'review' },
+    results: { types: { pass: true }, safety: { pass: true } },
+  });
+  expect(projected?.axes).not.toHaveProperty('issue');
+  const studio = await serveStudio(i.data);
+  const opened = await studio.opened(id);
+  expect(opened?.run).not.toHaveProperty('subject');
+  expect(opened?.trace.filter(line => 'check' in line).map(line => 'check' in line && line.check.check)).toEqual([
+    'types',
+    'safety',
+  ]);
+  const results = await studio.results();
+  const row = results.runs.find(run => run.key === id);
+  expect(row).toEqual(projected);
+  expect(row?.axes).not.toHaveProperty('issue');
+});
 
 it('keeps a commit or a patch as an ended run with no issue, once per import', async () => {
   const w = seeded('import', { 'README.md': 'hi\n' });
