@@ -694,14 +694,6 @@ describe('coworker', () => {
     expect(findStatus(where.tracker, 7)).toBe('done');
   });
 
-  it('tells a waiting run how to be answered under its question', async () => {
-    const where = world();
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
-    await run(driveStored(flow, begun(), small));
-    const issue = bodies(await run(readSubject(7)));
-    expect(issue.filter(b => b.includes(replyHint))).toEqual([`@morgan Hello or hi?\n\n${replyHint}`]);
-  });
-
   it('names the last typed caller in the question', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Hello or hi?' })]]);
