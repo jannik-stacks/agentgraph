@@ -86,7 +86,9 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, { layer: setup.layer(trust, instance.owner) });
     const { config } = current;
-    const verbs = Object.keys((await readConfiguredPlugins(config)).verbs);
+    const configured = await readConfiguredPlugins(config);
+    const verbs = Object.keys(configured.verbs);
+    await configured.close();
     return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, verbs, host, ...loaded };
   } catch (e) {
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
@@ -163,13 +165,26 @@ export const servedIds = ['virtual:fixtures', 'virtual:served'];
 
 export const makeServedGraphs = () => {
   let served: Promise<ServedGraph[]> | undefined;
+  const replaced: Promise<ServedGraph[]>[] = [];
+  const retire = (old: Promise<ServedGraph[]>) =>
+    old.then(
+      graphs => Promise.all(graphs.map(one => one.graph?.registry.close())),
+      () => {}
+    );
   return {
     read: () =>
-      (served ??= readServedGraphs().catch((e: unknown) => {
-        served = undefined;
-        throw e;
-      })),
+      (served ??= readServedGraphs().then(
+        async graphs => {
+          await Promise.all(replaced.splice(0).map(retire));
+          return graphs;
+        },
+        (e: unknown) => {
+          served = undefined;
+          throw e;
+        }
+      )),
     forget: () => {
+      if (served) replaced.push(served);
       served = undefined;
     },
   };

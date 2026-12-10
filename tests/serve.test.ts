@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
 import { loadGraph } from '../src/folder.ts';
+import { makeServedGraphs } from '../studio/served.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { readTrackerKey } from '../src/plugins/outcomes.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
@@ -620,6 +621,63 @@ describe('a plugin group', () => {
     } finally {
       await borrowed.close();
     }
+  });
+
+  it('keeps a borrowed registry working after a graph loaded with it', async () => {
+    const graph = tmp('borrowed-graph');
+    const data = tmp('borrowed-groups');
+    const settings = { './crash.ts': { group: 'one' } };
+    write(graph, {
+      'settings.yaml': JSON.stringify({ plugins: settings }),
+      'crash.ts': `export { default } from ${JSON.stringify(join(dir, 'crash.ts'))};`,
+    });
+    const borrowed = await readPlugins([], settings, { dir, data });
+    const call = () => borrowed.openRequests('engine', { data, env: {} }).call(Pid, undefined);
+    const pid = await call();
+    try {
+      const loaded = await Effect.runPromise(loadGraph(graph, [], undefined, [], data, borrowed));
+      expect(loaded.registry).toBe(borrowed);
+      expect(await call()).toBe(pid);
+    } finally {
+      await borrowed.close();
+    }
+  });
+
+  it('retires the plugin groups of a replaced studio graph and keeps the new one', async () => {
+    const graph = tmp('studio-graph');
+    const data = tmp('studio-groups');
+    write(graph, {
+      'settings.yaml': JSON.stringify({ plugins: { './crash.ts': { group: 'one' } } }),
+      'crash.ts': `export { default } from ${JSON.stringify(join(dir, 'crash.ts'))};`,
+    });
+    const before = { ...process.env };
+    process.env.AGI_STUDIO_DIR = graph;
+    process.env.AGI_STUDIO_DATA = data;
+    process.env.AGENTGRAPH_DATA = data;
+    const served = makeServedGraphs();
+    const sockets = () => readdirSync(join(data, 'sockets')).length;
+    try {
+      const [first] = await served.read();
+      expect(first!.problems).toEqual([]);
+      const open = first!.graph!.registry.openRequests('engine', { data, env: {} });
+      await open.call(Pid, undefined);
+      expect(sockets()).toBe(1);
+      for (let i = 0; i < 3; i++) {
+        served.forget();
+        await served.read();
+        expect(sockets()).toBe(1);
+      }
+      const [last] = await served.read();
+      expect(await last!.graph!.registry.openRequests('engine', { data, env: {} }).call(Pid, undefined)).toBeTypeOf(
+        'number'
+      );
+    } finally {
+      served.forget();
+      await served.read().then(all => Promise.all(all.map(one => one.graph?.registry.close())));
+      Object.assign(process.env, before);
+      delete process.env.AGI_STUDIO_DIR;
+    }
+    expect(sockets()).toBe(0);
   });
 
   it.each(['launch', 'validation'])('rolls back earlier groups after a %s failure', async failure => {
