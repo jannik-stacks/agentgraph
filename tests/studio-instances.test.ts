@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { readInstanceEnv } from '../src/main.ts';
@@ -227,4 +227,38 @@ it('serves an instance whose tracker folder is set apart from its own, and names
     true,
     expect.arrayContaining(['say', 'merge', 'review']),
   ]);
+});
+
+it('closes the tracker setup groups of a replaced instance that names a graph', async () => {
+  const { root: dir, seed } = seeded('studio-setup-groups', { 'README.md': 'hello' });
+  removeAfter(dir);
+  const graph = join(dir, 'graph');
+  cpSync(starter, graph, { recursive: true });
+  writeFileSync(
+    join(graph, 'crash.ts'),
+    `export { default } from ${JSON.stringify(join(import.meta.dirname, 'fixtures/remote/crash.ts'))};\n`
+  );
+  writeFileSync(
+    join(graph, 'settings.yaml'),
+    `${readFileSync(join(starter, 'settings.yaml'), 'utf8')}  ./crash.ts:\n    group: one\n`
+  );
+  const root = join(dir, 'instances');
+  const i = await ensureInstance(root, 'live', seed);
+  writeFileSync(
+    join(i.dir, 'instance.yaml'),
+    `checkout: ${seed}\nbase: main\nowner: o\nexported: {}\ngraph: ${graph}\n`
+  );
+  vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live'] }));
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const sockets = () => readdirSync(join(i.data, 'sockets')).length;
+  const served = makeServedGraphs();
+  expect((await served.read())[0]?.problems).toEqual([]);
+  const settled = sockets();
+  for (let n = 0; n < 2; n++) {
+    served.forget();
+    await served.read();
+  }
+  expect(sockets()).toBe(settled);
+  await Promise.all((await served.read()).flatMap(one => [one.graph?.registry.close(), one.close?.()]));
 });
