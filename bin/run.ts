@@ -238,24 +238,21 @@ const connect = async (i: Instance, graph: string, after: string, first: Instanc
   scope = await applySettings(provider, i, scope).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
   scope.settings.graph = graph;
   const s = scope.settings;
-  const runner = await Effect.runPromise(
+  const { loaded, runner } = await Effect.runPromise(
     Effect.gen(function* () {
-      const { image } = yield* readConfiguredGraph(graph, s, i, overrides);
-      return yield* makeRunner({ ...s, image });
+      const loaded = yield* readConfiguredGraph(graph, s, i, overrides);
+      return { loaded, runner: yield* makeRunner({ ...s, image: loaded.image }) };
     }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config))
   ).catch((e: Error) => fail(`${e.message}\n${after}`, 1));
   console.log(`${tag}runner   ${s.runner}`);
   const aliases = new Map(splitNames(s.proxy.models).map(pair => pair.split('=', 2) as [string, string]));
-  return { provider, scope, runner, ...(values.model && { model: aliases.get(values.model) ?? values.model }) };
+  return { provider, scope, runner, loaded, ...(values.model && { model: aliases.get(values.model) ?? values.model }) };
 };
 
-const loadServedGraph = async (
-  { provider, model, runner }: Awaited<ReturnType<typeof connect>>,
-  graph: string,
-  instance: Instance,
+const checkServedGraph = (
+  { provider, model, runner, loaded }: Awaited<ReturnType<typeof connect>>,
   scope: InstanceEnv
 ) => {
-  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, instance, overrides));
   if (model)
     scope.settings.proxy.models = ['*', ...Object.values(loaded.agents).flatMap(a => a.model ?? [])]
       .map(alias => `${alias}=${model}`)
@@ -270,10 +267,11 @@ const loadServedGraph = async (
 const prepare = async (i: Instance, graph: string, after: string) => {
   const connection = await connect(i, graph, after, scope);
   scope = connection.scope;
-  const loaded = await loadServedGraph(connection, graph, i, scope).catch((e: Error) =>
-    fail(`${e.message}\n${after}`, 1)
-  );
-  return { loaded, provider: connection.provider.name };
+  try {
+    return { loaded: checkServedGraph(connection, scope), provider: connection.provider.name };
+  } catch (e) {
+    return fail(`${(e as Error).message}\n${after}`, 1);
+  }
 };
 
 const stopping = new AbortController();
@@ -562,8 +560,9 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   const queue = callVerbs.has(verb) && !lock;
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
-    if (!queue) await prepare(i, graph, 'Nothing was driven.');
-    const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
+    const loaded = queue
+      ? await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides))
+      : (await prepare(i, graph, 'Nothing was driven.')).loaded;
     trapInterrupt(lock?.release);
     const drive = (instruction: Instruction) =>
       start(
@@ -1005,7 +1004,7 @@ async function serveLocked(
   let unserve: (() => unknown) | undefined;
   let awakened = new AbortController();
   try {
-    const loaded = await loadServedGraph(connection, scope.settings.graph!, i, scope);
+    const loaded = checkServedGraph(connection, scope);
     const startHere = (more: Pick<Parameters<typeof start>[0], 'instruction' | 'queue'>) =>
       start(
         {
