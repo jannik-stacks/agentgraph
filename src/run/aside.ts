@@ -5,7 +5,7 @@ import { type Graph, makeRunGraph } from '../folder.ts';
 import { type VerbCall } from '../event.ts';
 import { type Issue } from '../plugins/events.ts';
 import { getEvents, readContext, readSubject } from '../subjects.ts';
-import { findAnswerer, readIssueWithPull, writeReceivedEvents } from './events.ts';
+import { findAnswerer, readIssueWithPull, writeDelivered, writeReceivedEvents } from './events.ts';
 import { formatFailure, makeAgentSessionSpec, runSession, type Services } from './execute.ts';
 import { writeAppliedTrace, writeProposals, runAdmission, useRunLink } from './settle.ts';
 import { EngineProposal } from '../proposal.ts';
@@ -82,6 +82,7 @@ const runAsideSession = (
           };
         }
       );
+    yield* writeDelivered(run, remarks);
     let r = yield* talk(ask(!kept), ask(true), kept, !!kept);
     let checked = yield* check(r);
     if (checked.problems.length > 0 && r.id !== undefined) {

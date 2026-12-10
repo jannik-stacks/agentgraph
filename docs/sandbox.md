@@ -23,6 +23,31 @@ The git plugin manages the mirror, checkouts and saved work, the tracker publish
 
 Select a runner with `--runner` or `AGENTGRAPH_RUNNER`. Graph checks and loops reject a box graph that requests a custom image or a memory or CPU limit. The box leaves `/output` on the remote host and cannot reach the tool endpoint. So its prompt lists the selected tools, and the agent ends its reply with a fenced `tools` block holding a JSON array of `{ "tool", "input" }` calls. When the session ends, the box runner makes those calls on the endpoint in order. A refused call goes back to the agent with the try's other problems. A run step's script prints the same block. A runner offers this with `replay` on its checkout. <!-- code: src/plugins/runners/replay.ts#makeBlockReplay src/runner.ts#Replay --> [Runner plugins](plugins.md#runners). <!-- code: src/plugins/runners.ts#local src/plugins/runners.ts#box src/plugins/runners/remote.ts#whyBoxRefused src/plugins/runners/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses -->
 
+## Workspace owners
+
+An explicitly configured workspace opener chooses the shared workspace path, with or without a subject. Loading the Git
+plugin alongside that opener does not select Git preparation. A source supplies its description and admission policy;
+the opener supplies the selected input and retained work. Selecting the built-in folder opener can use existing settings:
+
+```yaml
+plugins:
+  workspace: {}
+```
+
+Without an explicit opener, source-bound workflows retain the default Git preparation. Source-free workflows keep their
+generic workspace even when Git is loaded. A generic start records its selected opener before preparation. A saved workspace reopens through its original owner. A missing or changed
+owner refuses execution, and an existing Git checkout cannot silently switch to another preparation path. Multiple
+eligible openers fail loading; one owner must provide both open and close. A restart binds its child to the same opener
+before acknowledging acceptance, including when a source supplies the task. The child opens fresh work and preserves the
+parent folder. Accepted text, attachments and workflow contents stay pinned.
+<!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox src/run/restart.ts#runStoredRestart src/run/start.ts#startRecordRun -->
+
+The current receipt contains the owner and a host path. Recovery requires that owner and retained folder; portable
+handoff to another runner is not proved. The owning plugin keeps any input or revision receipt private. Git base, branch
+and stack policy still needs extraction from the driver. Source write drafts remain refused on the generic workspace path
+until its settlement path supports them.
+<!-- code: src/record.ts#RunRecord src/plugins/drafts.ts#makeDraftTool src/plugins/outcomes.ts#makeOutcomeTools -->
+
 ## The network
 
 | Graph setting | Local Docker network | Reach |

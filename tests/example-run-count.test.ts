@@ -19,7 +19,7 @@ it('counts the runs of an instance by status on its page', async () => {
     { './run-count.ts': {} },
     { dir: join(import.meta.dirname, '../examples/plugins') }
   );
-  const host = { ...makePageHost(makeInstanceHost({ data })), data, env: {} };
+  const host = { ...makePageHost(makeInstanceHost({ data }), 'run-count'), data, env: {} };
   const page = await pages['run-count']!.read(host);
   expect(Schema.is(PageData)(page)).toBe(true);
   expect(page).toEqual({ views: [{ view: 'text', text: 'done: 2\nwaiting: 1' }] });

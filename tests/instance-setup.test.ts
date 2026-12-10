@@ -237,6 +237,27 @@ it('prints the chosen name for both instances of one checkout', async () => {
   expect([result.status, result.stdout]).toEqual([0, expect.stringMatching(/--instance bench[\s\S]*--instance live/)]);
 });
 
+it('does not link a GitHub run through an instance using another source', async () => {
+  const w = await makeInstance('live');
+  w.save({ repo: 'o/r' });
+  const workflow = makeTestGraph('kit').workflows.issue!;
+  const run = {
+    ...begin(workflow, { id: 'foreign', subject: { plugin: 'github', id: '1' }, started: new Date().toISOString() }),
+    status: 'waiting' as const,
+    reason: 'answer',
+  };
+  await Effect.runPromise(Effect.flatMap(Store, s => s.put(run)).pipe(Effect.provide(fileStore(w.instance.data))));
+  const result = spawnSync(process.execPath, [cli, 'show', '--data', w.root], {
+    cwd: w.root,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, NODE_OPTIONS: '', AGENTGRAPH_CONFIG: folderPath, AGENTGRAPH_REPO: 'o/r' },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('foreign issue #1 is waiting');
+  expect(result.stdout).not.toContain('github.com/o/r/issues/1');
+  expect(result.stdout).not.toContain('agi say 1');
+});
+
 it('refuses an unknown --instance name unless --repo creates it', async () => {
   const w = await makeInstance('live');
   const show = (...args: string[]) =>

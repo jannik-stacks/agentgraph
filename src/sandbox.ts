@@ -103,12 +103,14 @@ export const makeSandbox = (o: {
           const owner = graph.registry.handlers.get(OpenWorkspace._tag)?.plugin;
           if (!owner || graph.registry.handlers.get(CloseWorkspace._tag)?.plugin !== owner)
             return yield* failed('one workspace opener must own both open and close');
-          if (run.workspace && run.workspace.owner !== owner)
-            return yield* failed(`saved workspace owner ${run.workspace.owner} is not configured`);
+          const expected = run.workspace?.owner ?? run.opener;
+          if (expected !== undefined && expected !== owner)
+            return yield* failed(`saved workspace owner ${expected} is not configured`);
           const work = yield* acquire(run.workspace?.dir);
           if (run.workspace && run.workspace.dir !== work.dir)
             return yield* failed('the opener returned another workspace');
-          yield* store.put({ ...run, workspace: { owner, dir: work.dir } });
+          const { opener: _, ...ready } = run;
+          yield* store.put({ ...ready, workspace: { owner, dir: work.dir } });
           return work;
         });
       },

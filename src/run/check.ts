@@ -163,13 +163,11 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
     const returns = check.returns ?? defaultReturns;
     const info = check.mode === 'info';
     const started = Date.now();
-    if ((check.agent || check.each) && !('git' in work))
-      return yield* makeInfraError('plain workspace checks currently support scripts without fan-out or agents');
+    if (!('git' in work) && (check.reads || (check.agent && graph.agents[check.agent]?.reads)))
+      return yield* makeInfraError('plain workspace checks do not yet support trace reads');
     const base = { ...makeScriptEnv('base' in work ? work : {}, work.subject), ...getCheckFiles(sandboxPaths.input) };
     const listed = check.each
-      ? 'git' in work
-        ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
-        : new EachFailed({ detail: 'check fan-out requires a Git checkout' })
+      ? yield* findFanOutItems(check.each, graph, work, base).pipe(Effect.catchTag('EachFailed', Effect.succeed))
       : [undefined];
     const items = listed instanceof EachFailed ? [] : listed;
     const max = check.max ?? defaultEachMax;
@@ -267,7 +265,8 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
         const key = getSha(
           [run, check.name, check.agent, agent.model, agent.harness, agent.body, agent.tools, prompt, diff].join('\0')
         );
-        if (!reads && !check.returns && passed.has(key)) return settle(item, { pass: true });
+        const reusable = 'git' in work && !reads && !check.returns;
+        if (reusable && passed.has(key)) return settle(item, { pass: true });
         const lines: Trace[] = [];
         const transcript = () => lines.map(line => JSON.stringify(line) + '\n').join('');
         const cost = () => sumSpend(lines.flatMap(line => ('session' in line ? [line.session] : [])));
@@ -279,6 +278,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
             {
               ...makeAgentSessionSpec(graph, check.agent, 'base' in work ? work : { dir: work.dir }),
               check: check.name,
+              ...(work.readonly && { readonly: true }),
               returns,
               prompt: judge && judge === earlier ? `${again}\n\n${prompt}` : prompt,
               ...(judge && { resume: judge }),
@@ -321,7 +321,7 @@ const runOneCheck = (step: string, check: Graph['checks'][string], work: Attempt
           };
         if (same && judged.id) judge = { id: judged.id, home: judged.home, harness: agent.harness };
         const settled = settle(item, judged.value, undefined, transcript(), cost());
-        if (settled.pass && !check.returns) passed.add(key);
+        if (reusable && settled.pass) passed.add(key);
         return settled;
       });
     const results: CheckItemResult[] = refused

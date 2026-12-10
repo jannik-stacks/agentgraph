@@ -135,7 +135,7 @@ const Verdict = Schema.Struct({
 
 export const FreezeDrafts = Rpc.make('drafts.freeze', {
   payload: {
-    run: RunView,
+    run: RunRecordView,
     ensure: Flag,
     aside: Schema.optionalKey(Schema.String),
     frozen: Schema.optionalKey(Frozen.fields.drafts),
@@ -310,6 +310,14 @@ export const engine = {
       mode: Schema.optionalKey(Schema.Literals(['queue', 'steer'])),
     },
     success: Schema.Struct({ id: Schema.String, status: Schema.Literal('queued') }),
+    error: Refused,
+  }),
+  readInput: Rpc.make('run.input.read', {
+    payload: { ...RunId, call: Schema.NonEmptyString },
+    success: Schema.Union([
+      Schema.Struct({ id: Schema.String, status: Schema.Literals(['queued', 'delivered']) }),
+      Schema.Struct({ id: Schema.String, status: Schema.Literal('refused'), why: Schema.String }),
+    ]),
     error: Refused,
   }),
   endSession: changeRun('session.end', Why),

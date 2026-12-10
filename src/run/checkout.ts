@@ -7,7 +7,7 @@ import { Sandbox } from '../sandbox.ts';
 import { runShell } from './execute.ts';
 import { type Run } from '../record.ts';
 import { type Checkout, type Workspace } from '../types.ts';
-import { makeInfraError } from '../exec.ts';
+import { makeInfraError, type SandboxCommand } from '../exec.ts';
 
 export const runSetup = (
   graph: Graph,
@@ -55,15 +55,19 @@ const splitHunks = (diff: string) =>
 export const findFanOutItems = (
   each: string,
   graph: Graph,
-  work: Checkout,
-  env: Record<string, string> = { AGENTGRAPH_BASE: work.base }
+  work: (Workspace | Checkout) & Pick<SandboxCommand, 'readonly'>,
+  env: Record<string, string> = 'base' in work ? { AGENTGRAPH_BASE: work.base } : {}
 ) => {
-  const from = env.AGENTGRAPH_FROM;
-  if (each === 'hunks') return Effect.map(readCheckoutDiff(work), splitHunks);
-  if (each === 'merged')
+  if (each === 'hunks' || each === 'merged' || each === 'files') {
+    if (!('git' in work)) return Effect.fail(new EachFailed({ detail: `${each} requires a Git checkout` }));
+    const from = env.AGENTGRAPH_FROM;
+    if (each === 'hunks') return Effect.map(readCheckoutDiff(work), splitHunks);
+    if (each === 'files') return Effect.map(readCheckoutDiff(work, true), lines);
     return from ? Effect.map(readCheckoutDiff(work, false, from, work.base), splitHunks) : Effect.succeed([]);
-  if (each === 'files') return Effect.map(readCheckoutDiff(work, true), lines);
-  return Effect.flatMap(runShell(each, graph, work.dir, env), out =>
-    out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
+  }
+  return Effect.flatMap(
+    runShell(each, graph, work.dir, env, 'none', undefined, work.readonly ? { readonly: true } : {}),
+    out =>
+      out.code === 0 ? Effect.succeed(lines(out.output)) : Effect.fail(new EachFailed({ detail: out.output.trim() }))
   );
 };

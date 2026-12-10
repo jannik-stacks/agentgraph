@@ -40,7 +40,7 @@ import { local } from '@jannik-stacks/agi/runners';
 export default { harnesses: [], plugins: [local()] };
 ```
 
-This uses the Docker runner. Plain execution supports script steps, script checks, agent steps and human waits. The configuration above needs no harness for scripts; add the selected harness for agent steps. Give each command the
+This uses the Docker runner. Plain execution supports script steps, file checks using scripts or judges and command-based slicers, agent steps and human waits. The configuration above needs no harness for scripts; add the selected harness for agent steps. Give each command the
 same `--dir`, `--config` and `--data`; the data path is this workflow's run store.
 
 ```sh
@@ -57,7 +57,7 @@ wait. `move` exposes the existing engine move command: a person explicitly choos
 does not resolve the gate. `check --runs` checks ended runs against their saved workflow, with file checks running read-only. Each run keeps its saved workflow after files change; a fresh start loads the current files.
 Foreground loops and `--once` are supported. Detached loops and loop stop/restart controls remain separate work. Restart, archive and unarchive use the same
 commands as other runs. A restart creates a fresh child workspace using the parent's saved workflow; its files remain
-with the parent. Agents, checks and custom tools also remain unsupported on this path.
+with the parent. Script and agent steps can call ordinary custom tools, including served plugins. Workflow `ask` waits for input to resume the same step; configured `back` runs only after checks pass and respects its round limit. Input does not pass a human wait or bypass monitoring gates. Source drafts and source-bound workflow `start` and `tell` remain unsupported.
 <!-- code: bin/run.ts#runPlainFolder bin/run.ts#instructed bin/cli.ts bin/instance.ts#readInstanceVerbs src/run/served.ts#findServedInstance -->
 
 ## Named instances and settings

@@ -250,9 +250,66 @@ one without that check.
 - **Source-free agent steps add 115 engine lines:**
   The existing stored-run loop calls the shared session execution path. Its owner saves the normal session checkpoint on
   start and retains it through policy waits; the existing queued-call wakeup handles active stops. No source or Git
-  service is constructed. Follow up by sharing the small source and independent-session interrupt readers and giving
-  custom tools an optional source binding instead of adding another execution path.
+  service is constructed. Ordinary custom tools now share the optional source context through the same executor,
+  reducing the engine by six lines. Follow up by sharing the small source and independent-session interrupt readers.
   <!-- code: src/run/execute.ts#runAgentStep src/run/steps.ts#runSteps src/run/instruction.ts#runRecordInstruction -->
+
+- **Source-bound native input scheduling adds 21 engine lines:**
+  A source scan schedules waiting workspace runs with queued native input through the existing driver. Generic starts
+  save the selected opener before preparation, so workflows beginning at a human wait use the same path.
+  The legacy comment aside does not consume that input; ordinary source comments keep their current route.
+  Follow up by folding the existing queued-input trace reads if long-history profiling warrants it.
+  <!-- code: src/run/sync.ts#syncIssue src/run/steps.ts#runSteps src/run/start.ts#startRecordRun -->
+
+- **Selected-workspace source restart adds 39 engine lines:**
+  The existing stored restart accepts a source binding, retains verified start input and pins the child opener before
+  preparation. The transient opener becomes the existing workspace receipt, without changing its directory contract.
+  Source scans recover accepted restarts through the same path. Archive uses the existing calls lock and pending-restart
+  fence for those workspaces; idle scans reuse their record snapshot and refresh only after restart recovery.
+  Legacy Git restart selection stays separate.
+  Follow up by moving that remaining Git restart policy behind its owner.
+  <!-- code: src/run/restart.ts#runStoredRestart src/run/start.ts#startPendingRun src/sandbox.ts#makeSandbox src/run/archive.ts#writeArchive src/run/scan.ts#scanIssuesAndRunningRuns -->
+
+- **Input handoff adds 19 engine lines:**
+  Before a receiver opens a session for native input, the existing trace saves the selected call IDs.
+  Draft placement can observe consumption before completion without treating it as a source reply.
+  The same trace deduplicates replayed handoffs; a later explicit refusal takes precedence. No second status store is introduced.
+  Follow up by folding delivery reads with the existing trace reader when profiling warrants it.
+  <!-- code: src/run/events.ts#writeDelivered src/run/aside.ts#runAside src/engine.ts#engineHandles -->
+
+- **Input delivery observation adds 25 engine lines:**
+  The existing accepted call, saved answer and handled receipt expose caller-owned queued/delivered/refused status.
+  Queue acceptance wakes existing waiters after durable saving and lock release; no operation or notification store is
+  added. Delivery does not claim a source reply. Follow up by folding status reads through existing trace offsets if
+  long-history profiling warrants it.
+  <!-- code: src/engine.ts#engineHandles src/requests.ts#engine src/run/events.ts#queueVerbCall -->
+
+- **Explicit workspace ownership adds 28 engine lines:**
+  A startup-derived loader fact distinguishes an explicitly configured opener from the automatic default. The shared
+  workspace path can serve a source-bound run without treating its subject as a VCS choice, while existing Git defaults
+  retain their preparation. Saved work refuses an incompatible opener. Source context remains independent of preparation,
+  and unsupported source drafts refuse before being saved. Follow up by moving Git preparation behind its owner and
+  retiring the default-selection bridge once the existing Git workflows use that boundary.
+  <!-- code: src/plugin.ts#readPlugins src/run/steps.ts#runSteps src/sandbox.ts#makeSandbox -->
+
+- **Plain command check slicers add two engine lines:**
+  The existing slicer executes commands on either workspace shape and forwards the read-only flag for ended checks.
+  Git selectors still require Git facts; item limits and result recovery retain their existing owners.
+  <!-- code: src/run/checkout.ts#findFanOutItems src/run/check.ts#runOneCheck -->
+
+- **Plain file judges add six engine lines:**
+  File judges use the shared result and check-record path without a Git checkout. Their saved session is carried through
+  plain-step transitions, and ended judges project the existing read-only command flag through the harness boundary.
+  Plain work has no authoritative revision for pass-cache reuse, so its judges run again.
+  Follow up by exposing explicit trace and step fan-out workspace capabilities instead of retaining the remaining Git guards.
+  <!-- code: src/run/check.ts#runOneCheck src/run/steps.ts#runSteps src/harnesses.ts#harnessSession -->
+
+- **Plain workflow controls add 51 engine lines:**
+  The existing workflow draft hook supplies only ask/back outcomes to independent runs. Source-specific handlers guard
+  their own binding; no source write plan or second executor is introduced. Question answers reuse the saved call receipt
+  and session checkpoint, while admission gates retain precedence. Follow up by sharing pure ask/back selection with the
+  source attempt path after the remaining workspace capabilities are explicit.
+  <!-- code: src/run/live.ts#runWorkflowControls src/run/steps.ts#runSteps src/verbs.ts#getCallOutcome -->
 
 - **Queued active restarts add 60 engine lines:**
   The existing calls lock accepts restart intent while the driver owns the run lock. Driver acknowledgement leaves

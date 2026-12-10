@@ -22,6 +22,44 @@ const writeRun = (data: string, id: string) => {
   );
 };
 
+it('keeps subject bodies separate for owners with the same item id', async () => {
+  const { root: dir, seed } = seeded('studio-owner-bodies', { 'README.md': 'hello' });
+  removeAfter(dir);
+  const root = join(dir, 'instances');
+  const instance = await ensureInstance(root, 'live', seed);
+  writeFileSync(
+    join(instance.dir, 'instance.yaml'),
+    `checkout: ${seed}\nbase: main\nowner: o\nexported: {}\ngraph: ${starter}\n`
+  );
+  for (const [id, plugin, body] of [
+    ['one', 'folder', 'folder body'],
+    ['two', 'github', 'github body'],
+  ] as const) {
+    mkdirSync(join(instance.data, id), { recursive: true });
+    writeFileSync(
+      join(instance.data, id, 'run.json'),
+      JSON.stringify(
+        makeRun({ id, subject: { plugin, id: '1' }, body, started: id, workflow: 'issue', status: 'done' })
+      )
+    );
+  }
+  vi.stubEnv('AGI_STUDIO_INSTANCES', JSON.stringify({ root, names: ['live'] }));
+  vi.stubEnv('AGI_STUDIO_DIR', undefined);
+  vi.stubEnv('AGI_STUDIO_DATA', undefined);
+  vi.stubEnv('AGENTGRAPH_CONFIG', join(import.meta.dirname, '../examples/plugins/agentgraph.config.ts'));
+  const { server, base } = await startStudioServer();
+  try {
+    const listed = await runStudioAction(`${base}/api/actions?instance=live`, actions => actions.runs());
+    expect(listed.map(({ run }) => [run.id, run.body]).toSorted()).toEqual([
+      ['one', 'folder body'],
+      ['two', 'github body'],
+    ]);
+  } finally {
+    await server.close();
+    vi.unstubAllEnvs();
+  }
+});
+
 it('serves each named instance under its own name, with no run crossing over', async () => {
   const { root: dir, seed } = seeded('studio-instances', { 'README.md': 'hello' });
   removeAfter(dir);

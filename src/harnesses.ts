@@ -386,7 +386,7 @@ export const harnessSession = (
                 home,
                 ...(spec.input && { input: spec.input }),
                 ...(spec.output && { output: spec.output }),
-                readonly: !!readonly || classes.every(value => value === 'read'),
+                readonly: !!spec.readonly || !!readonly || classes.every(value => value === 'read'),
                 env: {
                   ...env,
                   ...(spec.base && { AGENTGRAPH_BASE: spec.base }),

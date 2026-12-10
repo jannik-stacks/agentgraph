@@ -152,6 +152,23 @@ it.each([
   }).toEqual({ runs, unknown: !runs.length });
 });
 
+it('filters same-number subjects by owner while keeping old numeric links', () => {
+  const groups = {
+    live: {
+      value: [
+        listed('live', { id: 'folder-1', subject: { plugin: 'folder', id: '1' }, status: 'done' }),
+        listed('live', { id: 'github-1', subject: { plugin: 'github', id: '1' }, status: 'done' }),
+      ],
+    },
+    bench: { value: [] },
+  };
+  const paths = (query: string) =>
+    hrefs(renderRuns(`/runs?issue=${encodeURIComponent(query)}`, groups)).filter(h => h.includes('/runs/'));
+  expect(paths(JSON.stringify(['folder', '1']))).toEqual(['/live/runs/folder-1']);
+  expect(paths(JSON.stringify(['github', '1']))).toEqual(['/live/runs/github-1']);
+  expect(paths('1').toSorted()).toEqual(['/live/runs/folder-1', '/live/runs/github-1']);
+});
+
 const sheet = (instance: string) => ({
   value: {
     fields: [],

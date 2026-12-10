@@ -1,5 +1,5 @@
 import { replaySession } from './doubles/session.ts';
-import { addTestHook, start as startSession, wrote } from './fixtures.ts';
+import { addTestHook, result as judgeResult, start as startSession, wrote } from './fixtures.ts';
 import { startRecordRun } from '../src/run/start.ts';
 import { writeArchive } from '../src/run/archive.ts';
 import { makePlainRunner } from './fixtures/plain-runner.ts';
@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { Deferred, Effect, Layer, Stream, Struct, type Scope } from 'effect';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { readPlugins } from '../src/plugin.ts';
+import { makeProcessArgs } from '../src/serve.ts';
+import toolPlugin from './fixtures/remote/tooled.ts';
 import workspacePlugin from '../src/plugins/workspace.ts';
+import workflowPlugin from '../src/plugins/workflow.ts';
 import { OpenWorkspace, CloseWorkspace, RunCommand, engine } from '../src/requests.ts';
 import { Sandbox, makeSandbox } from '../src/sandbox.ts';
 import { fileStore, Store, StoreError } from '../src/store.ts';
@@ -27,12 +30,20 @@ import type { StepFile } from '../src/workflow.ts';
 import { loadGraph } from '../src/folder.ts';
 import { fresh, graph } from './world.ts';
 
-const setup = async () => {
+const setup = async (
+  plugins: Parameters<typeof readPlugins>[0] = [],
+  settings?: Parameters<typeof readPlugins>[1],
+  options?: Parameters<typeof readPlugins>[2]
+) => {
   const data = tmp('plain-workspace');
   onTestFinished(() => rmSync(data, { recursive: true, force: true }));
   const commands: SandboxCommand[] = [];
   const process = makePlainRunner(command => commands.push(command));
-  const registry = await readPlugins([workspacePlugin, process], undefined, { picks: { 'command.run': 'process' } });
+  const registry = await readPlugins([workspacePlugin, process, ...plugins], settings, {
+    ...options,
+    data,
+    picks: { ...options?.picks, 'command.run': 'process' },
+  });
   const host = { data, env: {} };
   const call = (signal?: AbortSignal) => registry.openRequests('engine', host, signal).call;
   const sandbox = Layer.unwrap(
@@ -111,6 +122,377 @@ describe('plain workspaces', () => {
     expect(readFileSync(join(result.work.dir, 'result.txt'), 'utf8')).toBe('plain');
   });
 
+  it.each(['in-process', 'served'])(
+    'calls ordinary tools from a plain agent through the %s plugin transport',
+    async transport => {
+      const test =
+        transport === 'in-process'
+          ? await setup([toolPlugin])
+          : await setup(
+              [],
+              { './tooled.ts': { container: true } },
+              {
+                dir: new URL('./fixtures/remote/', import.meta.url).pathname,
+                launch: makeProcessArgs,
+              }
+            );
+      const configured = await test.load({ work: { agent: 'worker' }, review: { wait: 'human' } }, {}, [], {
+        worker: { tools: ['tooled.shout', 'workflow.start'] },
+      });
+      const watching = makeWatchHost();
+      await watching.serve({
+        name: 'plain-tools',
+        repo: configured.repo,
+        every: 5,
+        data: test.data,
+        graph: configured,
+        drive: instruction => test.run(runInstruction(configured, instruction)),
+      });
+      onTestFinished(() => watching.stop());
+      const [result] = await test.run(
+        runInstruction(configured, {
+          id: 'plain-tools',
+          at: new Date().toISOString(),
+          source: { origin: 'cli', actor: 'human', trusted: true },
+          verb: 'start',
+          workflow: 'plain',
+          input: {},
+        }).pipe(
+          Effect.provide(
+            replaySession([
+              [
+                startSession('tool-session'),
+                {
+                  type: 'text',
+                  text:
+                    '```tools\n' +
+                    JSON.stringify([
+                      { tool: 'tooled.shout', input: { text: 'plain' } },
+                      { tool: 'workflow.start', input: { workflow: 'plain', issue: 7 } },
+                    ]) +
+                    '\n```',
+                },
+              ],
+            ])
+          )
+        )
+      );
+      expect(result).toMatchObject({ status: 'waiting', step: 'review' });
+      expect(result).not.toHaveProperty('subject');
+      const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(result!.id))));
+      const tools = lines.flatMap(line =>
+        'sessionEvent' in line && line.sessionEvent.type === 'tool' ? [line.sessionEvent] : []
+      );
+      expect(tools).toMatchObject([
+        { name: 'tooled.shout', ok: true, output: `PLAIN in ${result!.id}` },
+        { name: 'workflow.start', ok: false, output: expect.stringContaining('workspace does not yet support') },
+      ]);
+    }
+  );
+
+  it('calls an ordinary tool from a plain script through the shared endpoint', async () => {
+    const test = await setup([toolPlugin]);
+    const invoke = `import { runTool } from ${JSON.stringify(new URL('../infra/local/sandbox/tool.ts', import.meta.url).href)}; console.log(await runTool(${JSON.stringify(['tooled.shout', JSON.stringify({ text: 'script' })])}));`;
+    const script = `${JSON.stringify(process.execPath)} --import ${JSON.stringify(new URL('./doubles/internal-dns.mjs', import.meta.url).href)} --input-type=module -e '${invoke}' > reply.txt`;
+    const configured = await test.load({ work: { run: script, tools: ['tooled.shout'] }, review: { wait: 'human' } });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'script-tools',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'script-tools',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)))).toMatchObject([
+      { check: { pass: true } },
+    ]);
+    expect(result).toMatchObject({ status: 'waiting', step: 'review' });
+    expect(readFileSync(join(result!.workspace!.dir, 'reply.txt'), 'utf8')).toBe(`SCRIPT in ${result!.id}\n`);
+  });
+
+  it.each(['in-process', 'served'])(
+    'recovers a plain workflow question and answers in the same session through %s controls',
+    async transport => {
+      const test = await setup([], transport === 'served' ? { workflow: { container: true } } : undefined, {
+        launch: makeProcessArgs,
+      });
+      const configured = await test.load(
+        { work: { agent: 'worker', checks: ['verify'] } },
+        { verify: { run: 'test "$(cat progress.txt)" = answered', mode: 'block' } },
+        [],
+        { worker: { session: 'same' } }
+      );
+      const watching = makeWatchHost();
+      await watching.serve({
+        name: 'plain-question',
+        repo: configured.repo,
+        every: 5,
+        data: test.data,
+        graph: configured,
+        drive: instruction => test.run(runInstruction(configured, instruction)),
+      });
+      onTestFinished(() => watching.stop());
+      const [asked] = await test.run(
+        runInstruction(configured, {
+          id: 'plain-question',
+          at: new Date().toISOString(),
+          source: { origin: 'cli', actor: 'human', trusted: true },
+          verb: 'start',
+          workflow: 'plain',
+          input: {},
+        }).pipe(
+          Effect.provide(
+            replaySession([
+              [
+                startSession('question-session'),
+                wrote('progress.txt', 'kept'),
+                {
+                  type: 'text',
+                  text:
+                    '```tools\n' +
+                    JSON.stringify([{ tool: 'workflow.ask', input: { question: 'Continue?' } }]) +
+                    '\n```',
+                },
+              ],
+            ])
+          )
+        )
+      );
+      expect(asked).toMatchObject({
+        status: 'waiting',
+        step: 'work',
+        reason: 'Continue?',
+        sessions: { work: { id: 'question-session' } },
+      });
+      expect(await test.run(Effect.flatMap(Store, store => store.readChecks(asked!.id)))).toEqual([]);
+      expect(readFileSync(join(asked!.workspace!.dir, 'progress.txt'), 'utf8')).toBe('kept');
+      const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(asked!.id)));
+      expect(await test.run(runSteps(configured.workflows.plain!, saved!, configured))).toMatchObject({ drove: false });
+      const input = {
+        instance: 'plain-question',
+        id: asked!.id,
+        text: 'Continue with the retained files.',
+        key: 'one-answer',
+      };
+      const call = callAs('operator');
+      const accepted = await call(engine.inputRun, input);
+      expect(await call(engine.inputRun, input)).toEqual(accepted);
+      await expect(
+        test.run(
+          runSteps(configured.workflows.plain!, saved!, configured).pipe(
+            Effect.updateService(Store, store => ({
+              ...store,
+              put: next =>
+                Effect.andThen(
+                  store.put(next),
+                  next.answers?.some(answer => answer.call === accepted.id)
+                    ? Effect.die('after saved question answer')
+                    : Effect.void
+                ),
+            }))
+          )
+        )
+      ).rejects.toThrow('after saved question answer');
+      const received = await test.run(Effect.flatMap(Store, store => store.getRecord(asked!.id)));
+      const cap = {
+        instance: 'plain-question',
+        id: asked!.id,
+        key: 'budget',
+        when: { measure: spendMeasures.usd, comparison: 'atLeast' as const, value: 0 },
+        action: { kind: 'command' as const, command: 'session.wait' as const, why: 'Budget held' },
+      };
+      const policy = await callAs('capper')(engine.setWatch, cap);
+      const blocked = await test.run(runSteps(configured.workflows.plain!, received!, configured));
+      expect(blocked.run).toMatchObject({
+        status: 'waiting',
+        waiting: { why: 'Budget held' },
+        answers: [{ question: 'Continue?', answer: input.text, call: accepted.id }],
+      });
+      await callAs('capper')(engine.removeWatch, {
+        instance: cap.instance,
+        id: cap.id,
+        key: cap.key,
+        revision: policy.revision,
+      });
+      const completed = await test.run(
+        runSteps(configured.workflows.plain!, blocked.run, configured).pipe(
+          Effect.provide(
+            replaySession([
+              [
+                startSession('question-session'),
+                wrote('progress.txt', 'answered'),
+                { type: 'text', text: 'Answered.' },
+              ],
+            ])
+          )
+        )
+      );
+      expect(completed.run).toMatchObject({
+        status: 'done',
+        answers: [{ question: 'Continue?', answer: input.text, call: accepted.id }],
+      });
+      const lines = await test.run(Effect.flatMap(Store, store => Stream.runCollect(store.read(asked!.id))));
+      expect(lines.flatMap(line => ('prompt' in line ? [line.prompt.resume?.id] : []))).toEqual([
+        undefined,
+        'question-session',
+      ]);
+      expect(lines.filter(line => 'handled' in line && line.handled.events.includes(accepted.id))).toHaveLength(1);
+    }
+  );
+
+  it.each([
+    { passes: true, visits: 'xx', rounds: { review: 1 }, reason: 'One more revision.' },
+    { passes: false, visits: 'x', rounds: {}, reason: expect.stringContaining('verify') },
+  ])('applies plain workflow back only after passing checks ($passes)', async ({ passes, visits, rounds, reason }) => {
+    const test = await setup();
+    const configured = await test.load(
+      {
+        prepare: { run: 'printf x >> visits.txt' },
+        review: {
+          agent: 'worker',
+          back: 'prepare',
+          until: 'the files are ready',
+          rounds: 1,
+          checks: ['verify'],
+          tries: 1,
+        },
+      },
+      { verify: { run: passes ? 'true' : 'false', mode: 'block' } },
+      [],
+      { worker: {} }
+    );
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-back',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-back',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(
+        Effect.provide(
+          replaySession([
+            [
+              startSession('first-review'),
+              {
+                type: 'text',
+                text:
+                  '```tools\n' +
+                  JSON.stringify([{ tool: 'workflow.back', input: { why: 'Revise the files.' } }]) +
+                  '\n```',
+              },
+            ],
+            [
+              startSession('second-review'),
+              {
+                type: 'text',
+                text:
+                  '```tools\n' +
+                  JSON.stringify([{ tool: 'workflow.back', input: { why: 'One more revision.' } }]) +
+                  '\n```',
+              },
+            ],
+          ])
+        )
+      )
+    );
+    expect(result).toMatchObject({ status: 'waiting', step: 'review', rounds, reason });
+    expect(readFileSync(join(result!.workspace!.dir, 'visits.txt'), 'utf8')).toBe(visits);
+  });
+
+  it('refuses a plain back draft when the step has no configured return', async () => {
+    const test = await setup();
+    const configured = await test.load({ work: { agent: 'worker' } }, {}, [], { worker: { tools: ['workflow.back'] } });
+    const watching = makeWatchHost();
+    await watching.serve({
+      name: 'plain-no-back',
+      repo: configured.repo,
+      every: 5,
+      data: test.data,
+      graph: configured,
+      drive: instruction => test.run(runInstruction(configured, instruction)),
+    });
+    onTestFinished(() => watching.stop());
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-no-back',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(
+        Effect.provide(
+          replaySession([
+            [
+              startSession('no-back'),
+              {
+                type: 'text',
+                text:
+                  '```tools\n' + JSON.stringify([{ tool: 'workflow.back', input: { why: 'Go elsewhere.' } }]) + '\n```',
+              },
+            ],
+          ])
+        )
+      )
+    );
+    expect(result).toMatchObject({
+      status: 'waiting',
+      step: 'work',
+      reason: expect.stringContaining('work may not propose back'),
+    });
+  });
+
+  it.each([
+    { response: { drafts: [{ kind: 'back', why: 7 }] }, why: 'workflow drafts' },
+    {
+      response: { drafts: [{ kind: 'run', workflow: 'plain', issue: 7 }] },
+      why: 'plain workflow controls do not support run',
+    },
+    { response: { drafts: [], verdict: { problems: [] } }, why: 'cannot supply a source verdict or plan' },
+  ])('refuses unsupported plain workflow draft responses ($why)', async ({ response, why }) => {
+    const test = await setup([{ ...workflowPlugin, on: { ...workflowPlugin.on, drafts: async () => response } }]);
+    const configured = await test.load({ work: { run: 'true' } });
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-bad-control',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(result).toMatchObject({
+      status: 'waiting',
+      step: 'work',
+      waiting: { on: 'engine' },
+      reason: expect.stringContaining(why),
+    });
+  });
+
   it.each([
     { code: 0, status: 'done' },
     { code: 1, status: 'waiting' },
@@ -129,6 +511,322 @@ describe('plain workspaces', () => {
       { check: { check: 'verify', pass: code === 0 } },
     ]);
     expect(result.run).not.toHaveProperty('subject');
+  });
+
+  it('resumes a saved plain file judge after a failed check and process reconstruction', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      {
+        write: {
+          run: 'if test -f result.txt; then printf good > result.txt; else printf bad > result.txt; fi',
+          checks: ['verify'],
+          tries: 1,
+        },
+      },
+      { verify: { agent: 'judge', mode: 'block' } },
+      [],
+      { judge: { tools: ['read'], session: 'same' } }
+    );
+    const specs: SessionSpec[] = [];
+    const judge = () =>
+      Layer.succeed(Session, {
+        open: spec => {
+          specs.push(spec);
+          return Stream.make(
+            startSession('file-judge'),
+            judgeResult({
+              pass: readFileSync(join(spec.dir, 'result.txt'), 'utf8') === 'good',
+              why: 'Review the retained files.',
+            }),
+            { type: 'end', final: '', ended: 'stop', exit: 0 }
+          );
+        },
+      });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-file-judge',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge()))
+    );
+    expect(blocked).toMatchObject({
+      status: 'waiting',
+      step: 'write',
+      judges: { verify: { id: 'file-judge', harness: 'claude' } },
+    });
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(blocked!.id)));
+    expect(await test.run(runSteps(configured.workflows.plain!, saved!, configured))).toMatchObject({ drove: false });
+    const [completed] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-file-retry',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'answer',
+        run: saved!.id,
+        input: { text: 'Review the corrected file.' },
+      }).pipe(Effect.provide(judge()))
+    );
+    expect(completed).toMatchObject({
+      status: 'done',
+      workspace: saved!.workspace,
+      judges: { verify: { id: 'file-judge' } },
+    });
+    expect(specs.map(spec => spec.resume?.id)).toEqual([undefined, 'file-judge']);
+    expect(specs[1]!.prompt).toContain('Review the corrected file.');
+    expect(specs.map(spec => spec.dir)).toEqual([saved!.workspace!.dir, saved!.workspace!.dir]);
+    expect(existsSync(join(saved!.workspace!.dir, '.git'))).toBe(false);
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(saved!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify').map(entry => entry.check.pass)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('judges changed plain files again instead of reusing a pass without a work version', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      {
+        first: { run: 'printf good > result.txt', checks: ['verify'] },
+        second: { run: 'printf bad > result.txt', checks: ['verify'], tries: 1 },
+      },
+      { verify: { agent: 'judge', mode: 'block' } },
+      [],
+      { judge: { tools: ['read'], session: 'same' } }
+    );
+    const inspected: string[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        const text = readFileSync(join(spec.dir, 'result.txt'), 'utf8');
+        inspected.push(text);
+        return Stream.make(startSession('changing-files'), judgeResult({ pass: text === 'good' }), {
+          type: 'end',
+          final: '',
+          ended: 'stop',
+          exit: 0,
+        });
+      },
+    });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-changing-files',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge))
+    );
+    expect(blocked).toMatchObject({ status: 'waiting', step: 'second' });
+    expect(inspected).toEqual(['good', 'bad']);
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(blocked!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify').map(entry => entry.check.pass)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('recovers accepted plain judge checks after acceptance and saved-summary interruptions', async () => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf retained > result.txt' } },
+      { verify: { agent: 'judge', mode: 'warn' } },
+      [],
+      { judge: { tools: ['read'] } }
+    );
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-ended-judge',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    const specs: SessionSpec[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        specs.push(spec);
+        return Stream.make(
+          startSession('ended-judge'),
+          judgeResult({ pass: readFileSync(join(spec.dir, 'result.txt'), 'utf8') === 'retained' }),
+          { type: 'end', final: '', ended: 'stop', exit: 0 }
+        );
+      },
+    });
+    await expect(
+      test.run(
+        runInstruction(configured, { kind: 'check', checks: ['verify'] }).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            put: next =>
+              Effect.andThen(store.put(next), next.checkRequest ? Effect.die('after accepted judge') : Effect.void),
+          }))
+        )
+      )
+    ).rejects.toThrow('after accepted judge');
+    await expect(
+      test.run(
+        scanStoredRuns(configured).pipe(
+          Effect.provide(judge),
+          Effect.updateService(Store, store => ({
+            ...store,
+            addChecks: (id, ...entries) =>
+              Effect.andThen(
+                store.addChecks(id, ...entries),
+                entries.some(entry => entry.check.check === 'verify') ? Effect.die('after saved judgment') : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved judgment');
+    await test.run(scanStoredRuns(configured).pipe(Effect.provide(judge)));
+    expect(specs).toMatchObject([{ readonly: true, dir: ended!.workspace!.dir }]);
+    expect(specs).toHaveLength(1);
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id)));
+    expect(saved).toMatchObject({ status: 'done', workspace: ended!.workspace });
+    expect(saved).not.toHaveProperty('checkRequest');
+    expect(saved).not.toHaveProperty('pendingChecks');
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { later: true, check: { pass: true } },
+    ]);
+    expect(readFileSync(join(saved!.workspace!.dir, 'result.txt'), 'utf8')).toBe('retained');
+  });
+
+  it.each(['script', 'judge'])('checks command-sliced plain file items with a %s', async kind => {
+    const test = await setup();
+    const configured = await test.load(
+      { write: { run: 'printf good > good.txt; printf bad > bad.txt', checks: ['verify'], tries: 1 } },
+      {
+        verify: {
+          mode: 'block',
+          each: "printf 'good.txt\\nbad.txt\\n'",
+          ...(kind === 'script' ? { run: 'test "$(cat "$AGENTGRAPH_ITEM")" = good' } : { agent: 'judge' }),
+        },
+      },
+      [],
+      kind === 'judge' ? { judge: { tools: ['read'], session: 'same' } } : {}
+    );
+    const specs: SessionSpec[] = [];
+    const judge = Layer.succeed(Session, {
+      open: spec => {
+        specs.push(spec);
+        return Stream.make(startSession('item-judge'), judgeResult({ pass: spec.prompt.includes('good.txt') }), {
+          type: 'end',
+          final: '',
+          ended: 'stop',
+          exit: 0,
+        });
+      },
+    });
+    const [blocked] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-items',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      }).pipe(Effect.provide(judge))
+    );
+    expect(blocked).toMatchObject({ status: 'waiting', step: 'write' });
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(blocked!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { item: 'good.txt', check: { pass: true } },
+      { item: 'bad.txt', check: { pass: false } },
+      { check: { pass: false, share: 0.5 } },
+    ]);
+    expect(specs.map(spec => spec.resume?.id)).toEqual(kind === 'judge' ? [undefined, 'item-judge'] : []);
+    expect(existsSync(join(blocked!.workspace!.dir, '.git'))).toBe(false);
+  });
+
+  it.each([
+    { each: 'files', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'hunks', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'merged', max: 20, status: 'waiting', pass: false, why: 'Git checkout' },
+    { each: 'printf broken; exit 1', max: 20, status: 'waiting', pass: false, why: 'broken' },
+    { each: "printf 'one\\ntwo\\n'", max: 1, status: 'waiting', pass: false, why: 'more than 1' },
+    { each: "printf ''", max: 20, status: 'done', pass: true, why: 'no items' },
+  ])('keeps bounded plain fan-out results visible for $each', async ({ each, max, status, pass, why }) => {
+    const test = await setup();
+    const configured = await test.load(
+      { work: { run: 'true', checks: ['verify'], tries: 1 } },
+      { verify: { each, max, run: 'touch must-not-exist', mode: 'block' } }
+    );
+    const [result] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-slicer',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    expect(result).toMatchObject({ status });
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(result!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { check: { pass, empty: true, findings: expect.stringContaining(why) } },
+    ]);
+    expect(existsSync(join(result!.workspace!.dir, 'must-not-exist'))).toBe(false);
+  });
+
+  it('recovers a saved plain fan-out summary without repeating its read-only slicer or items', async () => {
+    const test = await setup();
+    const each = "printf 'one.txt\\ntwo.txt\\n'";
+    const item = 'cat "$AGENTGRAPH_ITEM"';
+    const configured = await test.load(
+      { write: { run: 'printf one > one.txt; printf two > two.txt' } },
+      { verify: { each, run: item, mode: 'warn' } }
+    );
+    const [ended] = await test.run(
+      runInstruction(configured, {
+        id: 'plain-ended-items',
+        at: new Date().toISOString(),
+        source: { origin: 'cli', actor: 'human', trusted: true },
+        verb: 'start',
+        workflow: 'plain',
+        input: {},
+      })
+    );
+    await test.run(Effect.flatMap(Store, store => store.put({ ...test.record, archived: new Date().toISOString() })));
+    await expect(
+      test.run(
+        runInstruction(configured, { kind: 'check', checks: ['verify'] }).pipe(
+          Effect.updateService(Store, store => ({
+            ...store,
+            addChecks: (id, ...entries) =>
+              Effect.andThen(
+                store.addChecks(id, ...entries),
+                entries.some(entry => entry.check.check === 'verify' && entry.item === undefined)
+                  ? Effect.die('after saved item summary')
+                  : Effect.void
+              ),
+          }))
+        )
+      )
+    ).rejects.toThrow('after saved item summary');
+    await test.run(scanStoredRuns(configured));
+    const saved = await test.run(Effect.flatMap(Store, store => store.getRecord(ended!.id)));
+    expect(saved).toMatchObject({ status: 'done', workspace: ended!.workspace });
+    expect(saved).not.toHaveProperty('checkRequest');
+    expect(saved).not.toHaveProperty('pendingChecks');
+    const checks = await test.run(Effect.flatMap(Store, store => store.readChecks(ended!.id)));
+    expect(checks.filter(entry => entry.check.check === 'verify')).toMatchObject([
+      { item: 'one.txt', later: true, check: { pass: true } },
+      { item: 'two.txt', later: true, check: { pass: true } },
+      { later: true, check: { pass: true, share: 1 } },
+    ]);
+    expect(test.commands.filter(command => command.args.includes(each))).toMatchObject([{ readonly: true }]);
+    expect(test.commands.filter(command => command.args.includes(item))).toMatchObject([
+      { readonly: true },
+      { readonly: true },
+    ]);
   });
 
   it('runs workflow end checks against the retained plain files', async () => {

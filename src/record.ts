@@ -97,6 +97,7 @@ export const RunMetadata = Schema.Record(
 );
 
 const RunFields = {
+  opener: OptionalText,
   workspace: Schema.optionalKey(Schema.Struct({ owner: Schema.String, dir: Schema.String })),
   metadata: Schema.optionalKey(Schema.Record(Schema.String, RunMetadata)),
   checkRequest: Schema.optionalKey(
@@ -218,6 +219,7 @@ export const Trace = Schema.Union([
   Schema.Struct({ ...LineFields, event: Event }),
   Schema.Struct({ ...LineFields, call: VerbCall }),
   Schema.Struct({ ...LineFields, inputs: Schema.Struct({ since: Schema.String }) }),
+  Schema.Struct({ ...LineFields, delivered: Schema.Struct({ events: Strings }) }),
   Schema.Struct({ ...LineFields, handled: Schema.Struct({ events: Strings, why: OptionalText }) }),
   Schema.Struct({ ...LineFields, tried: Schema.Struct({ events: Strings, why: Schema.String }) }),
 ]);

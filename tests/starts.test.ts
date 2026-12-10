@@ -550,6 +550,20 @@ describe('pull request moves', () => {
     ]);
   });
 
+  it('retries the held edited comment when a stale source read arrives', async () => {
+    const dir = intakeDir('stale-held-move');
+    const first = event('comment', { id: 'c', ...review('old text', 'c') });
+    const edited = { ...first, at: ago(500), ...review('new text', 'c', { edited: ago(500) }) };
+    await takeMoves([edited], { live: false, refuse: true, busy: true, dir });
+    const retried = await takeMoves([first], { live: false, dir });
+    const replay = await takeMoves([edited], { live: false, dir });
+    const stale = await takeMoves([first], { live: false, dir });
+    expect(retried.calls.map(c => (c[1] as { text: string }).text)).toEqual([`new text\n\n${unmarkedNote}`]);
+    expect(retried.waiting).toEqual([]);
+    expect(replay.calls).toEqual([]);
+    expect(stale.calls).toEqual([]);
+  });
+
   it('delivers an edited held comment once after its due time across intake restarts', async () => {
     const dir = intakeDir('held-edit-intake');
     const now = Date.now();
@@ -655,6 +669,28 @@ describe('pull request moves', () => {
       expect(JSON.parse(readFileSync(join(dir, 'starts', 'taken.json'), 'utf8')).taken).toEqual({});
     }
   );
+
+  it('does not retain a source target for another owner with the same comment id', async () => {
+    const dir = intakeDir('foreign-target');
+    const data = tmp('foreign-runs');
+    const m = line('a.ts', 3, 'rename');
+    await takeMoves([m], { dir, data, bare: true });
+    const foreign = begin(small.workflows.issue!, {
+      id: 'foreign',
+      subject: { plugin: 'other', id: '7' },
+      started: ago(60_000),
+    });
+    const call = makeCliCall('answer', { issue: 7, input: { text: 'rename', comment: 'l' } });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* Store;
+        yield* store.put({ ...foreign, status: 'done' });
+        yield* store.trace(foreign.id, { at: m.at, step: foreign.step, call });
+      }).pipe(Effect.provide(fileStore(data)))
+    );
+    await takeMoves([], { dir, data, bare: true, since: ago(0) });
+    expect(await readReplyTarget(dirname(dir), 7, 'l')).toEqual({ under: null });
+  });
 
   it('tells an ended run the body of a change request as a remark', async () => {
     const requested = event('changes_requested', review('also rename the helper'));

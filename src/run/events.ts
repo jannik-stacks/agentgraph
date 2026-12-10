@@ -136,6 +136,18 @@ export const findUnansweredCalls = (run: Pick<Run, 'id'>, trace: readonly Trace[
   return findUntakenCalls(trace).filter(m => m.verb === 'input' || !isAnswered(m));
 };
 
+export const writeDelivered = (run: Pick<RunRecord, 'id' | 'step'>, calls: readonly VerbCall[]) =>
+  Effect.gen(function* () {
+    const inputs = calls.filter(call => call.verb === 'input');
+    if (!inputs.length) return;
+    const store = yield* Store;
+    const before = yield* Stream.runCollect(store.read(run.id));
+    const known = new Set(before.flatMap(line => ('delivered' in line ? line.delivered.events : [])));
+    const events = inputs.filter(call => !known.has(call.id)).map(call => call.id);
+    if (events.length)
+      yield* store.trace(run.id, { at: new Date().toISOString(), step: run.step, delivered: { events } });
+  });
+
 export const writeHandled = (run: Pick<Run, 'id' | 'step'>, calls: readonly Pick<VerbCall, 'id'>[], why?: string) =>
   calls.length === 0
     ? Effect.void

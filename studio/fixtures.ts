@@ -20,6 +20,8 @@ import type * as WorkflowModule from '../src/workflow.ts';
 import type { RunRecord } from '../src/record.ts';
 import type * as FixturesModule from '../tests/fixtures.ts';
 
+const subjectKey = (subject: { plugin: string; id: string }) => JSON.stringify([subject.plugin, subject.id]);
+
 const isInside = async (path: string, roots: readonly string[]) => {
   const [real, ...reals] = await Promise.all([path, ...roots].map(p => realpath(p).catch(() => undefined)));
   return !!real && reals.some(root => root !== undefined && (real === root || real.startsWith(root + sep)));
@@ -104,9 +106,9 @@ export const makeStudioDevApiPlugin = (
               const runs = yield* Effect.filter(yield* store.listRecords(), run => keep(run.id));
               const opener = new Map<string, string>();
               for (const run of runs.toSorted((a, b) => a.started.localeCompare(b.started)))
-                if (run.subject && run.body !== undefined) opener.set(run.subject.id, run.id);
+                if (run.subject && run.body !== undefined) opener.set(subjectKey(run.subject), run.id);
               const listed = yield* Effect.forEach(runs, run =>
-                entry(run, run.subject !== undefined && opener.get(run.subject.id) === run.id).pipe(
+                entry(run, run.subject !== undefined && opener.get(subjectKey(run.subject)) === run.id).pipe(
                   Effect.map(Struct.omit(['trace'])),
                   Effect.catch(e => Effect.as(Effect.logWarning(`1 skipped run ${e.message}`), undefined))
                 )

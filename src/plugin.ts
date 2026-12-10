@@ -23,6 +23,7 @@ import {
   type RequestHook,
   type CheckLogin,
   OpenWorkspace,
+  CloseWorkspace,
   ReadCredential,
   type Requests,
   RunCommand,
@@ -131,10 +132,12 @@ export const readPlugins = async (
 ) => {
   const loaded = [...list];
   const opens = (p: unknown) => isRecord(p) && isRecord(p.handles) && OpenWorkspace._tag in p.handles;
+  let automatic: unknown;
   if (!loaded.some(opens)) {
     if (!loaded.some(p => isNamed(p) && p.name === 'git'))
       loaded.push((await import(pathToFileURL(findShipped('git')).href)).default);
-    loaded.push((await import(pathToFileURL(findShipped('workspace')).href)).default);
+    automatic = (await import(pathToFileURL(findShipped('workspace')).href)).default;
+    loaded.push(automatic);
   }
   if (!loaded.some(p => isNamed(p) && p.name === 'workflow'))
     loaded.push((await import(pathToFileURL(findShipped('workflow')).href)).default);
@@ -171,8 +174,17 @@ export const readPlugins = async (
       : module && (await import(pathToFileURL(module).href)).default;
     if (isNamed(plugin) && plugin.name !== name)
       throw new Error(`plugins.${key}: serves a plugin named ${plugin.name}`);
-    if (module) loaded.push(plugin);
-    else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
+    if (module) {
+      if (
+        automatic &&
+        opens(plugin) &&
+        (!Object.hasOwn(picks, OpenWorkspace._tag) || picks[OpenWorkspace._tag] === name)
+      ) {
+        loaded.splice(loaded.indexOf(automatic), 1);
+        automatic = undefined;
+      }
+      loaded.push(plugin);
+    } else if (plugin) loaded[loaded.findIndex(other => isNamed(other) && other.name === key)] = plugin;
   }
   const tools: Record<
     string,
@@ -306,6 +318,11 @@ export const readPlugins = async (
   const table = makeHandlers(handling);
   return {
     ...table,
+    implicitWorkspace:
+      !!automatic &&
+      !Object.hasOwn(picks, OpenWorkspace._tag) &&
+      !Object.hasOwn(picks, CloseWorkspace._tag) &&
+      !entries.some(entry => entry.name === table.handlers.get(OpenWorkspace._tag)?.plugin),
     contexts,
     tools,
     pages,

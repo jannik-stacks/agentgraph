@@ -1,5 +1,6 @@
 import {
   type Event,
+  ReadEvents,
   type PageData,
   type PageHost,
   sumHumanInteractions,
@@ -13,18 +14,18 @@ const formatDay = (time: number | string | Date) => new Date(time).toISOString()
 
 const reads = new Map<string, { at: number; read: Promise<Event[]> }>();
 
-const readCachedEvents = (readEvents: PageHost['readEvents'], dir: string, cursor: string) => {
+const readCachedEvents = (call: PageHost['call'], dir: string, cursor: string) => {
   const key = `${dir}\n${cursor}`;
   const known = reads.get(key);
   if (known && Date.now() - known.at < 60_000) return known.read;
-  const read = readEvents(cursor);
+  const read = call(ReadEvents, { cursor });
   reads.set(key, { at: Date.now(), read });
   return read;
 };
 
 export const readDashboard = async (
   settings: typeof ManifestSettings.Type | undefined,
-  { readRuns, readRun, readEvents, files }: PageHost & { files: { dir: string } },
+  { readRuns, readRun, call, files }: PageHost & { files: { dir: string } },
   now = new Date()
 ): Promise<PageData> => {
   const decoded = Schema.decodeUnknownResult(DashboardSettings)(settings ?? {});
@@ -51,7 +52,7 @@ export const readDashboard = async (
       )
     ),
     issueDays
-      ? readCachedEvents(readEvents, files.dir, new Date(findDayStart(today, issueDays)).toISOString()).then(
+      ? readCachedEvents(call, files.dir, new Date(findDayStart(today, issueDays)).toISOString()).then(
           events => ({ events }),
           (e: Error) => ({ events: [], failure: e.message })
         )

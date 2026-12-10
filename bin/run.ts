@@ -638,7 +638,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         ...findRunsWaitingOnPeople(runs).flatMap(run =>
           formatNextSteps(
             run,
-            scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
+            { plugin: scope.settings.tracker, repo: scope.settings.repo },
             selected,
             Object.keys(verbs)
           )
@@ -835,12 +835,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
   }
   const runs = await listRuns(i.data, issue);
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
-    formatNextSteps(
-      run,
-      scope.settings.tracker === 'github' ? scope.settings.repo : undefined,
-      selected,
-      Object.keys(verbs)
-    )
+    formatNextSteps(run, { plugin: scope.settings.tracker, repo: scope.settings.repo }, selected, Object.keys(verbs))
   );
   for (const line of waiting.filter(l => !l.startsWith('  '))) console.log(line);
   const last = runs.toSorted((a, b) => a.started.localeCompare(b.started)).at(-1);
@@ -1092,13 +1087,11 @@ async function showInstances(root: string) {
   const all = findInstances(root);
   if (all.length === 0) console.log(`no instances under ${root}`);
   for (const i of all) {
+    const source = await readInstanceEnv(i, {}, {}, commandEnv)
+      .then(({ settings }) => ({ plugin: settings.tracker, repo: settings.repo }))
+      .catch(() => ({ plugin: '' }));
     const waiting = findRunsWaitingOnPeople(await listRuns(i.data)).flatMap(run =>
-      formatNextSteps(
-        run,
-        run.subject.plugin === 'github' ? i.repo : undefined,
-        formatInstanceFlags(i.checkout, root, basename(i.dir)),
-        Object.keys(verbs)
-      )
+      formatNextSteps(run, source, formatInstanceFlags(i.checkout, root, basename(i.dir)), Object.keys(verbs))
     );
     console.log(`${i.checkout}${existsSync(i.checkout) ? '' : ' (gone)'}  ${i.dir}`);
     for (const line of waiting) console.log(`  ${line}`);

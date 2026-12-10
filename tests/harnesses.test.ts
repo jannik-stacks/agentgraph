@@ -298,6 +298,15 @@ describe('the session loop', () => {
     expect(result.command).toBeUndefined();
   });
 
+  it.each(['claude', 'opencode', 'pi', 'codex'])(
+    'keeps an explicitly read-only %s judge read-only even with writer tools',
+    async harness => {
+      expect(
+        (await session({ ...spec, harness, tools: ['edit', 'write', 'bash'], readonly: true }, [])).command.readonly
+      ).toBe(true);
+    }
+  );
+
   it.each(READ_ONLY_SESSIONS)('runs %s with %j read-only: %s', async (harness, tools, readonly) => {
     expect((await session({ ...spec, harness, tools: [...tools] }, [])).command.readonly).toBe(readonly);
   });

@@ -9,7 +9,7 @@ import { readUsageSamples } from './run/usage.ts';
 import { makeHandler } from './define.ts';
 import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
-import { findRouter, queueVerbCall, readRunSpend, writeReceivedEvents } from './run/events.ts';
+import { findRouter, queueVerbCall, readRunSpend, runCallWaiters, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
 import { type Instruction, isRunOn, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
@@ -321,7 +321,7 @@ export const engineHandles = {
     const { i } = await findRunRecord({ id, instance });
     const store = readStore(i);
     const callId = getSha(JSON.stringify([caller, id, key]));
-    return Effect.runPromise(
+    const accepted = await Effect.runPromise(
       Effect.gen(function* () {
         if (!(yield* Effect.isSuccess(store.lock(id, 'calls'))))
           return yield* new Refused({ reason: `run ${id} input is busy`, busy: true });
@@ -346,6 +346,28 @@ export const engineHandles = {
         return { id: callId, status: 'queued' as const };
       }).pipe(Effect.scoped)
     );
+    runCallWaiters(store.getRunDir(id));
+    i.poke?.();
+    return accepted;
+  }),
+  ...makeHandler(engine.readInput, async ({ id, instance, call }, { caller }) => {
+    const { i, run } = await findRunRecord({ id, instance });
+    const lines = await Effect.runPromise(Stream.runCollect(readStore(i).read(id)));
+    const accepted = lines.find(line => 'call' in line && line.call.id === call && line.call.verb === 'input');
+    if (!accepted || !('call' in accepted) || (caller !== 'engine' && accepted.call.source.origin !== caller))
+      throw new Refused({ reason: `no input ${call}` });
+    const receipts = lines.flatMap(line =>
+      'handled' in line && line.handled.events.includes(call) ? [line.handled] : []
+    );
+    const why = receipts.at(-1)?.why;
+    if (why !== undefined) return { id: call, status: 'refused' as const, why };
+    if (
+      run.answers?.some(answer => answer.call === call) ||
+      lines.some(line => 'delivered' in line && line.delivered.events.includes(call)) ||
+      receipts.length > 0
+    )
+      return { id: call, status: 'delivered' as const };
+    return { id: call, status: 'queued' as const };
   }),
   ...change(engine.endSession, 'cancel'),
   ...change(engine.stopRun, 'stop'),

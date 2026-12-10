@@ -4,7 +4,7 @@ import { cp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Context, Deferred, Effect, Exit, Stream, Option, Redacted, Result } from 'effect';
 import { Subjects, type TrackerError } from '../subjects.ts';
-import { getRunInstance, Store, StoreError } from '../store.ts';
+import { Store, StoreError } from '../store.ts';
 import { Session } from '../session.ts';
 import { Sandbox, sandboxPaths } from '../sandbox.ts';
 import type { Graph } from '../folder.ts';
@@ -13,6 +13,7 @@ import { sumSpend } from '../stats.ts';
 import { getRecordedResult } from '../result.ts';
 import { startTools } from '../tools.ts';
 import { startPolicyWatch } from './policy.ts';
+import { findRunInstance } from './served.ts';
 import { startSessionWatch } from './live.ts';
 import { makeRunContext, readCallOutcome, waitForCall } from './events.ts';
 import { readPluginHost } from '../plugin.ts';
@@ -101,12 +102,12 @@ export const startRunTools = (
     const subjects = yield* Effect.serviceOption(Subjects);
     const box = yield* Effect.serviceOption(Sandbox);
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
-    const bound = yield* store.get(at.id);
+    const bound = yield* store.getRecord(at.id);
     const attempt = at.attempt ?? bound?.attempt;
+    const served = yield* findRunInstance(graph, at.id);
     return yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
-          if (Option.isNone(subjects)) throw new Error('custom tools need a tracker');
           const tools = Object.fromEntries(custom.map(name => [name, graph.registry.tools[name]!]));
           const route =
             Option.isSome(box) && box.value.tools ? await Effect.runPromise(box.value.tools(at.dir)) : undefined;
@@ -114,12 +115,12 @@ export const startRunTools = (
             tools,
             {
               ...(bound && {
-                run: { id: bound.id, instance: getRunInstance(store.getRunDir(at.id)), ...(attempt && { attempt }) },
+                run: { id: bound.id, instance: served.name, ...(attempt && { attempt }) },
               }),
               open: (plugin, operation, signal) => ({
                 ...graph.registry.openRequests(
                   plugin,
-                  { ...host, repo: graph.repo, tracker: subjects.value.tracker },
+                  { ...host, repo: graph.repo, ...(Option.isSome(subjects) && { tracker: subjects.value.tracker }) },
                   signal,
                   bound?.subject,
                   operation
@@ -252,6 +253,7 @@ export const runAgentStep = (
       run.body,
       `Files supplied with the start are under ${sandboxPaths.input}/files.`,
       workflow.body,
+      step.back?.until && `Call workflow.back with a reason while this does not hold: ${step.back.until}`,
       skill?.body,
       ...(skill?.uses ?? []).map(name => graph.skills[name]?.body),
       run.feedback,
@@ -285,6 +287,7 @@ export const runAgentStep = (
         step.name,
         {
           ...makeAgentSessionSpec(given, step.does.agent, work),
+          tools: [...new Set([...agent.tools, 'workflow.ask', ...(step.back ? ['workflow.back'] : [])])],
           prompt,
           read: [sandboxPaths.input],
           ...(resume && { resume }),

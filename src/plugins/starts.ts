@@ -295,6 +295,7 @@ export const takeStartEvents = (
           Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data)))
         );
         for (const listed of runs) {
+          if (starts.instance.tracker && listed.subject.plugin !== starts.instance.tracker.plugin) continue;
           const pending = findUntakenCalls(readTraceSync(data, listed.id));
           const run = readRunSync(data, listed.id);
           if (

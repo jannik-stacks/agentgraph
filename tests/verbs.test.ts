@@ -1,5 +1,6 @@
 import { makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 import { makeIssueSubject } from './kit.ts';
+import { getCallOutcome } from '../src/verbs.ts';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer, Stream } from 'effect';
@@ -47,6 +48,22 @@ const stops = (data: string, id: string) =>
   readTrace(data, id).filter(t => 'outcome' in t && t.outcome.kind === 'stop').length;
 
 describe('verbs', () => {
+  it.each([
+    { name: 'engine', waiting: { on: 'engine' as const } },
+    { name: 'policy', waiting: { why: 'Budget held' } },
+  ])('answers plain questions while preserving a $name wait', ({ waiting: gate }) => {
+    const { subject: _subject, ...record } = fresh();
+    const run = { ...record, status: 'waiting' as const, reason: 'Monitoring is unavailable', waiting: gate };
+    const call = makeCliCall('input', { run: run.id, input: { text: 'Continue anyway' } });
+    expect(getCallOutcome(small.workflows.issue!, { ...record, status: 'waiting', reason: 'Continue?' }, call)).toEqual(
+      { kind: 'answer', text: 'Continue anyway' }
+    );
+    expect(
+      getCallOutcome(small.workflows.issue!, { ...fresh(), status: 'waiting', reason: 'Continue?' }, call)
+    ).toBeUndefined();
+    expect(getCallOutcome(small.workflows.issue!, run, call)).toBeUndefined();
+  });
+
   it.each(['sync', 'attempt'])('replays an old stop after a replacement started, in %s', async mode => {
     const where = world();
     const replayed: string[] = [];

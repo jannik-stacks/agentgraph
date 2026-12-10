@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { createContext, memo, type ReactNode, useContext, useState } from 'react';
 import type { ServedRun } from '../../../src/actions.ts';
 import type { Proposal } from '../../../src/plugins/proposal.ts';
+import { isIssueLinkSource } from '../../../src/plugins/next.ts';
 import { Pulse } from '../icons.tsx';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunResultBadge, RunResultLines } from '../results/ResultTable.tsx';
@@ -463,7 +464,7 @@ const Col = ({ className, children }: { className: string; children: ReactNode }
 );
 
 const Issue = ({ r }: { r: ServedRun }) =>
-  r.run.subject === undefined ? null : r.repo ? (
+  r.run.subject === undefined ? null : r.repo && isIssueLinkSource(r.run.subject) ? (
     <Url url={`https://github.com/${r.repo}/issues/${r.run.subject.id}`} text={`#${r.run.subject.id}`} />
   ) : (
     <>#{r.run.subject.id}</>
@@ -529,7 +530,13 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
   const partRow = (part: SessionTraceLines | TimelineLine): Row => {
     if ('events' in part) {
       by ??= part.prompt?.prompt.agent ?? 'the agent';
-      return sessionRow(part, r.run.status === 'running', expand, r.repo, target);
+      return sessionRow(
+        part,
+        r.run.status === 'running',
+        expand,
+        isIssueLinkSource(r.run.subject) ? r.repo : undefined,
+        target
+      );
     }
     const row = lineRow(part, by);
     if ('outcome' in part) by = undefined;
@@ -566,7 +573,7 @@ const makeVisitRows = (r: ServedRun, trace: TimelineLine[], expand: boolean, tar
   };
   return visits.map((visit, i) => {
     const last = i === visits.length - 1;
-    const key = [by, run.status, last, expand, target, r.repo, r.data, r.instance, ...visit.lines];
+    const key = [by, run.status, last, expand, target, r.repo, run.subject?.plugin, r.data, r.instance, ...visit.lines];
     const cached = visitRows.get(visit.lines[0]!);
     if (cached?.key.length === key.length && cached.key.every((part, k) => part === key[k])) {
       by = cached.by;

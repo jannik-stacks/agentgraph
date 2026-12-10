@@ -1,5 +1,5 @@
 import { Schema } from 'effect';
-import type { Event } from './plugins/events.ts';
+import type { RequestContext } from './requests.ts';
 import type { CheckEntry, RunRecord, Trace } from './record.ts';
 
 const Tone = Schema.Literals(['amber', 'emerald', 'rose', 'violet', 'zinc']);
@@ -33,8 +33,7 @@ export type PageView = typeof PageView.Type;
 export const PageData = Schema.Struct({ at: Schema.optionalKey(Schema.String), views: Schema.Array(PageView) });
 export type PageData = typeof PageData.Type;
 
-export type PageHost = {
+export type PageHost = Pick<RequestContext<unknown>, 'call'> & {
   readRuns: () => Promise<RunRecord[]>;
   readRun: (run: string) => Promise<{ checks: CheckEntry[]; trace: Trace[] }>;
-  readEvents: (since: string) => Promise<Event[]>;
 };

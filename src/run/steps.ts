@@ -32,6 +32,8 @@ import { formatCause } from '../read.ts';
 import { makeInfraError, type SandboxError } from '../exec.ts';
 import { readRunGraph } from './definition.ts';
 import { runStepChecks } from './check.ts';
+import { runWorkflowControls } from './live.ts';
+import { OpenCheckout } from '../plugins/git/checkout/requests.ts';
 
 const driveSteps = (
   w: Workflow,
@@ -70,7 +72,9 @@ const driveSteps = (
               }
             : current;
           const next = queued.events.every(call => call.verb === 'input')
-            ? received
+            ? inputs.length
+              ? { ...transition(w, current, queued.outcome), ...Struct.pick(received, ['feedback', 'answers']) }
+              : current
             : transition(w, received, queued.outcome);
           yield* settle(queued.outcome, {
             ...Struct.omit(next, ['pendingCalls']),
@@ -78,15 +82,18 @@ const driveSteps = (
           });
           yield* writeHandled(
             current,
-            queued.events.filter(call => current.subject || call.verb !== 'restart')
+            queued.events.filter(
+              call => (current.subject && !current.workspace && !current.opener) || call.verb !== 'restart'
+            )
           );
         }
         if (current.status === 'running' || (current.waiting && 'why' in current.waiting)) yield* admit(t?.issue);
       });
-    const admit = (issue?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
+    const admit = (context?: Issue & { events: readonly Event[] }, stop?: 'timeout') =>
       Effect.gen(function* () {
+        if (context) current = { ...current, title: context.title, body: context.body };
         const admitted = yield* runAdmission(graph, current, {
-          ...(issue && { labels: issue.labels, events: issue.events }),
+          ...(context && { labels: context.labels, events: context.events }),
           ...(stop && { stop }),
         });
         current = admitted.run;
@@ -170,32 +177,32 @@ const driveSteps = (
       });
     const walk = Effect.gen(function* () {
       const sandbox = yield* Sandbox;
-      const prepared = isOnSubject(current)
-        ? yield* runSubjectEffect(prepareGit(current))
-        : yield* Effect.gen(function* () {
-            if (
-              w.branch !== undefined ||
-              w.base !== undefined ||
-              w.steps.some(
-                step =>
-                  step.each ||
-                  step.beside?.length ||
-                  ('run' in step.does
-                    ? step.does.tools.length
-                    : 'agent' in step.does &&
-                      (step.back ||
-                        graph.agents[step.does.agent]?.reads ||
-                        graph.agents[step.does.agent]?.tools.some(name => Object.hasOwn(graph.registry.tools, name))))
+      const prepared =
+        !current.workspace &&
+        !current.opener &&
+        graph.registry.implicitWorkspace &&
+        graph.registry.handlers.has(OpenCheckout._tag) &&
+        isOnSubject(current)
+          ? yield* runSubjectEffect(prepareGit(current))
+          : yield* Effect.gen(function* () {
+              if (current.checkout || current.startCommit)
+                return yield* makeInfraError('saved Git work cannot switch to another workspace preparation');
+              if (
+                w.branch !== undefined ||
+                w.base !== undefined ||
+                w.steps.some(
+                  step =>
+                    step.each || step.beside?.length || ('agent' in step.does && graph.agents[step.does.agent]?.reads)
+                )
               )
-            )
-              return yield* makeInfraError(
-                'plain workflows do not yet support Git settings, custom tools, trace-reading agents, fan-out, parallel or agent back steps'
-              );
-            const work = yield* sandbox.open({ run: current.id }, graph);
-            current = (yield* store.getRecord(current.id)) ?? current;
-            yield* runSetup(makeRunGraph(graph, current), work, current);
-            return { kind: 'plain' as const, work, run: current };
-          });
+                return yield* makeInfraError(
+                  'plain workflows do not yet support Git settings, trace-reading agents, fan-out or parallel steps'
+                );
+              const work = yield* sandbox.open({ run: current.id }, graph);
+              current = (yield* store.getRecord(current.id)) ?? current;
+              yield* runSetup(makeRunGraph(graph, current), work, current);
+              return { kind: 'workspace' as const, work, run: current };
+            });
       current = prepared.run;
       const work = prepared.work;
       while (current.status === 'running') {
@@ -232,6 +239,27 @@ const driveSteps = (
               current = performed.run;
               if (performed.failure) return yield* performed.failure;
               if ('cut' in performed && performed.cut) return { run: current, outcome: performed.cut.outcome };
+              const controls = yield* runWorkflowControls(graph, current);
+              const back = controls.find(control => control.kind === 'back');
+              if (back && !step.back)
+                return {
+                  run: current,
+                  outcome: {
+                    kind: 'failed' as const,
+                    checks: [],
+                    proposals: [],
+                    problems: [`${step.name} may not propose back`],
+                  },
+                };
+              const question = controls.find(control => control.kind === 'ask');
+              if (question)
+                return {
+                  run: current,
+                  outcome: {
+                    kind: 'ask' as const,
+                    question: 'runner' in question ? question.runner : question.question,
+                  },
+                };
               const { reply, refused } = performed;
               const failed = performed.checks;
               const checked =
@@ -245,12 +273,17 @@ const driveSteps = (
                         context: formatParagraphs([current.title, current.body]),
                         reply,
                         answers: current.answers,
+                        ...(current.judges && { judges: current.judges }),
                       },
                       makeRunGraph(graph, current)
                     );
+              if ('judges' in checked && checked.judges)
+                current = { ...current, judges: { ...current.judges, ...checked.judges } };
               const outcome: Outcome =
                 checked.outcome.kind === 'pass'
-                  ? { ...checked.outcome, reported: { [step.name]: reply } }
+                  ? back
+                    ? { kind: 'back', why: back.why }
+                    : { ...checked.outcome, reported: { [step.name]: reply } }
                   : checked.outcome;
               return { run: current, outcome };
             });
@@ -278,7 +311,9 @@ const driveSteps = (
           yield* settle(tried.outcome, transition(w, tried.run, queued.outcome));
           yield* writeHandled(
             current,
-            queued.events.filter(call => current.subject || call.verb !== 'restart')
+            queued.events.filter(
+              call => (current.subject && !current.workspace && !current.opener) || call.verb !== 'restart'
+            )
           );
         } else yield* settle(tried.outcome, transition(w, tried.run, tried.outcome));
         if (!isRunDone(current)) yield* deliverCalls();
@@ -311,7 +346,10 @@ const driveSteps = (
       routes ? undefined : { stage: w.steps.findIndex(s => s.name === current.step), started: run.started };
     yield* store.lock(run.id);
     current = (yield* store.getRecord(run.id)) ?? run;
-    const checks = isOnSubject(current) ? catchUp(current) : undefined;
+    const checks =
+      !current.workspace && !current.opener && graph.registry.implicitWorkspace && isOnSubject(current)
+        ? catchUp(current)
+        : undefined;
     if (checks) {
       const caught = yield* runSessionEffect(runSubjectEffect(checks)).pipe(
         Effect.mapError(cause => (cause._tag === 'StoreError' ? cause : new StoreError({ path: run.id, cause })))
@@ -382,7 +420,7 @@ export function runSteps(
     return selected
       ? Effect.flatMap(driveSteps(selected, run, saved, list, catchUp), result =>
           Effect.gen(function* () {
-            if (result.drove && !result.run.subject) {
+            if (result.drove && (!result.run.subject || result.run.workspace || result.run.opener)) {
               const pending = findUntakenCalls(
                 yield* Effect.flatMap(Store, store => Stream.runCollect(store.read(run.id)))
               ).find(call => call.verb === 'restart');

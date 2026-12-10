@@ -1,4 +1,3 @@
-import { isOnSubject } from './record.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Effect, Layer, Scope } from 'effect';
 import { Predicate, Record as Dict, Result, Schema, SchemaRepresentation, Struct } from 'effect';
@@ -24,7 +23,7 @@ import {
   type PluginRequest,
   Refused,
   type Requests,
-  type RunView,
+  type RunRecordView,
   sent,
 } from './requests.ts';
 
@@ -110,7 +109,7 @@ type PluginTool<I, C> = {
   input: Schema.Codec<I, unknown>;
   run: (
     input: I,
-    context: C & { run: typeof RunView.Type; session: string } & Pick<
+    context: C & { run: typeof RunRecordView.Type; session: string } & Pick<
         RequestHost,
         'env' | 'files' | 'repo' | 'readFile'
       >
@@ -276,7 +275,6 @@ export const definePlugin = <
           const decoded = Schema.decodeUnknownResult(found.input, { onExcessProperty: 'error' })(input);
           if (Result.isFailure(decoded)) throw new Refused({ reason: `${name}.${tool}: ${decoded.failure.message}` });
           const { run } = await host.call(engine.readRun, { id, ...(instance !== undefined && { instance }) });
-          if (!isOnSubject(run)) throw new Refused({ reason: 'tools for source-free runs are not supported yet' });
           const context = (await open(host)) as RequestContext<K>;
           host.signal.throwIfAborted();
           return found.run(decoded.success, {
