@@ -1537,7 +1537,13 @@ describe('githubTracker', () => {
       { kind: 'label', add: ['ready'] },
       { kind: 'react', reaction: '+1' },
       { kind: 'field', project: 'acme/3', field: 'Status', value: 'Done' },
-      { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 'Fix', body: 'Closes #7' },
+      {
+        kind: 'pull_request',
+        branch: 'agentgraph/7',
+        base: 'main',
+        title: 'Fix #7',
+        body: 'Closes #7, see https://github.com/o/r/issues/8#top, O/R#10, other/x#3, a#5 and `#9`.',
+      },
       { kind: 'merge', number: 9, head: 'abc' },
       { kind: 'issue', title: 'More', body: 'later' },
     ] as Proposal[];
@@ -1552,8 +1558,15 @@ describe('githubTracker', () => {
     expect(applied.map(a => a.ok)).toEqual([true, true, true, true, true, true, false, false]);
     expect(f.calls.filter(c => c.method !== 'GET' && c.path.startsWith('/repos/o/r'))).toEqual([]);
     const pulls = f.calls.filter(c => c.method === 'POST' && c.path === '/repos/me/r/pulls');
-    expect(pulls.map(c => [c.headers.get('authorization'), (c.body as { draft?: boolean }).draft])).toEqual([
-      ['Bearer fork', true],
+    expect(pulls.map(c => [c.headers.get('authorization'), c.body])).toEqual([
+      [
+        'Bearer fork',
+        expect.objectContaining({
+          title: 'Fix `o/r#7`',
+          body: 'Closes `o/r#7`, see `o/r#8`, `o/r#10`, other/x#3, a#5 and `#9`.',
+          draft: true,
+        }),
+      ],
     ]);
     const forced = fake({ 'GET /user': { login: 'me' } });
     const same = { repo: 'O/r', token: () => Effect.succeed('fork') };
@@ -2891,7 +2904,7 @@ describe('githubTracker', () => {
         title: 'Fix',
         head: 'agentgraph/7',
         base: 'main',
-        body: 'Closes #7',
+        body: 'Closes `o/r#7`',
         draft: true,
       });
       const retried = await Effect.runPromise(

@@ -316,6 +316,18 @@ const sendGit = <K extends keyof typeof gitRequests>(
     catch: e => new TrackerError({ message: e instanceof Error ? e.message : String(e) }),
   });
 
+const quoteRefs = (text: string, repo: string) => {
+  const name = RegExp.escape(repo);
+  const ref = new RegExp(
+    `https://github\\.com/${name}/(?:issues|pull)/(\\d+)(?:#[\\w-]+)?|(?<![\\w/&])(?:${name})?#(\\d+)\\b`,
+    'gi'
+  );
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(ref, (_, url, bare) => `\`${repo}#${url ?? bare}\``)))
+    .join('');
+};
+
 const refPath = (branch: string) =>
   branch.split('/').some(part => !part || part === '.' || part === '..')
     ? Effect.fail(new TrackerError({ status: 422, message: `invalid branch "${branch}"` }))
@@ -1319,11 +1331,12 @@ export const makeGithub = (
             const note = left.length
               ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
               : '';
+            const quote = (text: string) => (fork ? quoteRefs(text, app.repo) : text);
             const body = {
-              title: p.title,
+              title: quote(p.title),
               head: p.branch,
               base: p.base,
-              body: p.body + note,
+              body: quote(p.body) + note,
               ...(fork && { draft: true }),
             };
             const made = yield* ghHead<Made>('POST', `${headRepo}/pulls`, body, 'pull_request').pipe(
