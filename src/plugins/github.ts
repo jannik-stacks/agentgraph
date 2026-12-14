@@ -1341,7 +1341,7 @@ export const makeGithub = (
                             'PATCH',
                             `${headRepo}/pulls/${open.number}`,
                             {
-                              title: p.title,
+                              title: body.title,
                               base: p.base,
                               body: makeBodyWithStatus(body.body, getStatusHeader(open.body ?? '')),
                             },
@@ -1538,7 +1538,6 @@ const ownEnv = [
   'AGENTGRAPH_APP_KEY',
   'AGENTGRAPH_APP_WEBHOOK_SECRET',
   'AGENTGRAPH_FORK',
-  'AGENTGRAPH_FORK_TOKEN',
   'AGENTGRAPH_PROJECT_TOKEN',
 ];
 const texts = new Map<string, string>();
@@ -1577,7 +1576,6 @@ const readApp = (host: AppHost) => {
     AGENTGRAPH_APP_ID: id,
     AGENTGRAPH_APP_KEY: key,
     AGENTGRAPH_FORK: forkName,
-    AGENTGRAPH_FORK_TOKEN: forkToken,
     AGENTGRAPH_PROJECT_TOKEN: user,
   } = readOwnEnv(readAppFile(host));
   if (!repo) throw new Error('the github tracker needs a repository');
@@ -1585,25 +1583,13 @@ const readApp = (host: AppHost) => {
   const fork = forkName && Redacted.value(forkName).trim();
   if (fork && !/^[\w.-]+\/[\w.-]+$/.test(fork)) throw new Error('AGENTGRAPH_FORK names a repository as owner/name');
   const app = { repo, id: Redacted.value(id), key };
-  const named = getSha(
-    JSON.stringify([
-      repo,
-      fork,
-      app.id,
-      Redacted.value(key),
-      user && Redacted.value(user),
-      forkToken && Redacted.value(forkToken),
-    ])
-  );
+  const named = getSha(JSON.stringify([repo, fork, app.id, Redacted.value(key), user && Redacted.value(user)]));
   const made =
     tokens.get(named) ??
     (fork
       ? {
           token: makeUserToken(user),
-          fork: {
-            repo: fork,
-            token: forkToken ? makeUserToken(forkToken) : appToken({ ...app, repo: fork }, requester()),
-          },
+          fork: { repo: fork, token: appToken({ ...app, repo: fork }, requester()) },
         }
       : { token: appToken(app, requester()) });
   tokens.set(named, made);

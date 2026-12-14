@@ -1442,12 +1442,11 @@ describe('githubTracker', () => {
     ]);
   });
 
-  it('writes to the fork with AGENTGRAPH_FORK_TOKEN and reads upstream with the user token', async () => {
+  it('writes to the fork as the App installed there and reads upstream with the user token', async () => {
     const env = {
       AGENTGRAPH_APP_ID: app.id,
       AGENTGRAPH_APP_KEY: privateKey,
       AGENTGRAPH_FORK: 'me/r',
-      AGENTGRAPH_FORK_TOKEN: 'fork-secret',
       AGENTGRAPH_PROJECT_TOKEN: 'user-secret',
     };
     const host = {
@@ -1461,6 +1460,8 @@ describe('githubTracker', () => {
       'GET /repos/o/r/issues/7': issue(7),
       'GET /repos/o/r/issues/7/comments': [],
       'GET /repos/o/r/issues/7/events': [],
+      'GET /repos/me/r/installation': { id: 11 },
+      'POST /app/installations/11/access_tokens': { token: 'fork-secret', expires_at: '2999-01-01T00:00:00Z' },
       'POST /repos/me/r/pulls': { number: 9, html_url: 'https://github.com/me/r/pull/9' },
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init as never) as never);
@@ -1476,7 +1477,14 @@ describe('githubTracker', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    expect(f.calls.some(c => c.path.includes('/access_tokens'))).toBe(false);
+    const minted = f.calls.filter(c => c.path.startsWith('/app/') || c.path.endsWith('/installation'));
+    expect(
+      minted.map(c => [c.method, c.path, (c.body as { repositories?: string[] } | undefined)?.repositories])
+    ).toEqual([
+      ['GET', '/repos/me/r/installation', undefined],
+      ['POST', '/app/installations/11/access_tokens', ['r']],
+    ]);
+    expect(minted.every(c => c.headers.get('authorization')?.startsWith('Bearer ey'))).toBe(true);
     const tokens = f.calls.map(c => [
       c.method,
       c.path.split('/').slice(2, 4).join('/'),
