@@ -106,8 +106,8 @@ const startVerbRun = (graph: Graph, call: VerbCall) =>
     const { comment } = call.input;
     const w = graph.workflows[call.workflow];
     const subject = makeSubject((yield* Subjects).tracker, call.issue);
-    const runs = yield* Effect.flatMap(Store, s => s.list());
-    const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, subject);
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => isSameSubject(r, { subject }));
+    const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
@@ -168,11 +168,11 @@ const runStoredChecks = (graph: Graph, call: Extract<Instruction, { kind: 'check
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
     const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
       r =>
+        isRunDone(r) &&
+        !r.archived &&
         (issue === undefined
           ? !r.subject || r.subject.plugin === owner
-          : owner !== undefined && isRunOn(r, makeSubject({ plugin: owner }, issue))) &&
-        isRunDone(r) &&
-        !r.archived
+          : isRunOn(r, makeSubject({ plugin: owner ?? '' }, issue)))
     );
     const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
       concurrency: graph.limits.parallel,

@@ -46,11 +46,10 @@ export const makeInstanceHost = (
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
   const listOn = (issue?: number) =>
-    Effect.zipWith(
-      store.list(),
-      issue === undefined ? Effect.undefined : provided(Effect.map(Subjects, s => makeSubject(s.tracker, issue))),
-      (runs, subject) => runs.filter(r => isRunOn(r, subject))
-    );
+    Effect.gen(function* () {
+      const subject = issue === undefined ? undefined : makeSubject((yield* provided(Subjects)).tracker, issue);
+      return (yield* store.list()).filter(r => isRunOn(r, subject));
+    });
   const actions = Actions.of({
     output: input => readRunOutput(data, input),
     runs: () => refuse,

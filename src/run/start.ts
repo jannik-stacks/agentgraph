@@ -247,9 +247,9 @@ export const startWorkflowRun = (
     return run && { ...run, subject };
   });
 
-export const findResumedStart = (runs: readonly Run[], w: Workflow, subject: Subject, restart?: string) => {
+export const findResumedStart = (runs: readonly Run[], w: Workflow, restart?: string) => {
   const last = runs
-    .filter(r => isSameSubject(r, { subject }) && r.workflow === w.name)
+    .filter(r => r.workflow === w.name)
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1);
   const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
@@ -267,8 +267,7 @@ export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
     if (issue === undefined) return { why: `no run ${call.run}` };
     if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
     const localStored = stored?.subject.plugin === tracker.plugin ? stored : undefined;
-    const subject = makeSubject(tracker, issue);
-    const on = runs.filter(r => isSameSubject(r, { subject }));
+    const on = runs.filter(r => isSameSubject(r, { subject: makeSubject(tracker, issue) }));
     const target = pickVerbTarget(graph, on, { ...call, issue }, findRouter(graph)?.name, named ?? localStored);
     if ('why' in target) return { why: target.why };
     const run = isCommand(call) ? target.run : (named ?? runs.find(r => r.id === localStored?.id));
