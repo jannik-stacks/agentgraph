@@ -81,9 +81,10 @@ const readSync = (
   Effect.gen(function* () {
     const { issue: only, marked = false, fork, calls = [], listing } = options;
     const store = yield* Store;
-    const owner = (yield* Subjects).tracker.plugin;
-    const mine = (r: Pick<Run, 'subject'>) => r.subject.plugin === owner && isRunOn(r, only);
-    const all = (yield* store.list()).filter(run => run.subject.plugin === owner);
+    const { tracker } = yield* Subjects;
+    const subject = only === undefined ? undefined : makeSubject(tracker, only);
+    const mine = (r: Pick<Run, 'subject'>) => r.subject.plugin === tracker.plugin && isRunOn(r, subject);
+    const all = (yield* store.list()).filter(run => run.subject.plugin === tracker.plugin);
     const runs = all.filter(mine);
     const waiting = runs.filter(r => !isRunDone(r)).map(r => r.started);
     const cursor = [pickNewest(...runs.map(r => r.started)), ...waiting].toSorted()[0] ?? '';
@@ -103,6 +104,7 @@ const readSync = (
     return {
       graph,
       only,
+      tracker,
       marked,
       fork,
       store,
@@ -222,7 +224,9 @@ const answerRuns = (s: SyncState) =>
           const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
           const fresh = [...events, ...received].filter(
             m =>
-              (m.run !== undefined ? m.run === run.id : m.issue !== undefined && isRunOn(run, m.issue)) &&
+              (m.run !== undefined
+                ? m.run === run.id
+                : m.issue !== undefined && isSameSubject(run, { subject: makeSubject(s.tracker, m.issue) })) &&
               queued.some(q => q.id === m.id) &&
               !used.has(m) &&
               (isParked(run)
@@ -305,7 +309,7 @@ const wakeParentRuns = ({ graph, runs, touched, all, record }: SyncState) =>
 
 const startSyncRun = (s: SyncState, w: Workflow, issue: number, at: string, m?: VerbCall, restart?: string) =>
   Effect.gen(function* () {
-    const { step, ...kept } = findResumedStart(s.all.map(s.current), w, issue, restart);
+    const { step, ...kept } = findResumedStart(s.all.map(s.current), w, makeSubject(s.tracker, issue), restart);
     const seed = { ...kept, ...(m && { replyTo: s.findReplyThreads([m]) }), started: at };
     const call = m && s.calls.includes(m) && { call: m };
     const p = { workflow: w.name, issue, ...(step && { step }) };
@@ -321,18 +325,18 @@ const startTriggeredRuns = (s: SyncState) =>
     for (const m of events) {
       const prior = m.run && runs.find(run => run.id === m.run);
       const saved = prior ? yield* readRunGraph(graph, prior) : graph;
-      const target = pickVerbTarget(saved, runs, m, router);
+      const issue = m.issue ?? 0;
+      const isOn = (r: Pick<Run, 'subject'>) => isSameSubject(r, { subject: makeSubject(s.tracker, issue) });
+      const target = pickVerbTarget(saved, runs.filter(isOn), m, router);
       if ('why' in target) continue;
       if (['stop', 'cancel', 'resume'].includes(target.verb) || (target.verb === 'answer' && target.run)) continue;
       const restart = target.verb === 'restart' ? (target.input.step ?? '') : undefined;
       const w = target.workflow ?? s.triggered[0];
-      const issue = m.issue ?? 0;
       if (!w || (s.used.has(m) && restart === undefined) || !m.source.trusted) continue;
       const old =
-        restart === undefined &&
-        runs.some(r => isRunOn(r, issue) && isDeliveredTo(graph, r.workflow) && m.at <= r.started);
+        restart === undefined && runs.some(r => isOn(r) && isDeliveredTo(graph, r.workflow) && m.at <= r.started);
       const held = busy.some(
-        r => isRunOn(r, issue) && (restart === undefined ? isDeliveredTo(graph, r.workflow) : r.workflow === w.name)
+        r => isOn(r) && (restart === undefined ? isDeliveredTo(graph, r.workflow) : r.workflow === w.name)
       );
       if (held || old) continue;
       const run = yield* startSyncRun({ ...s, graph: saved }, w, issue, m.at, m, restart);
@@ -345,7 +349,7 @@ const startUnmarkedRun = (s: SyncState) =>
   Effect.gen(function* () {
     const { graph, only } = s;
     if (only === undefined || s.marked || s.runs.some(r => !isRunDone(r))) return;
-    if (s.touched.some(r => isRunOn(r, only))) return;
+    if (s.touched.some(r => isSameSubject(r, { subject: makeSubject(s.tracker, only) }))) return;
     const { events } = yield* readSubject(only);
     const { workflow } = yield* runSubjectRequest(PickStart, only, {
       events,

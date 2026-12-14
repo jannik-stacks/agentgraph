@@ -11,7 +11,7 @@ import { engine, type PluginRequest, Refused } from './requests.ts';
 import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
 import { findRouter, queueVerbCall, readRunSpend, runCallWaiters, writeReceivedEvents } from './run/events.ts';
 import { getServed, type ServedInstance } from './run/served.ts';
-import { type Instruction, isRunOn, isSameSubject, type VerbCall } from './event.ts';
+import { type Instruction, isRunOn, isSameSubject, makeSubject, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
@@ -45,7 +45,12 @@ export const makeInstanceHost = (
   const fail = (e: unknown) => ActionError.make({ message: e instanceof Error ? e.message : String(e) });
   const attempt = <A>(act: () => Promise<A>) => Effect.tryPromise({ try: act, catch: fail });
   const refuse = Effect.fail(ActionError.make({ message: 'this host serves no instance' }));
-  const listOn = (issue?: number) => Effect.map(store.list(), runs => runs.filter(r => isRunOn(r, issue)));
+  const listOn = (issue?: number) =>
+    Effect.zipWith(
+      store.list(),
+      issue === undefined ? Effect.undefined : provided(Effect.map(Subjects, s => makeSubject(s.tracker, issue))),
+      (runs, subject) => runs.filter(r => isRunOn(r, subject))
+    );
   const actions = Actions.of({
     output: input => readRunOutput(data, input),
     runs: () => refuse,

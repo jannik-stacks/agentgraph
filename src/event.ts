@@ -12,8 +12,8 @@ export const isSameSubject = ({ subject: a }: { subject: Subject }, { subject: b
   a.plugin === b.plugin && a.id === b.id;
 export const makeSubject = ({ plugin }: Pick<Subject, 'plugin'>, n: number): Subject => ({ plugin, id: String(n) });
 export const readIssueNumber = (subject: Subject) => Number(subject.id);
-export const isRunOn = (run: { subject?: Subject }, n?: number) =>
-  n === undefined || (run.subject !== undefined && readIssueNumber(run.subject) === n);
+export const isRunOn = (run: { subject?: Subject }, subject?: Subject) =>
+  subject === undefined || (run.subject !== undefined && isSameSubject({ subject: run.subject }, { subject }));
 
 export const Move = Schema.Literals(['answer', 'back', 'pass', 'stop', 'none']);
 export type Move = typeof Move.Type;

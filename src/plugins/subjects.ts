@@ -361,7 +361,7 @@ export const makeSubjectHandlers = (given: TrackerHandlers) => {
   const handlers = {
     ...given,
     base: (payload: Rpc.Payload<typeof ReadBase>, host: SubjectHost) =>
-      pickCheckout(payload, host.subject.id, {
+      pickCheckout(payload, host.subject, {
         find: branch =>
           find
             ? find({ branch }, host)

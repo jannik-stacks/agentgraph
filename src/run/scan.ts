@@ -2,7 +2,7 @@ import { runStoredRestart } from './restart.ts';
 import { findUntakenCalls } from '../verbs.ts';
 import { Cache, Effect, Semaphore, Stream } from 'effect';
 import { makeOpenListing, Subjects, type TrackerError } from '../subjects.ts';
-import { makeSubject, readIssueNumber } from '../event.ts';
+import { makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
@@ -21,8 +21,10 @@ import { syncIssue, type DriveFork } from './sync.ts';
 const isBusy = (id: string) => (e: { _tag: string; busy?: boolean; message?: string }) =>
   e._tag === 'TrackerError' && e.busy === true && e.message === `run ${id} is busy`;
 
-export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) =>
-  gates.get(n) ?? gates.set(n, Semaphore.makeUnsafe(1)).get(n)!;
+export const getGate = (gates: Map<string, Semaphore.Semaphore>, subject: Subject) => {
+  const key = JSON.stringify([subject.plugin, subject.id]);
+  return gates.get(key) ?? gates.set(key, Semaphore.makeUnsafe(1)).get(key)!;
+};
 
 const readIssueScan = (graph: Graph, fork?: DriveFork) =>
   Effect.gen(function* () {
@@ -68,22 +70,23 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
-    return { all, listed, fetched, look };
+    return { all, listed, fetched, look, tracker: subjects.tracker };
   });
 
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
   fork?: DriveFork,
-  gates = new Map<number, Semaphore.Semaphore>()
+  gates = new Map<string, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, fetched, look } = yield* readIssueScan(graph, fork);
+    const { all, listed, fetched, look, tracker } = yield* readIssueScan(graph, fork);
     yield* startArchivedRuns(graph, all);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks || r.pendingCalls || r.checkRequest);
     const open = listed.filter(t => !t.pull);
     const held = runs.map(r => readIssueNumber(r.subject));
     const issues = [...new Set([...held, ...open.map(t => t.number)])];
-    const changed = (yield* Effect.forEach(issues, n => getGate(gates, n).withPermits(1)(look(n)), {
+    const gate = (n: number) => getGate(gates, makeSubject(tracker, n)).withPermits(1);
+    const changed = (yield* Effect.forEach(issues, n => gate(n)(look(n)), {
       concurrency: graph.limits.parallel,
     })).flat();
     yield* Effect.flatMap(Effect.zip(Sandbox, readDataDir), ([s, data]) =>

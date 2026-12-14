@@ -1,10 +1,18 @@
 import { Effect, Schema, Struct } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { isRunOn, PositiveInt } from '../event.ts';
+import { isSameSubject, makeSubject, PositiveInt } from '../event.ts';
 import { Comment, type Event, findBranchPull, type Issue } from './events.ts';
 import type { PluginRequest } from '../requests.ts';
 import { fileStore, Store } from '../store.ts';
-import { makeTrackerError, onBranch, readSubject, runSubjectRequest, SubjectClose, TrackerError } from '../subjects.ts';
+import {
+  makeTrackerError,
+  onBranch,
+  readSubject,
+  runSubjectRequest,
+  SubjectClose,
+  Subjects,
+  TrackerError,
+} from '../subjects.ts';
 import type { Run } from '../record.ts';
 
 export const PullRead = Rpc.make('pull.read', {
@@ -68,7 +76,11 @@ export const findNewestBranch = (runs: readonly Run[]) =>
     .at(-1)?.checkout?.branch;
 
 export const findBranch = (data: string, issue: number) =>
-  Effect.map(readRuns(data), runs => findNewestBranch(runs.filter(r => isRunOn(r, issue))));
+  Effect.flatMap(Subjects, ({ tracker }) =>
+    Effect.map(readRuns(data), runs =>
+      findNewestBranch(runs.filter(r => isSameSubject(r, { subject: makeSubject(tracker, issue) })))
+    )
+  );
 
 export const findBranchSubject = (data: string, branch: string) =>
   Effect.map(readRuns(data), runs => runs.find(r => r.checkout?.branch === branch)?.subject);

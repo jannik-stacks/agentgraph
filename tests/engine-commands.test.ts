@@ -9,10 +9,11 @@ import { makeProcessArgs } from '../src/serve.ts';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { queueVerbCall, readCallOutcome, writeHandled } from '../src/run/events.ts';
-import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
+import { getGate, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
 import { engine } from '../src/requests.ts';
-import type { Subject, VerbCall } from '../src/event.ts';
+import { makeSubject, type Subject, type VerbCall } from '../src/event.ts';
+import { findBranch } from '../src/plugins/pulls.ts';
 import { Store } from '../src/store.ts';
 import { makeOutcomeLine } from '../src/trace.ts';
 import { begin } from '../src/workflow.ts';
@@ -520,7 +521,8 @@ describe('engine commands', () => {
   it('waits for the issue gate before a command starts a run', async () => {
     const where = world();
     const { run } = services(where, []);
-    const gate = Semaphore.makeUnsafe(1);
+    const gates = new Map<string, Semaphore.Semaphore>();
+    const gate = getGate(gates, makeIssueSubject(7));
     await Effect.runPromise(Semaphore.take(gate, 1));
     const source = { origin: 'cli', actor: 'commander', trusted: true } as const;
     const call = {
@@ -532,12 +534,42 @@ describe('engine commands', () => {
       at: new Date().toISOString(),
       source,
     };
-    const started = run(runInstruction(small, call, true, new Map([[7, gate]])));
+    const started = run(runInstruction(small, call, true, gates));
     await new Promise(done => setTimeout(done, 300));
     const before = await run(Effect.flatMap(Store, s => s.list()));
     await Effect.runPromise(Semaphore.release(gate, 1));
     await started;
     expect([before.length, (await run(Effect.flatMap(Store, s => s.list()))).length]).toEqual([0, 1]);
+  });
+
+  it('keeps gates and lookups apart for two plugins with the same item id', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    const github = makeSubject({ plugin: 'github' }, 7);
+    const gates = new Map<string, Semaphore.Semaphore>();
+    await Effect.runPromise(Semaphore.take(getGate(gates, github), 1));
+    await run(
+      Effect.flatMap(Store, s =>
+        s.put({
+          ...begin(small.workflows.issue!, { id: 'github-7', subject: github, started: '2026-10-16T00:00:01.000Z' }),
+          definition: small.definition!,
+          status: 'done',
+          checkout: { branch: 'agentgraph/github-7', base: 'main' },
+        })
+      )
+    );
+    const call = {
+      verb: 'start',
+      workflow: 'issue',
+      issue: 7,
+      input: {},
+      id: 'c',
+      at: new Date().toISOString(),
+      source: { origin: 'cli', actor: 'commander', trusted: true },
+    };
+    const started = await run(runInstruction(small, call, true, gates).pipe(Effect.timeout('5 seconds')));
+    const branch = await run(findBranch(where.data, 7));
+    expect([started.map(r => r.subject), branch]).toEqual([[makeIssueSubject(7)], undefined]);
   });
 
   it('drives a parent on another issue once a command ends the child it waits on', async () => {

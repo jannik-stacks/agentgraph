@@ -1,5 +1,5 @@
 import { Result, Schema } from 'effect';
-import { type Move, type VerbCall, isRunOn } from './event.ts';
+import { type Move, type VerbCall } from './event.ts';
 import { type Event } from './plugins/events.ts';
 import { CommentId, OptionalText } from './proposal.ts';
 import type { CommandSettings } from './schemas.ts';
@@ -126,7 +126,7 @@ export function pickVerbTarget(
   if (to && picked && to.workflow !== picked.name)
     return { why: `the call names ${picked.name}, but the run it goes to is ${to.workflow}.` };
   const worked = runs
-    .filter(r => isRunOn(r, call.issue ?? 0) && r.started < call.at && graph.workflows[r.workflow])
+    .filter(r => r.started < call.at && graph.workflows[r.workflow])
     .toSorted((a, b) => a.started.localeCompare(b.started));
   const work = worked.filter(r => r.workflow !== router || r.workflow === picked?.name);
   const pool = work.length ? work : worked;
