@@ -24,6 +24,7 @@ export type ServedGraph = {
   verbs: string[];
   graph?: Graph;
   host?: ReturnType<typeof EngineModule.makeInstanceHost>;
+  close?: () => Promise<unknown>;
   problems: Problem[];
 };
 
@@ -68,6 +69,7 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
   const { makeTrackerSetup, readConfiguredPlugins } = await readModule<typeof ServicesModule>('src/services.ts');
   const files = [join(root, name, 'instance.yaml')];
   let data: string | undefined;
+  let close: ServedGraph['close'];
   try {
     const instance = readInstance(root, name);
     if (!instance) throw new Error(`there is no instance ${name} under ${root}`);
@@ -76,6 +78,7 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     const scope = await readInstanceEnv(instance, readChoice());
     const current = scope.settings;
     const setup = await makeTrackerSetup(current);
+    close = setup.close;
     if (setup.mirror && !existsSync(setup.mirror))
       throw new Error(
         `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
@@ -87,8 +90,21 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     const host = await makeServedHost(instance.data, loaded.graph, { layer: setup.layer(trust, instance.owner) });
     const { config } = current;
     const verbs = Object.keys((await readConfiguredPlugins(config)).verbs);
-    return { name, title: name, dir, data: instance.data, config, files, local: !!setup.local, verbs, host, ...loaded };
+    return {
+      name,
+      title: name,
+      dir,
+      data: instance.data,
+      config,
+      files,
+      local: !!setup.local,
+      verbs,
+      host,
+      close,
+      ...loaded,
+    };
   } catch (e) {
+    await close?.();
     const problems = [{ path: 'instance.yaml', message: (e as Error).message }];
     return {
       name,
@@ -163,13 +179,28 @@ export const servedIds = ['virtual:fixtures', 'virtual:served'];
 
 export const makeServedGraphs = () => {
   let served: Promise<ServedGraph[]> | undefined;
+  const replaced: Promise<ServedGraph[]>[] = [];
+  const retire = (old: Promise<ServedGraph[]>) =>
+    old
+      .then(graphs => Promise.all(graphs.flatMap(one => [one.graph?.registry.close(), one.close?.()])))
+      .catch(() => {});
   return {
-    read: () =>
-      (served ??= readServedGraphs().catch((e: unknown) => {
-        served = undefined;
-        throw e;
-      })),
+    read: () => {
+      if (served) return served;
+      const reading: Promise<ServedGraph[]> = readServedGraphs().then(
+        async graphs => {
+          await Promise.all(replaced.splice(0).map(retire));
+          return graphs;
+        },
+        (e: unknown) => {
+          if (served === reading) served = undefined;
+          throw e;
+        }
+      );
+      return (served = reading);
+    },
     forget: () => {
+      if (served) replaced.push(served);
       served = undefined;
     },
   };

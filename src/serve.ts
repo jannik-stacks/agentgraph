@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, rmSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, request as sendRequest } from 'node:http';
 import { registerHooks } from 'node:module';
 import { dirname, extname, join } from 'node:path';
@@ -224,7 +224,11 @@ export const makeWireClient = async (path: string, secret: string, requests: Wir
   );
   const scope = Scope.makeUnsafe();
   const client = await Effect.runPromise(
-    RpcClient.make(makeWireGroup(requests)).pipe(Scope.provide(scope), Effect.provide(protocol))
+    RpcClient.make(makeWireGroup(requests)).pipe(
+      Scope.provide(scope),
+      Effect.provide(protocol),
+      Effect.onError(() => Scope.close(scope, Exit.void))
+    )
   );
   return {
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
@@ -251,7 +255,6 @@ export const makeWireClient = async (path: string, secret: string, requests: Wir
 };
 
 const serveFile = fileURLToPath(new URL('./plugins/host' + extname(import.meta.filename), import.meta.url));
-const groups = new Map<string, Promise<ReturnType<typeof makeServedPlugin>[]>>();
 const running = new Map<string, () => Promise<void>>();
 process.on('beforeExit', () => void Promise.all([...running.values()].map(close => close())));
 process.on('exit', () => running.forEach((_, sockets) => rmSync(sockets, { recursive: true, force: true })));
@@ -306,50 +309,54 @@ const openGroup = async (
   spec: GroupSpec,
   launch: (launch: GroupLaunch) => string[],
   openHost: (plugin: string) => RequestHost,
-  evict: () => void,
+  signal: AbortSignal,
   known?: readonly (typeof PluginDescription.Type)[]
 ) => {
   const container = spec.container === true ? {} : (spec.container ?? {});
-  const sockets = join(spec.data, 'sockets', randomUUID().slice(0, 8));
   const files = spec.plugins.map(plugin => join(spec.data, 'plugins', plugin.name));
-  await Promise.all([sockets, ...files].map(path => mkdir(path, { recursive: true })));
-  const secret = randomBytes(32).toString('hex');
-  const modules = spec.plugins.map(plugin => plugin.module);
-  const [command, ...args] = launch({ modules, serve: serveFile, files, sockets, container });
-  const child = spawn(command!, args, {
-    cwd: readWorkdir(files),
-    env: {
-      PATH: process.env.PATH ?? '',
-      ...Dict.fromEntries(
-        (container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))
-      ),
-      AGENTGRAPH_PLUGIN_SECRET: secret,
-      AGENTGRAPH_PLUGIN_SOCKETS: sockets,
-    },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  child.stdin.write(
-    `${JSON.stringify(spec.plugins.map((plugin, i) => ({ files: files[i], settings: plugin.settings ?? {} })))}\n`
-  );
-  const exited = once(child, 'close').catch((error: Error) => [error.message]);
-  let tail = '';
-  createInterface({ input: child.stderr }).on('line', line => {
-    tail = `${tail}${line}\n`.slice(-4096);
-    console.error(`[${spec.name}] ${line}`);
-  });
-  const close = async () => {
-    running.delete(sockets);
-    evict();
-    child.ref();
-    child.stdin.end();
-    setTimeout(() => child.kill('SIGKILL'), spec.stopMs).unref();
-    await exited;
-    await rm(sockets, { recursive: true, force: true });
-  };
+  const root = join(spec.data, 'sockets');
+  await Promise.all([root, ...files].map(path => mkdir(path, { recursive: true })));
+  const sockets = await mkdtemp(`${root}/`);
+  const resources = new AsyncDisposableStack();
+  resources.defer(() => rm(sockets, { recursive: true, force: true }));
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= resources.disposeAsync().finally(() => running.delete(sockets)));
   running.set(sockets, close);
   try {
+    signal.throwIfAborted();
+    const secret = randomBytes(32).toString('hex');
+    const modules = spec.plugins.map(plugin => plugin.module);
+    const [command, ...args] = launch({ modules, serve: serveFile, files, sockets, container });
+    const child = spawn(command!, args, {
+      cwd: readWorkdir(files),
+      env: {
+        PATH: process.env.PATH ?? '',
+        ...Dict.fromEntries(
+          (container.environment ?? []).flatMap(name => (process.env[name] ? [[name, process.env[name]]] : []))
+        ),
+        AGENTGRAPH_PLUGIN_SECRET: secret,
+        AGENTGRAPH_PLUGIN_SOCKETS: sockets,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const exited = once(child, 'close').catch((error: Error) => [error.message]);
+    resources.defer(async () => {
+      child.ref();
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill('SIGKILL'), spec.stopMs).unref();
+      await exited;
+      clearTimeout(timer);
+    });
+    child.stdin.write(
+      `${JSON.stringify(spec.plugins.map((plugin, i) => ({ files: files[i], settings: plugin.settings ?? {} })))}\n`
+    );
+    let tail = '';
+    createInterface({ input: child.stderr }).on('line', line => {
+      tail = `${tail}${line}\n`.slice(-4096);
+      console.error(`[${spec.name}] ${line}`);
+    });
     const [line] = await Promise.race([
-      once(createInterface({ input: child.stdout }), 'line'),
+      once(createInterface({ input: child.stdout }), 'line', { signal }),
       exited.then(([code]) => {
         throw new Error(`plugin group ${spec.name} exited ${code}: ${tail.trimEnd()}`);
       }),
@@ -367,6 +374,7 @@ const openGroup = async (
       Dict.collect(handles, (tag, handle) => [`${name}/${tag}`, handle] as const)
     );
     const plugin = await makeWireClient(join(sockets, 'plugin.sock'), secret, Dict.fromEntries(handles));
+    resources.defer(plugin.close);
     const calls = new Map<string, RequestHost>();
     const transfers = new Map<string, Map<string, { received: () => Promise<void>; discard: () => void }>>();
     const run = async (payload: unknown, headers: Readonly<Record<string, string>>, signal: AbortSignal) => {
@@ -419,11 +427,19 @@ const openGroup = async (
       'file.read': { run: read },
       'file.received': { run: received },
     });
+    resources.defer(() => called.dispose());
     const server = await startSocket(join(sockets, 'engine.sock'), secret, request => called.handler(request));
+    resources.defer(() => {
+      server.closeAllConnections();
+      return server[Symbol.asyncDispose]();
+    });
     for (const handle of [child, child.stdin, child.stdout, child.stderr]) (handle as { unref(): void }).unref();
-    const crashed = exited.then(() => running.has(sockets));
-    void exited.then(() => (server.close(), close()));
-    return { descriptions, calls, transfers, call: plugin.call, crashed };
+    const crashed = exited.then(async () => {
+      const unexpected = !closing && !signal.aborted;
+      await close();
+      return unexpected;
+    });
+    return { descriptions, calls, transfers, call: plugin.call, crashed, close };
   } catch (error) {
     await close();
     throw error;
@@ -475,23 +491,47 @@ const makeServedPlugin = (
   };
 };
 
-export const startGroup = (
-  spec: GroupSpec,
-  launch: (launch: GroupLaunch) => string[],
-  openHost: (plugin: string) => RequestHost
-) => {
-  const key = JSON.stringify([spec, launch.name]);
-  const known = groups.get(key);
-  if (known) return known;
-  let open: Promise<ServedGroup> | undefined;
-  let first: ServedGroup['descriptions'] | undefined;
-  const connect = () => {
-    if (open) return open;
-    const opening = openGroup(spec, launch, openHost, () => void (open === opening && (open = undefined)), first);
-    opening.catch(() => groups.get(key) === started && groups.delete(key));
-    return (open = opening);
+export const makeGroups = (opening?: AbortSignal) => {
+  const groups = new Map<GroupSpec, Promise<ReturnType<typeof makeServedPlugin>[]>>();
+  const resources = new AsyncDisposableStack();
+  const controller = new AbortController();
+  let closing: Promise<void> | undefined;
+  const startGroup = (
+    spec: GroupSpec,
+    launch: (launch: GroupLaunch) => string[],
+    openHost: (plugin: string) => RequestHost
+  ) => {
+    controller.signal.throwIfAborted();
+    const known = groups.get(spec);
+    if (known) return known;
+    let open: Promise<ServedGroup> | undefined;
+    let first: ServedGroup['descriptions'] | undefined;
+    const connect = async () => {
+      controller.signal.throwIfAborted();
+      if (open) return open;
+      const signal = !first && opening ? AbortSignal.any([controller.signal, opening]) : controller.signal;
+      const evict = () => {
+        open = undefined;
+      };
+      open = openGroup(spec, launch, openHost, signal, first);
+      void open.then(group => group.crashed.then(evict, evict), evict);
+      return open;
+    };
+    resources.defer(() =>
+      open?.then(
+        group => group.close(),
+        () => {}
+      )
+    );
+    const started = connect().then(group => (first = group.descriptions).map(d => makeServedPlugin(d, connect)));
+    groups.set(spec, started);
+    return started;
   };
-  const started = connect().then(group => (first = group.descriptions).map(d => makeServedPlugin(d, connect)));
-  groups.set(key, started);
-  return started;
+  return {
+    startGroup,
+    close: () => {
+      controller.abort();
+      return (closing ??= resources.disposeAsync());
+    },
+  };
 };

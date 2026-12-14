@@ -172,6 +172,7 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     limits: { minutes: 1, parallel: 2, sessions: 2 },
     keys: [],
     registry: {
+      close: shared.close,
       implicitWorkspace: shared.implicitWorkspace,
       handlers: shared.handlers,
       contexts: shared.contexts,

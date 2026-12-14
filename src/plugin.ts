@@ -15,7 +15,7 @@ import { isRecord, ownerPattern } from './meta.ts';
 import { PluginFile, makeHandler } from './define.ts';
 import type { PluginContext, PluginFiles, RunnerHost, CliVerb } from './define.ts';
 import { makeDispatch, makeHandlers } from './dispatch.ts';
-import { ContainerSettings, makeDockerArgs, makeProcessArgs, startGroup } from './serve.ts';
+import { ContainerSettings, makeDockerArgs, makeProcessArgs, makeGroups } from './serve.ts';
 import {
   CallTool,
   type Handle,
@@ -123,15 +123,23 @@ export const readPlugins = async (
     dir = process.cwd(),
     launch = makeDockerArgs,
     stopMs = 3000,
+    signal,
     data = Effect.runSync(Effect.orDie(readDataDir)),
   }: Partial<{
     picks: Readonly<Record<string, string>>;
     dir: string;
-    launch: Parameters<typeof startGroup>[1];
+    signal: AbortSignal;
+    launch: Parameters<ReturnType<typeof makeGroups>['startGroup']>[1];
     stopMs: number;
     data: string;
   }> = {}
 ) => {
+  signal?.throwIfAborted();
+  const { startGroup, close } = makeGroups(signal);
+  await using rollback = new AsyncDisposableStack();
+  rollback.defer(close);
+  const stop = () => void close();
+  signal?.addEventListener('abort', stop, { once: true });
   if (Object.hasOwn(selected, ReplayCommand._tag) && selected[ReplayCommand._tag] !== selected[RunCommand._tag])
     throw new Error('command.replay must use the command.run runner');
   const picks = selected[RunCommand._tag]
@@ -325,7 +333,8 @@ export const readPlugins = async (
   const twice = shown.find((tool, i) => shown.indexOf(tool) !== i);
   if (twice) throw new Error(`plugins: two tools show as ${twice}`);
   const table = makeHandlers(handling);
-  return {
+  const registry = {
+    close,
     ...table,
     implicitWorkspace:
       !!automatic &&
@@ -345,4 +354,8 @@ export const readPlugins = async (
     openRequests,
     env,
   };
+  signal?.removeEventListener('abort', stop);
+  signal?.throwIfAborted();
+  rollback.move();
+  return registry;
 };

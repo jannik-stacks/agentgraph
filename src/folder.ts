@@ -2,7 +2,7 @@ import { getSha } from './hash.ts';
 import { readOrUndefined } from './read.ts';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
-import { Data, Effect, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Data, Effect, Exit, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { parse } from 'yaml';
 import { readPlugins } from './plugin.ts';
 import { compileKeys, type EngineKeys, type GraphKeys, splitKeys, splitWorkflowKeys } from './keys.ts';
@@ -324,14 +324,19 @@ export const loadGraph = (
     const registry =
       registered ??
       (settings
-        ? yield* Effect.tryPromise({
-            try: () =>
-              readPlugins(plugins, settings.plugins ?? {}, {
-                dir,
-                ...(data && { data }),
-              }),
-            catch: error => ({ path: 'plugins', message: (error as Error).message }),
-          }).pipe(
+        ? yield* Effect.acquireRelease(
+            Effect.tryPromise({
+              try: signal =>
+                readPlugins(plugins, settings.plugins ?? {}, {
+                  dir,
+                  signal,
+                  ...(data && { data }),
+                }),
+              catch: error => ({ path: 'plugins', message: (error as Error).message }),
+            }),
+            (registry, exit) => (Exit.isFailure(exit) ? Effect.promise(registry.close) : Effect.void),
+            { interruptible: true }
+          ).pipe(
             Effect.match({
               onFailure: problem => void problems.push(problem),
               onSuccess: registry => registry,
@@ -445,7 +450,7 @@ export const loadGraph = (
       workflows,
       checks,
     };
-  });
+  }).pipe(Effect.scoped);
 
 export const makeRunGraph = (graph: Graph, run: Pick<Run, 'minutes'>): Graph =>
   run.minutes === undefined ? graph : { ...graph, limits: { ...graph.limits, minutes: run.minutes } };

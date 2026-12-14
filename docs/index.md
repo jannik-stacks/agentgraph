@@ -48,7 +48,7 @@ All plugins use `definePlugin`.
 | `runner` | Open sandbox workspaces in the engine process. |
 | `page.read`, `cli` | Supply Studio pages and CLI verbs in the engine process. |
 
-`definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Pages, CLI verbs and runner factories run in the engine process. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#readPlugins src/serve.ts#startGroup src/plugins/schedule.ts -->
+`definePlugin` plugins run in the engine process unless their `plugins` entry sets `group` or `container`. A group serves requests and hooks over a socket. Pages, CLI verbs and runner factories run in the engine process. See [plugin interfaces](plugins.md) and [planned changes](plugins.md#planned-changes). <!-- code: src/define.ts#definePlugin src/plugin.ts#readPlugins src/serve.ts#makeGroups src/plugins/schedule.ts -->
 
 The selected tracker handles `subject.read`. `command.run` handlers execute commands and stream their lines. `login.check` handlers decide who can use Studio. These are request handlers. The example config also adds a dashboard page. Bench and Results use readers and views in Studio. <!-- code: src/services.ts#makeTrackerSetup src/requests.ts#RunCommand src/requests.ts#CheckLogin src/plugins/index.ts studio/auth.ts#readStudioAuth examples/plugins/agentgraph.config.ts studio/plugins.ts#readStudioPages -->
 

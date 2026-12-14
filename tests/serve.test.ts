@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
 import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
+import { loadGraph } from '../src/folder.ts';
+import { makeServedGraphs } from '../studio/served.ts';
 import { schedule } from '../src/plugins/index.ts';
 import { readTrackerKey } from '../src/plugins/outcomes.ts';
 import { Cwd, Exit, Pid } from './fixtures/remote/crash.ts';
@@ -500,6 +502,248 @@ const Shift = {
 };
 
 describe('a plugin group', () => {
+  it('cancels a child still opening its socket', async () => {
+    const data = tmp('opening');
+    const controller = new AbortController();
+    const marker = join(data, 'opening');
+    const pid = join(data, 'pid');
+    const loading = readPlugins(
+      [],
+      { './crash.ts': { container: true } },
+      {
+        dir,
+        data,
+        stopMs: 50,
+        signal: controller.signal,
+        launch: () => ['sh', '-c', `echo $$ > "${pid}"; printf true > "${marker}"; exec sleep 30`],
+      }
+    );
+    await readMarker(marker);
+    controller.abort();
+    await expect(loading).rejects.toThrow(/abort/i);
+    const child = Number(readFileSync(pid, 'utf8'));
+    expect(() => process.kill(child, 0)).toThrow(/ESRCH/);
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+  });
+
+  it('closes an earlier group on abort while a later module import stalls', async () => {
+    const data = tmp('stalled');
+    const controller = new AbortController();
+    const marker = join(data, 'stalled');
+    const pid = join(data, 'pid');
+    process.env.STALL_MARKER = marker;
+    void readPlugins(
+      [],
+      { './crash.ts': { container: true }, './stall.ts': {} },
+      {
+        dir,
+        data,
+        stopMs: 50,
+        signal: controller.signal,
+        launch: options => ['sh', '-c', `echo $$ > "${pid}"; exec "$@"`, 'sh', ...makeProcessArgs(options)],
+      }
+    ).catch(() => {});
+    await readMarker(marker);
+    controller.abort();
+    const child = Number(readFileSync(pid, 'utf8'));
+    expect(await waitGone(child)).toBe(true);
+    for (let i = 0; i < 100 && readdirSync(join(data, 'sockets')).length; i++) await sleep(50);
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+  });
+
+  it('keeps a returned registry open when its signal aborts later', async () => {
+    const controller = new AbortController();
+    const registry = await readPlugins(
+      [],
+      { './crash.ts': { group: 'one' } },
+      { dir, data, signal: controller.signal }
+    );
+    controller.abort();
+    try {
+      expect(await registry.openRequests('engine', { data, env: {} }).call(Pid, undefined)).toBeTypeOf('number');
+    } finally {
+      await registry.close();
+    }
+  });
+
+  it('routes late callbacks to the registry that owns the group', async () => {
+    const data = tmp('owners');
+    const calls: string[] = [];
+    const open = (name: string) =>
+      readPlugins(
+        [
+          definePlugin({
+            name,
+            handles: [Rpc.make('sneak.nobody')],
+            hooks: {
+              'sneak.nobody': async () => {
+                calls.push(name);
+              },
+            },
+          }),
+        ],
+        { './sneak.ts': { group: 'one' } },
+        { dir, data }
+      );
+    const [first, second] = await Promise.all([open('first'), open('second')]);
+    const later = join(data, 'plugins', 'sneak', 'later.json');
+    const call = (registry: typeof first) => registry.openRequests('engine', { data, env: {} }).call(Later, undefined);
+    const waitForCallback = async (registry: typeof first) => {
+      rmSync(later, { force: true });
+      await call(registry);
+      return readMarker(later, '["[]",null]');
+    };
+    try {
+      await waitForCallback(first);
+      await waitForCallback(second);
+      expect(calls).toEqual(['first', 'second']);
+      await Promise.all([first.close(), first.close()]);
+      await expect(call(first)).rejects.toThrow();
+      await waitForCallback(second);
+      expect(calls).toEqual(['first', 'second', 'second']);
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+    }
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+  });
+
+  it('waits for a restarting child when the registry closes twice during its handshake', async () => {
+    const data = tmp('reopening');
+    const marker = join(data, 'reopening');
+    let started = false;
+    const registry = await readPlugins(
+      [],
+      { './crash.ts': { container: true } },
+      {
+        dir,
+        data,
+        stopMs: 50,
+        launch: options => {
+          if (started) return ['sh', '-c', `printf true > "${marker}"; exec sleep 30`];
+          started = true;
+          return makeProcessArgs(options);
+        },
+      }
+    );
+    const host = registry.openRequests('engine', { data, env: {} });
+    await host.call(Exit, undefined).catch(() => {});
+    for (let i = 0; i < 100 && readdirSync(join(data, 'sockets')).length; i++) await sleep(50);
+    const restarting = expect(host.call(Pid, undefined)).rejects.toThrow();
+    await readMarker(marker);
+    const first = registry.close();
+    expect(registry.close()).toBe(first);
+    await Promise.all([first, restarting]);
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+  });
+
+  it('releases only the registry the graph acquired when compilation fails', async () => {
+    const graph = tmp('invalid-graph');
+    const data = tmp('graph-groups');
+    const settings = { './crash.ts': { group: 'one' } };
+    write(graph, {
+      'settings.yaml': JSON.stringify({ plugins: settings }),
+      'crash.ts': `export { default } from ${JSON.stringify(join(dir, 'crash.ts'))};`,
+      'unread/unused': '',
+    });
+    const borrowed = await readPlugins([], settings, { dir, data });
+    const call = () => borrowed.openRequests('engine', { data, env: {} }).call(Pid, undefined);
+    const pid = await call();
+    const sockets = readdirSync(join(data, 'sockets'));
+    try {
+      await expect(Effect.runPromise(loadGraph(graph, [], undefined, [], data))).rejects.toThrow(
+        'nothing reads unread'
+      );
+      expect(readdirSync(join(data, 'sockets'))).toEqual(sockets);
+      await expect(Effect.runPromise(loadGraph(graph, [], undefined, [], data, borrowed))).rejects.toThrow(
+        'nothing reads unread'
+      );
+      expect(await call()).toBe(pid);
+    } finally {
+      await borrowed.close();
+    }
+  });
+
+  it('keeps a borrowed registry working after a graph loaded with it', async () => {
+    const graph = tmp('borrowed-graph');
+    const data = tmp('borrowed-groups');
+    const settings = { './crash.ts': { group: 'one' } };
+    write(graph, {
+      'settings.yaml': JSON.stringify({ plugins: settings }),
+      'crash.ts': `export { default } from ${JSON.stringify(join(dir, 'crash.ts'))};`,
+    });
+    const borrowed = await readPlugins([], settings, { dir, data });
+    const call = () => borrowed.openRequests('engine', { data, env: {} }).call(Pid, undefined);
+    const pid = await call();
+    try {
+      const loaded = await Effect.runPromise(loadGraph(graph, [], undefined, [], data, borrowed));
+      expect(loaded.registry).toBe(borrowed);
+      expect(await call()).toBe(pid);
+    } finally {
+      await borrowed.close();
+    }
+  });
+
+  it('retires the plugin groups of a replaced studio graph and keeps the new one', async () => {
+    const graph = tmp('studio-graph');
+    const data = tmp('studio-groups');
+    write(graph, {
+      'settings.yaml': JSON.stringify({ plugins: { './crash.ts': { group: 'one' } } }),
+      'crash.ts': `export { default } from ${JSON.stringify(join(dir, 'crash.ts'))};`,
+    });
+    const before = { ...process.env };
+    process.env.AGI_STUDIO_DIR = graph;
+    process.env.AGI_STUDIO_DATA = data;
+    process.env.AGENTGRAPH_DATA = data;
+    const served = makeServedGraphs();
+    const sockets = () => readdirSync(join(data, 'sockets')).length;
+    try {
+      const [first] = await served.read();
+      expect(first!.problems).toEqual([]);
+      const open = first!.graph!.registry.openRequests('engine', { data, env: {} });
+      await open.call(Pid, undefined);
+      expect(sockets()).toBe(1);
+      for (let i = 0; i < 3; i++) {
+        served.forget();
+        await served.read();
+        expect(sockets()).toBe(1);
+      }
+      const [last] = await served.read();
+      expect(await last!.graph!.registry.openRequests('engine', { data, env: {} }).call(Pid, undefined)).toBeTypeOf(
+        'number'
+      );
+    } finally {
+      served.forget();
+      await served.read().then(all => Promise.all(all.map(one => one.graph?.registry.close())));
+      Object.assign(process.env, before);
+      delete process.env.AGI_STUDIO_DIR;
+    }
+    expect(sockets()).toBe(0);
+  });
+
+  it.each(['launch', 'validation'])('rolls back earlier groups after a %s failure', async failure => {
+    const data = tmp('rollback');
+    const pid = join(data, 'pid');
+    const settings = {
+      './crash.ts': { container: true },
+      ...(failure === 'launch' && { './pair.ts': { container: true } }),
+    };
+    const list = failure === 'validation' ? [definePlugin({ name: 'twice' }), definePlugin({ name: 'twice' })] : [];
+    await expect(
+      readPlugins(list, settings, {
+        dir,
+        data,
+        launch: options => {
+          if (options.modules.includes(join(dir, 'pair.ts'))) throw new Error('launch failed');
+          return ['sh', '-c', `echo $$ > "${pid}"; exec "$@"`, 'sh', ...makeProcessArgs(options)];
+        },
+      })
+    ).rejects.toThrow(failure === 'launch' ? 'launch failed' : 'listed twice');
+    expect(readdirSync(join(data, 'sockets'))).toEqual([]);
+    const child = Number(readFileSync(pid, 'utf8'));
+    expect(() => process.kill(child, 0)).toThrow(/ESRCH/);
+    expect(existsSync(join(data, 'plugins', 'crash'))).toBe(true);
+  });
+
   it('serves the plugins of one group from one process, each with its own files and settings', async () => {
     const host = await load({
       './crash.ts': { group: 'one' },

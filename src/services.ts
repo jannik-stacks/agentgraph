@@ -244,6 +244,7 @@ export const makeTrackerSetup = async (
       ])
     ),
     tracker: plugin,
+    close: registry.close,
     ...(dir && { dir }),
   };
 };
