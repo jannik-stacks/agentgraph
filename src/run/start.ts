@@ -15,8 +15,7 @@ import {
   readIssueNumber,
   type Subject,
 } from '../event.ts';
-import { startRun, Store, StoreError, writeFileAtomic } from '../store.ts';
-import { LockHeldError } from '../owner.ts';
+import { isLockHeld, startRun, Store, StoreError, writeFileAtomic } from '../store.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
 import { findRouter, queueVerbCall, writeReceivedEvents } from './events.ts';
@@ -182,7 +181,7 @@ export const startRecordRun = (
       .lock(getSha(JSON.stringify(subject ?? [p.workflow, seed.startKey ?? 'fresh'])), subject ? 'issues' : 'starts')
       .pipe(
         Effect.retry({
-          while: e => e.cause instanceof LockHeldError,
+          while: isLockHeld,
           schedule: Schedule.spaced('20 millis'),
           times: 50,
         }),

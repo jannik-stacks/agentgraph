@@ -26,7 +26,7 @@ The first command in a repository creates an instance under `~/.agentgraph`. Kee
 
 ## Local runs
 
-`start --issue <n> --workflow <name>` and `answer` drive the issue until the run ends or waits. When a loop holds the checkout, the commands post the change for the loop. Ctrl-C interrupts a drive. The next sync resumes it. Use `show` for errors and trace paths. <!-- code: bin/run.ts#runOnInstance bin/run.ts#runIssueInForeground src/owner.ts#readLoopHolder -->
+`answer` drives the issue until the run ends or waits. `start --issue <n> --workflow <name>` and `resume` only queue the run, and say that `agi loop` runs it. When a loop holds the checkout, the commands post the change for the loop. Ctrl-C interrupts a drive. The next sync resumes it. Use `show` for errors and trace paths. <!-- code: bin/run.ts#runOnInstance bin/run.ts#runIssueInForeground src/owner.ts#readLoopHolder -->
 
 The initial base follows the checkout branch, then the remote default for a detached HEAD, then `main`. Use `--base` for one command. When the two bases diverge, the CLI prints the commit to merge. <!-- code: src/instance.ts#ensureBase bin/run.ts -->
 

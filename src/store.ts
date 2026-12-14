@@ -106,6 +106,8 @@ export const startTraceWatch = (runDir: string, listener: () => Effect.Effect<vo
 };
 const notifyTrace = (runDir: string) => Effect.forEach(traceListeners.get(runDir)?.values() ?? [], read => read());
 
+export const isLockHeld = (e: StoreError) => e.cause instanceof LockHeldError;
+
 export const readLockedRun = (id: string) =>
   Effect.gen(function* () {
     const store = yield* Store;
@@ -295,9 +297,7 @@ export const fileStore = (dir: string, logs: (typeof checkLogs)[number] = 'all')
           io(path, () => mkdir(dirname(path), { recursive: true }).then(() => createLock(path))),
           release => Effect.promise(release)
         )
-      ).pipe(
-        Effect.tapError(e => (e.cause instanceof LockHeldError ? Effect.void : Effect.logError(`lock ${path}`, e)))
-      );
+      ).pipe(Effect.tapError(e => (isLockHeld(e) ? Effect.void : Effect.logError(`lock ${path}`, e))));
     },
     log,
     readLog: hash =>
@@ -335,12 +335,7 @@ export const startRun = <A extends RunRecord, E = never, R = never>(
 ) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const locked = yield* store.lock(run.id).pipe(
-      Effect.catchIf(
-        e => e.cause instanceof LockHeldError,
-        () => Effect.succeed(false)
-      )
-    );
+    const locked = yield* store.lock(run.id).pipe(Effect.catchIf(isLockHeld, () => Effect.succeed(false)));
     if (locked === false) return;
     const old = yield* store.getRecord(run.id);
     if (old && !(resume && old.pendingStart)) return;

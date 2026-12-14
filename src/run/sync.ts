@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect';
+import { Effect, Schedule, Stream } from 'effect';
 import {
   findSubjects,
   makeOpenListing,
@@ -11,7 +11,7 @@ import {
 import { type VerbCall, isRunOn, isSameSubject, formatEventKey, makeSubject } from '../event.ts';
 import { findBranchPull } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store, readLockedRun, type StoreError } from '../store.ts';
+import { Store, isLockHeld, readLockedRun, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import {
   findRunPull,
@@ -443,6 +443,7 @@ export const syncIssue = (
         Effect.flatMap(readRunGraph(s.graph, r), saved =>
           runSteps(saved.workflows[r.workflow]!, r, saved, s.listing, catchUp)
         ).pipe(
+          Effect.retry({ while: e => !!s.fork && isLockHeld(e), schedule: Schedule.spaced('1 second') }),
           Effect.map(({ run, drove }) => (drove ? run : undefined)),
           Effect.catch(logged(r))
         )

@@ -601,6 +601,11 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     if (uncommitted) console.error(uncommitted);
     return graph;
   };
+  const printQueued = (runs: readonly RunRecord[]) => {
+    printRuns(runs);
+    if (runs.some(r => r.status === 'running'))
+      console.log(readLoopHolder(i.checkout) ? 'queued; the loop runs it' : 'queued; `agi loop` runs it');
+  };
   const plugin = verbs[verb];
   if (plugin)
     return plugin.run(
@@ -620,7 +625,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
       await synced();
       return openStudio(i);
     case 'start':
-      return printRuns(await act(client => client.instruct(instruction!)));
+      return printQueued(await act(client => client.instruct(instruction!)));
     case 'show': {
       const { issues, runs, notes } = await act(client => client.show(rest[0] ? { issue: numbered() } : {}));
       if (rest[0]) {
@@ -658,7 +663,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'unarchive': {
       if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
       const runs = await act(client => client.instruct(instruction!)).finally(() => lock?.release());
-      if (!queue || !runs.length) return printRuns(runs);
+      if (!queue || !runs.length) return verb === 'resume' ? printQueued(runs) : printRuns(runs);
       const ids = runs.map(r => r.id).join(', ');
       console.log(
         verb === 'resume'
