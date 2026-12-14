@@ -9,7 +9,7 @@ import { readRequestUser } from './auth.ts';
 import { makeServedGraphs, readModule, readQuery, servedIds, writeJson } from './served.ts';
 import { type Fixture, makeScenarios, runScenario } from './src/graph/scenarios.ts';
 import { findTraceLinks, makeRunSummary, mergeLines, pickListedRun } from './src/runs/trace.ts';
-import { findLinkedRun } from './src/runs/locate.ts';
+import { findLinkedRun } from '../src/plugins/github/locate.ts';
 import type * as ResultsModule from '../bin/results.ts';
 import type * as ActionsModule from '../src/actions.ts';
 import type { RunLineCount } from '../src/actions.ts';

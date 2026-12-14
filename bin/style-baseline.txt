@@ -47,7 +47,7 @@ verb-first bin/resume.ts down
 verb-first bin/resume.ts onStop
 verb-first bin/resume.ts probeUrl
 verb-first bin/resume.ts release
-verb-first bin/setup-app.ts setupApp
+verb-first src/plugins/github/setup-app.ts setupApp
 verb-first bin/tune.ts cheaper
 verb-first bin/tune.ts checkpoint
 verb-first bin/tune.ts decide

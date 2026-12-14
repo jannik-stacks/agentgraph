@@ -4,7 +4,7 @@
 #   e2e.sh <data-dir> [graph]     graph defaults to examples/sandbox
 #
 # Needs the local stack up (README), .keys.env from keys.sh, and AGENTGRAPH_APP_ENV naming
-# the App env file that bin/setup-app.ts wrote. Nothing runs here.
+# the App env file that src/plugins/github/setup-app.ts wrote. Nothing runs here.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 agentgraph="$(cd "$here/../.." && pwd -P)"

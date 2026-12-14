@@ -67,7 +67,7 @@ case $deployed in
       printf 'AGENTGRAPH_APP_ENV (path to app.env, empty to create the App now): ' >&2
       read -r AGENTGRAPH_APP_ENV
     fi
-    [ -n "$AGENTGRAPH_APP_ENV" ] || AGENTGRAPH_APP_ENV=$(node ../../../bin/setup-app.ts)
+    [ -n "$AGENTGRAPH_APP_ENV" ] || AGENTGRAPH_APP_ENV=$(node ../../../src/plugins/github/setup-app.ts)
     AGENTGRAPH_APP_ENV=$(absolute "$AGENTGRAPH_APP_ENV")
     . "$AGENTGRAPH_APP_ENV"
     export AGENTGRAPH_APP_ID

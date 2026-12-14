@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { fileStore, Store } from '../src/store.ts';
-import { findLinkedRun } from '../studio/src/runs/locate.ts';
+import { findLinkedRun } from '../src/plugins/github/locate.ts';
 import { makeRun, tmp } from './kit.ts';
 import { type Trace } from '../src/record.ts';
 
