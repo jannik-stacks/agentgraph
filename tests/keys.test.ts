@@ -78,6 +78,14 @@ describe('plugin keys', () => {
     );
   });
 
+  it.each([
+    ['a top-level agent key', '---\non: issues\nagent: a\nsteps:\n  x: { agent: a }\n---\n', 'agent'],
+    ['an unknown step key', '---\non: issues\nsteps:\n  x: { agent: a, reads: [y] }\n---\n', 'steps.x.reads'],
+  ])('names the file and the key for %s', async (_, text, key) => {
+    const found = await load({ ...agent, 'workflows/w.md': text });
+    expect(found).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^workflows/w\\.md: ${key}: `))]));
+  });
+
   it('lets a plugin claim a key on an agent and a check', async () => {
     const sizer = definePlugin({
       name: 'sizer',
