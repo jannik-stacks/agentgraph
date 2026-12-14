@@ -1,5 +1,4 @@
 import { runStoredRestart } from './restart.ts';
-import { LockHeldError } from '../owner.ts';
 import { findUntakenCalls } from '../verbs.ts';
 import { Cache, Effect, Semaphore, Stream } from 'effect';
 import { makeOpenListing, Subjects, type TrackerError } from '../subjects.ts';
@@ -7,7 +6,7 @@ import { makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
 import { readDataDir } from '../plugin.ts';
-import { Store, StoreError } from '../store.ts';
+import { isLockHeld, Store, StoreError } from '../store.ts';
 import { startArchivedRuns } from './archive.ts';
 import { isRunDone, readBranchTemplates } from '../workflow.ts';
 import { type Services } from './execute.ts';
@@ -121,10 +120,7 @@ export const scanStoredRuns = (graph: Graph) =>
       const workflow = saved.workflows[run.workflow];
       if (!workflow) return yield* new StoreError({ path: run.id, cause: new Error(`no workflow ${run.workflow}`) });
       const result = yield* runSteps(workflow, run, saved).pipe(
-        Effect.catchIf(
-          e => e.cause instanceof LockHeldError,
-          () => Effect.succeed(undefined)
-        )
+        Effect.catchIf(isLockHeld, () => Effect.succeed(undefined))
       );
       if (result?.drove) changed.push(result.run);
     }

@@ -5,8 +5,7 @@ import { Effect, Option, Schedule, type Semaphore, Stream } from 'effect';
 import { makeOpenListing, runSubjectEffect, Subjects, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
 import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
-import { readLockedRun, Store, type StoreError } from '../store.ts';
-import { LockHeldError } from '../owner.ts';
+import { isLockHeld, readLockedRun, Store, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
 import { findCalls, findUntakenCalls, archiveVerbs, findCommandRefusal, isVerb, verbTable } from '../verbs.ts';
@@ -57,7 +56,7 @@ const readUnlockedRun = (id: string) =>
     s
       .lock(id)
       .pipe(
-        Effect.retry({ while: e => e.cause instanceof LockHeldError, schedule: Schedule.spaced('50 millis') }),
+        Effect.retry({ while: isLockHeld, schedule: Schedule.spaced('50 millis') }),
         Effect.andThen(s.get(id)),
         Effect.scoped
       )
@@ -295,10 +294,7 @@ const runSubjectInstruction = (
 
 const runRecordSteps = (graph: Graph, run: RunRecord) =>
   runSteps(graph.workflows[run.workflow]!, run, graph).pipe(
-    Effect.catchIf(
-      cause => cause.cause instanceof LockHeldError,
-      () => Effect.succeed({ run })
-    ),
+    Effect.catchIf(isLockHeld, () => Effect.succeed({ run })),
     Effect.map(result => result.run)
   );
 

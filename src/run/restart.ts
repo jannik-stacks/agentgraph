@@ -1,10 +1,9 @@
 import { OpenWorkspace, CloseWorkspace } from '../requests.ts';
-import { LockHeldError } from '../owner.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { Effect, Stream, Schema, Result } from 'effect';
 import type { VerbCall } from '../event.ts';
 import type { Graph } from '../folder.ts';
-import { Store } from '../store.ts';
+import { isLockHeld, Store } from '../store.ts';
 import { TrackerError } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { findCalls, findCommandRefusal, findUntakenCalls, verbTable } from '../verbs.ts';
@@ -22,12 +21,7 @@ export const runStoredRestart = (graph: Graph, call: VerbCall, queue?: true) =>
     if (!call.run || !call.source.trusted) return yield* refuse('restart requires a trusted run target');
     const id = call.run;
     const lock = (kind?: string) =>
-      store.lock(id, kind).pipe(
-        Effect.catchIf(
-          error => error.cause instanceof LockHeldError,
-          () => refuse(`run ${id} is busy`, true)
-        )
-      );
+      store.lock(id, kind).pipe(Effect.catchIf(isLockHeld, () => refuse(`run ${id} is busy`, true)));
     yield* lock(queue ? 'calls' : undefined);
     if (!queue) yield* lock('calls');
     const run = yield* store.getRecord(id);

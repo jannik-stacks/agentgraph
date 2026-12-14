@@ -1,4 +1,3 @@
-import { LockHeldError } from '../owner.ts';
 import { runStoredRestart } from './restart.ts';
 import { findUntakenCalls } from '../verbs.ts';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +6,7 @@ import { type Workflow, transition, isRunDone, removeReplyTargets, formatParagra
 import { readIssueNumber } from '../event.ts';
 import { type Event, type Issue } from '../plugins/events.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
-import { Store, StoreError } from '../store.ts';
+import { isLockHeld, Store, StoreError } from '../store.ts';
 import {
   findSubjects,
   ReadBase,
@@ -433,10 +432,7 @@ export function runSteps(
                 if (child) {
                   const pinned = yield* readRunGraph(graph, child);
                   yield* runSteps(pinned.workflows[child.workflow]!, child, pinned).pipe(
-                    Effect.catchIf(
-                      cause => cause.cause instanceof LockHeldError,
-                      () => Effect.void
-                    )
+                    Effect.catchIf(isLockHeld, () => Effect.void)
                   );
                 }
               }
