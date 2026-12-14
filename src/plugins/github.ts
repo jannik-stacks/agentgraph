@@ -316,6 +316,18 @@ const sendGit = <K extends keyof typeof gitRequests>(
     catch: e => new TrackerError({ message: e instanceof Error ? e.message : String(e) }),
   });
 
+const quoteRefs = (text: string, repo: string) => {
+  const name = RegExp.escape(repo);
+  const ref = new RegExp(
+    `https://github\\.com/${name}/(?:issues|pull)/(\\d+)(?:#[\\w-]+)?|(?<![\\w/&])(?:${name})?#(\\d+)\\b`,
+    'gi'
+  );
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(ref, (_, url, bare) => `\`${repo}#${url ?? bare}\``)))
+    .join('');
+};
+
 const refPath = (branch: string) =>
   branch.split('/').some(part => !part || part === '.' || part === '..')
     ? Effect.fail(new TrackerError({ status: 422, message: `invalid branch "${branch}"` }))
@@ -505,7 +517,24 @@ export const makeGithub = (
   projectToken = readProjectToken
 ) => {
   const { trust, studio, fork } = options;
-  const request = requester(options.fetch);
+  const send = requester(options.fetch);
+  const [owner, name] = app.repo.split('/');
+  const upstream = `/repos/${app.repo}`.toLowerCase();
+  const guard =
+    (mutations: boolean): typeof send =>
+    (method, path, auth, body, version) => {
+      const target = (path.startsWith(api) ? path.slice(api.length) : path).toLowerCase();
+      const writesUpstream =
+        method !== 'GET' &&
+        (target === upstream || target.startsWith(`${upstream}/`) || target.startsWith(`${upstream}?`));
+      const mutates =
+        !mutations && target === '/graphql' && /\bmutation\b/.test(String((body as { query?: string })?.query));
+      return fork && (writesUpstream || mutates)
+        ? Effect.fail(new TrackerError({ message: `${app.repo} is read only in fork mode: ${method} ${path}` }))
+        : send(method, path, auth, body, version);
+    };
+  const request = guard(false);
+  const forkRequest = guard(true);
   const search = requester(options.fetch);
   const token = options.token ?? appToken(app, request);
   const graphql = <T>(auth: string, query: string, variables: Record<string, unknown>) =>
@@ -522,13 +551,12 @@ export const makeGithub = (
       ),
       Effect.map(({ data }) => data.data!)
     );
-  const [owner, name] = app.repo.split('/');
   const heads = fork?.repo ?? app.repo;
-  const [headOwner, headName] = heads.split('/');
+  const [headOwner] = heads.split('/');
   const ghAs =
-    (as: AppToken) =>
+    (as: AppToken, via = request) =>
     <T>(method: string, path: string, body?: unknown, scope: TokenScope = 'read', version?: string) =>
-      authed(as, scope, t => request<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
+      authed(as, scope, t => via<T>(method, path, t, body, version)).pipe(Effect.map(r => r.data));
   let operator: string | undefined;
   const readOperator = Effect.suspend(() =>
     !fork || operator !== undefined
@@ -602,7 +630,7 @@ export const makeGithub = (
     );
 
     const gh = ghAs(token);
-    const ghHead = ghAs(fork?.token ?? token);
+    const ghHead = ghAs(fork?.token ?? token, forkRequest);
     const gitData = <T>(method: string, path: string, body?: unknown) =>
       ghHead<T>(method, `${headRepo}/git/${path}`, body, method === 'GET' ? 'read' : 'push');
 
@@ -1303,24 +1331,30 @@ export const makeGithub = (
             const note = left.length
               ? `\n\nNot pushed: ${left.map(f => `\`${f}\``).join(', ')}. agentgraph does not push files under \`.github/\` (GitHub needs the app's Workflows permission for workflow files, and they run with the repo's secrets), so a maintainer pushes them to \`${p.branch}\`.`
               : '';
-            const head = fork ? { head: `${headOwner}:${p.branch}`, head_repo: headName } : { head: p.branch };
-            const body = { title: p.title, ...head, base: p.base, body: p.body + note };
-            const made = yield* gh<Made>('POST', `${repo}/pulls`, body, 'pull_request').pipe(
+            const quote = (text: string) => (fork ? quoteRefs(text, app.repo) : text);
+            const body = {
+              title: quote(p.title),
+              head: p.branch,
+              base: p.base,
+              body: quote(p.body) + note,
+              ...(fork && { draft: true }),
+            };
+            const made = yield* ghHead<Made>('POST', `${headRepo}/pulls`, body, 'pull_request').pipe(
               Effect.catchIf(
                 e => e.status === 422,
                 e =>
                   Effect.flatMap(
-                    gh<(Made & { body?: string | null })[]>(
+                    ghHead<(Made & { body?: string | null })[]>(
                       'GET',
-                      `${repo}/pulls?${new URLSearchParams({ state: 'open', head: `${headOwner}:${p.branch}` })}`
+                      `${headRepo}/pulls?${new URLSearchParams({ state: 'open', head: `${headOwner}:${p.branch}` })}`
                     ),
                     ([open]) =>
                       open
-                        ? gh<Made>(
+                        ? ghHead<Made>(
                             'PATCH',
-                            `${repo}/pulls/${open.number}`,
+                            `${headRepo}/pulls/${open.number}`,
                             {
-                              title: p.title,
+                              title: body.title,
                               base: p.base,
                               body: makeBodyWithStatus(body.body, getStatusHeader(open.body ?? '')),
                             },
@@ -1330,9 +1364,10 @@ export const makeGithub = (
                   )
               )
             );
-            yield* stack(made.number, p.base).pipe(
-              Effect.catch(e => Effect.logWarning(`stack for #${made.number}`, e))
-            );
+            if (!fork)
+              yield* stack(made.number, p.base).pipe(
+                Effect.catch(e => Effect.logWarning(`stack for #${made.number}`, e))
+              );
             return { url: made.html_url };
           });
         case 'merge':
@@ -1464,9 +1499,11 @@ export const makeGithub = (
       issue,
       readEvents,
       readStarts,
-      restore: Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
-        listed.flatMap(i => readSealedRuns(i, seal))
-      ),
+      restore: fork
+        ? Effect.succeed([])
+        : Effect.zipWith(all<RestIssue>(`${repo}/issues?state=open&per_page=100`), sealer, (listed, seal) =>
+            listed.flatMap(i => readSealedRuns(i, seal))
+          ),
     };
     return { reads, writes };
   }

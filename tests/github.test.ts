@@ -1442,6 +1442,58 @@ describe('githubTracker', () => {
     ]);
   });
 
+  it('writes to the fork as the App installed there and reads upstream with the user token', async () => {
+    const env = {
+      AGENTGRAPH_APP_ID: app.id,
+      AGENTGRAPH_APP_KEY: privateKey,
+      AGENTGRAPH_FORK: 'me/r',
+      AGENTGRAPH_PROJECT_TOKEN: 'user-secret',
+    };
+    const host = {
+      repo: 'o/r',
+      env: {},
+      files: { dir: tmp('github-fork-token') },
+      subject: { plugin: 'github', id: '7' },
+    } as never;
+    const f = fake({
+      'GET /user': { login: 'me' },
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'GET /repos/me/r/installation': { id: 11 },
+      'POST /app/installations/11/access_tokens': { token: 'fork-secret', expires_at: '2999-01-01T00:00:00Z' },
+      'POST /repos/me/r/pulls': { number: 9, html_url: 'https://github.com/me/r/pull/9' },
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init as never) as never);
+    try {
+      await withEnv(env, async () => {
+        const handles = github().handles!;
+        await handles['subject.read']!.hook(undefined, host);
+        await handles['subject.write']!.hook(
+          { proposal: { kind: 'pull_request', branch: 'agentgraph/7', base: 'main', title: 'Fix', body: 'b' } },
+          host
+        );
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const minted = f.calls.filter(c => c.path.startsWith('/app/') || c.path.endsWith('/installation'));
+    expect(
+      minted.map(c => [c.method, c.path, (c.body as { repositories?: string[] } | undefined)?.repositories])
+    ).toEqual([
+      ['GET', '/repos/me/r/installation', undefined],
+      ['POST', '/app/installations/11/access_tokens', ['r']],
+    ]);
+    expect(minted.every(c => c.headers.get('authorization')?.startsWith('Bearer ey'))).toBe(true);
+    const tokens = f.calls.map(c => [
+      c.method,
+      c.path.split('/').slice(2, 4).join('/'),
+      c.headers.get('authorization'),
+    ]);
+    expect(tokens).toContainEqual(['POST', 'me/r', 'Bearer fork-secret']);
+    expect(tokens.filter(t => t[1] === 'o/r').every(t => t[0] === 'GET' && t[2] === 'Bearer user-secret')).toBe(true);
+  });
+
   it('does not trust a commit on a fork branch by its author, and sends no field upstream', async () => {
     const window = 'sort=updated&direction=asc&per_page=100';
     const mine = pull(8, { head: { ref: 'agentgraph/8', sha: 'head8', repo: { full_name: 'me/r' } } });
@@ -1468,6 +1520,63 @@ describe('githubTracker', () => {
     );
     expect([field.ok, field.reason]).toEqual([true, 'not sent: o/r takes only pull requests']);
     expect(f.calls.filter(c => c.method !== 'GET')).toEqual([]);
+  });
+
+  it('never sends a write to upstream in fork mode and refuses one forced through the guard', async () => {
+    const f = fake({
+      'GET /user': { login: 'me' },
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'POST /repos/me/r/pulls': { number: 9, html_url: 'https://github.com/me/r/pull/9' },
+    });
+    const layer = githubLayer(app, { fetch: f.fetch, token: asUser, fork });
+    const proposals = [
+      { kind: 'comment', body: 'hi' },
+      { kind: 'ask', question: 'Which?' },
+      { kind: 'label', add: ['ready'] },
+      { kind: 'react', reaction: '+1' },
+      { kind: 'field', project: 'acme/3', field: 'Status', value: 'Done' },
+      {
+        kind: 'pull_request',
+        branch: 'agentgraph/7',
+        base: 'main',
+        title: 'Fix #7',
+        body: 'Closes #7, see https://github.com/o/r/issues/8#top, O/R#10, other/x#3, a#5 and `#9`.',
+      },
+      { kind: 'merge', number: 9, head: 'abc' },
+      { kind: 'issue', title: 'More', body: 'later' },
+    ] as Proposal[];
+    const applied = await Effect.runPromise(
+      Effect.gen(function* () {
+        const done = yield* Effect.forEach(proposals, p => writeSubject(7, p));
+        yield* runSubjectRequest(SetStatus, 7, { to: 'done' });
+        yield* runSubjectRequest(SetHeader, 7, { header: '※ done' });
+        return done;
+      }).pipe(Effect.provide(layer))
+    );
+    expect(applied.map(a => a.ok)).toEqual([true, true, true, true, true, true, false, false]);
+    expect(f.calls.filter(c => c.method !== 'GET' && c.path.startsWith('/repos/o/r'))).toEqual([]);
+    const pulls = f.calls.filter(c => c.method === 'POST' && c.path === '/repos/me/r/pulls');
+    expect(pulls.map(c => [c.headers.get('authorization'), c.body])).toEqual([
+      [
+        'Bearer fork',
+        expect.objectContaining({
+          title: 'Fix `o/r#7`',
+          body: 'Closes `o/r#7`, see `o/r#8`, `o/r#10`, other/x#3, a#5 and `#9`.',
+          draft: true,
+        }),
+      ],
+    ]);
+    const forced = fake({ 'GET /user': { login: 'me' } });
+    const same = { repo: 'O/r', token: () => Effect.succeed('fork') };
+    const refused = await Effect.runPromise(
+      Effect.flip(writeSubject(7, proposals[5]!)).pipe(
+        Effect.provide(githubLayer(app, { fetch: forced.fetch, token: asUser, fork: same }))
+      )
+    );
+    expect(refused.message).toContain('o/r is read only in fork mode');
+    expect(forced.calls.filter(c => c.method !== 'GET')).toEqual([]);
   });
 
   it('still fails a read outside a fork when GitHub hides a permission, so the read is retried', async () => {
@@ -2336,6 +2445,29 @@ describe('githubTracker', () => {
     expect(read.body).toBe('Human text, edited.');
   });
 
+  it('restores no runs from upstream in fork mode, even from a validly sealed block, and sends no request', async () => {
+    let body = 'Human text.';
+    const sealing = fake({
+      'GET /repos/o/r': { node_id: 'R_test' },
+      'GET /repos/o/r/issues/7': () => ({ body: issue(7, { body }) }),
+      'PATCH /repos/o/r/issues/7': (next: Body) => {
+        body = next.body ?? '';
+        return { body: {} };
+      },
+    });
+    await run(
+      sealing,
+      runSubjectRequest(SetHeader, 7, { header: '※ waiting', runs: [checkpoint('r1', 7, 'running')] })
+    );
+    const f = fake({ 'GET /repos/o/r/issues?state=open&per_page=100': [issue(7, { body })] });
+    const open = makeGithub(app, { fetch: f.fetch });
+    expect(await Effect.runPromise(open.reads.restore)).toHaveLength(1);
+    const before = f.calls.length;
+    const forked = makeGithub(app, { fetch: f.fetch, token: asUser, fork });
+    expect(await Effect.runPromise(forked.reads.restore)).toEqual([]);
+    expect(f.calls.length).toBe(before);
+  });
+
   it('seals the runs to the repository and the issue, and gives back only the runs sealed where they are found', async () => {
     const runs = [checkpoint('r1', 7, 'running'), checkpoint('r2', 8, 'running'), checkpoint('r3', 7, 'done')];
     const seal = async (node_id: string) => {
@@ -2684,7 +2816,7 @@ describe('githubTracker', () => {
       expect(work.published).toBeTruthy();
     });
 
-    it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {
+    it('pushes the branch to the fork and opens a draft pull request there, and sends upstream nothing', async () => {
       const source = repo();
       const upstream = join(tmp('upstream'), 'origin.git');
       const forkOrigin = join(tmp('fork-origin'), 'fork.git');
@@ -2701,13 +2833,13 @@ describe('githubTracker', () => {
           'GET /repos/o/r/issues/7/comments': [],
           'GET /repos/o/r/issues/7/events': [],
           'GET /user': { login: 'me' },
-          'POST /repos/o/r/pulls': () => {
+          'POST /repos/me/r/pulls': () => {
             if (opened) return { status: 422, body: { message: 'A pull request already exists' } };
             opened = true;
-            return { body: { number: 9, html_url: 'https://github.com/o/r/pull/9' } };
+            return { body: { number: 9, html_url: 'https://github.com/me/r/pull/9' } };
           },
-          'GET /repos/o/r/pulls?state=open&head=me%3Aagentgraph%2F7': [{ number: 9, body: '' }],
-          'PATCH /repos/o/r/pulls/9': { number: 9, html_url: 'https://github.com/o/r/pull/9' },
+          'GET /repos/me/r/pulls?state=open&head=me%3Aagentgraph%2F7': [{ number: 9, body: '' }],
+          'PATCH /repos/me/r/pulls/9': { number: 9, html_url: 'https://github.com/me/r/pull/9' },
         },
         'me/r',
         forkOrigin
@@ -2757,7 +2889,7 @@ describe('githubTracker', () => {
       expect(f.remote(['rev-parse', 'refs/heads/agentgraph/7'])).toBe(head.sha);
       expect(outcome.applied.map(a => [a.ok, a.url ?? a.reason])).toEqual([
         [true, `https://github.com/me/r/commit/${head.sha}`],
-        [true, 'https://github.com/o/r/pull/9'],
+        [true, 'https://github.com/me/r/pull/9'],
         [true, 'not sent: o/r takes only pull requests'],
         [true, 'not sent: o/r takes only pull requests'],
         [true, 'not sent: o/r takes only pull requests'],
@@ -2765,16 +2897,15 @@ describe('githubTracker', () => {
         [false, 'o/r takes only pull requests, no issue'],
       ]);
       const sent = f.calls.filter(c => c.method !== 'GET');
-      expect(sent.map(c => [c.path.split('/').slice(2, 4).join('/'), c.headers.get('authorization')])).toEqual([
-        ...sent.slice(0, -1).map(() => ['me/r', 'Bearer fork']),
-        ['o/r', 'Bearer user'],
-      ]);
+      expect(sent.map(c => [c.path.split('/').slice(2, 4).join('/'), c.headers.get('authorization')])).toEqual(
+        sent.map(() => ['me/r', 'Bearer fork'])
+      );
       expect(sent.at(-1)!.body).toEqual({
         title: 'Fix',
-        head: 'me:agentgraph/7',
-        head_repo: 'r',
+        head: 'agentgraph/7',
         base: 'main',
-        body: 'Closes #7',
+        body: 'Closes `o/r#7`',
+        draft: true,
       });
       const retried = await Effect.runPromise(
         writeSubject(7, {
@@ -2785,13 +2916,13 @@ describe('githubTracker', () => {
           body: 'Closes #7',
         }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
       );
-      expect(retried).toMatchObject({ ok: true, url: 'https://github.com/o/r/pull/9' });
+      expect(retried).toMatchObject({ ok: true, url: 'https://github.com/me/r/pull/9' });
       expect(
         f.calls
           .slice(sent.length)
           .filter(c => c.method === 'PATCH')
           .map(c => [c.path, c.headers.get('authorization')])
-      ).toEqual([['/repos/o/r/pulls/9', 'Bearer user']]);
+      ).toEqual([['/repos/me/r/pulls/9', 'Bearer fork']]);
     });
 
     it('records the published head again when a push that landed is retried after its reply was lost', async () => {
