@@ -4,3 +4,4 @@ export { startOnClose } from './plugins/closed.ts';
 export { makeSubjectHandlers } from './plugins/subjects.ts';
 export { ReadCheckoutToken, ReadTracker } from './subjects.ts';
 export { mergePull, PullExport, PullMerge, PullReview, runPullRequest, writeClosedIssue } from './plugins/pulls.ts';
+export { findLinkedRun, type Located } from './plugins/github/locate.ts';

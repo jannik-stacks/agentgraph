@@ -19,7 +19,7 @@ import { Rows, runRow } from './rows.tsx';
 import { RunPage } from './RunPage.tsx';
 import type { ServedRun } from '../../../src/actions.ts';
 import { isGitHubRef, makeLocatedLink, makeRunKey } from './trace.ts';
-import type { Located } from '../../../src/plugins/github/locate.ts';
+import type { Located } from '../../../src/trackers.ts';
 
 const issueParam = makeQueryParamAtom('issue');
 const labelParam = makeQueryParamAtom('label');

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { cpSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { tmp, write } from './kit.ts';
 
@@ -15,10 +15,13 @@ describe('commands', () => {
       'bin/run.ts',
       'bin/cli.ts',
       'examples/plugins/trackers/folder-cli.ts',
+      'src/plugins/github/setup-app.ts',
       'package.json',
       'studio/package.json',
-    ])
+    ]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
       cpSync(join(root, path), join(dir, path));
+    }
     write(dir, {
       'README.md':
         'Run `node bin/run.ts check --dir x` and `npm run dev`.\n' +
