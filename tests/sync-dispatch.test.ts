@@ -110,6 +110,43 @@ describe('syncIssue', () => {
     expect(cli).toHaveLength(source === 'cli' ? 1 : 0);
   });
 
+  it('drives a forked run after a brief holder lets go of its lock', async () => {
+    const where = world();
+    const { specs, run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]]);
+    await takeStarts(where, run, small);
+    const [queued] = await run(Effect.flatMap(Store, store => store.list()));
+    const held = Promise.withResolvers<void>();
+    const freed = Promise.withResolvers<void>();
+    const tried = Promise.withResolvers<void>();
+    const holder = run(
+      Effect.scoped(
+        Effect.flatMap(Store, store => store.lock(queued!.id)).pipe(
+          Effect.andThen(Effect.sync(held.resolve)),
+          Effect.andThen(Effect.promise(() => freed.promise))
+        )
+      )
+    );
+    await held.promise;
+    const drives: Promise<unknown>[] = [];
+    const watched = Effect.updateService(Store, store => ({
+      ...store,
+      lock: (name: string, space?: string) => Effect.ensuring(store.lock(name, space), Effect.sync(tried.resolve)),
+    }));
+    await run(
+      syncIssue(small, {
+        issue: 7,
+        marked: true,
+        fork: (_, effect) => Effect.sync(() => void drives.push(run(watched(effect)))),
+      })
+    );
+    await tried.promise;
+    freed.resolve();
+    await holder;
+    await Promise.all(drives);
+    expect(specs).toHaveLength(1);
+    expect((await run(Effect.flatMap(Store, store => store.get(queued!.id))))?.status).toBe('waiting');
+  });
+
   it('refreshes the status header and keeps one 👀 per comment when a new run picks the issue up before it is driven', async () => {
     const where = world();
     const { run } = services(where, [[start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)]]);
