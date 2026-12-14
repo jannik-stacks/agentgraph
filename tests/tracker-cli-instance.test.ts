@@ -467,7 +467,7 @@ await runLocked(dir, async () => {
       env,
     });
     expect(resumed.status, resumed.stderr).toBe(0);
-    expect(resumed.stdout).toContain('triage-1 triage running');
+    expect(resumed.stdout).toContain('triage-1 triage running\nqueued; `agi loop` runs it');
     expect(findStatus(w.dir, 1)).toBe('working');
     const stored = await Effect.runPromise(
       Effect.flatMap(Store, store => store.get('triage-1')).pipe(Effect.provide(fileStore(data)))
@@ -721,6 +721,7 @@ await runLocked(dir, async () => {
       }
     );
     expect(dispatched.status, dispatched.stderr).toBe(0);
+    expect(dispatched.stdout).toMatch(/ triage running\nqueued; `agi loop` runs it\n$/);
     const [run] = await Effect.runPromise(
       Effect.flatMap(Store, store => store.list()).pipe(Effect.provide(fileStore(w.data)))
     );
