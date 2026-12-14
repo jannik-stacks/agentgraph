@@ -77,19 +77,22 @@ const readInstanceServed = async ({ root, graph: explicit }: StudioInstances, na
     if (instance.env) files.push(instance.env);
     const scope = await readInstanceEnv(instance, readChoice());
     const current = scope.settings;
-    const setup = await makeTrackerSetup(current);
-    close = setup.close;
+    const { config } = current;
+    const known = current.graph ? await loadGraph(current.graph, instance, scope) : undefined;
+    const registry = known?.graph?.registry ?? (await readConfiguredPlugins(config));
+    close = registry.close;
+    const setup = await makeTrackerSetup(current, registry);
     if (setup.mirror && !existsSync(setup.mirror))
       throw new Error(
         `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
       );
     const dir = await ensureInstanceGraph(instance, explicit ?? current.graph);
+    const loaded =
+      known && current.graph && resolve(current.graph) === dir ? known : await loadGraph(dir, instance, scope);
     current.graph = dir;
-    const loaded = await loadGraph(dir, instance, scope);
     const trust = loaded.graph?.trust ?? current.trust;
     const host = await makeServedHost(instance.data, loaded.graph, { layer: setup.layer(trust, instance.owner) });
-    const { config } = current;
-    const verbs = Object.keys((await readConfiguredPlugins(config)).verbs);
+    const verbs = Object.keys(registry.verbs);
     return {
       name,
       title: name,

@@ -417,14 +417,10 @@ it('delivers one GitHub result after the engine restarts at a human question', a
   vi.stubGlobal('fetch', f.fetch);
   try {
     await withEnv({ AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_APP_ID: app.id }, async () => {
-      const setup = await makeTrackerSetup({
-        repo: 'o/r',
-        studio: '',
-        data: where.data,
-        pluginEnv: {},
-        config: '',
-        trackerDir: '',
-      });
+      const setup = await makeTrackerSetup(
+        { repo: 'o/r', studio: '', data: where.data, pluginEnv: {}, trackerDir: '' },
+        await readConfiguredPlugins('')
+      );
       const graph = {
         ...questionGraph,
         repo: app.repo,
@@ -862,9 +858,9 @@ describe('githubTracker', () => {
             data: where.data,
             studio: '',
             pluginEnv: {},
-            config: join(import.meta.dirname, '../agentgraph.config.ts'),
             trackerDir: '',
           },
+          await readConfiguredPlugins(join(import.meta.dirname, '../agentgraph.config.ts')),
           halted.signal
         );
         const first = services(where, []);

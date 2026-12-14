@@ -7,19 +7,15 @@ import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
 
 import { harnesses, loadShippedGraph } from './fixtures.ts';
 import { writeTriggeringIssue } from '../examples/plugins/trackers/folder-cli.ts';
-import { makeTrackerSetup } from '../src/services.ts';
+import { makeTrackerSetup, readConfiguredPlugins } from '../src/services.ts';
 import { findSubjects } from '../src/subjects.ts';
 import { writeClosedIssue } from '../src/plugins/pulls.ts';
 
 it('starts, says and closes on a third tracker plugin that core does not know', async () => {
-  const setup = await makeTrackerSetup({
-    config: join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'),
-    repo: 'o/r',
-    studio: '',
-    data: '/unused',
-    pluginEnv: {},
-    trackerDir: '',
-  });
+  const setup = await makeTrackerSetup(
+    { repo: 'o/r', studio: '', data: '/unused', pluginEnv: {}, trackerDir: '' },
+    await readConfiguredPlugins(join(import.meta.dirname, 'fixtures/memo-tracker/agentgraph.config.ts'))
+  );
   const writer = setup.layer(undefined, 'morgan');
   const graph = await Effect.runPromise(
     loadShippedGraph(join(import.meta.dirname, '..', 'examples', 'sandbox'), harnesses)

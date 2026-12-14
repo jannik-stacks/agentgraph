@@ -20,7 +20,7 @@ import { formatGraphName } from '../bin/instance.ts';
 import { getCachePath } from '../src/plugins/git.ts';
 import { readInstanceEnv, start } from '../src/main.ts';
 import { createLoopLock, findLoopLock } from '../src/owner.ts';
-import { settings, makeTrackerSetup } from '../src/services.ts';
+import { settings, makeTrackerSetup, readConfiguredPlugins } from '../src/services.ts';
 import { local } from '../src/runners.ts';
 import { makeServedGraphs } from '../studio/served.ts';
 import { fileStore, Store } from '../src/store.ts';
@@ -181,9 +181,8 @@ it('constructs a GitHub instance offline without a local origin or shell credent
   rmSync(w.instance.tracker, { recursive: true });
   const instance = readInstance(w.root, 'github')!;
   const scope = await readInstanceEnv(instance);
-  const setup = await makeTrackerSetup(
-    await Effect.runPromise(settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config)))
-  );
+  const s = await Effect.runPromise(settings.pipe(Effect.provideService(ConfigProvider.ConfigProvider, scope.config)));
+  const setup = await makeTrackerSetup(s, await readConfiguredPlugins(s.config));
   expect(setup.origin).toBe('https://github.com/owner/repository.git');
   const checked = w.runWithEnv(app, 'check');
   expect([checked.status, checked.stdout.trim(), checked.stderr]).toEqual([0, 'ok', '']);

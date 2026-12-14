@@ -12,7 +12,6 @@ import {
   harnessChoice,
   harnessSession,
   readConfigFile,
-  readConfiguredGraph,
   readHarnessFile,
   makeEnvProvider,
   parseModelUrls,
@@ -205,13 +204,10 @@ export const whyRunnerRefuses = (
       );
 
 export const makeTrackerSetup = async (
-  s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'config' | 'trackerDir'> &
-    Partial<Pick<Settings, 'graph' | 'harness' | 'provider'>>,
+  s: Pick<Settings, 'repo' | 'studio' | 'data' | 'pluginEnv' | 'trackerDir'>,
+  registry: Registry,
   signal?: AbortSignal
 ) => {
-  const registry = s.graph
-    ? (await Effect.runPromise(readConfiguredGraph(s.graph, { harness: '', provider: '', ...s }))).registry
-    : await readConfiguredPlugins(s.config);
   const plugin = registry.handlers.get(ReadSubject._tag)?.plugin;
   if (!plugin) throw new Error('the plugin list has no tracker');
   const dir = s.trackerDir;
@@ -244,7 +240,6 @@ export const makeTrackerSetup = async (
       ])
     ),
     tracker: plugin,
-    close: registry.close,
     ...(dir && { dir }),
   };
 };
@@ -266,11 +261,11 @@ const rememberLast = <T>() => {
 export const makeProductionLayers = (setup?: Awaited<ReturnType<typeof makeTrackerSetup>>) => {
   const places = rememberLast<ReturnType<typeof makeTrackerSetup>>();
   const runners = rememberLast<ReturnType<typeof pickRunner>>();
-  return (s: Settings & { passed: Effect.Success<typeof passed> }, registry: Pick<Registry, 'openRequests'>) => {
+  return (s: Settings & { passed: Effect.Success<typeof passed> }, registry: Registry) => {
     const current =
       setup || s.tracker
         ? places([s.repo, s.studio, s.config, s.graph, s.trackerDir, s.pluginEnv], () =>
-            setup ? Promise.resolve(setup) : makeTrackerSetup(s)
+            setup ? Promise.resolve(setup) : makeTrackerSetup(s, registry)
           )
         : Promise.resolve(undefined);
     const runner = runners([s.runner, s.config], () => pickRunner(s.runner, s.config));

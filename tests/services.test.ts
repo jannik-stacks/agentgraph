@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makeEnvProvider, readConfigFile } from '../src/harnesses.ts';
+import { makeEnvProvider, readConfigFile, readConfiguredGraph } from '../src/harnesses.ts';
 import { loadGraph } from '../src/folder.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import {
@@ -23,7 +23,7 @@ import {
   SubjectClose,
   WriteSubject,
 } from '../src/subjects.ts';
-import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
+import { folder, makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { mergePull, PullMerge } from '../src/plugins/pulls.ts';
@@ -114,15 +114,19 @@ it('picks the one listed tracker and says why it cannot pick', async () => {
     /takes one handler, but plugin folder and plugin github both handle it/
   );
   await expect(
-    makeTrackerSetup({
-      repo: 'o/r',
-      studio: '',
-      data: tmp('data'),
-      pluginEnv: {},
-      config: writeConfig(''),
-      trackerDir: '',
-    })
+    makeTrackerSetup(
+      { repo: 'o/r', studio: '', data: tmp('data'), pluginEnv: {}, trackerDir: '' },
+      await readConfiguredPlugins(writeConfig(''))
+    )
   ).rejects.toThrow('the plugin list has no tracker');
+});
+
+it('builds the tracker setup from the registry it is given, without reading a config', async () => {
+  const folderDir = tmp('instance');
+  const config = join(tmp('none'), 'agentgraph.config.ts');
+  const s = { repo: 'o/r', studio: '', data: tmp('data'), pluginEnv: {}, config, trackerDir: folderDir };
+  const setup = await makeTrackerSetup(s, await readPlugins([{ ...folder(), name: 'mine' }]));
+  expect([setup.tracker, setup.origin]).toEqual(['mine', join(folderDir, 'origin.git')]);
 });
 
 it('confines tracker plugins to their folder', async () => {
@@ -133,10 +137,14 @@ it('confines tracker plugins to their folder', async () => {
       hook: (payload, host) => h.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) }])) }`
   );
   const setup = (config: string) =>
-    makeTrackerSetup({ repo: 'o/r', studio: '', data: tmp('data'), pluginEnv: {}, config, trackerDir: folderDir }).then(
-      s => s.origin,
-      (e: Error) => e.message
-    );
+    readConfiguredPlugins(config)
+      .then(registry =>
+        makeTrackerSetup({ repo: 'o/r', studio: '', data: tmp('data'), pluginEnv: {}, trackerDir: folderDir }, registry)
+      )
+      .then(
+        s => s.origin,
+        (e: Error) => e.message
+      );
   expect(await Promise.all([setup(before), setup(after)])).toEqual([
     join(folderDir, 'origin.git'),
     `tracker mine keeps its issues outside ${folderDir}; it wraps the folder it is given`,
@@ -191,17 +199,23 @@ const read = folder().handles['tracker.read'];
 const spy = (name, variable) => ({ name, env: [variable], handles: { ...folder().handles, 'tracker.read': { ...read,
   hook: (payload, host) => (writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env))), read.hook(payload, host)) } } });`;
   const setup = (config: string) =>
-    makeTrackerSetup({
-      repo: 'o/r',
-      studio: '',
-      data: tmp('data'),
-      pluginEnv: { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_MINE_KEY: 'k' },
-      config,
-      trackerDir: tmp('instance'),
-    }).then(
-      () => JSON.parse(readFileSync(seen, 'utf8')),
-      (e: Error) => e.message
-    );
+    readConfiguredPlugins(config)
+      .then(registry =>
+        makeTrackerSetup(
+          {
+            repo: 'o/r',
+            studio: '',
+            data: tmp('data'),
+            pluginEnv: { AGENTGRAPH_APP_ID: '42', AGENTGRAPH_MINE_KEY: 'k' },
+            trackerDir: tmp('instance'),
+          },
+          registry
+        )
+      )
+      .then(
+        () => JSON.parse(readFileSync(seen, 'utf8')),
+        (e: Error) => e.message
+      );
   expect(await setup(writeConfig("spy('mine', 'AGENTGRAPH_MINE_KEY')", head))).toEqual(['AGENTGRAPH_MINE_KEY']);
   expect(await setup(writeConfig("spy('folder', 'AGENTGRAPH_MINE_KEY'), folder()", head))).toMatch(
     'plugin folder is listed twice'
@@ -313,7 +327,8 @@ it('sends tracker writes and instances.changed to the git group settings.yaml na
     )
   );
   const before = countServedGit();
-  const setup = await makeTrackerSetup(s);
+  const { registry } = await Effect.runPromise(readConfiguredGraph(dir, s));
+  const setup = await makeTrackerSetup(s, registry);
   expect(countServedGit()).toBe(before + 1);
   await setup.instancesChanged.git!({ instances: [] });
 });
