@@ -61,6 +61,7 @@ export default definePlugin({
       let ready = false;
       return repeatPass(context.files.dir, selected.length > 0, async () => {
         try {
+          let failure: unknown;
           for (const { name } of selected) {
             const settings = configured[name];
             if (!settings) continue;
@@ -72,8 +73,9 @@ export default definePlugin({
               (key, value, through) =>
                 context.call(engine.setMeasure, { instance: name, key, value, through, validForMs: 30_000 }),
               settings.timezone
-            );
+            ).catch(error => void (failure ??= error));
           }
+          if (failure) throw failure;
           ready = true;
         } catch (error) {
           if (!ready) throw error;

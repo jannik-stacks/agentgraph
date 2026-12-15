@@ -129,3 +129,37 @@ it('replays a configured instance and renews independent daily and weekly gates'
     await plugin.on!.instances!({ instances: [] }, host);
   }
 });
+
+it('keeps renewing the other instances while one has unpriced usage', async () => {
+  const dir = tmp('budget-unpriced-plugin');
+  const budget = { dailyUsd: 5, weeklyUsd: 9, timezone: 'UTC' as const };
+  const settings = { instances: { alpha: budget, beta: budget } };
+  const measured: string[] = [];
+  let unpriced = false;
+  const at = new Date().toISOString();
+  const call = (async (request: { _tag: string }, input: { instance: string }) => {
+    if (request === engine.readUsage) {
+      const priced = { run: 'a', record: 'trace' as const, offset: 1, at, usd: 1 };
+      if (!(unpriced && input.instance === 'alpha'))
+        return { samples: [priced], through: { a: { trace: 1, checks: 0 } } };
+      return {
+        samples: [priced, { ...priced, offset: 2, unpriced: 'model' }],
+        through: { a: { trace: 2, checks: 0 } },
+      };
+    }
+    if (request === engine.listWatches) return [];
+    if (request === engine.setMeasure) measured.push(input.instance);
+    return { revision: 'r' };
+  }) as ReturnType<typeof makeTestHookContext>['call'];
+  const host = { ...makeTestHookContext(settings), files: makePluginFiles(dir, 'budgets'), call, log: () => {} };
+  const instance = { name: 'alpha', repo: 'o/r', every: 1, data: dir, on: {} };
+  try {
+    await budgets.on!.instances!({ instances: [instance, { ...instance, name: 'beta' }] }, host);
+    await vi.waitFor(() => expect(measured).toContain('beta'), { timeout: 5_000 });
+    unpriced = true;
+    measured.length = 0;
+    await vi.waitFor(() => expect(measured).toContain('beta'), { timeout: 5_000 });
+  } finally {
+    await budgets.on!.instances!({ instances: [] }, host);
+  }
+});
