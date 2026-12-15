@@ -18,6 +18,9 @@ import { runEndChecks } from './settle.ts';
 
 import { syncIssue, type DriveFork } from './sync.ts';
 
+const isBusy = (id: string) => (e: { _tag: string; busy?: boolean; message?: string }) =>
+  e._tag === 'TrackerError' && e.busy === true && e.message === `run ${id} is busy`;
+
 export const getGate = (gates: Map<number, Semaphore.Semaphore>, n: number) =>
   gates.get(n) ?? gates.set(n, Semaphore.makeUnsafe(1)).get(n)!;
 
@@ -42,7 +45,7 @@ const readIssueScan = (graph: Graph, fork?: DriveFork) =>
         yield* Effect.flatMap(Store, store => Stream.runCollect(store.read(parent.id)))
       ).find(call => call.verb === 'restart');
       if (restart) {
-        yield* runStoredRestart(graph, restart);
+        yield* runStoredRestart(graph, restart).pipe(Effect.catchIf(isBusy(parent.id), () => Effect.void));
         restarted = true;
       }
     }
@@ -97,13 +100,7 @@ export const scanStoredRuns = (graph: Graph) =>
       const restart = findUntakenCalls(yield* Stream.runCollect(store.read(parent.id))).find(
         call => call.verb === 'restart'
       );
-      if (restart)
-        yield* runStoredRestart(graph, restart).pipe(
-          Effect.catchIf(
-            e => e._tag === 'TrackerError' && e.busy === true && e.message === `run ${parent.id} is busy`,
-            () => Effect.void
-          )
-        );
+      if (restart) yield* runStoredRestart(graph, restart).pipe(Effect.catchIf(isBusy(parent.id), () => Effect.void));
     }
     yield* startArchivedRuns(
       graph,

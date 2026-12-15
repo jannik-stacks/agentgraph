@@ -9,6 +9,7 @@ import { syncIssue } from '../src/run/sync.ts';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import type { Graph } from '../src/folder.ts';
 import { Store } from '../src/store.ts';
+import { CloseWorkspace, OpenWorkspace } from '../src/requests.ts';
 import { transition } from '../src/workflow.ts';
 import { addTestHook, result, start } from './fixtures.ts';
 import { runEndChecks } from '../src/run/settle.ts';
@@ -509,6 +510,37 @@ describe('end checks', () => {
     expect(after).toEqual(foreign);
     expect(readChecks(where.data, 'foreign-7')).toEqual([]);
     expect(results(where.data)).toEqual([expect.objectContaining({ check: 'measured', value: { n: 3 }, later: true })]);
+  });
+
+  it('skips a busy source-bound restart and still scans the rest', async () => {
+    const where = world();
+    const base = ending({});
+    const handlers = new Map(base.registry.handlers);
+    const handler = { plugin: 'workspace' } as never;
+    handlers.set(OpenWorkspace._tag, handler);
+    handlers.set(CloseWorkspace._tag, handler);
+    const h = { ...base, registry: { ...base.registry, handlers } };
+    const { run } = services(where, []);
+    await run(
+      Effect.flatMap(Store, store =>
+        Effect.andThen(
+          store.put({ ...fresh(), status: 'done', opener: 'workspace', checkRequest: { after: 0 } }),
+          store.trace('run-7', {
+            at: '2099-01-01T00:00:00.000Z',
+            step: 'review',
+            call: {
+              id: 'busy-restart',
+              at: '2099-01-01T00:00:00.000Z',
+              verb: 'restart',
+              run: 'run-7',
+              input: {},
+              source: { origin: 'folder', actor: 'operator', trusted: true },
+            },
+          })
+        )
+      )
+    );
+    await expect(run(scanIssuesAndRunningRuns(h))).resolves.toBeInstanceOf(Array);
   });
 
   it('publishes completed accepted checks after interruption before status delivery', async () => {
