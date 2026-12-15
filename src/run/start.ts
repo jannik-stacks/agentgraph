@@ -6,15 +6,7 @@ import { Effect, Option, Schedule, Schema, Struct } from 'effect';
 import type { Control } from '../proposal.ts';
 import { findSubjects, readSubject, runSubjectRequest, Subjects, TrackerError } from '../subjects.ts';
 import { type Workflow, begin, isRunDone, readBranchTemplates } from '../workflow.ts';
-import {
-  type Applied,
-  VerbCall,
-  isRunOn,
-  isSameSubject,
-  makeSubject,
-  readIssueNumber,
-  type Subject,
-} from '../event.ts';
+import { type Applied, VerbCall, isSameSubject, makeSubject, readIssueNumber, type Subject } from '../event.ts';
 import { isLockHeld, startRun, Store, StoreError, writeFileAtomic } from '../store.ts';
 import type { Graph } from '../folder.ts';
 import { getSha } from '../hash.ts';
@@ -255,9 +247,9 @@ export const startWorkflowRun = (
     return run && { ...run, subject };
   });
 
-export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: number, restart?: string) => {
+export const findResumedStart = (runs: readonly Run[], w: Workflow, restart?: string) => {
   const last = runs
-    .filter(r => isRunOn(r, issue) && r.workflow === w.name)
+    .filter(r => r.workflow === w.name)
     .toSorted((a, b) => a.started.localeCompare(b.started))
     .at(-1);
   const from = restart ?? (last?.status === 'stopped' && last.retried ? last.step : undefined);
@@ -266,16 +258,17 @@ export const findResumedStart = (runs: readonly Run[], w: Workflow, issue: numbe
 
 export const pickCallRun = (graph: Graph, call: VerbCall, stored?: Run) =>
   Effect.gen(function* () {
-    const owner = (yield* Subjects).tracker.plugin;
+    const { tracker } = yield* Subjects;
     const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(
-      r => r.id !== call.source.actor && r.subject.plugin === owner
+      r => r.id !== call.source.actor && r.subject.plugin === tracker.plugin
     );
     const named = call.run === undefined ? undefined : runs.find(r => r.id === call.run);
     const issue = call.issue ?? (named && readIssueNumber(named.subject));
     if (issue === undefined) return { why: `no run ${call.run}` };
     if (!call.source.trusted) return { why: `${call.source.actor} may not ${call.verb}` };
-    const localStored = stored?.subject.plugin === owner ? stored : undefined;
-    const target = pickVerbTarget(graph, runs, { ...call, issue }, findRouter(graph)?.name, named ?? localStored);
+    const localStored = stored?.subject.plugin === tracker.plugin ? stored : undefined;
+    const on = runs.filter(r => isSameSubject(r, { subject: makeSubject(tracker, issue) }));
+    const target = pickVerbTarget(graph, on, { ...call, issue }, findRouter(graph)?.name, named ?? localStored);
     if ('why' in target) return { why: target.why };
     const run = isCommand(call) ? target.run : (named ?? runs.find(r => r.id === localStored?.id));
     if (run?.pendingStart) return { why: `run ${run.id} is busy`, busy: true as const };

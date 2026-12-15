@@ -4,6 +4,7 @@ import { Effect, Layer, Semaphore } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
+import { getGate } from '../src/run/scan.ts';
 import type { Proposal } from '../src/plugins/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
@@ -322,7 +323,8 @@ describe('syncIssue', () => {
     const { run } = services(where, []);
     await run(waiting(where));
     const said = makeCliCall('answer', { run: 'run-7', issue: 7, input: { text: 'hi', comment: 'c1' } });
-    const held = new Map([[7, Semaphore.makeUnsafe(0)]]);
+    const held = new Map<string, Semaphore.Semaphore>();
+    await Effect.runPromise(Semaphore.take(getGate(held, makeIssueSubject(7)), 1));
     const queued = await run(runInstruction(merging, said, true, held).pipe(Effect.timeout('5 seconds')));
     expect(queued.map(r => r.id)).toEqual(['run-7']);
   });

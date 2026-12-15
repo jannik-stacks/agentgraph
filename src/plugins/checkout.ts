@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import type { Rpc } from 'effect/rpc';
-import { isRunOn } from '../event.ts';
+import { isRunOn, makeSubject, type Subject } from '../event.ts';
 import { findBranchPull, type Issue } from './events.ts';
 import { makeTrackerError, type ReadBase, TrackerError } from '../subjects.ts';
 import { engine, type Requests, type RequestHost } from '../requests.ts';
@@ -26,14 +26,15 @@ export const readCheckoutWait = async (
   host: Pick<RequestHost, 'call' | 'subject' | 'tracker'>,
   open: (repo: string) => Pick<StatusTracker, 'read' | 'find'>
 ) => {
-  if (!host.subject || host.subject.plugin !== host.tracker?.plugin) return undefined;
+  const { subject } = host;
+  if (!subject || subject.plugin !== host.tracker?.plugin) return undefined;
   const instance = (await host.call(engine.readInstances, undefined)).find(i => i.name === id.instance);
   if (!instance) throw new Error(`no instance ${id.instance}`);
   const { run } = await host.call(engine.readRun, id);
   const template = instance.branches?.[run.workflow];
   if (template === undefined) return undefined;
   const reads = open(instance.repo);
-  const issue = await Effect.runPromise(reads.read(Number(host.subject.id)));
+  const issue = await Effect.runPromise(reads.read(Number(subject.id)));
   if (
     issue.state !== 'open' ||
     (!issue.dependsOn?.length && (!instance.stacks || run.checkout || issue.stacksOn === undefined))
@@ -55,7 +56,7 @@ export const readCheckoutWait = async (
         const runs = yield* Effect.promise(() => host.call(engine.listRuns, { instance: instance.name }));
         const branch =
           runs
-            .filter(r => isRunOn(r, on) && !!r.checkout?.branch)
+            .filter(r => isRunOn(r, makeSubject(subject, on)) && !!r.checkout?.branch)
             .toSorted((a, b) => a.started.localeCompare(b.started))
             .at(-1)?.checkout?.branch ?? formatTemplate(template, closed);
         return yield* Effect.suspend(() => reads.find({ branch })).pipe(
@@ -90,7 +91,7 @@ export const pickCheckout = (
     issues,
     tried,
   }: Rpc.Payload<typeof ReadBase>,
-  subject: string,
+  subject: Subject,
   { find, base: readBase }: Reads
 ) =>
   Effect.gen(function* () {
@@ -105,7 +106,7 @@ export const pickCheckout = (
     const before = runs
       .filter(
         r =>
-          isRunOn(r, issue.number) &&
+          isRunOn(r, makeSubject(subject, issue.number)) &&
           r.workflow === workflow &&
           r.id !== id &&
           r.started < (run?.started ?? '') &&
@@ -145,7 +146,7 @@ export const pickCheckout = (
     const feedback = formatParagraphs([
       `## The earlier attempt\n\nPull request #${closedPull.number} from ${earlier} was closed without merging: ${closedPull.url}. This run starts over on a new branch from the current base. Learn from it; do not copy it blindly.`,
       before && `Its run: ${formatSettled(before)}.`,
-      formatSubjectContext({ read: { issue: closedPull } }, subject).context,
+      formatSubjectContext({ read: { issue: closedPull } }, subject.id).context,
       run?.feedback,
     ]);
     return { ...picked, feedback };

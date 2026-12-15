@@ -4,7 +4,7 @@ import type { Sandbox } from '../sandbox.ts';
 import { Effect, Option, Schedule, type Semaphore, Stream } from 'effect';
 import { makeOpenListing, runSubjectEffect, Subjects, TrackerError } from '../subjects.ts';
 import { type Graph } from '../folder.ts';
-import { type Instruction, type VerbCall, isRunOn, readIssueNumber } from '../event.ts';
+import { type Instruction, type VerbCall, isRunOn, isSameSubject, makeSubject, readIssueNumber } from '../event.ts';
 import { isLockHeld, readLockedRun, Store, type StoreError } from '../store.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { transition, isHumanWaitStep, isRunDone } from '../workflow.ts';
@@ -105,9 +105,9 @@ const startVerbRun = (graph: Graph, call: VerbCall) =>
     const { files, traced, text } = yield* readStartInput(call);
     const { comment } = call.input;
     const w = graph.workflows[call.workflow];
-    const owner = (yield* Subjects).tracker.plugin;
-    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => r.subject.plugin === owner);
-    const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w, call.issue);
+    const subject = makeSubject((yield* Subjects).tracker, call.issue);
+    const runs = (yield* Effect.flatMap(Store, s => s.list())).filter(r => isSameSubject(r, { subject }));
+    const { step, ...kept } = call.input.step || !w ? { step: call.input.step } : findResumedStart(runs, w);
     const p = { kind: 'run' as const, workflow: call.workflow, issue: call.issue, ...(step && { step }) };
     const refused = yield* findUndispatchable(graph, { id: call.source.origin }, [p], true);
     if (refused.length) return yield* refuse(refused[0]!.reason!);
@@ -154,11 +154,8 @@ const tellRun = (graph: Graph, call: VerbCall) =>
 const findAcceptedRun = (call: VerbCall) =>
   Effect.gen(function* () {
     const store = yield* Store;
-    const owner = (yield* Subjects).tracker.plugin;
-    const listed =
-      call.issue === undefined
-        ? []
-        : (yield* store.list()).filter(r => r.subject.plugin === owner && isRunOn(r, call.issue));
+    const subject = call.issue === undefined ? undefined : makeSubject((yield* Subjects).tracker, call.issue);
+    const listed = subject ? (yield* store.list()).filter(r => isSameSubject(r, { subject })) : [];
     for (const r of call.run === undefined ? listed : [yield* store.get(call.run)])
       if (r && (yield* Stream.runCollect(store.read(r.id))).some(t => 'call' in t && t.call.id === call.id)) return r;
     return undefined;
@@ -171,10 +168,11 @@ const runStoredChecks = (graph: Graph, call: Extract<Instruction, { kind: 'check
     if (unknown.length) return yield* new TrackerError({ message: `the graph has no check ${unknown.join(', ')}` });
     const ended = (yield* Effect.flatMap(Store, s => s.listRecords(where))).filter(
       r =>
-        (!r.subject || r.subject.plugin === owner) &&
         isRunDone(r) &&
-        (issue === undefined || isRunOn(r, issue)) &&
-        !r.archived
+        !r.archived &&
+        (issue === undefined
+          ? !r.subject || r.subject.plugin === owner
+          : isRunOn(r, makeSubject({ plugin: owner ?? '' }, issue)))
     );
     const runs = yield* Effect.forEach(ended, r => runLaterChecks(graph, r.id, [...checks]), {
       concurrency: graph.limits.parallel,
@@ -246,10 +244,11 @@ const runSubjectInstruction = (
   graph: Graph,
   given: Instruction,
   queue?: boolean,
-  gates = new Map<number, Semaphore.Semaphore>(),
+  gates = new Map<string, Semaphore.Semaphore>(),
   fork?: DriveFork
 ) =>
   Effect.gen(function* () {
+    const { tracker } = yield* Subjects;
     const { listing } = yield* makeOpenListing();
     const placing = Effect.gen(function* () {
       return 'verb' in given ? yield* readOwner(graph, given, listing) : { call: given, placed: undefined };
@@ -261,7 +260,7 @@ const runSubjectInstruction = (
         : Effect.fail(refuse(`the owner of #${call.issue} changed`, true))
     );
     const gate = 'issue' in call && !(queue && 'run' in call && call.run) && call.issue;
-    const runs = yield* gate ? getGate(gates, gate).withPermits(1)(driven) : driven;
+    const runs = yield* gate ? getGate(gates, makeSubject(tracker, gate)).withPermits(1)(driven) : driven;
     const findParentIssues = (touched: readonly RunRecord[]) =>
       Effect.gen(function* () {
         const store = yield* Store;
@@ -273,7 +272,7 @@ const runSubjectInstruction = (
     const tag = 'id' in call ? call.id : undefined;
     const drive = (n: number, waited: readonly RunRecord[] = []): Effect.Effect<undefined, never, Services> =>
       syncIssue(graph, { issue: n, marked: true, fork }).pipe(
-        getGate(gates, n).withPermits(1),
+        getGate(gates, makeSubject(tracker, n)).withPermits(1),
         Effect.flatMap(touched =>
           Effect.map(
             Effect.forEach(waited, r => readUnlockedRun(r.id)),

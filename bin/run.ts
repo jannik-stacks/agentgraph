@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { type Instruction, isRunOn, readIssueNumber } from '../src/event.ts';
+import { type Instruction, isRunOn, makeSubject, readIssueNumber, type Subject } from '../src/event.ts';
 import { randomUUID } from 'node:crypto';
 import type { Instance } from '../src/settings.ts';
 import { spawn, spawnSync } from 'node:child_process';
@@ -117,9 +117,9 @@ if (verb === 'label' && rest[0]?.includes('/')) {
   await relabel(dirname(resolve(rest[0])), basename(rest[0]));
   process.exit(0);
 }
-const listRuns = async (data: string, issue?: number) =>
+const listRuns = async (data: string, subject?: Subject) =>
   (await Effect.runPromise(Effect.flatMap(Store, s => s.list()).pipe(Effect.provide(fileStore(data))))).filter(r =>
-    isRunOn(r, issue)
+    isRunOn(r, subject)
   );
 const printRuns = (runs: readonly RunRecord[], tag = '') => {
   if (verb === 'resume' && !runs.length) console.log('0 runs parked by engine errors');
@@ -858,7 +858,7 @@ async function report(i: Instance, issue: number, merged = false, written?: Awai
       `Worktree:     git worktree add ${formatShellWord(`../${basename(i.checkout)}-${issue}`)} ${formatShellWord(ref)}`
     );
   }
-  const runs = await listRuns(i.data, issue);
+  const runs = await listRuns(i.data, makeSubject(trackerSetup.binding, issue));
   const waiting = findRunsWaitingOnPeople(runs).flatMap(run =>
     formatNextSteps(run, { plugin: scope.settings.tracker, repo: scope.settings.repo }, selected, Object.keys(verbs))
   );
