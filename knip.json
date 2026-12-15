@@ -2,6 +2,7 @@
   "entry": [
     "src/main.ts!",
     "bin/*.{ts,mjs}!",
+    "src/plugins/github/setup-app.ts!",
     "bench/*.ts!",
     "tune/*.ts!",
     "tests/**/*.test.ts",

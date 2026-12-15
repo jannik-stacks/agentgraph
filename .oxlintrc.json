@@ -422,7 +422,12 @@
       }
     },
     {
-      "files": ["src/plugins/github.ts", "src/plugins/runners/remote.ts", "harnesses/providers.ts"],
+      "files": [
+        "src/plugins/github.ts",
+        "src/plugins/github/setup-app.ts",
+        "src/plugins/runners/remote.ts",
+        "harnesses/providers.ts"
+      ],
       "rules": {
         "no-restricted-globals": "off",
         "no-restricted-properties": [
@@ -436,6 +441,12 @@
             "property": "get"
           }
         ]
+      }
+    },
+    {
+      "files": ["src/plugins/github/setup-app.ts"],
+      "rules": {
+        "no-console": "off"
       }
     },
     {

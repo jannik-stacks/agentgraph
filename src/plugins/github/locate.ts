@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from 'effect';
-import type { Store } from '../../../src/store.ts';
-import type { Run } from '../../../src/record.ts';
-import { isIssueLinkSource } from '../../../src/plugins/next.ts';
+import type { Store } from '../../store.ts';
+import type { Run } from '../../record.ts';
+import { isIssueLinkSource } from '../next.ts';
 
 const Query = Schema.Struct({ gh: Schema.Trim.check(Schema.isNonEmpty()) });
 

@@ -21,6 +21,7 @@ const pages = [
 const takes = file => readUsage(root, `bin/${file}`);
 const known = Object.fromEntries(bins.map(f => [f, takes(f)]));
 known['../infra/local/sandbox/agi.mjs'] = takes('../infra/local/sandbox/agi.mjs');
+known['../src/plugins/github/setup-app.ts'] = takes('../src/plugins/github/setup-app.ts');
 const table = takes('cli.ts');
 const plugin = read('examples/plugins/trackers/folder-cli.ts');
 known['run.ts'] = {
