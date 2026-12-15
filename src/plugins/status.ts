@@ -390,7 +390,7 @@ export const runThreadNotices = async (dir: string, instance: string, tracker: S
         }
         if (!unresolved) await writeThreadDone(dir, run.id, ledger);
       } finally {
-        release();
+        await release();
       }
     } catch (error) {
       failures.push(error);

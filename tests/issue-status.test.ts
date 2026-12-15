@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
+import { getSha } from '../src/hash.ts';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { type StatusTracker, runThreadNotices, writeIssueStatus, writeWantedLabels } from '../src/plugins/status.ts';
 import {
@@ -156,6 +157,13 @@ describe('writeIssueStatus', () => {
     release();
     await polling;
     expect(state.sent.filter(s => (s as unknown[])[0] === 'comment')).toHaveLength(1);
+  });
+  it('has released the delivery lock when it returns', async () => {
+    const ended = view('released-run', { status: 'done' });
+    const state = fake(() => [ended]);
+    await writeThreadTargets(state.dir, ended.id, [{ issue: 8, id: 'one', under: 'line' }]);
+    await runThreadNotices(state.dir, 'app', state.tracker, (async () => ({ run: ended })) as never);
+    expect(existsSync(join(state.dir, `thread-delivery-${getSha(ended.id)}.lock`))).toBe(false);
   });
   it('keeps same-named runs in separate source data directories', async () => {
     const ended = view('same-run', { status: 'done' });
