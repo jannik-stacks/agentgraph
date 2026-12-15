@@ -25,7 +25,7 @@ import { addGraphArgs } from '../src/plugins/git.ts';
 import { Effect } from 'effect';
 import { appendJsonlRows, getRecordPath, readChecksSync, readTraceSync, writeFileAtomic } from '../src/store.ts';
 import { parseLabelPatch, parseLabels } from '../src/labels.ts';
-import { parseNamePairs } from '../src/harnesses.ts';
+import { parseNamePairs, readConfiguredGraph } from '../src/harnesses.ts';
 import {
   agentgraphDir,
   appendJsonl,
@@ -569,7 +569,8 @@ const engineArm = async (c: Case & Commands, arm: string, at: string, repo: stri
   );
   await writeComment(dir, 'maintainer', issue, '/agent');
   const scope = await readArmScope(c.repo, dir, graph);
-  const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings) };
+  const { registry } = await Effect.runPromise(readConfiguredGraph(graph, scope.settings));
+  const setup = { ...scope, tracker: await makeTrackerSetup(scope.settings, registry) };
   let answers = 0;
   let status: string | undefined;
   let reason: string | undefined;

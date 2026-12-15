@@ -57,6 +57,7 @@ import { findLoginProvider, formatIssueList, formatIssueTimeline } from './statu
 import {
   makeProductionLayers,
   makeTrackerSetup,
+  readConfiguredPlugins,
   readHostSettings,
   makeRunner,
   whyRunnerRefuses,
@@ -140,9 +141,12 @@ const makeHarnessChoice = (provider: string | undefined) => ({
 });
 const formatUnserved = (provider: Provider, harness: string) =>
   `${provider.name} does not serve ${harness}. It serves ${provider.harnesses.join(' and ')}.`;
-const checkGraph = async (graph: string, i: Instance | undefined) => {
+const checkGraph = async (graph: string, i: Instance | undefined, loaded?: Graph) => {
   const problems = await Effect.runPromise(
-    Effect.all([readHarnessFile(scope.settings), readConfiguredGraph(graph, scope.settings, i, overrides)]).pipe(
+    Effect.all([
+      readHarnessFile(scope.settings),
+      loaded ? Effect.succeed(loaded) : readConfiguredGraph(graph, scope.settings, i, overrides),
+    ]).pipe(
       Effect.flatMap(([{ providers = [], provider: named }, loaded]) => {
         const provider = providers.find(p => p.name === named);
         return Effect.map(whyRunnerRefuses(scope.settings, loaded), refused => [
@@ -454,12 +458,17 @@ async function runPlainFolder(dir: string, scope: InstanceEnv) {
 
 async function openTracker(instance: Instance, scope: InstanceEnv) {
   const current = scope.settings;
-  const setup = await makeTrackerSetup(current, stopping.signal).catch((e: Error) => fail(e.message, 1));
+  const quit = (e: Error) => fail(e.message, 1);
+  const loaded = current.graph
+    ? await Effect.runPromise(readConfiguredGraph(current.graph, current, instance, overrides)).catch(quit)
+    : undefined;
+  const registry = loaded?.registry ?? (await readConfiguredPlugins(current.config).catch(quit));
+  const setup = await makeTrackerSetup(current, registry, stopping.signal).catch(quit);
   if (setup.mirror && !existsSync(setup.mirror))
     fail(
       `the tracker folder ${dirname(setup.mirror)} has no origin.git; restore it, or move ${instance.dir} aside to start anew`
     );
-  return { setup, current };
+  return { setup, current, loaded };
 }
 
 function instructed(runTarget = false) {
@@ -548,8 +557,13 @@ async function exportToRepo(
   ).catch((e: Error) => ({ why: e.message }));
 }
 
-async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType<typeof openTracker>>, known: string) {
+async function runOnInstance(
+  i: Instance,
+  { setup, current, loaded: opened }: Awaited<ReturnType<typeof openTracker>>,
+  known: string
+) {
   let graph = known;
+  let prepared: Graph | undefined;
   trackerSetup = setup;
   const writer = setup.layer(current.trust, i.owner);
   const lock = callVerbs.has(verb)
@@ -561,7 +575,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
   const startInstruction = async (instruction: Instruction) => {
     const graph = await synced();
     const loaded = queue
-      ? await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides))
+      ? (opened ?? (await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides))))
       : (await prepare(i, graph, 'Nothing was driven.')).loaded;
     trapInterrupt(lock?.release);
     const drive = (instruction: Instruction) =>
@@ -614,8 +628,8 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
         instance: i,
         layer: trust => setup.layer(trust ?? current.trust, i.owner),
         sync: async () => void (await synced()),
-        prepare: async nothing => (await prepare(i, await synced(), nothing)).loaded,
-        drive: (issue, labels) => runIssueInForeground(i, issue, graph, labels),
+        prepare: async nothing => (prepared = (await prepare(i, await synced(), nothing)).loaded),
+        drive: (issue, labels) => runIssueInForeground(i, issue, graph, prepared, labels),
         report: (issue, merged, written) => report(i, issue, merged, written),
         fail,
       }
@@ -661,7 +675,7 @@ async function runOnInstance(i: Instance, { setup, current }: Awaited<ReturnType
     case 'resume':
     case 'archive':
     case 'unarchive': {
-      if (verb === 'check' && !values.runs) return checkGraph(await synced(), i);
+      if (verb === 'check' && !values.runs) return checkGraph(await synced(), i, opened);
       const runs = await act(client => client.instruct(instruction!)).finally(() => lock?.release());
       if (!queue || !runs.length) return verb === 'resume' ? printQueued(runs) : printRuns(runs);
       const ids = runs.map(r => r.id).join(', ');
@@ -739,13 +753,19 @@ function makeServedInstance(
   };
 }
 
-async function runIssueInForeground(i: Instance, issue: number, graph: string, labels: Record<string, string> = {}) {
+async function runIssueInForeground(
+  i: Instance,
+  issue: number,
+  graph: string,
+  prepared: Graph | undefined,
+  labels: Record<string, string> = {}
+) {
   trapInterrupt();
   if (readLoopHolder(i.checkout)) {
     console.log(`a loop drives this repo and takes #${issue} on its next sync; agi show ${issue}${selected}`);
     return;
   }
-  const loaded = await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides));
+  const loaded = prepared ?? (await Effect.runPromise(readConfiguredGraph(graph, scope.settings, i, overrides)));
   const stop = watchRuns(i, issue);
   const runs = await runServed(
     makeWatchHost(),

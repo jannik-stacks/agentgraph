@@ -11,7 +11,7 @@ import {
   readPickedInstance,
 } from '../src/instance.ts';
 import { readInstanceEnv } from '../src/main.ts';
-import { hostSettings, makeTrackerSetup } from '../src/services.ts';
+import { hostSettings, makeTrackerSetup, readConfiguredPlugins } from '../src/services.ts';
 import { commit } from './kit.ts';
 import { seeded } from './fixtures.ts';
 
@@ -234,7 +234,7 @@ it('opens each tracker with the App env file named by its instance', async () =>
           config: join(import.meta.dirname, '../agentgraph.config.ts'),
         }
       );
-      return (await makeTrackerSetup(scope.settings)).push;
+      return (await makeTrackerSetup(scope.settings, await readConfiguredPlugins(scope.settings.config))).push;
     };
     expect(await Promise.all(['one', 'two'].map(open))).toEqual([
       'https://github.com/acme/one.git',
