@@ -99,6 +99,17 @@ describe('agent tools', () => {
     );
   });
 
+  it('does not take a repeated need for the same steps as a different pair', async () => {
+    const dir = await makeGraphDir({
+      ...files(['read']),
+      'workflows/w.md':
+        '---\non: issues\nsteps:\n  x: { agent: a }\n  y: { agent: a, needs: [x] }\n  z: { agent: a, needs: [x, y] }\n  w: { agent: a, needs: [x, x] }\n---\n',
+    });
+    await expect(readGraph(dir, [{ name: 'custom', package: 'custom', classify: reads }])).rejects.toThrow(
+      'workflows/w.md: steps.w.needs: name z, or the same steps as it to run beside it'
+    );
+  });
+
   it.each(['missing', 'constructor', 'issues(pattern)', 'folder.nope'])(
     'reports unknown tool %s plainly',
     async name => {

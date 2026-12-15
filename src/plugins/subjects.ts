@@ -260,7 +260,7 @@ const settleWrites =
                       catch: makeTrackerError,
                     }),
                     () => send,
-                    release => Effect.sync(release)
+                    release => Effect.promise(release)
                   )
                 : send;
             const failure = yield* guarded;

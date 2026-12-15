@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Effect, Fiber } from 'effect';
 import { expect, it } from 'vitest';
+import { getSha } from '../src/hash.ts';
 import { makeDispatch, makeHandlers } from '../src/dispatch.ts';
 import { writeReplyTarget } from '../src/plugins/replies.ts';
 import { readThreadLedger } from '../src/plugins/thread-ledger.ts';
@@ -110,6 +113,19 @@ it('saves a thread reply operation before the source posts it', async () => {
     }).pipe(Effect.provide(layer))
   );
   expect(seen).toEqual([[{ issue: 8, under: 'line', operation: 'ledger-op' }]]);
+});
+
+it('has released the thread delivery lock once a reply settles', async () => {
+  const dir = makePluginFiles(files, 'memo').dir;
+  const layer = makeTracker(({ proposal: p }) => Effect.succeed({ proposal: p, ok: true }));
+  await Effect.runPromise(
+    runSubjectRequest(SettleSubject, 7, {
+      writes: [{ proposal: { kind: 'comment', body: 'Done' }, on: { issue: 8, under: 'line' }, operation: 'lock-op' }],
+      traced: [],
+      link: { run: 'lock-run', step: 'work' },
+    }).pipe(Effect.provide(layer))
+  );
+  expect(existsSync(join(dir, `thread-delivery-${getSha('lock-run')}.lock`))).toBe(false);
 });
 
 it('renders a refuse draft as the comment it looks up and writes', async () => {

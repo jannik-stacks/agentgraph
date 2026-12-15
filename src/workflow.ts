@@ -83,7 +83,7 @@ export const splitFrontmatter = (text: string): { data: unknown; body: string } 
 };
 
 const isSameNeeds = (a?: string[], b?: string[]) =>
-  a !== undefined && b !== undefined && a.length === b.length && a.every(n => b.includes(n));
+  a !== undefined && b !== undefined && a.every(n => b.includes(n)) && b.every(n => a.includes(n));
 
 export function compileWorkflow(
   front: typeof WorkflowFrontmatter.Type,
