@@ -1,12 +1,12 @@
 import { useAtomValue } from 'jotai';
 import { Code, Markdown } from '../Markdown.tsx';
-import { atLink } from '../runs/trace.ts';
+import { makeRunLink } from '../runs/trace.ts';
 import { getVerdictsAtom } from '../state.ts';
 import { accent, cx, Disclosure, Field, Fields, Link, Live } from '../ui.tsx';
-import { Crumbs, checkModeTips, Section, Term, To } from './panel.tsx';
+import { CheckDescription, Crumbs, checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture } from './scenarios.ts';
 import { findAgentUses } from './trail.ts';
-import type { Verdict } from '../../../src/types.ts';
+import type { Verdict } from '../../../src/record.ts';
 
 const latest = 12;
 
@@ -49,7 +49,7 @@ const VerdictList = ({ verdicts }: { verdicts: readonly (typeof Verdict.Type)[] 
                 ) : (
                   <p className="text-zinc-500">No findings.</p>
                 )}
-                <Link href={atLink(v.run, v.at)} className="block text-zinc-500 underline">
+                <Link href={makeRunLink(v.run, v.at)} className="block text-zinc-500 underline">
                   open in run {v.run}
                 </Link>
               </div>
@@ -63,8 +63,8 @@ const VerdictList = ({ verdicts }: { verdicts: readonly (typeof Verdict.Type)[] 
 
 export const CheckDetails = ({ fixture, path, name }: { fixture: Fixture; path: string; name: string }) => {
   const check = fixture.checks[name];
-  const mode = check?.mode ?? 'block';
   const step = path.split('/')[1]!;
+  if (!check) return <p className="p-4 text-xs text-zinc-500">The graph has no check {name}.</p>;
   return (
     <div className="space-y-5 p-4 text-xs">
       <div className="space-y-1">
@@ -73,25 +73,18 @@ export const CheckDetails = ({ fixture, path, name }: { fixture: Fixture; path: 
       </div>
       <Fields>
         <Field name={<Term tip="What a failure does to the step.">gate</Term>}>
-          <Term tip={checkModeTips[mode]}>{mode}</Term>
+          <Term tip={checkModeTips[check.mode]}>{check.mode}</Term>
         </Field>
         <Field name="decided by">
-          {check?.agent === undefined ? (
-            'a script, exit 0 passes'
-          ) : (
-            <>
-              {check.run ? 'a script, its output judged by ' : 'judged by '}
-              <To path={`${path}/agent:${check.agent}`}>{check.agent}</To>
-            </>
-          )}
+          <CheckDescription check={check} path={path} />
         </Field>
       </Fields>
-      {check?.run && (
+      {check.run && (
         <Section title="Script">
           <Code code={check.run} lang="sh" compact wrap lines={24} />
         </Section>
       )}
-      {check?.body?.trim() && (
+      {check.body?.trim() && (
         <Section title={check.agent === undefined ? 'Description' : 'What the judge is told'}>
           <Markdown text={check.body} />
         </Section>
@@ -132,9 +125,9 @@ export const AgentDetails = ({
             {role.model ?? 'the default'}
           </Field>
           <Field
-            name={<Term tip="What the agent may write to GitHub; the engine refuses any other kind.">returns</Term>}
+            name={<Term tip="The tools the agent may call; the engine refuses any other tracker write.">tools</Term>}
           >
-            {role.returns.length ? role.returns.join(', ') : 'nothing'}
+            {role.tools.length ? role.tools.join(', ') : 'none'}
           </Field>
           {role.reads && (
             <Field name={<Term tip="What the agent may read besides the checkout.">reads</Term>}>{role.reads}</Field>

@@ -4,16 +4,17 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Context, Effect, Exit, Fiber, Layer, Redacted, type Scope, Stream } from 'effect';
+import { Effect, Exit, Fiber, type Layer, Redacted, type Scope, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { boxRunner } from '../src/plugins/runners/remote.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
+import { makeRemoteRunner } from '../src/plugins/runners/remote.ts';
+import { makeBlockReplay } from '../src/plugins/runners/replay.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import { makeTestGraph } from './fixtures.ts';
 import type { Graph } from '../src/folder.ts';
 import { startBoxServer } from './doubles/box.ts';
 import { git, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const origin = () => {
   const dir = tmp('origin');
@@ -31,7 +32,7 @@ const origin = () => {
 
 const remote = (url: string) => {
   const data = tmp('data');
-  return serveSandbox({ data, origin: origin() }, boxRunner({ url, data }));
+  return serveSandbox({ data, origin: origin() }, makeRemoteRunner({ url, data }));
 };
 
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
@@ -59,7 +60,7 @@ describe('remote sandbox', () => {
   it('keeps a written file for the next command and on the host, and deletes travel both ways', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const first = yield* s.exec(
           sh(work.dir, 'echo box > b.txt; rm a.txt; mkdir -p node_modules; echo x > node_modules/m')
         );
@@ -83,7 +84,7 @@ describe('remote sandbox', () => {
   it('keeps the work tree read-only for a read-only command, or refuses it in a box that cannot drop to another user', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const out = yield* s.exec({ ...sh(work.dir, 'echo x > a.txt'), readonly: true });
         return { out, file: readFileSync(join(work.dir, 'a.txt'), 'utf8') };
       })
@@ -99,6 +100,7 @@ describe('remote sandbox', () => {
 
   const graph = makeTestGraph('graph');
   const agent = Object.values(graph.agents)[0]!;
+  const flow = Object.values(graph.workflows)[0]!;
   it.each([
     [{}, undefined],
     [{ image: 'custom:1' }, 'a box runs one image; the graph names custom:1'],
@@ -109,22 +111,31 @@ describe('remote sandbox', () => {
         registry: { ...graph.registry, tools: { search: {} as Graph['registry']['tools'][string] } },
         agents: { [agent.name]: { ...agent, tools: ['search'] } },
       },
-      `${agent.path}: a box cannot serve host tools`,
+      undefined,
+    ],
+    [
+      {
+        workflows: {
+          [flow.name]: {
+            ...flow,
+            steps: [{ name: 'gate', does: { run: 'true', tools: ['search'] }, checks: [], tries: 1 }],
+          },
+        },
+      },
+      undefined,
     ],
   ] satisfies [Partial<Graph>, string | undefined][])(
     'refuses what a box cannot run at check time: %j',
     async (patch, refused) => {
-      const runner = await Effect.runPromise(
-        Effect.scoped(Layer.build(boxRunner({ url: server.url, data: tmp('data') })))
-      );
-      expect(Context.get(runner, Runner).whyRefused?.({ ...graph, ...patch })).toBe(refused);
+      const runner = await Effect.runPromise(Effect.scoped(makeRemoteRunner({ url: server.url, data: tmp('data') })));
+      expect(runner.whyRefused?.({ ...graph, ...patch })).toBe(refused);
     }
   );
 
   it('seeds a box again after it restarted, from the files the host has', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         yield* s.exec(sh(work.dir, 'echo kept > b.txt'));
         rmSync(join(boxes, basename(work.dir)), { recursive: true });
         return yield* s.exec(sh(work.dir, 'cat b.txt; git log --format=%s'));
@@ -135,7 +146,7 @@ describe('remote sandbox', () => {
 
   it('streams lines with the exit code last', async () => {
     const exit = await use(layer(), s =>
-      Effect.flatMap(s.checkout('main'), work =>
+      Effect.flatMap(s.checkout({ from: 'main' }), work =>
         Stream.runCollect(s.lines(sh(work.dir, 'echo one; echo two; printf three; exit 3')))
       )
     );
@@ -152,7 +163,7 @@ describe('remote sandbox', () => {
     writeFileSync(join(home, '.cache', 'big'), 'stays\n');
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { network: 'models' });
+        const work = yield* s.checkout({ from: 'main' }, { network: 'models' });
         writeFileSync(join(work.input, 'news.md'), 'news\n');
         return yield* s.exec(
           sh(
@@ -176,7 +187,7 @@ describe('remote sandbox', () => {
   it('runs the toolchain step in the box with network open, once per checkout', async () => {
     const before = server.runs.length;
     const exit = await use(layer(), s =>
-      Effect.flatMap(s.checkout('main', undefined, undefined, { toolchain: 'echo tool > /dev/null' }), work =>
+      Effect.flatMap(s.checkout({ from: 'main' }, { toolchain: 'echo tool > /dev/null' }), work =>
         s.exec(sh(work.dir, 'true'))
       )
     );
@@ -188,7 +199,7 @@ describe('remote sandbox', () => {
     let before = 0;
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { toolchain: 'sleep 0.2' });
+        const work = yield* s.checkout({ from: 'main' }, { toolchain: 'sleep 0.2' });
         rmSync(join(boxes, basename(work.dir)), { recursive: true });
         before = server.runs.length;
         return yield* Effect.all([s.exec(sh(work.dir, 'true')), s.exec(sh(work.dir, 'true'))], {
@@ -203,7 +214,7 @@ describe('remote sandbox', () => {
   it('gives the toolchain its own time, not the command minutes', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, { toolchain: 'sleep 5' });
+        const work = yield* s.checkout({ from: 'main' }, { toolchain: 'sleep 5' });
         rmSync(join(boxes, basename(work.dir)), { recursive: true });
         return yield* s.exec(sh(work.dir, 'echo quick', { minutes: 0.075 }));
       })
@@ -216,7 +227,7 @@ describe('remote sandbox', () => {
     writeFileSync(join(graph, 'secret.md'), 'x\n');
     chmodSync(join(graph, 'secret.md'), 0);
     const exit = await use(layer(), s =>
-      Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'true', { graph })))
+      Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'true', { graph })))
     );
     chmodSync(join(graph, 'secret.md'), 0o600);
     expect(JSON.stringify(exit)).toContain('tar');
@@ -230,7 +241,7 @@ describe('remote sandbox', () => {
   it('destroys the box when the checkout closes', async () => {
     let id = '';
     await use(layer(), s =>
-      Effect.flatMap(s.checkout('main'), work => {
+      Effect.flatMap(s.checkout({ from: 'main' }), work => {
         id = basename(work.dir);
         return s.exec(sh(work.dir, 'true'));
       })
@@ -241,7 +252,7 @@ describe('remote sandbox', () => {
   it('ends a command at its minutes, stops it and brings back what it wrote', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const ran = yield* Effect.result(
           s.exec(sh(work.dir, 'echo early > e.txt; sleep 4; echo late > l.txt', { minutes: 0.05 }))
         );
@@ -255,7 +266,7 @@ describe('remote sandbox', () => {
 
   it('passes secrets by environment, never in arguments', async () => {
     const exit = await use(layer(), s =>
-      Effect.flatMap(s.checkout('main'), work =>
+      Effect.flatMap(s.checkout({ from: 'main' }), work =>
         s.exec(sh(work.dir, 'echo "$TOKEN"', { secrets: { TOKEN: Redacted.make('s3cret') } }))
       )
     );
@@ -266,7 +277,7 @@ describe('remote sandbox', () => {
   it('brings an ignored file that the host added by force', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         yield* s.exec(sh(work.dir, 'true'));
         mkdirSync(join(work.dir, 'node_modules'));
         writeFileSync(join(work.dir, 'node_modules', 'forced'), 'forced\n');
@@ -280,7 +291,7 @@ describe('remote sandbox', () => {
   it('brings back an ignored file that a command added by force', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         yield* s.exec(sh(work.dir, 'mkdir node_modules; echo y > node_modules/y; git add -f node_modules/y'));
         const tracked = execFileSync('git', ['ls-files'], { env: { ...process.env, ...work.git } }).toString();
         return [readFileSync(join(work.dir, 'node_modules', 'y'), 'utf8'), tracked];
@@ -292,7 +303,7 @@ describe('remote sandbox', () => {
   it('pulls work that did not come back before the next command', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         server.faults.pulls = 4;
         const failed = yield* Effect.result(s.exec(sh(work.dir, 'echo box > b.txt')));
         const missing = !existsSync(join(work.dir, 'b.txt'));
@@ -307,7 +318,7 @@ describe('remote sandbox', () => {
     const waiting = 'touch started; exec sleep 60';
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const started = join(boxes, basename(work.dir), 'work', 'started');
         const writer = yield* Effect.forkChild(s.exec(sh(work.dir, waiting)));
         yield* Effect.promise(() =>
@@ -330,7 +341,7 @@ describe('remote sandbox', () => {
   it('leaves a running command alone while another one starts', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const slow = yield* Effect.forkChild(s.exec(sh(work.dir, 'sleep 0.5; echo slow')));
         yield* Effect.sleep('100 millis');
         yield* s.exec(sh(work.dir, 'true'));
@@ -343,7 +354,7 @@ describe('remote sandbox', () => {
   it('seeds the box again after it restarted during a command', async () => {
     const exit = await use(layer(), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         const gone = yield* Effect.result(s.exec(sh(work.dir, 'rm -rf "$AGENTGRAPH_BOX_ROOT"')));
         const told = yield* Effect.result(s.exec(sh(work.dir, 'true')));
         const next = yield* s.exec(sh(work.dir, 'cat a.txt'));
@@ -356,7 +367,7 @@ describe('remote sandbox', () => {
   it('keeps the box when its work never came back', async () => {
     let id = '';
     await use(layer(), s =>
-      Effect.flatMap(s.checkout('main'), work => {
+      Effect.flatMap(s.checkout({ from: 'main' }), work => {
         id = basename(work.dir);
         server.faults.pulls = 100;
         return Effect.result(s.exec(sh(work.dir, 'echo box > b.txt')));
@@ -369,7 +380,7 @@ describe('remote sandbox', () => {
   it('fails when the stream ends without an exit code', async () => {
     const mute = await startBoxServer(tmp('boxes'), { frame: false });
     const exit = await use(remote(mute.url), s =>
-      Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'true')))
+      Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'true')))
     );
     await mute.close();
     expect(JSON.stringify(exit)).toContain('without an exit code');
@@ -385,7 +396,7 @@ describe('remote sandbox', () => {
           Effect.exit(
             Effect.scoped(
               Effect.flatMap(Sandbox, s =>
-                Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'true', { minutes: 30 })))
+                Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'true', { minutes: 30 })))
               )
             )
           ).pipe(Effect.provide(remote(url)))
@@ -400,5 +411,36 @@ describe('remote sandbox', () => {
     dead.closeAllConnections();
     dead.close();
     expect(JSON.stringify(exit)).toContain('timed out');
+  });
+});
+
+describe('block replay', () => {
+  const take = (reply: string) => makeBlockReplay().take(reply, { url: 'http://127.0.0.1:1/x', secret: 's' });
+  it.each([
+    ['```tools\n{"tool":"x"}\n```', 'tools block: a JSON array of tool calls'],
+    ['```tools\n[{"tool":"x"}]\n```', 'tools block: each call is { "tool": name, "input": { ... } }'],
+    ['```tools\n[oops\n```', 'tools block: '],
+  ])('refuses a malformed block %j without calling the endpoint', async (reply, refusal) => {
+    const { refused } = await Effect.runPromise(take(reply));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain(refusal);
+  });
+
+  it.each([
+    ['quoted inside a longer fence', 'An example:\n````md\n```tools\n[{"tool":"x","input":{}}]\n```\n````\nDone.'],
+    ['followed by more text', '```tools\n[{"tool":"x","input":{}}]\n```\nDo not call this.'],
+  ])('calls nothing from a tools block %s', async (_, reply) => {
+    expect(await Effect.runPromise(take(reply))).toEqual({ refused: [], reply });
+  });
+
+  it('takes only the final top-level tools block and leaves it out of the reply', async () => {
+    expect(await Effect.runPromise(take('Done.\n\n~~~ tools\n[]\n~~~\n  \n'))).toEqual({ refused: [], reply: 'Done.' });
+  });
+
+  it('takes a final tools block with CRLF line ends', async () => {
+    expect(await Effect.runPromise(take('Done.\r\n\r\n```tools\r\n[]\r\n```\r\n'))).toEqual({
+      refused: [],
+      reply: 'Done.',
+    });
   });
 });

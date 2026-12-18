@@ -10,7 +10,7 @@ type KeyPlace = { at: KeyLocation; name: string; step?: string; path: string; bl
 export type GraphKeys = KeyPlace[];
 export type EngineKeys = Record<KeyLocation, readonly string[]>;
 
-const wrapping = new Set<KeyLocation>(['settings', 'workflow', 'step']);
+export const wrapping = new Set<KeyLocation>(['settings', 'workflow', 'step']);
 
 const omitGroup = (value: unknown) => (isRecord(value) ? Struct.omit(value, ['container', 'group']) : value);
 

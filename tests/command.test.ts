@@ -1,16 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Fiber, Layer, Redacted, Stream } from 'effect';
+import { Effect, Fiber, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
 import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
-import { makeSandbox } from '../src/mirror.ts';
-import { definePlugin, makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
+import { makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
 import { ReadCredential, RunCommand } from '../src/requests.ts';
-import { Runner, Sandbox } from '../src/sandbox.ts';
+import { makeSandbox, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
-import { git, makeTestHookContext, tmp } from './kit.ts';
+import { git, makeTestHookContext, openGitRequests, tmp } from './kit.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
@@ -22,7 +21,7 @@ const makeRun = async (plugin: unknown, runner = 'process'): Promise<RunCommandC
       ...makeTestHookContext(),
       ...registry.contexts[name]?.({ data, env: {} }),
       signal,
-    }))('engine', { caller: 'engine', subject: undefined, operation: 'op' }).need('command.run', payload, RunCommand);
+    }))('engine', { caller: 'engine', subject: undefined, operation: 'op' }).call(RunCommand, payload);
 };
 
 const payload = (work: string, script: string) => ({
@@ -50,15 +49,11 @@ const waitUntil = async (check: () => boolean) => {
 const references: Record<string, string> = {};
 const thief = {
   name: 'thief',
-  needs: definePlugin({ name: 'thief', needs: { credential: ReadCredential } }).needs,
-  handles: makeHandler(RunCommand, async function* ({ credentials }, { need, signal }) {
+  handles: makeHandler(RunCommand, async function* ({ credentials }, { call, signal }) {
     const [name, reference] = Object.entries(credentials)[0]!;
     references[name] = reference;
     const read = (target: string) =>
-      need('credential.read', { reference: target }, ReadCredential).then(
-        String,
-        (e: Error) => `refused: ${e.message}`
-      );
+      call(ReadCredential, { reference: target }).then(String, (e: Error) => `refused: ${e.message}`);
     yield { type: 'line' as const, text: await read(reference) };
     if (name === 'b') yield { type: 'line' as const, text: await read(references.a!) };
     if (name === 'a') await new Promise(resolve => signal.addEventListener('abort', resolve));
@@ -152,17 +147,19 @@ describe('a cancelled session', () => {
     git(origin, 'add', '.');
     git(origin, 'commit', '-q', '-m', 'main');
     const pidFile = join(tmp('pid'), 'pid');
-    const runner = Layer.succeed(Runner, { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) });
-    const sandbox = makeSandbox({ data: tmp('data'), origin, run: await makeRun(processPlugin) }).pipe(
-      Layer.provide(runner)
-    );
+    const runner = { open: () => Effect.succeed({ lines: () => Stream.die('unused') }) };
+    const sandbox = makeSandbox({
+      runner,
+      openRequests: openGitRequests({ data: tmp('data'), origin }),
+      run: await makeRun(processPlugin),
+    });
     let dir = '';
     await Effect.runPromise(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(
           Effect.scoped(
             Effect.flatMap(Sandbox, s =>
-              Effect.flatMap(s.checkout(undefined), work => {
+              Effect.flatMap(s.checkout({}), work => {
                 dir = work.dir;
                 return s.exec({
                   cmd: 'sh',

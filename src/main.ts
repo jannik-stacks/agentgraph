@@ -3,34 +3,29 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { ConfigProvider, Effect, identity, Layer, Struct } from 'effect';
-import { runInstruction, type Instruction } from './run/instruction.ts';
+import { runInstruction } from './run/instruction.ts';
+import type { Instruction } from './event.ts';
 import { syncIssue, type DriveFork } from './run/sync.ts';
 import { syncTracker, type makeDrivePool } from './run/pool.ts';
-import { scanInbox, scanIssuesAndRunningRuns } from './run/scan.ts';
-import { findTriggerColumns } from './run/events.ts';
-import { readSubjectEvents } from './subjects.ts';
+import { scanIssuesAndRunningRuns } from './run/scan.ts';
 import { makeEnvProvider, splitNames, readConfiguredGraph } from './harnesses.ts';
 import { readRealPath } from './instance.ts';
 import type { Instance } from './settings.ts';
-import type { Graph } from './folder.ts';
 import { makeProductionLayers, type makeTrackerSetup, passed, readAllSettings } from './services.ts';
-import { Store } from './store.ts';
+import { Store, StoreError } from './store.ts';
 import { LockHeldError } from './owner.ts';
 import { parseLabels, writeRunLabels } from './labels.ts';
 import { slotsRef } from './run/execute.ts';
-import { type Run, type RunRecord, StoreError } from './types.ts';
+import { useFallback } from './run/served.ts';
+import { type RunRecord } from './record.ts';
 
-const secretSettings = ['AGENTGRAPH_APP_KEY', 'AGENTGRAPH_PROXY_KEYS'];
+const secretSettings = ['AGENTGRAPH_PROXY_KEYS'];
 const readText = (file: string) => readFile(file.replace(/^~(?=\/|$)/, homedir()), 'utf8');
 
 export const readEnvFile = async (file: string | undefined): Promise<Record<string, string>> =>
   file ? (parseEnv(await readText(file)) as Record<string, string>) : {};
 
 const instanceSettings = [
-  'AGENTGRAPH_APP_ENV',
-  'AGENTGRAPH_APP_ID',
-  'AGENTGRAPH_APP_KEY',
-  'AGENTGRAPH_APP_KEY_FILE',
   'AGENTGRAPH_TRACKER_DIR',
   'AGENTGRAPH_REPO',
   'AGENTGRAPH_TRUST',
@@ -50,8 +45,7 @@ export const removeShellSettings = (instances: number) => {
 };
 
 export const readEngineEnv = async (layers: Vars[]): Promise<Record<string, string>> => {
-  const expanded: Vars[] = [];
-  for (const vars of layers) expanded.push(vars, await readEnvFile(vars.AGENTGRAPH_APP_ENV));
+  const expanded = layers;
   const merged: Record<string, string> = Object.assign(
     {},
     ...expanded.map(vars => Object.fromEntries(Object.entries(vars).filter(([, value]) => value !== undefined)))
@@ -120,19 +114,6 @@ const failLoopLock = (error: unknown): never => {
   throw cause instanceof LockHeldError ? cause : error;
 };
 
-export const readTrackerEvents = (
-  setup: Awaited<ReturnType<typeof makeTrackerSetup>>,
-  graph: Graph,
-  config: ConfigProvider.ConfigProvider,
-  since: string
-) =>
-  Effect.runPromise(
-    readSubjectEvents(since, findTriggerColumns(graph)).pipe(
-      Effect.provide(setup.layer(graph.trust)),
-      Effect.provideService(ConfigProvider.ConfigProvider, config)
-    )
-  );
-
 export const start = (
   one: {
     graph: string;
@@ -140,7 +121,6 @@ export const start = (
     data: string;
     instruction?: Instruction;
     queue?: boolean;
-    meta?: Run['meta'];
     labels?: ReturnType<typeof parseLabels>;
     marked?: true;
     base?: string;
@@ -150,7 +130,6 @@ export const start = (
     };
     pool?: ReturnType<typeof makeDrivePool>;
     slots?: typeof slotsRef.Service;
-    poll?: true;
   },
   services: ReturnType<typeof makeProductionLayers> = makeProductionLayers(one.setup.tracker),
   signal?: AbortSignal
@@ -176,12 +155,10 @@ export const start = (
     const look = (fork?: DriveFork) => {
       const { pool } = one;
       const driven = one.instruction
-        ? runInstruction(graph, one.instruction, one.meta, one.queue)
-        : one.poll && pool
-          ? Effect.as(scanInbox(graph, one.data, fork, pool.gates), [])
-          : one.issue === 'all'
-            ? scanIssuesAndRunningRuns(graph, one.meta, fork, pool?.gates)
-            : syncIssue(graph, { issue: one.issue, marked: one.marked, meta: one.meta, fork });
+        ? runInstruction(graph, one.instruction, one.queue, pool?.gates, fork)
+        : one.issue === 'all'
+          ? scanIssuesAndRunningRuns(graph, fork, pool?.gates)
+          : syncIssue(graph, { issue: one.issue, marked: one.marked, fork });
       return Effect.provide(
         !Object.keys(labels).length
           ? driven
@@ -195,7 +172,7 @@ export const start = (
                   store.put(run)
                 ),
             })),
-        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed })))
+        Layer.unwrap(Effect.map(passed, passed => services({ ...configured, passed }, graph.registry)))
       ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, config));
     };
     return yield* one.pool ? syncTracker(one.pool, look) : look();
@@ -203,6 +180,7 @@ export const start = (
   return Effect.runPromise(
     program.pipe(
       one.slots ? Effect.provideService(slotsRef, one.slots) : identity,
+      useFallback(one.data),
       one.instance ? Effect.annotateLogs('instance', basename(one.instance.dir)) : identity
     ),
     { signal }

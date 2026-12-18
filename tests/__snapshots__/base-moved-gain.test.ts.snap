@@ -1,0 +1,89 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`what the base gained > reaches a judge per merged hunk, which sends the run back with the reason for the removal 1`] = `
+[
+  "You are claims.
+
+## What the base gained
+
+main moved from <sha> to <sha> since this change was written. Read why before you judge or change anything that touches it.
+
+### #21 Drop the hex helpers (pull request)
+
+Closes #20
+
+### #20 Remove fromHex and toHex (issue)
+
+They copy @scure/base. Call hex.decode and hex.encode instead.
+
+### Commits
+
+<sha> refactor: drop fromHex and toHex (#21)
+
+### Diff
+
+\`\`\`diff
+diff --git a/hex.ts b/hex.ts
+new file mode 100644
+index <sha>..<sha>
+--- /dev/null
++++ b/hex.ts
+@@ -0,0 +1 @@
++export const hex = 1
+\`\`\`
+
+diff --git a/hex.ts b/hex.ts
+new file mode 100644
+index <sha>..<sha>
+--- /dev/null
++++ b/hex.ts
+@@ -0,0 +1 @@
++export const hex = 1
+
+## This change
+
+diff --git a/hello.txt b/hello.txt
+new file mode 100644
+index <sha>..<sha>
+--- /dev/null
++++ b/hello.txt
+@@ -0,0 +1 @@
++hello
+
+Call the result tool once you have decided.",
+  "the merge step sent this back: upstream: diff --git a/hex.ts b/hex.ts
+hello.txt still calls fromHex
+
+## What the base gained
+
+main moved from <sha> to <sha> since this change was written. Read why before you judge or change anything that touches it.
+
+### #21 Drop the hex helpers (pull request)
+
+Closes #20
+
+### #20 Remove fromHex and toHex (issue)
+
+They copy @scure/base. Call hex.decode and hex.encode instead.
+
+### Commits
+
+<sha> refactor: drop fromHex and toHex (#21)
+
+### Diff
+
+\`\`\`diff
+diff --git a/hex.ts b/hex.ts
+new file mode 100644
+index <sha>..<sha>
+--- /dev/null
++++ b/hex.ts
+@@ -0,0 +1 @@
++export const hex = 1
+\`\`\`
+
+People may comment while you work: /input/news.md holds what is new. Read it before you finish.
+
+Act through your tools. The engine commits, pushes, opens pull requests and posts comments from your calls when the step passes, so do not commit, push or post to the tracker yourself.",
+]
+`;

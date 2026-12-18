@@ -3,7 +3,7 @@ import type { Plugin } from 'vite';
 import { Effect, Schema, Stream } from 'effect';
 import { JsonValue } from '../src/meta.ts';
 import { PageData } from '../src/page.ts';
-import type { InstanceHost } from '../src/types.ts';
+import type { InstanceHost } from '../src/store.ts';
 import type * as PluginModule from '../src/plugin.ts';
 import type { PageHost } from '../src/plugin.ts';
 import type * as ResultsModule from '../bin/results.ts';
@@ -27,7 +27,7 @@ import {
 
 const manifest = 'virtual:agentgraph-pages';
 
-type StudioPage = {
+export type StudioPage = {
   name: string;
   title: string;
   view: 'results' | 'bench' | 'data';

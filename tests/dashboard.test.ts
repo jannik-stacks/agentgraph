@@ -15,7 +15,7 @@ import dashboard from '../examples/plugins/dashboard/dashboard.ts';
 import { readDashboard } from '../examples/plugins/dashboard/read.ts';
 import { makePageHost } from '../studio/plugins.ts';
 import { makeRun, makeIssueSubject } from './kit.ts';
-import type { RunRecord } from '../src/types.ts';
+import type { RunRecord } from '../src/record.ts';
 
 const folders: string[] = [];
 const makeData = () => {

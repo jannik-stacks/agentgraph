@@ -1,10 +1,10 @@
-import { makeRunnerPlugin, Runner } from '@jannik-stacks/agi/runners';
-import { Effect, Layer, Stream } from 'effect';
+import { definePlugin } from '@jannik-stacks/agi/plugins';
+import { Effect, Stream } from 'effect';
 
-export default makeRunnerPlugin({
+export default definePlugin({
   name: 'dry-run',
   runner: () =>
-    Layer.succeed(Runner, {
+    Effect.succeed( {
       open: () =>
         Effect.succeed({
           lines: ({ cmd, args }) =>

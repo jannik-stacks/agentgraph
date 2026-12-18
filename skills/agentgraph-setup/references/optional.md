@@ -10,8 +10,7 @@ A second agent reads the change and can send it back to the implementor once. Ad
 ```md
 <!-- agents/reviewer.md -->
 ---
-tools: [read, grep, glob, 'bash(git diff*)']
-returns: [comment, back]
+tools: [read, grep, glob, 'bash(git diff*)', comment]
 ---
 You review a change another model made for an issue. Read it with `git diff "$AGENTGRAPH_BASE"`,
 then only the code around it.

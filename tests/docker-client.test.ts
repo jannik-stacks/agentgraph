@@ -1,21 +1,27 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { Cause, Effect, Exit, Layer, Logger, Redacted, type Scope, Stream } from 'effect';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerArgs, ensureDockerHost, readImage } from '../src/plugins/runners/docker.ts';
 import { makeGitAuth } from '../src/plugins/github.ts';
 import { ensureInstance } from '../src/instance.ts';
-import { commitCheckoutOnce } from '../src/git.ts';
 import {
   dependencyDirs,
   removeSharedMounts,
   createSharedMounts,
   readDependencySkeleton,
-  removeOrphanedVolumes,
+  removeOrphans,
   readCacheWriteCount,
 } from '../src/plugins/runners/env.ts';
-import { findDeadCheckouts, writeCheckoutOwner } from '../src/mirror.ts';
+import {
+  commitCheckoutOnce,
+  findDeadCheckouts,
+  makeGitCalls,
+  removeDeadCheckouts,
+  writeCheckoutOwner,
+} from '../src/plugins/git.ts';
 import { isOwnerRunning, startHeartbeat } from '../src/owner.ts';
 import { harnessSession } from '../src/harnesses.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -31,6 +37,7 @@ const REFUSED_CREDENTIALS = [
 const use = <A, E>(layer: Layer.Layer<Sandbox>, f: (s: Sandbox['Service']) => Effect.Effect<A, E, Scope.Scope>) =>
   Effect.runPromiseExit(Sandbox.pipe(Effect.flatMap(f), Effect.scoped, Effect.provide(layer)));
 
+const read = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 const sortOutputLines = <A extends { output: string }, E>(exit: Exit.Exit<A, E>) =>
   Exit.map(exit, e => ({ ...e, output: e.output.split('\n').toSorted().join('\n') }));
 
@@ -93,7 +100,7 @@ describe('docker with a stand-in docker client', () => {
       const before = existsSync(`${log}.all`) ? readFileSync(`${log}.all`, 'utf8').length : 0;
       const exit = await use(dockerSandbox({ data: tmp('data'), origin: '/nowhere', cache: '' }), s =>
         Effect.gen(function* () {
-          const checkout = yield* s.checkout(undefined, undefined, undefined, { network });
+          const checkout = yield* s.checkout({}, { network });
           return yield* s.exec(
             command(checkout.dir, {
               network: 'proxy',
@@ -123,6 +130,36 @@ describe('docker with a stand-in docker client', () => {
       expect(readFileSync(`${log}.rm`, 'utf8')).toContain(`rm -f ${name}\n`);
     }
   );
+
+  it('runs a command with tools and no network on an internal network that holds only its relay', async () => {
+    const before = read(`${log}.all`).length;
+    const connected = read(`${log}.network`).length;
+    const exit = await use(layer, s =>
+      s.exec(
+        command(tmp('work'), {
+          network: 'none',
+          tools: { url: 'http://tools-run.internal:4321/run', host: '127.0.0.1' },
+        })
+      )
+    );
+    expect(Exit.isSuccess(exit)).toBe(true);
+    const lines = read(`${log}.all`).slice(before).split('\n');
+    const networks = read(`${log}.network`).slice(connected).split('\n');
+    const relay = /--name (agentgraph-tools-[a-f0-9]+)/.exec(
+      lines.find(line => line.includes('--entrypoint socat'))!
+    )![1]!;
+    const box = lines.find(line => line.includes(' --init '))!;
+    const name = `${/--name (agentgraph-[a-f0-9]+)/.exec(box)![1]!}-tools`;
+    const owned = `--label agentgraph.layer=${startHeartbeat()}`;
+    expect(networks).toContain(
+      `network create --label com.docker.compose.project=agentgraph ${owned} --internal ${name}`
+    );
+    expect(lines.find(line => line.includes('--entrypoint socat'))).toContain(owned);
+    expect(networks).toContain(`network connect --alias tools-run.internal ${name} ${relay}`);
+    expect(box).toContain(`--network ${name} `);
+    expect(box).not.toContain('HTTPS_PROXY');
+    expect(networks).toContain(`network rm ${name}`);
+  });
 
   it.each([
     ['timeout', 'tools-session.internal', ['-c', 'sleep'], false, true],
@@ -355,7 +392,7 @@ describe('docker with a stand-in docker client', () => {
     const data = tmp('data');
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main');
+        const work = yield* s.checkout({ from: 'main' });
         writeFileSync(join(work.dir, '.git'), 'gitdir: /tmp/x\n');
         yield* s.exec(command(work.dir));
         return logged().filter(a => a.startsWith('type=bind'));
@@ -381,8 +418,8 @@ describe('docker with a stand-in docker client', () => {
     let scratch = '';
     const exit = await use(dockerSandbox({ data, origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
-        const first = yield* s.checkout(ref, undefined, keep);
-        const second = yield* s.checkout(ref);
+        const first = yield* s.checkout(ref ? { run: 'scratch', from: ref } : {});
+        const second = yield* s.checkout(ref ? { from: ref } : {});
         scratch = join(data, 'cache', 'scratch', basename(first.dir));
         writeFileSync(join(scratch, 'capture.png'), 'pixels');
         yield* s.exec(command(first.dir, { readonly: true }));
@@ -411,11 +448,14 @@ describe('docker with a stand-in docker client', () => {
   it('runs every command of a checkout in its graph image and, with network models, on the proxy-only network', async () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout('main', undefined, undefined, {
-          image: 'acme-rust:1',
-          network: 'models',
-          setup: 'withdeps',
-        });
+        const work = yield* s.checkout(
+          { from: 'main' },
+          {
+            image: 'acme-rust:1',
+            network: 'models',
+            setup: 'withdeps',
+          }
+        );
         yield* s.exec(command(work.dir, { network: 'proxy' }));
         return logged();
       })
@@ -434,7 +474,7 @@ describe('docker with a stand-in docker client', () => {
   it.each([undefined, 'main'])('pins the graph image without cache for checkout %s', async ref => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin(), cache: '' }), s =>
       Effect.gen(function* () {
-        const work = yield* s.checkout(ref, undefined, undefined, { image: 'custom:1' });
+        const work = yield* s.checkout(ref ? { from: ref } : {}, { image: 'custom:1' });
         yield* s.exec(command(work.dir));
         return logged();
       })
@@ -453,9 +493,7 @@ describe('docker with a stand-in docker client', () => {
     writeFileSync(all, '');
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.all(
-        ['acme/one-two', 'acme-one/two'].map(repo =>
-          s.checkout('main', undefined, undefined, { repo, toolchain: 'true' })
-        )
+        ['acme/one-two', 'acme-one/two'].map(repo => s.checkout({ from: 'main' }, { repo, toolchain: 'true' }))
       )
     );
     const keys = Exit.isSuccess(exit) ? exit.value.map(w => w.env?.key) : [];
@@ -476,7 +514,7 @@ describe('docker with a stand-in docker client', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s =>
       Effect.gen(function* () {
         for (const repo of ['acme/one', 'acme/one', 'acme/two']) {
-          const work = yield* s.checkout('main', undefined, undefined, { repo, toolchain: 'true' });
+          const work = yield* s.checkout({ from: 'main' }, { repo, toolchain: 'true' });
           yield* s.exec(command(work.dir));
         }
       })
@@ -518,7 +556,7 @@ describe('docker checkout', () => {
     try {
       const exit = await use(
         dockerSandbox({ data: tmp('data'), origin: join(repo, '.git'), mirror: join(repo, '.git'), cache: '' }),
-        s => s.readHead(ref)
+        s => s.readHead({ ref })
       );
       expect(exit).toEqual(Exit.succeed(git(repo, 'rev-parse', 'main')));
       expect(existsSync(log)).toBe(false);
@@ -542,8 +580,8 @@ describe('docker checkout', () => {
     const token = 'ghs_secret_token_value';
     const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     try {
-      const layer = dockerSandbox({ data, origin: origin(), auth: Effect.succeed(makeGitAuth(token)) });
-      const exit = await use(layer, s => Effect.andThen(s.checkout('main'), s.checkout('main')));
+      const layer = dockerSandbox({ data, origin: origin(), token: async () => makeGitAuth(token) });
+      const exit = await use(layer, s => Effect.andThen(s.checkout({ from: 'main' }), s.checkout({ from: 'main' })));
       expect(Exit.isSuccess(exit)).toBe(true);
     } finally {
       process.env.PATH = path;
@@ -570,8 +608,8 @@ describe('docker checkout', () => {
   });
 
   it.each(REFUSED_CREDENTIALS)('refuses the checkout.token reply %j', async reply => {
-    const layer = dockerSandbox({ data: tmp('data'), origin: origin(), auth: Effect.succeed(reply) });
-    const exit = await use(layer, s => s.checkout('main'));
+    const layer = dockerSandbox({ data: tmp('data'), origin: origin(), token: async () => reply as never });
+    const exit = await use(layer, s => s.checkout({ from: 'main' }));
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toContain('checkout.token');
   });
 
@@ -581,17 +619,17 @@ describe('docker checkout', () => {
     git(from, 'tag', 'v1');
     git(from, 'update-ref', 'refs/pull/1/head', 'feature');
     const layer = dockerSandbox({ data, origin: from });
-    for (const _ of [0, 1]) expect(Exit.isSuccess(await use(layer, s => s.checkout('main')))).toBe(true);
+    for (const _ of [0, 1]) expect(Exit.isSuccess(await use(layer, s => s.checkout({ from: 'main' })))).toBe(true);
     const refs = git(join(data, 'mirror.git'), 'for-each-ref', '--format=%(refname)').split('\n');
     expect(refs).toEqual(['refs/heads/feature', 'refs/heads/main', 'refs/remotes/origin/HEAD', 'refs/tags/v1']);
-    expect(Exit.isSuccess(await use(layer, s => s.checkout('origin/HEAD')))).toBe(true);
+    expect(Exit.isSuccess(await use(layer, s => s.checkout({ from: 'origin/HEAD' })))).toBe(true);
   });
 
   it('lets two processes create the mirror at the same time', async () => {
     const data = tmp('data');
     const from = origin();
     const exits = await Promise.all(
-      [0, 1].map(() => use(dockerSandbox({ data, origin: from }), s => s.checkout('main')))
+      [0, 1].map(() => use(dockerSandbox({ data, origin: from }), s => s.checkout({ from: 'main' })))
     );
     expect(exits.map(Exit.isSuccess)).toEqual([true, true]);
     expect(readdirSync(data).filter(n => n.startsWith('mirror'))).toEqual(['mirror.git']);
@@ -603,9 +641,9 @@ describe('docker checkout', () => {
     let kept = '';
     const exit = await use(layer, s =>
       Effect.gen(function* () {
-        const main = yield* s.checkout('main');
-        const feature = yield* s.checkout('main', 'feature');
-        const fresh = yield* s.checkout('main', 'missing');
+        const main = yield* s.checkout({ from: 'main' });
+        const feature = yield* s.checkout({ from: 'main', branch: 'feature' });
+        const fresh = yield* s.checkout({ from: 'main', branch: 'missing' });
         kept = main.dir;
         return [main, feature, fresh].map(c => [
           readFileSync(join(c.dir, 'a.txt'), 'utf8').trim(),
@@ -628,13 +666,16 @@ describe('docker checkout', () => {
   it('keeps the files under the keep ref through a fetch and puts them back on the next checkout', async () => {
     const data = tmp('data');
     const layer = dockerSandbox({ data, origin: origin() });
-    const keep = 'refs/agentgraph/runs/r1';
+    const run = 'r1';
+    const keep = `refs/agentgraph/runs/${run}`;
     const first = await use(layer, s =>
-      Effect.map(s.checkout('main', 'feature', keep), c => writeFileSync(join(c.dir, 'b.txt'), 'kept\n'))
+      Effect.map(s.checkout({ run, from: 'main', branch: 'feature' }), c =>
+        writeFileSync(join(c.dir, 'b.txt'), 'kept\n')
+      )
     );
     expect(Exit.isSuccess(first)).toBe(true);
     const second = await use(layer, s =>
-      Effect.map(s.checkout('main', undefined, keep), c => [
+      Effect.map(s.checkout({ run, from: 'main' }), c => [
         readFileSync(join(c.dir, 'a.txt'), 'utf8').trim(),
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === git(c.dir, 'rev-parse', 'refs/heads/feature'),
@@ -644,21 +685,14 @@ describe('docker checkout', () => {
     expect(git(join(data, 'mirror.git'), 'rev-list', '--count', keep)).toBe('4');
   });
 
-  it('saves a checkout whose engine died before it saved, on the next start', async () => {
+  it('saves a checkout whose engine died before it saved, at recovery', async () => {
     const data = tmp('data');
     const repo = origin();
-    let id = '';
-    const exit = await use(dockerSandbox({ data, origin: repo }), s =>
-      Effect.flatMap(s.checkout('main'), c =>
-        Effect.promise(() => {
-          id = basename(c.dir);
-          writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
-          writeFileSync(`${c.dir}.owner`, `${spawnSync('true').pid}:0123456789ab`);
-          return use(dockerSandbox({ data, origin: repo }), () => Effect.void);
-        })
-      )
-    );
-    expect(exit).toEqual(Exit.succeed(Exit.succeed(undefined)));
+    const gone = `${spawnSync('true').pid}:0123456789ab`;
+    const c = await Effect.runPromise(makeGitCalls({ data, origin: repo }).open({ from: 'main', owner: gone }));
+    const id = basename(c.dir);
+    writeFileSync(join(c.dir, 'b.txt'), 'unfinished\n');
+    await Effect.runPromise(removeDeadCheckouts(data));
     expect(git(join(data, 'mirror.git'), 'show', `refs/agentgraph/reaped/${id}:b.txt`)).toBe('unfinished');
   });
 
@@ -667,7 +701,7 @@ describe('docker checkout', () => {
     const name = 'refs/agentgraph/attempts/r4/1';
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
       Effect.gen(function* () {
-        const c = yield* s.checkout('main');
+        const c = yield* s.checkout({ from: 'main' });
         writeFileSync(join(c.dir, 'b.txt'), 'first\n');
         yield* commitCheckoutOnce(c.git, name, [c.base]);
         writeFileSync(join(c.dir, 'b.txt'), 'second\n');
@@ -682,9 +716,11 @@ describe('docker checkout', () => {
     const data = tmp('data');
     const repo = origin();
     const layer = dockerSandbox({ data, origin: repo });
-    const keep = 'refs/agentgraph/runs/r2';
+    const run = 'r2';
     await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', keep), c => writeFileSync(join(c.dir, 'b.txt'), 'second try\n'))
+      Effect.map(s.checkout({ run, from: 'main', branch: 'work' }), c =>
+        writeFileSync(join(c.dir, 'b.txt'), 'second try\n')
+      )
     );
     git(repo, 'checkout', '-q', '-b', 'work', 'main');
     writeFileSync(join(repo, 'b.txt'), 'first try\n');
@@ -692,7 +728,7 @@ describe('docker checkout', () => {
     git(repo, 'commit', '-q', '-m', 'pushed');
     const tip = git(repo, 'rev-parse', 'work');
     const again = await use(layer, s =>
-      Effect.map(s.checkout('main', 'work', keep), c => [
+      Effect.map(s.checkout({ run, from: 'main', branch: 'work' }), c => [
         readFileSync(join(c.dir, 'b.txt'), 'utf8').trim(),
         c.head === tip && c.base === git(repo, 'rev-parse', 'main'),
       ])
@@ -702,12 +738,13 @@ describe('docker checkout', () => {
 
   it('keeps the files through host git that nothing in the worktree can steer', async () => {
     const data = tmp('data');
-    const keep = 'refs/agentgraph/runs/r3';
+    const run = 'r3';
+    const keep = `refs/agentgraph/runs/${run}`;
     const mirror = join(data, 'mirror.git');
     let planted = { marker: '', victim: '' };
     let dir = '';
     const exit = await use(dockerSandbox({ data, origin: origin() }), s =>
-      Effect.map(s.checkout('main', undefined, keep), c => {
+      Effect.map(s.checkout({ run, from: 'main' }), c => {
         dir = c.dir;
         writeFileSync(join(c.dir, 'b.txt'), 'kept\n');
         const admin = readFileSync(join(c.dir, '.git'), 'utf8').slice('gitdir: '.length).trim();
@@ -728,11 +765,11 @@ describe('docker checkout', () => {
     const layer = dockerSandbox({ data, origin: repo });
     const exit = await use(layer, s =>
       Effect.gen(function* () {
-        const c = yield* s.checkout('main');
+        const c = yield* s.checkout({ from: 'main' });
         const admin = readFileSync(join(c.dir, '.git'), 'utf8').slice('gitdir: '.length).trim();
         writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/main\n');
         git(repo, 'commit', '-q', '--allow-empty', '-m', 'moved');
-        const next = yield* s.checkout('main');
+        const next = yield* s.checkout({ from: 'main' });
         return next.base === git(repo, 'rev-parse', 'main');
       })
     );
@@ -740,7 +777,7 @@ describe('docker checkout', () => {
   });
 
   it('fails for a ref that does not exist', async () => {
-    const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s => s.checkout('nope'));
+    const exit = await use(dockerSandbox({ data: tmp('data'), origin: origin() }), s => s.checkout({ from: 'nope' }));
     expect(JSON.stringify(exit)).toContain('no commit for nope');
   });
 });
@@ -782,7 +819,7 @@ describe.runIf(process.env.AGENTGRAPH_DOCKER === '1')('docker for real', () => {
     const exit = await use(dockerSandbox({ data: tmp('data'), origin: repo, cache: 'agentgraph-disk-test-cache' }), s =>
       Effect.gen(function* () {
         const works = yield* Effect.all(
-          [1, 2, 3].map(() => s.checkout('main', undefined, undefined, graph)),
+          [1, 2, 3].map(() => s.checkout({ from: 'main' }, graph)),
           {
             concurrency: 3,
           }
@@ -1037,13 +1074,13 @@ describe('disk lifecycle', () => {
         mkdirSync(join(data, 'cache', 'work', id, 'node_modules'), { recursive: true });
         mkdirSync(join(data, 'cache', 'scratch', id), { recursive: true });
       }
-      writeCheckoutOwner(join(data, 'cache', 'work', 'mine'));
+      writeCheckoutOwner(join(data, 'cache', 'work', 'mine'), startHeartbeat());
       writeFileSync(join(data, 'cache', 'work', 'gone.owner'), `${spawnSync('true').pid}:0123456789ab`);
       expect(findDeadCheckouts(data).toSorted()).toEqual(['gone', 'none']);
       const mirror = join(data, 'mirror.git');
       git(data, 'init', '-q', '--bare', mirror);
       writeFileSync(join(data, 'cache', 'work', 'gone', 'left.txt'), 'unfinished\n');
-      expect(Exit.isSuccess(await use(dockerSandbox({ data, origin: '/nowhere' }), () => Effect.void))).toBe(true);
+      await Effect.runPromise(removeDeadCheckouts(data));
       expect(readdirSync(join(data, 'cache', 'work')).toSorted()).toEqual(['mine', 'mine.owner']);
       expect(readdirSync(join(data, 'cache', 'scratch'))).toEqual(['mine']);
       expect(git(mirror, 'show', 'refs/agentgraph/reaped/gone:left.txt')).toBe('unfinished');
@@ -1051,7 +1088,7 @@ describe('disk lifecycle', () => {
     });
   });
 
-  it('reaps a dead checkout once when two sandboxes start together', async () => {
+  it('reaps a dead checkout once when two recoveries run together', async () => {
     await faked({}, async () => {
       const data = tmp('data');
       mkdirSync(join(data, 'cache', 'work', 'gone'), { recursive: true });
@@ -1060,10 +1097,7 @@ describe('disk lifecycle', () => {
       git(data, 'init', '-q', '--bare', mirror);
       const warnings: string[] = [];
       const logger = Logger.layer([Logger.make(({ message }) => void warnings.push(String(message)))]);
-      const start = () =>
-        Effect.runPromiseExit(
-          Effect.void.pipe(Effect.provide(dockerSandbox({ data, origin: '/nowhere' })), Effect.provide(logger))
-        );
+      const start = () => Effect.runPromiseExit(removeDeadCheckouts(data).pipe(Effect.provide(logger)));
       expect((await Promise.all([start(), start()])).every(Exit.isSuccess)).toBe(true);
       expect(warnings).toEqual([]);
       expect(readdirSync(join(data, 'cache', 'work'))).toEqual([]);
@@ -1076,7 +1110,7 @@ describe('disk lifecycle', () => {
       const data = tmp('data');
       mkdirSync(join(data, 'cache', 'work', 'lost'), { recursive: true });
       writeFileSync(join(data, 'cache', 'work', 'lost', 'left.txt'), 'unfinished\n');
-      expect(Exit.isSuccess(await use(dockerSandbox({ data, origin: '/nowhere' }), () => Effect.void))).toBe(true);
+      expect(Exit.isSuccess(await Effect.runPromiseExit(removeDeadCheckouts(data)))).toBe(true);
       expect(readFileSync(join(data, 'cache', 'work', 'lost', 'left.txt'), 'utf8')).toBe('unfinished\n');
     });
   });
@@ -1099,7 +1133,7 @@ describe('disk lifecycle', () => {
   });
 });
 
-describe('removeOrphanedVolumes', () => {
+describe('removeOrphans', () => {
   it('reports an error when docker does not answer in time', async () => {
     const bin = tmp('bin');
     writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexec sleep 5\n');
@@ -1108,8 +1142,28 @@ describe('removeOrphanedVolumes', () => {
     process.env.PATH = `${bin}${delimiter}${path}`;
     try {
       const started = Date.now();
-      await expect(removeOrphanedVolumes(200)).rejects.toThrow('docker volume');
+      await expect(removeOrphans(200)).rejects.toThrow('docker container');
       expect(Date.now() - started).toBeLessThan(3000);
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
+  it('removes the tool relay and network a crashed run left behind', async () => {
+    const bin = tmp('bin');
+    const log = join(bin, 'log');
+    const dead = `0:gone:${hostname()}`;
+    writeFileSync(
+      join(bin, 'docker'),
+      `#!/bin/sh\necho "$@" >> ${log}\ncase "$1 $2" in\n  "container ls") echo "agentgraph-tools-a ${dead}";;\n  "network ls") echo "agentgraph-b-tools ${dead}";;\nesac\nexit 0\n`
+    );
+    chmodSync(join(bin, 'docker'), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      await removeOrphans(5000);
+      expect(readFileSync(log, 'utf8')).toContain('rm -f agentgraph-tools-a');
+      expect(readFileSync(log, 'utf8')).toContain('network rm agentgraph-b-tools');
     } finally {
       process.env.PATH = path;
     }

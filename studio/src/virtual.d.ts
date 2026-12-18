@@ -4,21 +4,12 @@ declare module 'virtual:fixtures' {
 }
 
 declare module 'virtual:served' {
-  export const served: {
-    name: string;
-    title: string;
-    local: boolean;
-    verbs: string[];
-    problems: import('../../src/workflow.ts').Problem[];
-  }[];
+  export const served: Pick<import('../served.ts').ServedGraph, 'name' | 'title' | 'local' | 'verbs' | 'problems'>[];
 }
 
 declare module 'virtual:agentgraph-pages' {
-  export const pages: {
-    name: string;
-    title: string;
-    view: 'results' | 'bench' | 'data';
+  export const pages: (Pick<import('../plugins.ts').StudioPage, 'name' | 'title' | 'view'> & {
     href: string;
     instance: string;
-  }[];
+  })[];
 }

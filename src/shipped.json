@@ -2,12 +2,12 @@
   "approved": ["github", "folder"],
   "changes_requested": ["github", "folder"],
   "merged": ["github", "folder"],
+  "closed": ["github", "folder"],
   "issues": ["defaults"],
   "pull_request": ["defaults"],
   "issue_comment": ["defaults"],
   "comment": ["defaults"],
   "dispatch": ["defaults"],
-  "feedback": ["defaults"],
   "conflict": ["defaults"],
   "schedule": ["schedule"]
 }

@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
-import { Config, Effect, Layer, Option, Redacted, Stream } from 'effect';
-import { makeBoxRunner, makeRunnerPlugin, type Runner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
+import { Config, Effect, Option, Redacted, Stream } from 'effect';
+import { definePlugin } from '@jannik-stacks/agi/plugins';
+import { makeBoxRunner, type SandboxRunner, type RunnerHost, SandboxError } from '@jannik-stacks/agi/runners';
 
 type ModalProcess = {
   stdin: WritableStream<Uint8Array>;
@@ -35,7 +36,7 @@ export type ModalClient = {
 };
 
 type ModalSettings = { image: string; app?: string };
-type Graph = Parameters<NonNullable<Runner['Service']['whyRefused']>>[0];
+type Graph = Parameters<NonNullable<SandboxRunner['whyRefused']>>[0];
 type Gateway = { urls: string[]; direct: string[] };
 
 const infra = (detail: string) => new SandboxError({ reason: 'infra', detail });
@@ -71,8 +72,8 @@ export const makeModalRunner = (
   settings: ModalSettings,
   host: Pick<RunnerHost, 'data'>,
   gateway: Gateway
-): Layer.Layer<Runner, SandboxError> =>
-  Layer.unwrap(
+): Effect.Effect<Effect.Success<ReturnType<typeof makeBoxRunner>>, SandboxError> =>
+  Effect.flatten(
     Effect.gen(function* () {
       const script = yield* call('box.sh', () =>
         readFile(new URL('../../deploy/cloudflare/box.sh', import.meta.url), 'utf8')
@@ -159,10 +160,10 @@ export const makeModalRunner = (
 const sdk = String('modal');
 
 export const modal = (settings: ModalSettings) =>
-  makeRunnerPlugin({
+  definePlugin({
     name: 'modal',
     runner: host =>
-      Layer.unwrap(
+      Effect.flatten(
         Effect.gen(function* () {
           const { id, secret, proxy } = yield* Config.all({
             id: Config.Redacted('MODAL_TOKEN_ID'),

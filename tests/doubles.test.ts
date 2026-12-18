@@ -17,17 +17,10 @@ import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/fo
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
-import { getRunOrigin } from '../src/meta.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
-import {
-  findSubjects,
-  readSubject,
-  readSubjectEvents,
-  writeSubject,
-  runSubjectRequest,
-  SetStatus,
-} from '../src/subjects.ts';
-import { fixture, plant, seeded } from './fixtures.ts';
+import { findSubjects, readSubject, writeSubject, runSubjectRequest } from '../src/subjects.ts';
+import { SetStatus } from '../src/plugins/status.ts';
+import { fixture, plant, seeded, readSubjectEvents } from './fixtures.ts';
 import { commit, findStatus, git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 const dirs: string[] = [];
@@ -43,29 +36,28 @@ afterEach(() => {
 const w = fixture('kit').workflows.issue!;
 
 describe('fileStore', () => {
-  it('preserves owner JSON and refuses changed origin before tracing', async () => {
-    const origin = { plugin: 'bench', version: 'v1', job: 'smoke', input: null };
-    const meta = { engine: { origin }, bench: { brief: 'unchanged', status: 'asking' } };
-    const run = { ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }), meta };
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
-        const store = yield* Store;
-        yield* store.put(run);
-        const refused = yield* Effect.result(
-          store.put({ ...run, meta: { ...meta, engine: { origin: { ...origin, job: 'other' } } } })
-        );
-        const invalid = yield* Effect.result(store.put({ ...run, meta: { bench: undefined } as never }));
-        return {
-          refused: refused._tag,
-          invalid: invalid._tag,
-          run: yield* store.get('r1'),
-          trace: yield* Stream.runCollect(store.read('r1')),
-        };
-      }).pipe(Effect.provide(fileStore(temp())))
-    );
-    expect(result).toMatchObject({ refused: 'Failure', invalid: 'Failure', run: { meta } });
-    expect(result.trace).toHaveLength(1);
-  });
+  it.each([{ bench: { case: 'old' } }, { engine: { origin: 'invalid' } }])(
+    'ignores old metadata on disk: %j',
+    async meta => {
+      const dir = temp();
+      const run = begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' });
+      mkdirSync(join(dir, run.id));
+      writeFileSync(join(dir, run.id, 'run.json'), JSON.stringify({ ...run, meta }));
+      const saved = await Effect.runPromise(
+        Effect.gen(function* () {
+          const store = yield* Store;
+          const read = yield* store.get(run.id);
+          const next = { ...read!, status: 'waiting' as const, meta };
+          yield* store.put(next);
+          return { read, listed: yield* store.list(), record: yield* store.getRecord(run.id) };
+        }).pipe(Effect.provide(fileStore(dir)))
+      );
+      expect(saved.read).toEqual(run);
+      expect(saved.listed).toEqual([{ ...run, status: 'waiting' }]);
+      expect(saved.record).not.toHaveProperty('meta');
+      expect(JSON.parse(readFileSync(join(dir, run.id, 'run.json'), 'utf8'))).not.toHaveProperty('meta');
+    }
+  );
 
   it('puts, lists and reads back runs and their trace, tracing what each put changed', async () => {
     const run = begin(w, { id: 'r1', subject: makeIssueSubject(3), started: '2026-10-16T00:00:00Z' });
@@ -95,43 +87,6 @@ describe('fileStore', () => {
       { saved: { status: 'waiting', reason: 'why' } },
       { saved: {}, cleared: ['reason'] },
     ]);
-  });
-
-  it('accepts an unchanged origin when JSON object keys have another order', async () => {
-    const run = {
-      ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }),
-      meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { a: 1, b: 2 } } } },
-    };
-    const next = { ...run, meta: { engine: { origin: { ...run.meta.engine.origin, input: { b: 2, a: 1 } } } } };
-    const saved = await Effect.runPromise(
-      Effect.gen(function* () {
-        const store = yield* Store;
-        yield* store.put(run);
-        yield* store.put(next);
-        return yield* store.get(run.id);
-      }).pipe(Effect.provide(fileStore(temp())))
-    );
-    expect(saved?.meta).toEqual(next.meta);
-  });
-
-  it.each([
-    [-0, 0],
-    [Object.create(null), {}],
-  ])('keeps an origin stable across JSON encoding: %j', async (input, expected) => {
-    const run = {
-      ...begin(w, { id: 'r1', subject: makeIssueSubject(3), started: 'now' }),
-      meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input } } },
-    };
-    const saved = await Effect.runPromise(
-      Effect.gen(function* () {
-        const store = yield* Store;
-        yield* store.put(run);
-        yield* store.put({ ...run, status: 'waiting' });
-        return yield* store.get(run.id);
-      }).pipe(Effect.provide(fileStore(temp())))
-    );
-    expect(saved?.status).toBe('waiting');
-    expect(getRunOrigin(saved?.meta)?.input).toEqual(expected);
   });
 
   it('traces a put before it saves the run, and lists only runs that were saved', async () => {
@@ -521,7 +476,7 @@ describe('hostSandbox', () => {
       Effect.gen(function* () {
         const sandbox = yield* Sandbox;
         const read = (ref: string) =>
-          Effect.map(sandbox.checkout(ref), work => [work.base, git(work.dir, 'rev-parse', 'HEAD')]);
+          Effect.map(sandbox.checkout({ from: ref }), work => [work.base, git(work.dir, 'rev-parse', 'HEAD')]);
         return [yield* read('v1'), yield* read('origin')];
       }).pipe(Effect.scoped, Effect.provide(hostSandbox(origin)))
     );

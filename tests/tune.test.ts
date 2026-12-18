@@ -58,8 +58,8 @@ describe('paired, flips and decide', () => {
 
   it('flips a case only off an incumbent whose runs agree, and calls it held after enough runs', () => {
     const inc = { a: [0.13], b: [1, 1, 1], c: [1, 0.13], d: [0.13, 0.13, 0.13], e: [1], f: [0.87] };
-    const cand = { a: [1], b: [0.13, 0.13, 0.13], c: [0.13], d: [1, 1, 0.13], e: [1], f: [1] };
-    expect(flipsOf(inc, cand, 3)).toEqual({ a: 'up', b: 'loss', d: 'up' });
+    const variant = { a: [1], b: [0.13, 0.13, 0.13], c: [0.13], d: [1, 1, 0.13], e: [1], f: [1] };
+    expect(flipsOf(inc, variant, 3)).toEqual({ a: 'up', b: 'loss', d: 'up' });
     expect(flipsOf({ a: [0.13, 0.13, 0.13] }, { a: [1, 1, 1] }, 3)).toEqual({ a: 'win' });
     expect(flipsOf({ a: [0.13] }, { a: [] }, 3)).toEqual({});
   });
@@ -123,18 +123,18 @@ describe('paired, flips and decide', () => {
       const run = (p: number) => (rnd() < p ? 1 : 0.13);
       const mine = (i: number) => (fix && i === n - 1 ? 0.97 : ps[i]!);
       const inc: Record<string, number[]> = Object.fromEntries(ps.map((p, i) => [i, [run(p)]]));
-      const cand: Record<string, number[]> = {};
-      const on = (cases: number[]) => Object.fromEntries(cases.map(i => [i, cand[i]!]));
+      const variant: Record<string, number[]> = {};
+      const on = (cases: number[]) => Object.fromEntries(cases.map(i => [i, variant[i]!]));
       const screen = [0, 1, 2, 3];
-      for (const i of screen) cand[i] = [run(mine(i))];
+      for (const i of screen) variant[i] = [run(mine(i))];
       const s = evalOf(flipsOf(inc, on(screen), 3));
       if (decide(t, s) === 'screened-out') return false;
-      for (let i = 4; i < n; i++) cand[i] = [run(mine(i))];
+      for (let i = 4; i < n; i++) variant[i] = [run(mine(i))];
       const all = ps.map((_, i) => i);
       const f = flipsOf(inc, on(all), 3);
       if (Object.values(f).includes('up'))
         for (const k of Object.keys(f).filter(k => f[k] === 'up' || f[k] === 'down')) {
-          while (cand[k]!.length < 3) cand[k]!.push(run(mine(+k)));
+          while (variant[k]!.length < 3) variant[k]!.push(run(mine(+k)));
           while (inc[k]!.length < 3) inc[k]!.push(run(ps[+k]!));
         }
       return decide(t, s, evalOf(flipsOf(inc, on(all), 3))) === 'kept';
@@ -166,7 +166,7 @@ const fakeBench = (ran: { id: string; case: string; repeat?: number }[]) => ({
         data: join(dir, 'runs', `${j.case}-v2-r${j.repeat ?? 1}-${id}`, '1', 'data'),
         split: { agent: 0, tools: 0, setup: 0, checks: 0, infra: 0 },
         results: {},
-        hidden: +['all', j.case].some(n => existsSync(join(dir, 'cands', id, 'graph/skills', `${n}.md`))) as 0 | 1,
+        hidden: +['all', j.case].some(n => existsSync(join(dir, 'variants', id, 'graph/skills', `${n}.md`))) as 0 | 1,
         vsHuman: {},
         findings: { critical: 0, high: 0 },
         answers: 0,
@@ -178,8 +178,8 @@ const fakeBench = (ran: { id: string; case: string; repeat?: number }[]) => ({
       })),
   codex: () => 10,
   propose: async (o: { tune: string; proposer: string; id: string; from: string }) => {
-    const graph = join(o.tune, 'cands', o.id, 'graph');
-    mkdirSync(join(o.tune, 'cands', o.id));
+    const graph = join(o.tune, 'variants', o.id, 'graph');
+    mkdirSync(join(o.tune, 'variants', o.id));
     spawnSync('cp', ['-R', o.from, graph]);
     mkdirSync(join(graph, 'skills'), { recursive: true });
     writeFileSync(join(graph, 'skills', o.proposer === 'retro' ? 'all.md' : 'none.md'), 'Run the tests.\n');
@@ -249,7 +249,7 @@ describe('tune loop', () => {
     const dir = await init('demo', setup(), io);
     const check = spawnSync(
       process.execPath,
-      ['bin/run.ts', 'check', '--dir', join(dir, 'cands/i000-init/graph'), '--provider', 'litellm'],
+      ['bin/run.ts', 'check', '--dir', join(dir, 'variants/i000-init/graph'), '--provider', 'litellm'],
       {
         encoding: 'utf8',
         env: { ...process.env, NODE_OPTIONS: '' },
@@ -258,7 +258,7 @@ describe('tune loop', () => {
     expect(check.status, check.stdout + check.stderr).toBe(0);
     const empty = tmp('empty-tests');
     git(empty, 'init', '-q');
-    const tested = spawnSync('sh', [join(dir, 'cands/i000-init/graph/scripts/tests.sh')], {
+    const tested = spawnSync('sh', [join(dir, 'variants/i000-init/graph/scripts/tests.sh')], {
       cwd: empty,
       encoding: 'utf8',
     });
@@ -281,7 +281,7 @@ describe('tune loop', () => {
     expect(ran.map(j => j.case).sort()).toEqual(['f1', 'f2', 'f3', 'f4', 'v1', 'v2']);
 
     const fromGraph = join(tuneRoot(dir), 'draft');
-    spawnSync('cp', ['-R', join(dir, 'cands/i000-init/graph'), fromGraph]);
+    spawnSync('cp', ['-R', join(dir, 'variants/i000-init/graph'), fromGraph]);
     mkdirSync(join(fromGraph, 'skills'));
     writeFileSync(join(fromGraph, 'skills', 'f1.md'), 'Mind f1.\n');
     expect((await propose(dir, fromGraph, 'f1 needs care')).id).toBe('i001-manual');
@@ -409,7 +409,7 @@ describe('usage', () => {
         .reduce((a, e) => a + e.codex, 0);
     expect(spent('i000-init')).toBe(4);
     const graph = join(dir, '..', 'draft');
-    spawnSync('cp', ['-R', join(dir, 'cands/i000-init/graph'), graph]);
+    spawnSync('cp', ['-R', join(dir, 'variants/i000-init/graph'), graph]);
     mkdirSync(join(graph, 'skills'));
     writeFileSync(join(graph, 'skills', 'f1.md'), 'Mind f1.\n');
     await propose(dir, graph, 'f1 needs care');
@@ -426,7 +426,7 @@ const keptOne = async () => {
   const io = fakeBench(ran) as unknown as Parameters<typeof step>[2];
   const dir = await init('demo', setup(), io);
   const graph = join(tuneRoot(dir), 'draft');
-  spawnSync('cp', ['-R', join(dir, 'cands/i000-init/graph'), graph]);
+  spawnSync('cp', ['-R', join(dir, 'variants/i000-init/graph'), graph]);
   mkdirSync(join(graph, 'skills'));
   writeFileSync(join(graph, 'skills', 'f1.md'), 'Mind f1.\n');
   await propose(dir, graph, 'f1 needs care');
@@ -439,6 +439,13 @@ describe('control runs', () => {
     expect(tuneRows(dir).pending.map(v => v.id)).toEqual(['i001-manual']);
     const pendingRun = JSON.parse(readFileSync(join(dir, 'data/tune-i001-manual/run.json'), 'utf8'));
     expect(pendingRun).toMatchObject({ workflow: 'tune', status: 'running', body: 'f1 needs care' });
+    expect(pendingRun).not.toHaveProperty('meta');
+    expect(JSON.parse(readFileSync(join(dir, 'data/tune-i001-manual/variant.json'), 'utf8'))).toMatchObject({
+      id: 'i001-manual',
+      iteration: 1,
+      proposer: 'manual',
+      rationale: 'f1 needs care',
+    });
     expect(status(dir)).toContain('evaluating i001-manual');
     await step(dir, { k: 1, proposers: ['manual'] }, io);
     expect(tuneRows(dir).pending).toEqual([]);

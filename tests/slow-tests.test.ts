@@ -6,7 +6,7 @@ import { tmp, write } from './kit.ts';
 
 const root = resolve(import.meta.dirname, '..');
 
-it('reports a test at half its timeout and fails one at 80 percent', () => {
+it('reports a test at half its timeout and warns without failing at 80 percent', () => {
   const dir = tmp('slow');
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
   write(dir, {
@@ -29,7 +29,8 @@ it('reports a test at half its timeout and fails one at 80 percent', () => {
     ],
     { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
   );
-  expect(status).toBe(1);
+  expect(status).toBe(0);
+  expect(stdout).toContain('warning: a test passed at 80 percent of its timeout or more');
   expect(stdout).toMatch(/8\d% \d+ of 4000 ms: a\.test\.ts > close\n {2}5\d% \d+ of 4000 ms: a\.test\.ts > half\n/);
   expect(stdout).not.toContain('> fast');
 });

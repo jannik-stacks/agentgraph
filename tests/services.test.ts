@@ -1,23 +1,36 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
-import { makeEnvProvider } from '../src/harnesses.ts';
+import { makeEnvProvider, readConfigFile } from '../src/harnesses.ts';
+import { loadGraph } from '../src/folder.ts';
+import { Sandbox } from '../src/sandbox.ts';
 import {
   makeProductionLayers,
   makeTrackerSetup,
-  pickTracker,
   readConfiguredPlugins,
   readHostSettings,
   settings,
 } from '../src/services.ts';
-import { findSubjects, Subjects } from '../src/subjects.ts';
+import {
+  findSubjects,
+  ReadSubject,
+  Subjects,
+  makeSubjectsLayer,
+  SettleSubject,
+  SubjectClose,
+  WriteSubject,
+} from '../src/subjects.ts';
 import { makeFolderLayer, writeIssueFile } from '../examples/plugins/trackers/folder.ts';
 import type { Subject } from '../src/event.ts';
-import { fileStore } from '../src/store.ts';
-import { readIssueWithPull } from '../src/run/events.ts';
+import { fileStore, Store } from '../src/store.ts';
+import { mergePull, PullMerge } from '../src/plugins/pulls.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
+import { writeProposals } from '../src/run/settle.ts';
+import { readHooks, readIssueWithPull } from '../src/run/events.ts';
 import { fresh, graph, w, world } from './world.ts';
-import { makeIssueSubject, tmp } from './kit.ts';
+import { git, makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -88,21 +101,27 @@ it('reads issues through the one listed tracker, in the folder it is given', asy
       )
     )
   );
-  const issues = await Effect.runPromise(Effect.provide(findSubjects(), makeProductionLayers()(s)));
+  const layers = makeProductionLayers()(s, await readConfiguredPlugins(s.config));
+  const issues = await Effect.runPromise(Effect.provide(findSubjects(), layers));
   expect([s.tracker, issues.map(i => i.title)]).toEqual(['mine', ['from mine']]);
 });
 
-const pick = async (plugins: string, env: Record<string, string> = {}) =>
-  pickTracker(await readConfiguredPlugins(writeConfig(plugins)), env);
-
-it('picks the one listed tracker, else the one whose env is set, and says why it cannot pick', async () => {
-  expect(await pick('folder()')).toEqual({ plugin: 'folder' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_APP_ID: '1' })).toEqual({ plugin: 'github' });
-  expect(await pick('folder(), github()')).toEqual({
-    problem: 'the plugin list has the trackers folder and github; list one, or set the env of one',
-  });
-  expect(await pick('')).toEqual({ problem: 'the plugin list has no tracker' });
-  expect(await pick('folder(), github()', { AGENTGRAPH_TRACKER_DIR: '/tracker' })).toEqual({ plugin: 'folder' });
+it('picks the one listed tracker and says why it cannot pick', async () => {
+  const registry = await readConfiguredPlugins(writeConfig('folder()'));
+  expect(registry.handlers.get(ReadSubject._tag)?.plugin).toBe('folder');
+  await expect(readConfiguredPlugins(writeConfig('folder(), github()'))).rejects.toThrow(
+    /takes one handler, but plugin folder and plugin github both handle it/
+  );
+  await expect(
+    makeTrackerSetup({
+      repo: 'o/r',
+      studio: '',
+      data: tmp('data'),
+      pluginEnv: {},
+      config: writeConfig(''),
+      trackerDir: '',
+    })
+  ).rejects.toThrow('the plugin list has no tracker');
 });
 
 it('confines tracker plugins to their folder', async () => {
@@ -215,7 +234,161 @@ it('reads a run subject through its own plugin, not the active tracker', async (
   ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
   const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
   await Effect.runPromise(
-    readIssueWithPull(w, run, graph).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
+    readIssueWithPull({ workflows: { [run.workflow]: w } }, run).pipe(
+      Effect.provide(Layer.mergeAll(recording, fileStore(where.data)))
+    )
   );
   expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
+});
+
+it('opens workspaces in the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const engine = tmp('engine-data');
+  const runner = JSON.stringify(join(import.meta.dirname, '../src/plugin.ts'));
+  const config = writeConfig(
+    "folder(), definePlugin({ name: 'host', runner: () => Effect.succeed({ open: () => Effect.succeed({ lines: () => Stream.empty }) }) })",
+    `import { Effect, Stream } from 'effect';
+import { definePlugin } from ${runner};`
+  );
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: config,
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: engine,
+          AGENTGRAPH_RUNNER: 'host',
+        })
+      )
+    )
+  );
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: gitbox } }\n');
+  const { plugins } = await Effect.runPromise(readConfigFile(config));
+  const graph = await Effect.runPromise(loadGraph(dir, [], undefined, plugins));
+  const work = await Effect.runPromise(
+    Effect.scoped(Effect.flatMap(Sandbox, box => box.checkout({ from: 'main' }))).pipe(
+      Effect.provide(makeProductionLayers()(s, graph.registry))
+    )
+  );
+  expect([work.dir.startsWith(engine), work.dir.includes('/cache/work/')]).toEqual([false, true]);
+});
+
+const countServedGit = () =>
+  execFileSync('ps', ['-ww', '-o', 'ppid=,command=', '-A'], { encoding: 'utf8' })
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([ppid, ...command]) => ppid === String(process.pid) && command.join(' ').includes('src/plugins/git.ts'))
+    .length;
+
+it('sends tracker writes and instances.changed to the git group settings.yaml names', async () => {
+  const trackerDir = tmp('instance');
+  const seed = tmp('seed');
+  git(seed, 'init', '-q', '-b', 'main');
+  git(seed, 'commit', '-q', '--allow-empty', '-m', 'a');
+  git(trackerDir, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+  git(seed, 'push', '-q', join(trackerDir, 'origin.git'), 'main');
+  const dir = tmp('graph');
+  writeFileSync(join(dir, 'settings.yaml'), 'plugins: { git: { group: trackerbox } }\n');
+  const s = await Effect.runPromise(
+    settings.pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        makeEnvProvider({
+          AGENTGRAPH_REPO: 'o/r',
+          AGENTGRAPH_CONFIG: writeConfig('folder()'),
+          AGENTGRAPH_TRACKER_DIR: trackerDir,
+          AGENTGRAPH_DATA: tmp('engine-data'),
+          AGENTGRAPH_DIR: dir,
+        })
+      )
+    )
+  );
+  const before = countServedGit();
+  const setup = await makeTrackerSetup(s);
+  expect(countServedGit()).toBe(before + 1);
+  await setup.instancesChanged.git!({ instances: [] });
+});
+
+it.each(['hook', 'push', 'settle'])('refuses a %s write after switching trackers', async mode => {
+  const where = world();
+  const write = vi.fn(async () => {
+    throw new Error('reached the new tracker');
+  });
+  const registry = await readPlugins([
+    definePlugin({ name: 'observer', hooks: { 'status.changed': async () => undefined } }),
+    definePlugin({
+      name: 'current',
+      handles: [ReadSubject, WriteSubject, SettleSubject],
+      hooks: { 'subject.read': write, 'subject.write': write, 'subject.settle': write },
+    }),
+  ]);
+  const run = { ...fresh(), subject: { plugin: 'previous', id: '7' } };
+  const proposal = { kind: 'comment', body: 'hello' } as const;
+  const layer = Layer.merge(
+    fileStore(where.data),
+    makeSubjectsLayer(
+      { plugin: 'current' },
+      (subject, operation) =>
+        registry.openRequests('engine', { data: where.data, env: {} }, undefined, subject, operation),
+      request => registry.handlers.has(request._tag)
+    )
+  );
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      if (mode === 'hook') {
+        const [hook] = yield* readHooks({ ...graph, registry });
+        return yield* Effect.promise(() =>
+          hook!.context(run, new AbortController().signal, [8], {}).write(8, proposal)
+        );
+      }
+      return yield* Effect.flip(
+        writeProposals(
+          run,
+          mode === 'push' ? [{ kind: 'push', branch: 'topic', message: 'hello' }] : [],
+          mode === 'settle' ? [{ proposal }] : []
+        )
+      );
+    }).pipe(Effect.provide(layer))
+  );
+  expect(JSON.stringify(result)).toContain('subject owned by plugin previous, which plugin current does not own');
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('refuses a merge-driven close after switching trackers', async () => {
+  const data = tmp('branch-close');
+  const branch = 'agentgraph/7';
+  const write = vi.fn(async () => {
+    throw new Error('reached the new tracker');
+  });
+  const merge = vi.fn(async () => ({ base: 'main', head: 'abc', branch }));
+  const registry = await readPlugins([
+    definePlugin({
+      name: 'current',
+      handles: [ReadSubject, SubjectClose],
+      hooks: { 'subject.read': write, 'subject.close': write },
+    }),
+    definePlugin({ name: 'pulls', handles: [PullMerge], hooks: { 'pull.merge': merge } }),
+  ]);
+  const layer = makeSubjectsLayer(
+    { plugin: 'current' },
+    (subject, operation) => registry.openRequests('engine', { data, env: {} }, undefined, subject, operation),
+    request => registry.handlers.has(request._tag)
+  );
+  await Effect.runPromise(
+    Effect.flatMap(Store, store =>
+      store.put({ ...fresh(), subject: { plugin: 'previous', id: '7' }, checkout: { branch, base: 'main' } })
+    ).pipe(Effect.provide(fileStore(data)))
+  );
+  const result = await Effect.runPromise(Effect.flip(mergePull(data, 8)).pipe(Effect.provide(layer)));
+  expect(result.message).toContain('subject owned by plugin previous, which plugin current does not own');
+  expect(merge).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
 });

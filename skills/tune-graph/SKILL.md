@@ -67,7 +67,7 @@ the starting score from `node bin/tune.ts status T`.
 
 ## 4. One round
 
-Read the incumbent at `T/cands/<id>/graph` (the last `kept` variant in `node bin/tune.ts status T`), the traces and
+Read the incumbent at `T/variants/<id>/graph` (the last `kept` variant in `node bin/tune.ts status T`), the traces and
 diffs of its fit cases below 1 (the runs under `T/data/` labelled `variant=<id>`), and the mine cases' merged
 diffs and `reviews.md`. Then launch 3 to 5 subagents (opus) in one message, each with its own direction:
 
@@ -82,7 +82,7 @@ diffs and `reviews.md`. Then launch 3 to 5 subagents (opus) in one message, each
 Brief each with its direction, the incumbent path, the case ids it may read (fit and mine only), and:
 
 ```sh
-mkdir -p T/drafts && cp -R T/cands/<incumbent>/graph T/drafts/r<round>-<direction>
+mkdir -p T/drafts && cp -R T/variants/<incumbent>/graph T/drafts/r<round>-<direction>
 # edit only that copy, the smallest change that fits the direction
 node bin/run.ts check --dir T/drafts/r<round>-<direction>
 node bin/tune.ts propose T --from T/drafts/r<round>-<direction> --why "<one plain paragraph: what miss, which cases, why this change>"
@@ -117,14 +117,14 @@ rounds kept nothing. Then run `node bin/tune.ts checkpoint T` once more.
 
 Tell the user, in plain short sentences:
 
-- The final graph (`T/cands/<id>/graph`) and its diff from the minimal one
+- The final graph (`T/variants/<id>/graph`) and its diff from the minimal one
   (`git -C T/graph.git diff <init commit> main`), with one line per kept change on the miss it fixed.
 - The score on fit plus validate and on validate alone. A big gap means it fits its tuning cases and may not
   carry over.
 - The held-out test score with its interval, from the last checkpoint. No score passes 1, the human's
   level; say "as good as the human" only when that interval reaches 1.
 - What it cost: Codex and Claude points, dollars and minutes, from `status`.
-- Where to look: the Runs and Results tabs (`npm --prefix studio run dev -- --dir T/cands/<id>/graph
+- Where to look: the Runs and Results tabs (`npm --prefix studio run dev -- --dir T/variants/<id>/graph
   --data T/data`); filter by `workflow=tune` for the variants.
 
 If they adopt it, write `T/adopt.patch` against their current `.agentgraph/` and give them the command to

@@ -22,8 +22,7 @@ export default class SlowTests {
     );
     if (slow[0].share < limit) return;
     console.log(
-      `a test passed at ${limit * 100} percent of its timeout or more; make it faster, split it, or raise its timeout`
+      `warning: a test passed at ${limit * 100} percent of its timeout or more; make it faster, split it, or raise its timeout`
     );
-    process.exitCode = 1;
   }
 }

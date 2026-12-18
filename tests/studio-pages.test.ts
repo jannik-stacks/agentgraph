@@ -18,9 +18,9 @@ const writeConfig = (dir: string, plugins: Record<string, string>) => {
   names.forEach((name, i) =>
     writeFileSync(
       join(dir, `p${i}.ts`),
-      `import { makePlugin, PageData } from ${JSON.stringify(sdk)};
+      `import { definePlugin, PageData } from ${JSON.stringify(sdk)};
 import { Schema } from ${JSON.stringify(import.meta.resolve('effect'))};
-export default makePlugin({ name: '${name}', ${plugins[name]} });
+export default definePlugin({ name: '${name}', ${plugins[name]} });
 `
     )
   );
@@ -44,7 +44,7 @@ it('serves page data, hides reader failures and sends change topics per watch ro
   mkdirSync(graph);
   writeFileSync(join(graph, 'settings.yaml'), 'plugins: { count: { label: runs } }\n');
   writeConfig(join(dir, 'plugins'), {
-    count: `settingsSchema: Schema.Struct({ label: Schema.String }),
+    count: `keys: { count: Schema.Struct({ label: Schema.String }) },
 ${page("async ({ settings, readRuns }) => ({ views: [{ view: 'text', text: `${settings.label} ${(await readRuns()).length}` }] })", "watch: ['notes'], ")}`,
     bad: page('async () => { throw new Error("private-token-and-host-path"); }'),
     invalid: page('async () => ({ private: "private-token-and-host-path" })'),
@@ -117,8 +117,8 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
         workflow: 'issue',
         status: 'done',
         started: 'now',
-        meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { arm: 'candidate' } } } },
       }),
+      meta: { engine: { origin: 'invalid' }, tool: 'old-caller-data' },
       config: { token: 'FAKE-private-results-value' },
     })
   );
@@ -131,11 +131,10 @@ it.each([undefined, 'invalid'])('keeps Results available without a valid graph: 
     expect(response.status).toBe(200);
     expect(JSON.parse(text).sheet.runs[0]).toMatchObject({
       key: 'r1',
-      axes: { plugin: 'bench', job: 'smoke' },
-      meta: { engine: { origin: { input: { arm: 'candidate' } } } },
     });
     expect(text).not.toContain(dir);
     expect(text).not.toContain('FAKE-private-results-value');
+    expect(text).not.toContain('old-caller-data');
     const manifest = await (await fetch(`${base}/@id/__x00__virtual:agentgraph-pages`)).text();
     expect(manifest).toContain('"href":"/results"');
     expect(manifest).not.toContain(dir);

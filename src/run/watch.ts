@@ -1,88 +1,56 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Effect } from 'effect';
-import type { Event } from '../event.ts';
-import type { Graph } from '../folder.ts';
-import { makePluginFiles, type WatchContext, type WatchInstance } from '../plugin.ts';
-import { appendInboxEvents, readInbox, removeOldInboxEvents } from './inbox.ts';
-
-type Watch = (more: Pick<WatchContext, 'readInstances' | 'deliver'>) => Promise<() => Promise<void>>;
-
-export type ServedInstance = Omit<WatchInstance, 'files' | 'on'> & {
-  watches: Record<string, Watch>;
-  tracker: string;
-  graph: Pick<Graph, 'workflows'> & { registry: Pick<Graph['registry'], 'triggers'> };
-  data: string;
-  lap: () => void;
-  sweep: () => void;
-};
-
-const whyRefused = (i: ServedInstance, plugin: string, m: Event) => {
-  if (m.kind !== 'trigger')
-    return plugin === i.tracker ? undefined : `a ${m.kind} event comes only from the tracker ${i.tracker}`;
-  const key = m.trigger?.key ?? '';
-  return i.graph.registry.triggers[key]?.plugin === plugin ? undefined : `it does not claim the on key ${key}`;
-};
+import { Schema } from 'effect';
+import { Refused, RequestFailure } from '../requests.ts';
+import { readOn } from '../engine.ts';
+import { serving, type ServedInstance } from './served.ts';
 
 export const makeWatchHost = () => {
-  const retries = new Map<string, NodeJS.Timeout>();
-  const lap = (i: ServedInstance) => {
-    i.lap();
-    if (retries.has(i.name)) return;
-    const retry = setTimeout(() => {
-      retries.delete(i.name);
-      if (served.get(i.name) === i && readInbox(i.data).pending.length) lap(i);
-    }, 30_000);
-    retry.unref();
-    retries.set(i.name, retry);
+  const mine = new Set<ServedInstance>();
+  const listeners = new Map<
+    string,
+    { tell: NonNullable<ServedInstance['instancesChanged']>[string]; last: Promise<unknown> }
+  >();
+  const tellInstances = () =>
+    Promise.all(
+      [...listeners].map(([plugin, t]) => {
+        const tell = (): Promise<unknown> =>
+          t
+            .tell({ instances: [...mine].filter(i => Object.hasOwn(i.instancesChanged ?? {}, plugin)).map(readOn) })
+            .catch(async e => {
+              const failure = e instanceof RequestFailure ? Schema.decodeUnknownSync(Refused)(e.failure) : e;
+              if (!(failure instanceof Refused && failure.busy)) throw e;
+              await sleep(1000);
+              return tell();
+            });
+        const sent = t.last.then(tell).catch((e: Error) => {
+          throw new Error(`${plugin}: instances.changed failed: ${e.message}`);
+        });
+        t.last = sent.catch(() => {});
+        return sent;
+      })
+    );
+  const unserve = async (one?: ServedInstance) => {
+    const removed = one ? [one] : [...mine];
+    for (const i of removed) mine.delete(i);
+    await Promise.all(Array.from(listeners.values(), t => t.last));
+    for (const i of removed) if (serving.get(i.name) === i) serving.delete(i.name);
+    await tellInstances().catch((e: Error) => console.error(e.message));
   };
-  const stops = new Map<string, () => Promise<void>>();
-  const served = new Map<string, ServedInstance>();
-  const deliver =
-    (plugin: string): WatchContext['deliver'] =>
-    async ({ instance, events, sweep }) => {
-      const i = served.get(instance);
-      if (!i || !Object.hasOwn(i.watches, plugin)) return { why: `plugin ${plugin} does not serve ${instance}` };
-      const why = events.map(m => whyRefused(i, plugin, m)).find(Boolean);
-      if (why) return { why: `plugin ${plugin}: ${why}` };
-      const stamped = events.map(m => ({ ...m, plugin, ...(m.trigger && { trusted: true }) }));
-      const { pending, ...result } = await Effect.runPromise(appendInboxEvents(i.data, stamped));
-      if (sweep) i.sweep();
-      if (pending) lap(i);
-      return result;
-    };
-  const makeContext = (plugin: string): Pick<WatchContext, 'readInstances' | 'deliver'> => ({
-    readInstances: async () =>
-      [...served.values()]
-        .filter(i => Object.hasOwn(i.watches, plugin))
-        .map(({ watches: _, tracker: _t, graph, lap: _l, sweep: _s, data, ...i }) => ({
-          ...i,
-          on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
-          files: makePluginFiles(data, plugin),
-        })),
-    deliver: deliver(plugin),
-  });
   return {
     serve: async (i: ServedInstance) => {
-      served.set(i.name, i);
-      for (const [plugin, watch] of Object.entries(i.watches))
-        if (!stops.has(plugin)) stops.set(plugin, await watch(makeContext(plugin)));
-      const stale = await Effect.runPromise(removeOldInboxEvents(i.data, i.every * 60_000));
-      if (stale)
-        await i
-          .readEvents(new Date(Date.parse(stale) - 300_000).toISOString())
-          .then(events => appendInboxEvents(i.data, events).pipe(Effect.runPromise))
-          .catch((e: Error) => console.error(`${i.name}: the stale inbox was not read again: ${e.message}`));
-      lap(i);
-      return () => served.get(i.name) === i && served.delete(i.name);
+      serving.set(i.name, i);
+      mine.add(i);
+      if (Object.hasOwn(i.instancesChanged ?? {}, i.tracker))
+        i.unready = `plugin ${i.tracker} has not answered instances.changed`;
+      for (const [plugin, tell] of Object.entries(i.instancesChanged ?? {}))
+        if (!listeners.has(plugin)) listeners.set(plugin, { tell, last: Promise.resolve() });
+      await tellInstances().catch(async (e: unknown) => {
+        await unserve(i);
+        throw e;
+      });
+      delete i.unready;
+      return () => unserve(i);
     },
-    stop: () => {
-      for (const retry of retries.values()) clearTimeout(retry);
-      return Promise.race([
-        Promise.all(
-          [...stops.values()].map(stop => stop().catch((e: Error) => console.error(`watch stop: ${e.message}`)))
-        ),
-        sleep(10_000),
-      ]);
-    },
+    stop: () => Promise.race([unserve(), sleep(10_000)]),
   };
 };

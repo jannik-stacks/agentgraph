@@ -1,14 +1,15 @@
-import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { definePlugin, engine } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
-export default makePlugin({
-  name: 'issues',
-  needs: { find: FindSubjects },
-  tools: {
-    issues: tool({
-      description: 'Search issues in this repository by keywords',
-      inputSchema: Schema.Struct({ query: Schema.String }),
-      execute: async ({ query }, ctx) => ctx.need('subjects.find', { query, limit: 10 }),
-    }),
+const Settings = Schema.Struct({ prefix: Schema.String });
+
+export default definePlugin({
+  name: 'notes',
+  keys: { notes: Settings },
+  hooks: {
+    'status.changed': async ({ run }, { keys: { notes }, call, log }) => {
+      const live = await call(engine.listRuns, { live: true });
+      log(`${notes.prefix}: ${run.id} ${run.status}, ${live.length} live runs`);
+    },
   },
 });

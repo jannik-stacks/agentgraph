@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { ensureInstance, writeImportedRun } from '../src/instance.ts';
-import { getRunOrigin } from '../src/meta.ts';
+import { ensureInstance } from '../src/instance.ts';
+import { writeImportedRun } from '../bin/instance.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { seeded } from './fixtures.ts';
 import { git, tmp } from './kit.ts';
@@ -42,11 +42,10 @@ it('keeps a commit or a patch as an ended run with no issue, once per import', a
   writeFileSync(patch, git(w.seed, 'diff', base, commit) + '\n');
   const issue = join(w.root, 'issue.md');
   writeFileSync(issue, 'Add hello\n\nSay hello in a file.\n');
-  const input = { case: 'hello', arm: 'human' };
   const ids = [
-    await writeImportedRun(i, commit, { version: '0.0.1', issue, input }),
-    await writeImportedRun(i, commit, { version: '0.0.1', issue, input }),
-    await writeImportedRun(i, patch, { version: '0.0.1', from: base }),
+    await writeImportedRun(i, commit, { issue }),
+    await writeImportedRun(i, commit, { issue }),
+    await writeImportedRun(i, patch, { from: base }),
   ];
   expect(new Set(ids).size).toBe(3);
   const origin = join(i.tracker, 'origin.git');
@@ -61,15 +60,15 @@ it('keeps a commit or a patch as an ended run with no issue, once per import', a
   const first = records.find(r => r.id === ids[0]);
   expect(first).toMatchObject({ status: 'done', startCommit: base, title: 'Add hello', body: 'Say hello in a file.' });
   expect(first).not.toHaveProperty('subject');
-  expect(getRunOrigin(first?.meta)).toEqual({ plugin: 'agi', version: '0.0.1', job: 'import', input });
-  await expect(writeImportedRun(i, patch, { version: '0.0.1', from: commit })).rejects.toThrow();
+  expect(first).not.toHaveProperty('meta');
+  await expect(writeImportedRun(i, patch, { from: commit })).rejects.toThrow();
 }, 30_000);
 
 it('serves an imported run in the studio run list and on its own page', async () => {
   const w = seeded('import-api', { 'README.md': 'hi\n' });
   dirs.push(w.root);
   const i = await ensureInstance(join(w.root, 'agentgraph'), 'test', w.seed);
-  const id = await writeImportedRun(i, 'HEAD', { version: '0.0.1', from: 'HEAD' });
+  const id = await writeImportedRun(i, 'HEAD', { from: 'HEAD' });
   const { runs, opened } = await serveStudio(i.data);
   const list = await runs();
   expect(list).toMatchObject([{ run: { id, workflow: 'import' }, usd: 0, urls: [] }]);

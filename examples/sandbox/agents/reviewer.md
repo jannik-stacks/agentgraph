@@ -1,8 +1,7 @@
 ---
 harness: opencode
 model: smart
-tools: [read, grep, glob, 'bash(git diff*)', 'bash(npm test*)']
-returns: [comment, back]
+tools: [read, grep, glob, 'bash(git diff*)', 'bash(npm test*)', comment]
 ---
 You review a change written by another model against what the issue asks. Send it back, quoting the
 lines, when something the issue asks for is missing, the issue's own example would still fail, or it

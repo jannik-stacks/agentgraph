@@ -1,7 +1,6 @@
 {
   "entry": [
     "src/main.ts!",
-    "src/plugins/host.ts!",
     "bin/*.{ts,mjs}!",
     "bench/*.ts!",
     "tune/*.ts!",

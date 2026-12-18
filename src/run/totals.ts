@@ -4,8 +4,7 @@ import { Effect, Schema, Semaphore } from 'effect';
 import { getSha } from '../hash.ts';
 import { parseJson, readOrUndefined, readRecordSync } from '../read.ts';
 import { makeNextValue, Measure, type Result } from '../result.ts';
-import { getRecordPath, writeFileAtomic } from '../store.ts';
-import { StoreError } from '../types.ts';
+import { getRecordPath, writeFileAtomic, StoreError } from '../store.ts';
 
 export const Total = Schema.Struct({
   scope: Schema.Struct({ run: Schema.String }),

@@ -2,11 +2,11 @@ import { useAtom } from 'jotai';
 import { Schema } from 'effect';
 import { type ReactNode, useMemo } from 'react';
 import { Button, cx, Disclosure, Live, MultiSelect, Muted, Select, Tooltip, useScrollFade } from '../ui.tsx';
-import { queryParam } from '../state.ts';
+import { makeQueryParamAtom } from '../state.ts';
 import { usePluginData } from '../plugins.ts';
 import { ResultTable } from '../results/ResultTable.tsx';
-import { getMean } from '../../../src/stats.ts';
-import { BenchData, type BenchRow as Row } from './data.ts';
+import type { BenchRow as Row } from '../../../bench/runs.ts';
+import { BenchData } from './data.ts';
 import {
   cost,
   getBenchNumbers,
@@ -25,21 +25,21 @@ import {
   isBenchMatch,
   readBenchRowResults,
 } from '../../../bench/score.ts';
-import { Forest, BenchRunLink, BenchExcludeButton } from './Forest.tsx';
+import { Forest, BenchRunLink, BenchExcludeButton, getCostSummary } from './Forest.tsx';
 import { Scatter } from './Scatter.tsx';
 
 const params = {
-  w: queryParam('w'),
-  x: queryParam('x'),
-  where: queryParam('where'),
-  by: queryParam('by'),
-  color: queryParam('color'),
-  cache: queryParam('cache'),
-  infra: queryParam('infra'),
-  excluded: queryParam('excluded'),
-  drop: queryParam('drop'),
-  point: queryParam('point'),
-  name: queryParam('name'),
+  w: makeQueryParamAtom('w'),
+  x: makeQueryParamAtom('x'),
+  where: makeQueryParamAtom('where'),
+  by: makeQueryParamAtom('by'),
+  color: makeQueryParamAtom('color'),
+  cache: makeQueryParamAtom('cache'),
+  infra: makeQueryParamAtom('infra'),
+  excluded: makeQueryParamAtom('excluded'),
+  drop: makeQueryParamAtom('drop'),
+  point: makeQueryParamAtom('point'),
+  name: makeQueryParamAtom('name'),
 };
 const names = Object.keys(defaultBenchScoreWeights) as (keyof typeof defaultBenchScoreWeights)[];
 const tones = [
@@ -446,7 +446,7 @@ const Bench = ({ value }: { value: BenchData }) => {
                 tip: [
                   varying.map(k => `${k} ${formatLabel(p.labels[k])}`).join(', '),
                   `quality ${fmt(p.y)} ± ${fmt((p.yCi[1] - p.yCi[0]) / 2)}`,
-                  `${formatUsd(getMean(p.perCase.map(s => rowCost(s.row)))!)} and ${formatMinutes(p.minutes)} per run`,
+                  `${formatUsd(getCostSummary(p.perCase, cache === 'off').mean)} and ${formatMinutes(p.minutes)} per run`,
                   `${p.n} cases, ${p.repeats} runs`,
                   unpricedModels(p.perCase.map(s => s.row)),
                   p.judgeOnly ? 'judged only, so off the line' : '',
@@ -464,7 +464,7 @@ const Bench = ({ value }: { value: BenchData }) => {
             keys={varying.filter(k => k !== 'set')}
             weighting={weighting}
             tone={p => tone(p.labels[color])}
-            rowCost={rowCost}
+            cacheOff={cache === 'off'}
             picked={picked}
             onPick={setPicked}
           />

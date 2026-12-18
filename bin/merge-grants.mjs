@@ -9,17 +9,19 @@ const found = readdirSync(root, { recursive: true })
   .flatMap(path => {
     const text = readFileSync(join(root, path), 'utf8');
     const { data } = splitFrontmatter(text);
+    const merges = tools => tools?.some(tool => /(^|\.)merge$/.test(tool));
     const grants = /(^|\/)agents\//.test(path)
-      ? data?.returns?.includes('merge')
-        ? [['returns', 'an agent may return merge']]
+      ? merges(data?.tools)
+        ? [['tools', 'an agent may merge']]
         : []
       : Object.entries(data?.steps ?? {}).flatMap(([name, step]) =>
-          step?.returns?.includes('merge') ? [[name, `step ${name} may return merge`]] : []
+          merges(step?.tools) ? [[name, `step ${name} may merge`]] : []
         );
     const lines = text.split(/\r?\n/);
     return grants.map(([key, what]) => {
       const from = lines.findIndex(line => new RegExp(`^\\s*${key}\\s*:`).test(line));
-      const line = lines.findIndex((text, i) => i >= from && /\breturns\b.*\bmerge\b|^\s*-\s*merge\b/.test(text)) + 1;
+      const line =
+        lines.findIndex((text, i) => i >= from && /\btools\b.*\bmerge\b|^\s*-\s*(\w+\.)?merge\b/.test(text)) + 1;
       return `${join(root, path)}:${line}: ${what}; only a human merges`;
     });
   });

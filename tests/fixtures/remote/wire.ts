@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Schema } from 'effect';
 import { Rpc } from 'effect/rpc';
-import { definePlugin, optional, Refused } from '@jannik-stacks/agi/plugins';
+import { definePlugin, Refused } from '@jannik-stacks/agi/plugins';
 import { Echo } from './echo.ts';
 
 export const Count = Rpc.make('wire.count', { payload: { from: Schema.Int }, success: Schema.Int, stream: true });
@@ -18,7 +18,6 @@ export const Bind = Rpc.make('wire.bind', {
 export default definePlugin({
   name: 'wire',
   keys: { wire: Schema.Struct({ greeting: Schema.String }) },
-  needs: { say: optional(Echo) },
   handles: [Count, Wait, Bind],
   hooks: {
     async *'wire.count'({ from }, { files, signal }) {
@@ -34,9 +33,12 @@ export default definePlugin({
       await new Promise(resolve => signal.addEventListener('abort', resolve));
       writeFileSync(join(files.dir, marker), String(signal.aborted));
     },
-    'wire.bind': async ({ refuse }, { caller, operation, keys, needs }) => {
+    'wire.bind': async ({ refuse }, { caller, operation, keys, call }) => {
       if (refuse) throw new Refused({ reason: `wire refuses ${caller}` });
-      const said = needs.say ? (await needs.say({ text: keys.wire.greeting })).caller : 'nobody';
+      const said = await call(Echo, { text: keys.wire.greeting }).then(
+        ({ caller }) => caller,
+        (error: Error) => error.message
+      );
       return { caller, operation, said };
     },
   },

@@ -200,14 +200,14 @@ describe('propose', () => {
   it.each(['retro', 'history', 'structure'] as const)('%s writes a valid graph and a rationale', async proposer => {
     const p = await run(proposer);
     expect(p.problems).toEqual([]);
-    expect(p.graph).toBe(join(tune, 'cands', `i1-${proposer}`, 'graph'));
+    expect(p.graph).toBe(join(tune, 'variants', `i1-${proposer}`, 'graph'));
     expect(await graphOk(p.graph!)).toBe(true);
     expect(p.usd).toBe(0.25);
     expect(p.usage).toEqual({ fiveHour: 4, week: 54 });
-    const md = readFileSync(join(tune, 'cands', p.id, 'proposal.md'), 'utf8');
+    const md = readFileSync(join(tune, 'variants', p.id, 'proposal.md'), 'utf8');
     expect(md).toContain(answers[proposer].rationale);
     expect(md).toMatch(/^\+/m);
-    const prompt = readFileSync(join(tune, 'cands', p.id, 'input', 'prompt.md'), 'utf8');
+    const prompt = readFileSync(join(tune, 'variants', p.id, 'input', 'prompt.md'), 'utf8');
     expect(prompt).not.toContain('v-1');
     expect(prompt).not.toContain('a-3');
   });
@@ -215,7 +215,7 @@ describe('propose', () => {
   it('gives retro only the failing fit cases and history only the mine cases', async () => {
     await run('retro');
     await run('history');
-    const read = (id: string) => readFileSync(join(tune, 'cands', id, 'input', 'prompt.md'), 'utf8');
+    const read = (id: string) => readFileSync(join(tune, 'variants', id, 'input', 'prompt.md'), 'utf8');
     expect(read('i1-retro')).toMatch(/### a-1[\s\S]*hidden of a-1[\s\S]*bot a-1[\s\S]*tool write/);
     expect(read('i1-retro')).not.toContain('m-1');
     expect(read('i1-history')).toMatch(/### m-\d: PR #7[\s\S]*please add a changelog entry/);
@@ -224,8 +224,8 @@ describe('propose', () => {
 
   it('structure applies the edit the iteration picks', async () => {
     await run('structure');
-    expect(readFileSync(join(tune, 'cands', 'i1-structure', 'input', 'prompt.md'), 'utf8')).toContain('**tries**');
-    expect(readFileSync(join(tune, 'cands', 'i1-structure', 'graph', 'workflows', 'issue.md'), 'utf8')).toContain(
+    expect(readFileSync(join(tune, 'variants', 'i1-structure', 'input', 'prompt.md'), 'utf8')).toContain('**tries**');
+    expect(readFileSync(join(tune, 'variants', 'i1-structure', 'graph', 'workflows', 'issue.md'), 'utf8')).toContain(
       'tries: 4'
     );
   });
@@ -236,7 +236,7 @@ describe('propose', () => {
     expect(p.problems).toEqual([]);
     expect(p.usd).toBe(0.5);
     expect(p.usage).toEqual({ fiveHour: 5, week: 54 });
-    expect(existsSync(join(tune, 'cands', p.id, 'stream-2.jsonl'))).toBe(true);
+    expect(existsSync(join(tune, 'variants', p.id, 'stream-2.jsonl'))).toBe(true);
   });
 
   it('lets retro learn from one failing case and shows held-out cases only as counts', async () => {
@@ -245,7 +245,7 @@ describe('propose', () => {
     const p = await run('retro');
     expect(p.problems).toEqual([]);
     expect(p.graph).toBeDefined();
-    const prompt = readFileSync(join(tune, 'cands', p.id, 'input', 'prompt.md'), 'utf8');
+    const prompt = readFileSync(join(tune, 'variants', p.id, 'input', 'prompt.md'), 'utf8');
     expect(prompt).toContain('## Held-out cases\n\nOn the held-out cases this graph is scored on, 1 of 1 fail');
     expect(prompt).not.toContain('v-1');
   });
@@ -253,10 +253,10 @@ describe('propose', () => {
   it('skips the call with no failing case or a question already answered with nothing', async () => {
     process.env.STUB_ANSWER = 'nothing';
     expect((await run('retro', 'i1-a')).verdict).toBe('nothing');
-    expect(existsSync(join(tune, 'cands', 'i1-a', 'stream-1.jsonl'))).toBe(true);
+    expect(existsSync(join(tune, 'variants', 'i1-a', 'stream-1.jsonl'))).toBe(true);
     const again = await run('retro', 'i1-b');
     expect([again.rationale, again.usd]).toEqual(['the same question was answered with nothing before', 0]);
-    expect(existsSync(join(tune, 'cands', 'i1-b'))).toBe(false);
+    expect(existsSync(join(tune, 'variants', 'i1-b'))).toBe(false);
     for (const id of ['a-1', 'a-2']) setHidden(id, true);
     expect((await run('history', 'i1-c')).usd).toBe(0.25);
     expect((await run('structure', 'i1-d')).rationale).toBe('no cases to learn from');
@@ -274,7 +274,7 @@ describe('propose', () => {
       at: new Date().toISOString(),
     });
     const p = await run('history', 'i2-history');
-    const prompt = readFileSync(join(tune, 'cands', p.id, 'input', 'prompt.md'), 'utf8');
+    const prompt = readFileSync(join(tune, 'variants', p.id, 'input', 'prompt.md'), 'utf8');
     expect(prompt).toContain('## Tried before\n\n- i1-retro, retro, discarded: Run it.');
   });
 

@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { makePlugin } from '@jannik-stacks/agi/plugins';
+import { definePlugin } from '@jannik-stacks/agi/plugins';
 import { makeSubjectHandlers } from '@jannik-stacks/agi/trackers';
 
 type Note = {
@@ -17,9 +17,9 @@ const notes = ((globalThis as { memoNotes?: Note[] }).memoNotes ??= []);
 const toIssue = ({ comments: _, ...note }: Note) => ({ ...note, url: `memo:${note.number}` });
 
 export const memo = () =>
-  makePlugin({
+  definePlugin({
     name: 'memo',
-    handles: makeSubjectHandlers({
+    handlers: makeSubjectHandlers({
       read: (_, { subject }) => Effect.succeed({ ...toIssue(notes[Number(subject.id) - 1]!), events: [] }),
       find: ({ query }) => Effect.succeed(query === undefined ? notes.map(toIssue) : []),
       events: () => Effect.succeed([]),

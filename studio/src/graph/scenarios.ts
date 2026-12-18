@@ -1,5 +1,6 @@
 import type { Doc, Step, Workflow } from '../../../src/workflow.ts';
-import { type Agent, type Check, type Outcome, type Run, type Trace } from '../../../src/types.ts';
+import { type Agent, type Check } from '../../../src/schemas.ts';
+import { type Outcome, type Run, type Trace } from '../../../src/record.ts';
 import type * as WorkflowModule from '../../../src/workflow.ts';
 import type { Trail } from '../../../src/actions.ts';
 
@@ -24,7 +25,7 @@ export type Fixture = {
   runs: { label: string; trace: Trace[]; run: Run }[];
   agents?: Record<string, string>;
   skills?: Record<string, string>;
-  roles?: Record<string, Pick<Agent, 'returns' | 'reads' | 'model'>>;
+  roles?: Record<string, Pick<Agent, 'tools' | 'reads' | 'model'>>;
 };
 
 type Policy = (step: Step, run: Run, trail: Trail) => Outcome | undefined;
@@ -70,9 +71,9 @@ const typical =
     return pass;
   };
 
-const one = (when: unknown, item: () => ReturnType<typeof scenarios>[number]) => (when ? [item()] : []);
+const one = (when: unknown, item: () => ReturnType<typeof makeScenarios>[number]) => (when ? [item()] : []);
 
-export const scenarios = (w: Workflow, checks: Fixture['checks']): { label: string; next: Policy }[] => {
+export const makeScenarios = (w: Workflow, checks: Fixture['checks']): { label: string; next: Policy }[] => {
   const retried = w.steps.find(s => !waits(s) && s.tries > 1);
   const tried = retried ?? w.steps.find(s => !waits(s));
   const loop = w.steps.find(s => isAgent(s) && s.back?.rounds !== undefined);
@@ -106,7 +107,7 @@ export const scenarios = (w: Workflow, checks: Fixture['checks']): { label: stri
   ];
 };
 
-export const simulate = (
+export const runScenario = (
   w: Workflow,
   next: Policy,
   engine: Pick<typeof WorkflowModule, 'begin' | 'transition'>

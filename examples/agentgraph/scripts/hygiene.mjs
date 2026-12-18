@@ -23,7 +23,7 @@ const hits = text => rules.filter(([pattern]) => pattern.test(text)).map(([, why
 const strings = value =>
   typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 
-const proposals = process.env.AGENTGRAPH_PROPOSALS ? JSON.parse(readFileSync(process.env.AGENTGRAPH_PROPOSALS, 'utf8')) : [];
+const proposals = process.env.AGENTGRAPH_DRAFTS ? JSON.parse(readFileSync(process.env.AGENTGRAPH_DRAFTS, 'utf8')).map(d => d.draft) : [];
 for (const p of proposals) for (const why of new Set(strings(p).flatMap(hits))) findings.push(`${p.kind} proposal: names ${why}`);
 
 if (process.env.AGENTGRAPH_BASE) {

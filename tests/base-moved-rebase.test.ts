@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
@@ -7,10 +7,10 @@ import { Sandbox } from '../src/sandbox.ts';
 import { Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { git, issuePath, writeIssueAt } from './kit.ts';
-import { graph, services, readTrace } from './world.ts';
+import { graph, services, readTrace, type world } from './world.ts';
 
 import { parked, moved, behind, rebases, merging } from './base-moved-fixtures.ts';
-import { type SandboxCommand, SandboxError } from '../src/types.ts';
+import { type SandboxCommand, SandboxError } from '../src/exec.ts';
 describe('a base that moved', () => {
   const ran = (commands: SandboxCommand[], script: string) => commands.some(c => c.args.includes(script));
   it('keeps merge-only edits when file-tracker cannot rebase their history', async () => {
@@ -82,6 +82,17 @@ describe('a base that moved', () => {
     expect(rebases(where)).toEqual([true]);
   });
 
+  it('leaves a run whose setup failed out of catch-up', async () => {
+    const where = await moved('other.txt');
+    const { run } = services(where, []);
+    const [stored] = await run(Effect.flatMap(Store, s => s.list()));
+    writeFileSync(join(where.data, stored!.id, 'start.json'), '{');
+    await run(Effect.flatMap(Store, s => s.put({ ...stored!, pendingStart: true })));
+    await run(syncIssue(graph));
+    const [after] = await run(Effect.flatMap(Store, s => s.list()));
+    expect([behind(where), after?.pendingStart]).toEqual(['1', true]);
+  });
+
   it.each(['base', 'branch', 'graph'])(
     'retries a failed catch-up once, then only after its %s changes',
     async changed => {
@@ -150,7 +161,7 @@ describe('a base that moved', () => {
       Effect.map(Sandbox, sandbox => ({
         ...sandbox,
         checkout: (...args: Parameters<typeof sandbox.checkout>) =>
-          args[3]
+          args[1]
             ? Effect.andThen(
                 Effect.sync(() => starts++),
                 Effect.fail(new SandboxError({ reason: 'infra', detail: 'sandbox image is missing' }))
@@ -207,5 +218,38 @@ describe('a base that moved', () => {
     expect(specs).toHaveLength(0);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'merge', status: 'waiting' });
+  });
+
+  const readBaseCheckouts = async (where: ReturnType<typeof world>, h: typeof graph) => {
+    const read = (dir: string, file: string) =>
+      existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : undefined;
+    const trees: Record<string, string | undefined>[] = [];
+    const seen = Layer.effect(
+      Sandbox,
+      Effect.map(Sandbox, s => ({
+        ...s,
+        checkout: (...a: Parameters<typeof s.checkout>) =>
+          Effect.tap(s.checkout(...a), c =>
+            Effect.addFinalizer(() =>
+              Effect.sync(() => trees.push({ hello: read(c.dir, 'hello.txt'), other: read(c.dir, 'other.txt') }))
+            )
+          ),
+      }))
+    ).pipe(Layer.provide(hostSandbox(where.origin)));
+    await services(where, []).run(Effect.provide(syncIssue(h), seen));
+    return trees;
+  };
+
+  it('leaves the base checkout alone while the branch is up to date', async () => {
+    const where = await moved('other.txt');
+    git(where.origin, 'update-ref', 'refs/heads/main', git(where.origin, 'rev-parse', 'main~1'));
+    expect(await readBaseCheckouts(where, graph)).toEqual([{ hello: undefined, other: undefined }]);
+  });
+
+  it('leaves no conflict markers in the base checkout when a rebase conflicts', async () => {
+    const where = await moved('hello.txt', 'other.txt');
+    const trees = await readBaseCheckouts(where, merging({ follow: 'rebase', conflict: 'ask' }));
+    expect(trees).toEqual([{ hello: 'upstream\n', other: 'upstream\n' }]);
+    expect(rebases(where)).toEqual([false]);
   });
 });

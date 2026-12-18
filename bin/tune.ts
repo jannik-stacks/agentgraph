@@ -91,9 +91,9 @@ export const paired = (a: number[], b: number[], n = 2000) => {
 
 const keepOf = (t: Pick<Tune, 'keep'>) => ({ runs: 3, drops: 2, save: 0.15, ...t.keep });
 
-export const flipsOf = (inc: Record<string, number[]>, cand: Record<string, number[]>, runs: number) => {
+export const flipsOf = (inc: Record<string, number[]>, variant: Record<string, number[]>, runs: number) => {
   const out: Record<string, Flip> = {};
-  for (const [c, x] of Object.entries(cand)) {
+  for (const [c, x] of Object.entries(variant)) {
     const b = inc[c] ?? [];
     if (!b.length || !x.length || Math.max(...b) - Math.min(...b) >= 0.5) continue;
     const d = getMean(x)! - getMean(b)!;
@@ -202,7 +202,7 @@ type Job = { id: string; iteration: number; case: string; repeat?: number };
 export const makeJobInput = (dir: string, t: Tune, j: Pick<Job, 'id' | 'case' | 'repeat'>) =>
   makeBenchInput(readBenchCase(join(dir, 'cases', j.case)), 'v2', j.repeat ?? 1, {
     point: t.point,
-    graph: join(dir, 'cands', j.id, 'graph'),
+    graph: join(dir, 'variants', j.id, 'graph'),
     labels: { variant: j.id },
   });
 const tuneLog = (dir: string) => (e: object) =>
@@ -230,7 +230,7 @@ const bench = {
           '--repo',
           t.clone,
           '--graph',
-          join(dir, 'cands', j.id, 'graph'),
+          join(dir, 'variants', j.id, 'graph'),
           '--point',
           t.point,
           '--repeat',
@@ -303,7 +303,7 @@ const enqueue = async (
   c: Pick<Variant, 'id' | 'iteration' | 'proposer' | 'rationale'>,
   parent?: Pick<Variant, 'id' | 'graph'>
 ) => {
-  const graph = join(dir, 'cands', c.id, 'graph');
+  const graph = join(dir, 'variants', c.id, 'graph');
   const index = join(dir, 'graph.git', `index.${c.id}`);
   git(dir, ['add', '-A', '.'], { graph, index });
   const tree = git(dir, ['write-tree'], { graph, index });
@@ -320,7 +320,7 @@ const nextIteration = (steps: TuneStep[]) => Math.max(0, ...steps.map(s => s.ite
 const freeId = (dir: string, iteration: number, proposer: string) => {
   const base = `i${pad(iteration)}-${proposer}`;
   for (let n = 1; ; n++)
-    if (!existsSync(join(dir, 'cands', n === 1 ? base : `${base}-${n}`))) return n === 1 ? base : `${base}-${n}`;
+    if (!existsSync(join(dir, 'variants', n === 1 ? base : `${base}-${n}`))) return n === 1 ? base : `${base}-${n}`;
 };
 
 export const propose = async (dir: string, from: string, why: string, proposer: Proposer = 'manual') => {
@@ -328,7 +328,7 @@ export const propose = async (dir: string, from: string, why: string, proposer: 
   const parent = incumbentOf(steps);
   if (!parent) throw new Error(`no incumbent in ${dir} yet: run init first`);
   const id = freeId(dir, nextIteration(steps), proposer);
-  cpSync(resolve(from), join(dir, 'cands', id, 'graph'), { recursive: true });
+  cpSync(resolve(from), join(dir, 'variants', id, 'graph'), { recursive: true });
   return enqueue(dir, { id, iteration: nextIteration(steps), proposer, rationale: why }, parent);
 };
 
@@ -339,8 +339,8 @@ const pending = async (dir: string, steps: TuneStep[]) => {
     : [];
   for (const name of patches) {
     const patch = join(dir, 'manual', name);
-    const graph = join(dir, 'cands', freeId(dir, nextIteration(steps), 'manual'), 'graph');
-    cpSync(join(dir, 'cands', parent.id, 'graph'), graph, { recursive: true });
+    const graph = join(dir, 'variants', freeId(dir, nextIteration(steps), 'manual'), 'graph');
+    cpSync(join(dir, 'variants', parent.id, 'graph'), graph, { recursive: true });
     execFileSync('git', ['apply', patch], {
       cwd: graph,
       env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(graph) },
@@ -450,7 +450,7 @@ export const init = async (
     };
     const first = meta(train[0] ?? gated[0] ?? '');
     minimal(
-      join(dir, 'cands', 'i000-init', 'graph'),
+      join(dir, 'variants', 'i000-init', 'graph'),
       pickBenchTestCommands(
         t.repo,
         Array.isArray(first.tests) ? (first.tests as string[]) : [],
@@ -467,29 +467,29 @@ export const init = async (
   }
   const { tune: t, steps, pending: started } = tuneRows(dir);
   if (steps.length) return dir;
-  const cand =
+  const variant =
     started.find(v => v.id === 'i000-init') ??
     (await enqueue(dir, { id: 'i000-init', iteration: 0, proposer: 'manual', rationale: 'The minimal graph.' }));
-  git(dir, ['update-ref', 'refs/heads/main', cand.graph]);
+  git(dir, ['update-ref', 'refs/heads/main', variant.graph]);
   const select = ids(t, 'fit', 'validate');
   if (!select.length) throw new Error('no fit or validate cases to score');
   const before = guard(dir, io, o.limits ?? limitsDefault);
   await io.run(
     dir,
     t,
-    select.map(c => ({ id: cand.id, iteration: 0, case: c })),
+    select.map(c => ({ id: variant.id, iteration: 0, case: c })),
     { parallel: o.parallel ?? 6, ...(o.keys && { keys: o.keys }) }
   );
   const after = guard(dir, io, o.limits ?? limitsDefault);
-  const mine = scores(io.rows(dir, cand.id), t.preset);
+  const mine = scores(io.rows(dir, variant.id), t.preset);
   const missing = findUnscoredCases(select, mine);
   if (missing.length) throw new Error(`${missing.length} initial cases lack scored runs: ${missing.join(', ')}`);
   const usage = { codex: spent(before, after, 'codex'), claude5h: 0 };
   const evals = (['fit', 'validate'] as const)
     .filter(s => ids(t, s).length)
-    .map((s, i) => evalOf(cand.id, s, ids(t, s), mine, i ? { codex: 0, claude5h: 0 } : usage));
+    .map((s, i) => evalOf(variant.id, s, ids(t, s), mine, i ? { codex: 0, claude5h: 0 } : usage));
   await writeVariantDecision(dir, t.engine, {
-    ...cand,
+    ...variant,
     evals,
     verdict: 'kept',
     why: 'the starting graph',
@@ -575,7 +575,7 @@ export const step = async (
         tune: dir,
         id,
         proposer,
-        from: join(dir, 'cands', inc.id, 'graph'),
+        from: join(dir, 'variants', inc.id, 'graph'),
         variant: inc.id,
         iteration,
         ...(o.model && { model: o.model }),

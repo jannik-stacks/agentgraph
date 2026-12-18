@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Cache, Cause, Duration, Effect, Layer, Queue, Schema, Stream } from 'effect';
+import { Cache, Cause, Duration, Effect, Queue, Schema, Stream } from 'effect';
 import { isIP } from 'node:net';
 import { isTemplateBranch } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
@@ -24,20 +24,21 @@ import {
   readSecretValues,
 } from './env.ts';
 import { ensureFreeDisk, writeEnvRefs } from './disk.ts';
-import { waitForLock } from '../../owner.ts';
-import { getCheckoutPaths } from '../../mirror.ts';
-import { sandboxPaths, Runner } from '../../sandbox.ts';
-import { engineRoot, isAgentBranch, makeHostEnv, readGit, readWorktreeAdmin } from '../../git.ts';
+import { startHeartbeat, waitForLock } from '../../owner.ts';
+import { getCheckoutPaths, readWorktreeAdmin } from '../git.ts';
+import type { SandboxRunner } from '../../runner.ts';
+import { sandboxPaths } from '../../sandbox.ts';
+import { engineRoot, isAgentBranch, makeHostEnv, readGit } from '../../git.ts';
 import type { RunnerHost } from '../../plugin.ts';
+import { type Checkout } from '../../types.ts';
 import {
-  type Checkout,
   type SandboxCommand,
   type CommandExit,
   dockerRunArgs,
   sandboxImage,
   makeInfraError,
   SandboxError,
-} from '../../types.ts';
+} from '../../exec.ts';
 
 const networks = { egress: 'agentgraph-sandbox', models: 'agentgraph-models' } as const;
 const Names = Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String)));
@@ -111,7 +112,7 @@ export const dockerArgs = (
   '--name',
   name,
   '--network',
-  c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : 'none',
+  c.network === 'proxy' ? networks[network] : c.network === 'open' ? 'bridge' : c.tools ? `${name}-tools` : 'none',
   '--read-only',
   '--tmpfs',
   `${sandboxPaths.tmp}:rw,exec,nosuid,nodev,size=1g`,
@@ -423,272 +424,285 @@ const readTrustedCommits = (mirror: string, local: boolean, workflows: Graph['wo
   );
 };
 
-export const dockerRunner = (o: RunnerHost): Layer.Layer<Runner> =>
-  Layer.effect(
-    Runner,
-    Effect.gen(function* () {
-      const image = o.image ?? sandboxImage;
-      const cache = o.cache ?? 'agentgraph-cache';
-      const roomy = (base: string) =>
-        Effect.tryPromise({
-          try: () => ensureFreeDisk({ dir: o.data, ...(cache && { image: base }) }),
-          catch: e => makeInfraError((e as Error).message),
-        });
-      const made = new Map<string, CheckoutContainerSpec>();
-      const internal = yield* Cache.make({
-        capacity: 8,
-        lookup: (network: string) =>
-          docker(['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
-            Effect.filterOrFail(
-              internal => internal === 'true',
-              () => makeInfraError(`the ${network} network is not internal`)
-            )
-          ),
+export const makeDockerRunner = (o: RunnerHost): Effect.Effect<SandboxRunner> =>
+  Effect.gen(function* () {
+    const image = o.image ?? sandboxImage;
+    const cache = o.cache ?? 'agentgraph-cache';
+    const roomy = (base: string) =>
+      Effect.tryPromise({
+        try: () => ensureFreeDisk({ dir: o.data, ...(cache && { image: base }) }),
+        catch: e => makeInfraError((e as Error).message),
       });
+    const made = new Map<string, CheckoutContainerSpec>();
+    const internal = yield* Cache.make({
+      capacity: 8,
+      lookup: (network: string) =>
+        docker(['network', 'inspect', '--format', '{{.Internal}}', network]).pipe(
+          Effect.filterOrFail(
+            internal => internal === 'true',
+            () => makeInfraError(`the ${network} network is not internal`)
+          )
+        ),
+    });
 
-      const tools = yield* Effect.cached(
-        process.platform === 'linux'
-          ? Effect.flatMap(
-              docker(['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
-              text =>
-                Effect.try({
-                  try: () => {
-                    const routes = Schema.decodeUnknownSync(
-                      Schema.Array(Schema.Struct({ Gateway: Schema.String, Subnet: Schema.String }))
-                    )(JSON.parse(text));
-                    const route = routes.find(entry => isIP(entry.Gateway) === 4);
-                    if (!route) throw new Error('the egress network has no IPv4 host gateway');
-                    return { host: route.Gateway, subnet: route.Subnet };
-                  },
-                  catch: error => makeInfraError(String(error)),
-                })
-            )
-          : Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' })
-      );
+    const tools = yield* Effect.cached(
+      process.platform === 'linux'
+        ? Effect.flatMap(
+            docker(['network', 'inspect', '--format', '{{json .IPAM.Config}}', 'agentgraph-egress']),
+            text =>
+              Effect.try({
+                try: () => {
+                  const routes = Schema.decodeUnknownSync(
+                    Schema.Array(Schema.Struct({ Gateway: Schema.String, Subnet: Schema.String }))
+                  )(JSON.parse(text));
+                  const route = routes.find(entry => isIP(entry.Gateway) === 4);
+                  if (!route) throw new Error('the egress network has no IPv4 host gateway');
+                  return { host: route.Gateway, subnet: route.Subnet };
+                },
+                catch: error => makeInfraError(String(error)),
+              })
+          )
+        : Effect.succeed({ host: '127.0.0.1', subnet: '127.0.0.0/8' })
+    );
 
-      const prepare = (c: SandboxCommand) =>
-        Effect.gen(function* () {
-          const box = made.get(c.dir) ?? { mounts: [] };
-          yield* roomy(box.image ?? image);
-          if (c.network === 'proxy') yield* Cache.get(internal, networks[box.network ?? 'egress']);
-          if (c.tools) {
-            const endpoint = yield* Effect.try({
-              try: () => new URL(c.tools!.url),
-              catch: error => makeInfraError(String(error)),
-            });
-            const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
-            yield* Effect.acquireRelease(Effect.succeed(relay), name =>
-              docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
-            );
-            yield* docker([
-              ...dockerRunArgs,
-              '-d',
-              '--rm',
-              '--name',
-              relay,
-              '--network',
-              'agentgraph-egress',
-              '--add-host',
-              `host.docker.internal:${c.tools.host === '127.0.0.1' ? 'host-gateway' : c.tools.host}`,
-              '--read-only',
-              '--memory',
-              '32m',
-              '--pids-limit',
-              '64',
-              '--entrypoint',
-              'socat',
-              'agentgraph-egress:local',
-              `TCP-LISTEN:${endpoint.port},fork,reuseaddr`,
-              `TCP:host.docker.internal:${endpoint.port}`,
-            ]).pipe(Effect.uninterruptible);
-            yield* docker([
-              'network',
-              'connect',
-              '--alias',
-              endpoint.hostname,
-              networks[box.network ?? 'egress'],
-              relay,
-            ]);
-          }
-          const name = `agentgraph-${randomBytes(6).toString('hex')}`;
-          const args = yield* Effect.try({
-            try: () => dockerArgs(c, box.image ?? image, name, { ...box, direct: o.direct ?? [] }),
-            catch: e => e as SandboxError,
+    const prepare = (c: SandboxCommand) =>
+      Effect.gen(function* () {
+        const box = made.get(c.dir) ?? { mounts: [] };
+        yield* roomy(box.image ?? image);
+        if (c.network === 'proxy') yield* Cache.get(internal, networks[box.network ?? 'egress']);
+        const name = `agentgraph-${randomBytes(6).toString('hex')}`;
+        if (c.tools) {
+          const endpoint = yield* Effect.try({
+            try: () => new URL(c.tools!.url),
+            catch: error => makeInfraError(String(error)),
           });
-          yield* Effect.tryPromise({
-            try: async () => {
-              const mounts = getMounts(c, box.mounts);
-              const destinations = [...mounts, ...(box.sharedMounts ?? [])];
-              for (const mount of destinations) {
-                const parent = destinations
-                  .filter(m => mount.dst.startsWith(`${m.dst}/`))
-                  .toSorted((a, b) => b.dst.length - a.dst.length)[0];
-                if (parent && 'src' in parent) {
-                  let path = parent.src;
-                  for (const part of mount.dst.slice(parent.dst.length + 1).split('/')) {
-                    if (part === '..' || part === '.') throw new Error(`invalid mountpoint: ${mount.dst}`);
-                    path = join(path, part);
-                    await mkdir(path, { recursive: true });
-                    if ((await lstat(path)).isSymbolicLink()) throw new Error(`symlink mountpoint: ${path}`);
-                  }
+          const relay = `agentgraph-tools-${randomBytes(6).toString('hex')}`;
+          const alone = c.network === 'none' && `${name}-tools`;
+          const owned = `agentgraph.layer=${startHeartbeat()}`;
+          if (alone)
+            yield* Effect.acquireRelease(
+              docker([
+                'network',
+                'create',
+                '--label',
+                'com.docker.compose.project=agentgraph',
+                '--label',
+                owned,
+                '--internal',
+                alone,
+              ]),
+              () => docker(['network', 'rm', alone]).pipe(Effect.orElseSucceed(() => ''))
+            );
+          yield* Effect.acquireRelease(Effect.succeed(relay), name =>
+            docker(['rm', '-f', name]).pipe(Effect.orElseSucceed(() => ''))
+          );
+          yield* docker([
+            ...dockerRunArgs,
+            '-d',
+            '--rm',
+            '--name',
+            relay,
+            '--label',
+            owned,
+            '--network',
+            'agentgraph-egress',
+            '--add-host',
+            `host.docker.internal:${c.tools.host === '127.0.0.1' ? 'host-gateway' : c.tools.host}`,
+            '--read-only',
+            '--memory',
+            '32m',
+            '--pids-limit',
+            '64',
+            '--entrypoint',
+            'socat',
+            'agentgraph-egress:local',
+            `TCP-LISTEN:${endpoint.port},fork,reuseaddr`,
+            `TCP:host.docker.internal:${endpoint.port}`,
+          ]).pipe(Effect.uninterruptible);
+          yield* docker([
+            'network',
+            'connect',
+            '--alias',
+            endpoint.hostname,
+            alone || networks[box.network ?? 'egress'],
+            relay,
+          ]);
+        }
+        const args = yield* Effect.try({
+          try: () => dockerArgs(c, box.image ?? image, name, { ...box, direct: o.direct ?? [] }),
+          catch: e => e as SandboxError,
+        });
+        yield* Effect.tryPromise({
+          try: async () => {
+            const mounts = getMounts(c, box.mounts);
+            const destinations = [...mounts, ...(box.sharedMounts ?? [])];
+            for (const mount of destinations) {
+              const parent = destinations
+                .filter(m => mount.dst.startsWith(`${m.dst}/`))
+                .toSorted((a, b) => b.dst.length - a.dst.length)[0];
+              if (parent && 'src' in parent) {
+                let path = parent.src;
+                for (const part of mount.dst.slice(parent.dst.length + 1).split('/')) {
+                  if (part === '..' || part === '.') throw new Error(`invalid mountpoint: ${mount.dst}`);
+                  path = join(path, part);
+                  await mkdir(path, { recursive: true });
+                  if ((await lstat(path)).isSymbolicLink()) throw new Error(`symlink mountpoint: ${path}`);
                 }
               }
-            },
-            catch: e => makeInfraError((e as Error).message),
-          });
-          return { name, args };
+            }
+          },
+          catch: e => makeInfraError((e as Error).message),
         });
+        return { name, args };
+      });
 
-      const lines = (c: SandboxCommand) =>
-        Stream.unwrap(
-          Effect.map(prepare(c), ({ name, args }) => {
-            let code = 0;
-            let tail = '';
-            let measured: CommandExit['used'];
-            return Stream.callback<string, SandboxError>(queue =>
-              Effect.acquireRelease(
-                Effect.sync(() => {
-                  const proc = start(args, c.secrets, name, chunk => {
-                    tail = (tail + chunk).slice(-2000);
-                    Queue.offerUnsafe(queue, chunk);
-                  });
-                  void proc.closed.then(closed => {
-                    code = closed;
-                    return code === 125
-                      ? Queue.failCauseUnsafe(
-                          queue,
-                          Cause.fail(makeInfraError(`docker could not start the container: ${tail.trim()}`))
-                        )
-                      : Queue.endUnsafe(queue);
-                  });
-                  return proc;
-                }),
-                proc => proc.stop()
-              )
-            ).pipe(
-              Stream.splitLines,
-              Stream.mapAccum(
-                () => false,
-                (blank, line) => {
-                  const used = readUsed(line);
-                  if (used) {
-                    measured = used;
-                    return [false, []];
-                  }
-                  const held = blank ? [''] : [];
-                  return line === '' ? [true, held] : [false, [...held, line]];
-                },
-                { onHalt: blank => (blank ? [''] : []) }
-              ),
-              Stream.concat(Stream.sync(() => ({ code, ...(measured && { used: measured }) }))),
-              Stream.interruptWhen(
-                Effect.andThen(Effect.sleep(Duration.minutes(c.minutes)), Effect.failSync(timeout(c)))
-              )
-            );
-          })
-        );
-
-      const open = (work: Parameters<Runner['Service']['open']>[0], graph?: Parameters<Runner['Service']['open']>[1]) =>
-        Effect.gen(function* () {
-          const found = yield* readImage(graph, image);
-          const box = found.id;
-          const { scratch } = getCheckoutPaths(o.data, basename(work.dir));
-          const base = work.base;
-          const prepared = base
-            ? yield* Effect.gen(function* () {
-                const mirror = work.git.GIT_DIR;
-                const rev = work.head ?? base;
-                yield* roomy(box);
-                const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
-                const { cache: repoCache, env } =
-                  graph && cache && !graph.readonly
-                    ? yield* Effect.gen(function* () {
-                        const local = mirror !== join(o.data, 'mirror.git');
-                        const trusted = yield* readTrustedCommits(mirror, local, graph.workflows);
-                        const origin = yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url']);
-                        return yield* Effect.tryPromise({
-                          try: () =>
-                            readSandboxSetup({
-                              repo: graph.repo ?? '',
-                              origin: URL.canParse(origin) ? origin : resolve(origin),
-                              image: box,
-                              git: mirror,
-                              base,
-                              cache,
-                              trusted: trusted.filter(Boolean),
-                              ...(setup && { setup }),
-                              ...(graph.toolchain && { toolchain: graph.toolchain }),
-                            }),
-                          catch: e => makeInfraError((e as Error).message),
-                        });
-                      })
-                    : { cache: '', env: undefined };
-                yield* Effect.sync(() =>
-                  writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
-                );
-                const match = env
-                  ? yield* Effect.promise(() =>
-                      readSetupInputKey(mirror, rev, env.mode).then(
-                        i => i === env.inputs,
-                        () => false
-                      )
-                    )
-                  : false;
-                const sharedMounts = repoCache
-                  ? yield* Effect.acquireRelease(
-                      Effect.tryPromise({
-                        try: async () =>
-                          createSharedMounts(
-                            env ?? { image: box, outputs: [] },
-                            basename(work.dir),
-                            work.dir,
-                            await dependencyDirs(mirror, rev),
-                            repoCache
-                          ),
-                        catch: e => makeInfraError((e as Error).message),
-                      }),
-                      mounts => Effect.promise(() => removeSharedMounts(mounts))
-                    )
-                  : [];
-                const admin = yield* Effect.try({
-                  try: () => readWorktreeAdmin(mirror, work.dir),
-                  catch: e => makeInfraError((e as Error).message),
+    const lines = (c: SandboxCommand) =>
+      Stream.unwrap(
+        Effect.map(prepare(c), ({ name, args }) => {
+          let code = 0;
+          let tail = '';
+          let measured: CommandExit['used'];
+          return Stream.callback<string, SandboxError>(queue =>
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                const proc = start(args, c.secrets, name, chunk => {
+                  tail = (tail + chunk).slice(-2000);
+                  Queue.offerUnsafe(queue, chunk);
                 });
-                return {
-                  image: env?.image ?? box,
-                  cache: repoCache,
-                  sharedMounts,
-                  mounts: [
-                    { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
-                    { src: admin, dst: admin },
-                  ],
-                  checkout: {
-                    ...(env?.complete && setup && !work.saved && match && { ready: true }),
-                    ...(env && { env: { key: env.key, mode: env.mode, match } }),
-                    written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
-                  },
-                };
-              })
-            : undefined;
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              made.set(work.dir, {
-                image: prepared?.image ?? box,
-                ...(prepared && { cache: prepared.cache }),
-                ...(graph?.network !== undefined && { network: graph.network }),
-                sharedMounts: prepared?.sharedMounts ?? [],
-                mounts: [
-                  ...(prepared?.mounts ?? []),
-                  { src: work.input, dst: sandboxPaths.input, readonly: true },
-                  { src: scratch, dst: sandboxPaths.scratch },
-                ],
-              })
+                void proc.closed.then(closed => {
+                  code = closed;
+                  return code === 125
+                    ? Queue.failCauseUnsafe(
+                        queue,
+                        Cause.fail(makeInfraError(`docker could not start the container: ${tail.trim()}`))
+                      )
+                    : Queue.endUnsafe(queue);
+                });
+                return proc;
+              }),
+              proc => proc.stop()
+            )
+          ).pipe(
+            Stream.splitLines,
+            Stream.mapAccum(
+              () => false,
+              (blank, line) => {
+                const used = readUsed(line);
+                if (used) {
+                  measured = used;
+                  return [false, []];
+                }
+                const held = blank ? [''] : [];
+                return line === '' ? [true, held] : [false, [...held, line]];
+              },
+              { onHalt: blank => (blank ? [''] : []) }
             ),
-            () => Effect.sync(() => made.delete(work.dir))
+            Stream.concat(Stream.sync(() => ({ code, ...(measured && { used: measured }) }))),
+            Stream.interruptWhen(Effect.andThen(Effect.sleep(Duration.minutes(c.minutes)), Effect.failSync(timeout(c))))
           );
-          return { lines, tools: () => tools, image: found, ...prepared?.checkout };
-        });
+        })
+      );
 
-      return { open };
-    })
-  );
+    const open = (work: Parameters<SandboxRunner['open']>[0], graph?: Parameters<SandboxRunner['open']>[1]) =>
+      Effect.gen(function* () {
+        const found = yield* readImage(graph, image);
+        const box = found.id;
+        const { scratch } = getCheckoutPaths(o.data, basename(work.dir));
+        const base = work.base;
+        const prepared = base
+          ? yield* Effect.gen(function* () {
+              const mirror = work.git.GIT_DIR;
+              const rev = work.head ?? base;
+              yield* roomy(box);
+              const setup = graph?.setup?.includes('AGENTGRAPH_DIR') ? undefined : graph?.setup;
+              const { cache: repoCache, env } =
+                graph && cache && !graph.readonly
+                  ? yield* Effect.gen(function* () {
+                      const local = mirror !== join(o.data, 'mirror.git');
+                      const trusted = yield* readTrustedCommits(mirror, local, graph.workflows);
+                      const origin = yield* readGit({ GIT_DIR: mirror }, ['config', 'remote.origin.url']);
+                      return yield* Effect.tryPromise({
+                        try: () =>
+                          readSandboxSetup({
+                            repo: graph.repo ?? '',
+                            origin: URL.canParse(origin) ? origin : resolve(origin),
+                            image: box,
+                            git: mirror,
+                            base,
+                            cache,
+                            trusted: trusted.filter(Boolean),
+                            ...(setup && { setup }),
+                            ...(graph.toolchain && { toolchain: graph.toolchain }),
+                          }),
+                        catch: e => makeInfraError((e as Error).message),
+                      });
+                    })
+                  : { cache: '', env: undefined };
+              yield* Effect.sync(() =>
+                writeEnvRefs(o.data, [...(repoCache ? [repoCache] : []), ...(env ? [env.image] : [])])
+              );
+              const match = env
+                ? yield* Effect.promise(() =>
+                    readSetupInputKey(mirror, rev, env.mode).then(
+                      i => i === env.inputs,
+                      () => false
+                    )
+                  )
+                : false;
+              const sharedMounts = repoCache
+                ? yield* Effect.acquireRelease(
+                    Effect.tryPromise({
+                      try: async () =>
+                        createSharedMounts(
+                          env ?? { image: box, outputs: [] },
+                          basename(work.dir),
+                          work.dir,
+                          await dependencyDirs(mirror, rev),
+                          repoCache
+                        ),
+                      catch: e => makeInfraError((e as Error).message),
+                    }),
+                    mounts => Effect.promise(() => removeSharedMounts(mounts))
+                  )
+                : [];
+              const admin = yield* Effect.try({
+                try: () => readWorktreeAdmin(mirror, work.dir),
+                catch: e => makeInfraError((e as Error).message),
+              });
+              return {
+                image: env?.image ?? box,
+                cache: repoCache,
+                sharedMounts,
+                mounts: [
+                  { src: dirname(dirname(admin)), dst: dirname(dirname(admin)), readonly: true },
+                  { src: admin, dst: admin },
+                ],
+                checkout: {
+                  ...(env?.complete && setup && !work.saved && match && { ready: true }),
+                  ...(env && { env: { key: env.key, mode: env.mode, match } }),
+                  written: () => readCacheWriteCount(sharedMounts, env?.image ?? box),
+                },
+              };
+            })
+          : undefined;
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            made.set(work.dir, {
+              image: prepared?.image ?? box,
+              ...(prepared && { cache: prepared.cache }),
+              ...(graph?.network !== undefined && { network: graph.network }),
+              sharedMounts: prepared?.sharedMounts ?? [],
+              mounts: [
+                ...(prepared?.mounts ?? []),
+                { src: work.input, dst: sandboxPaths.input, readonly: true },
+                { src: scratch, dst: sandboxPaths.scratch },
+              ],
+            })
+          ),
+          () => Effect.sync(() => made.delete(work.dir))
+        );
+        return { lines, tools: () => tools, image: found, ...prepared?.checkout };
+      });
+
+    return { open };
+  });

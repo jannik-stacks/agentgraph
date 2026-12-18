@@ -1,28 +1,22 @@
-import { type Context, Effect, Layer, Redacted, Stream } from 'effect';
-import { makeHandler, makePlugin, type PluginContext, type RunnerHost } from '../../plugin.ts';
-import { ReadCredential, RunCommand } from '../../requests.ts';
-import { Runner, type RunnerCheckout } from '../../sandbox.ts';
-import { makeInfraError } from '../../types.ts';
+import { type Context, Effect, Redacted, Stream } from 'effect';
+import type { Rpc } from 'effect/rpc';
+import { ReadCredential, type RunCommand, type RequestHost } from '../../requests.ts';
+import type { SandboxRunner, RunnerCheckout } from '../../runner.ts';
+import { makeInfraError } from '../../exec.ts';
 
 const opened = new Map<string, { lines: RunnerCheckout['lines']; services: Context.Context<never> }>();
 
-export const makeSharedRunner = <E, R>(layer: Layer.Layer<Runner, E, R>) =>
-  Layer.effect(
-    Runner,
-    Effect.gen(function* () {
-      const runner = yield* Runner;
-      return {
-        ...runner,
-        open: (...args: Parameters<Runner['Service']['open']>) =>
-          Effect.tap(runner.open(...args), ({ lines }) =>
-            Effect.acquireRelease(
-              Effect.map(Effect.context(), services => opened.set(args[0].dir, { lines, services })),
-              () => Effect.sync(() => opened.delete(args[0].dir))
-            )
-          ),
-      };
-    })
-  ).pipe(Layer.provide(layer));
+export const makeSharedRunner = <E, R>(factory: Effect.Effect<SandboxRunner, E, R>) =>
+  Effect.map(factory, runner => ({
+    ...runner,
+    open: (...args: Parameters<SandboxRunner['open']>) =>
+      Effect.tap(runner.open(...args), ({ lines }) =>
+        Effect.acquireRelease(
+          Effect.map(Effect.context(), services => opened.set(args[0].dir, { lines, services })),
+          () => Effect.sync(() => opened.delete(args[0].dir))
+        )
+      ),
+  }));
 
 const waitForAbort = (signal: AbortSignal) =>
   Effect.callback<void>(resume => {
@@ -30,7 +24,7 @@ const waitForAbort = (signal: AbortSignal) =>
     signal.addEventListener('abort', () => resume(Effect.void), { once: true });
   });
 
-const handles = makeHandler(RunCommand, async function* (payload, { need, signal }) {
+export async function* runRunnerCommand(payload: Rpc.Payload<typeof RunCommand>, { call, signal }: RequestHost) {
   const { argv, workspace, profile, env, credentials, timeoutMs } = payload;
   const found = opened.get(workspace.work);
   if (!found) throw makeInfraError(`${workspace.work} is not an open workspace`);
@@ -38,7 +32,7 @@ const handles = makeHandler(RunCommand, async function* (payload, { need, signal
     await Promise.all(
       Object.entries(credentials).map(async ([name, reference]) => [
         name,
-        Redacted.make(String(await need(ReadCredential._tag, { reference }, ReadCredential))),
+        Redacted.make(await call(ReadCredential, { reference })),
       ])
     )
   );
@@ -55,16 +49,4 @@ const handles = makeHandler(RunCommand, async function* (payload, { need, signal
     ),
     found.services
   );
-});
-
-export const makeRunnerPlugin = (definition: {
-  name: string;
-  env?: string[];
-  runner: (host: PluginContext & RunnerHost) => Layer.Layer<Runner, unknown>;
-}) =>
-  makePlugin({
-    ...definition,
-    runner: host => makeSharedRunner(definition.runner(host)),
-    needs: { credential: ReadCredential },
-    handles,
-  });
+}

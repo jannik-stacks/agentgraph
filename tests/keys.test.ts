@@ -1,15 +1,15 @@
+import { Rpc } from 'effect/rpc';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Effect, Result, Schema } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { loadGraph, type Graph } from '../src/folder.ts';
 import settings from '../examples/plugins/trackers/agentgraph.config.ts';
 import { type GraphKeys, readKey } from '../src/keys.ts';
-import { findIssueDir } from '../examples/plugins/trackers/folder.ts';
 import { limits } from '../src/plugins/index.ts';
-import { runHooks } from '../src/run/events.ts';
+import { runSessionHooks } from '../src/run/events.ts';
 import { claimKey, harnesses } from './fixtures.ts';
-import { makePlugin, readPlugins } from '../src/plugin.ts';
+import { definePlugin, readPlugins } from '../src/plugin.ts';
 import { tmp } from './kit.ts';
 import { fresh, graph, services, world } from './world.ts';
 
@@ -79,12 +79,9 @@ describe('plugin keys', () => {
   });
 
   it('lets a plugin claim a key on an agent and a check', async () => {
-    const sizer = makePlugin({
+    const sizer = definePlugin({
       name: 'sizer',
-      claims: [
-        { at: 'agent', key: 'size', schema: Tier },
-        { at: 'check', key: 'size', schema: Tier },
-      ],
+      keys: { size: { at: ['agent', 'check'], schema: Tier } },
     });
     const files = {
       'agents/a.md': '---\nharness: opencode\nsize: { tier: large }\n---\n',
@@ -99,15 +96,32 @@ describe('plugin keys', () => {
     );
   });
 
+  it('keeps agent and check keys out of a request settings context', async () => {
+    const Probe = Rpc.make('sizer.probe', { success: Schema.Undefined });
+    const sizer = definePlugin({
+      name: 'sizer',
+      keys: { size: { at: ['agent', 'check'], schema: Tier } },
+      handles: [Probe],
+      hooks: {
+        'sizer.probe': async (_, { keys }) => {
+          expectTypeOf(keys.size).toEqualTypeOf<undefined>();
+          return keys.size;
+        },
+      },
+    });
+    const { openRequests } = await readPlugins([sizer]);
+    await expect(openRequests('engine', { data: '/unused', env: {} }).call(Probe, undefined)).resolves.toBeUndefined();
+  });
+
   it.each([
     [
-      [makePlugin({ name: 'p', claims: [{ at: 'agent', key: 'harness', schema: Usd }] })],
+      [definePlugin({ name: 'p', keys: { harness: { at: ['agent'], schema: Usd } } })],
       'plugin p claims the key harness in agent, which the engine already has',
     ],
     [
       [
-        makePlugin({ name: 'p', claims: [{ at: 'check', key: 'size', schema: Usd }] }),
-        makePlugin({ name: 'q', claims: [{ at: 'check', key: 'size', schema: Tier }] }),
+        definePlugin({ name: 'p', keys: { size: { at: ['check'], schema: Usd } } }),
+        definePlugin({ name: 'q', keys: { size: { at: ['check'], schema: Tier } } }),
       ],
       'plugins p and q both claim the key size in check',
     ],
@@ -128,25 +142,20 @@ describe('plugin keys', () => {
   });
 });
 
-describe('plugin data on a tracker item', () => {
+describe('plugin data in its own folder', () => {
   const Usd = Schema.Struct({ usd: Schema.Finite });
-  const probe = makePlugin({
+  const probe = definePlugin({
     name: 'probe',
-    key: Usd,
-    data: { schema: Schema.Struct({ count: Schema.Int }), reads: ['folder'] },
-    on: {
-      status: async (_, { key, data, claim, files }) => {
+    keys: { probe: { at: ['settings', 'workflow', 'step'], schema: Usd } },
+    hooks: {
+      'session.checked': async (_, { keys: { probe: key }, claim, files, subject }) => {
         const seen = {
           key,
           claim: await claim!('workflow', 'issue', 'probe'),
           foreign: await claim!('settings', '', 'limits'),
         };
-        await data.write({ count: 2 });
-        const mine = await data.read();
-        const folder = await data.read('folder');
-        const refused = await data.read('limits').catch((e: Error) => e.message);
-        const invalid = await data.write({ count: 'two' }).catch((e: Error) => e.message.split('\n')[0]);
-        await files.write('seen.json', JSON.stringify({ ...seen, mine, folder, refused, invalid }));
+        await files.write(`${subject!.plugin}-${subject!.id}.json`, JSON.stringify(seen));
+        return undefined;
       },
     },
   });
@@ -174,37 +183,25 @@ describe('plugin data on a tracker item', () => {
           ...Object.fromEntries(
             ['settings', 'workflow', 'step'].map(at => [
               at,
-              { ...graph.registry.keys[at as 'step'], ...claimKey('probe', probe.key!)[at as 'step'] },
+              { ...graph.registry.keys[at as 'step'], ...claimKey('probe', Usd)[at as 'step'] },
             ])
           ),
         },
-        data: { ...graph.registry.data, probe: probe.data! },
       },
     };
   };
 
-  it('hands the hook its key for the run step and lets it read and write only its declared entries', async () => {
+  it('hands the hook its key for the run step and its files folder for data that follows the subject', async () => {
     const where = world();
     const { run } = services(where, []);
     await run(
-      runHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, 'status', {
-        issue: 7,
-        repo: 'acme/kit',
-        to: 'done',
-      })
+      runSessionHooks(await readProbed(), { ...fresh(), workflow: 'issue', step: 'triage' }, { labels: [], events: [] })
     );
-    const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/seen.json'), 'utf8'));
+    const seen = JSON.parse(readFileSync(join(where.data, 'plugins/probe/folder-7.json'), 'utf8'));
     expect(seen).toEqual({
       key: { usd: 2 },
       claim: { usd: 9 },
       foreign: undefined,
-      mine: { count: 2 },
-      folder: { labels: [] },
-      refused: 'plugin probe reads only its own data and the owners it lists in data.reads',
-      invalid: expect.stringContaining('Expected'),
-    });
-    expect(JSON.parse(readFileSync(join(findIssueDir(where.tracker, 7), 'data.json'), 'utf8'))).toEqual({
-      probe: { count: 2 },
     });
   });
 });

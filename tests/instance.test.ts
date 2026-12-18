@@ -11,7 +11,7 @@ import {
   readPickedInstance,
 } from '../src/instance.ts';
 import { readInstanceEnv } from '../src/main.ts';
-import { hostSettings } from '../src/services.ts';
+import { hostSettings, makeTrackerSetup } from '../src/services.ts';
 import { commit } from './kit.ts';
 import { seeded } from './fixtures.ts';
 
@@ -214,6 +214,32 @@ it('reads the flags, then the instance env file, then instance.yaml, then the sh
       AGENTGRAPH_TRUST: 'shell-login',
       AGENTGRAPH_STUDIO_URL: 'http://shell.example/one',
     });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('opens each tracker with the App env file named by its instance', async () => {
+  const { root } = seeded('instance-app', { 'file.txt': 'content' });
+  vi.stubEnv('AGENTGRAPH_APP_ENV', join(root, 'missing.env'));
+  try {
+    const open = async (name: string) => {
+      const file = join(root, name + '.env');
+      const env = join(root, name + '-instance.env');
+      writeFileSync(file, `AGENTGRAPH_APP_ID=42\nAGENTGRAPH_APP_KEY=offline-key\nAGENTGRAPH_FORK=acme/${name}\n`);
+      writeFileSync(env, `AGENTGRAPH_APP_ENV=${file}\n`);
+      const scope = await readInstanceEnv(
+        { data: join(root, name), repo: 'acme/mono', env },
+        {
+          config: join(import.meta.dirname, '../agentgraph.config.ts'),
+        }
+      );
+      return (await makeTrackerSetup(scope.settings)).push;
+    };
+    expect(await Promise.all(['one', 'two'].map(open))).toEqual([
+      'https://github.com/acme/one.git',
+      'https://github.com/acme/two.git',
+    ]);
   } finally {
     vi.unstubAllEnvs();
   }

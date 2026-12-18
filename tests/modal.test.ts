@@ -1,14 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Exit, Layer, type Scope } from 'effect';
+import { ConfigProvider, Effect, Exit, type Scope } from 'effect';
 import { afterAll, describe, expect, it } from 'vitest';
 import { modal, makeModalRunner, whyModalRefuses } from '../examples/plugins/modal/modal.ts';
-import { makeSandbox } from '../src/mirror.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { makeFakeModal } from './doubles/modal.ts';
 import { makeTestGraph } from './fixtures.ts';
-import { git, makeTestContext, runInProcess, serveSandbox, tmp } from './kit.ts';
-import { type SandboxCommand } from '../src/types.ts';
+import { git, makeTestContext, serveSandbox, tmp } from './kit.ts';
+import { type SandboxCommand } from '../src/exec.ts';
 
 const fake = makeFakeModal(tmp('modal'));
 afterAll(() => fake.stop());
@@ -31,15 +30,13 @@ const use = <A, E>(
   return Effect.runPromiseExit(
     Sandbox.pipe(
       Effect.flatMap(s =>
-        Effect.flatMap(s.checkout('main', undefined, undefined, { ...(network && { network }) }), work =>
-          f(s, work.dir)
-        )
+        Effect.flatMap(s.checkout({ from: 'main' }, { ...(network && { network }) }), work => f(s, work.dir))
       ),
       Effect.scoped,
       Effect.provide(
         serveSandbox(
           { data, origin: origin() },
-          Layer.orDie(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway))
+          Effect.orDie(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway))
         )
       )
     )
@@ -94,9 +91,7 @@ describe('the Modal runner', () => {
       blockNetwork: true,
     });
     await live.setTags({ data, checkout: kept });
-    await Effect.runPromise(
-      Effect.scoped(Layer.build(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway)))
-    );
+    await Effect.runPromise(Effect.scoped(makeModalRunner(fake.client, { image: 'unused' }, { data }, gateway)));
     expect(fake.boxes.slice(-2).map(b => b.terminated)).toEqual([true, false]);
   });
 
@@ -156,7 +151,7 @@ describe('the Modal runner', () => {
 
   it('needs Modal tokens from the instance env, and says so before anything starts', async () => {
     const exit = await Effect.runPromiseExit(
-      Effect.scoped(Layer.build(modal({ image: 'unused' }).runner!({ ...makeTestContext(), data: tmp('data') }))).pipe(
+      Effect.scoped(modal({ image: 'unused' }).runner!({ ...makeTestContext(), data: tmp('data') })).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: {} }))
       )
     );
@@ -167,22 +162,21 @@ describe('the Modal runner', () => {
     'runs a command in a live Modal box',
     async () => {
       const data = tmp('data');
-      const layer = makeSandbox({ data, origin: origin(), run: runInProcess }).pipe(
-        Layer.provide(
-          Layer.orDie(
-            modal({ image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }).runner!(
-              {
-                ...makeTestContext(),
-                data,
-                direct: [],
-              }
-            )
-          )
+      const layer = serveSandbox(
+        { data, origin: origin() },
+        Effect.orDie(
+          modal({ image: process.env.MODAL_IMAGE ?? 'buildpack-deps:bookworm-scm', app: 'agentgraph-smoke' }).runner!({
+            ...makeTestContext(),
+            data,
+            direct: [],
+          })
         )
       );
       const exit = await Effect.runPromiseExit(
         Sandbox.pipe(
-          Effect.flatMap(s => Effect.flatMap(s.checkout('main'), work => s.exec(sh(work.dir, 'cat a.txt', 'none')))),
+          Effect.flatMap(s =>
+            Effect.flatMap(s.checkout({ from: 'main' }), work => s.exec(sh(work.dir, 'cat a.txt', 'none')))
+          ),
           Effect.scoped,
           Effect.provide(layer)
         )

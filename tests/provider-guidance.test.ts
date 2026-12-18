@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { findLoginProvider } from '../bin/status.ts';
 import { git, tmp, write } from './kit.ts';
-import { type Trace } from '../src/types.ts';
+import { type Trace } from '../src/record.ts';
 
 describe('provider guidance', () => {
   it('finds the provider of the latest failed session by its trace key', () => {

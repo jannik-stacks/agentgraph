@@ -1,7 +1,7 @@
-import { findSubjects, makePlugin } from '@jannik-stacks/agi/plugins';
+import { findSubjects, definePlugin } from '@jannik-stacks/agi/plugins';
 import { Effect } from 'effect';
 
-export default makePlugin({
+export default definePlugin({
   name: 'open-list',
   cli: {
     'open-list': {

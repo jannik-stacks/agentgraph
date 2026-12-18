@@ -1,34 +1,35 @@
-import { isRunOn } from './event.ts';
 import { randomUUID } from 'node:crypto';
-import type { Syntax } from './plugin.ts';
-import { Effect, Layer, Schedule, Stream } from 'effect';
+import { existsSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Effect, Layer, Schedule, Semaphore, Stream, Struct } from 'effect';
+import { makeHandler } from './define.ts';
+import { engine, type PluginRequest, Refused } from './requests.ts';
+import { formatRunBranch, isRunDone, readBranchTemplates } from './workflow.ts';
+import { findRouter, readRunSpend, writeReceivedEvents } from './run/events.ts';
+import { getServed, type ServedInstance } from './run/served.ts';
+import { type Instruction, isRunOn, type VerbCall } from './event.ts';
 import { HttpRouter } from 'effect/http';
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { ActionError, Actions, ActionUser, runActions } from './actions.ts';
 import { writeStoredRunLabels } from './labels.ts';
-import type { Instruction } from './run/instruction.ts';
-import { fileStore, getRecordPath, pruneLogs, Store } from './store.ts';
-import { findSubjects, readSubject, readSubjectEvents, Subjects, writeProposal } from './subjects.ts';
-import { PullRead, runPullRequest } from './trackers.ts';
+import { fileStore, getRecordPath, pruneLogs, startRun, Store, type InstanceHost } from './store.ts';
+import { findSubjects, readSubject, runSubjectRequest, SaySubject, Subjects, TrackerError } from './subjects.ts';
+import { ReadEvents } from './plugins/requests.ts';
+import { ReadSubjectView } from './plugins/subjects/requests.ts';
 import { findCheckVerdicts } from './trace.ts';
-import { type InstanceHost, type Run, type RunRecord, TrackerError } from './types.ts';
+import { isOnSubject, type Run, type RunRecord } from './record.ts';
 
-export const readEngineErrors = (store: Pick<InstanceHost['store'], 'read'>, data: string, runs: readonly Run[]) =>
-  Effect.map(
-    Effect.forEach(
-      runs.filter(run => run.status === 'waiting' && run.retried),
-      run =>
-        Effect.map(Stream.runCollect(store.read(run.id)), trace => [
-          `cause    ${trace.flatMap(t => ('outcome' in t && t.outcome.kind === 'ask' ? [t.outcome.question] : [])).at(-1) ?? 'not traced'}`,
-          `trace    ${getRecordPath(data, run.id, 'trace')}`,
-        ])
-    ),
-    lines => lines.flat()
+export const readEngineErrors = (data: string, runs: readonly Run[]) =>
+  runs.flatMap(run =>
+    run.status === 'waiting' && run.retried
+      ? [`cause    ${run.reason ?? 'not traced'}`, `trace    ${getRecordPath(data, run.id, 'trace')}`]
+      : []
   );
 
 export const makeInstanceHost = (
-  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks']; format?: Syntax['format'] },
-  tracker?: { layer: Layer.Layer<Subjects>; local?: true | undefined },
+  config: Pick<InstanceHost, 'data'> & { checks?: InstanceHost['checks'] },
+  tracker?: { layer: Layer.Layer<Subjects> },
   local?: { drive: (instruction: Instruction) => Promise<RunRecord[]> }
 ) => {
   const { data } = config;
@@ -54,31 +55,19 @@ export const makeInstanceHost = (
     show: ({ issue }) =>
       Effect.gen(function* () {
         const runs = yield* listOn(issue);
-        const pull = issue
-          ? yield* provided(
-              Effect.flatMap(Subjects, subjects =>
-                subjects.handles(PullRead) ? runPullRequest(PullRead, data, issue, {}) : Effect.succeed(undefined)
-              )
-            )
-          : undefined;
         const issues =
           issue === undefined
             ? yield* provided(findSubjects())
-            : yield* Effect.forEach([...new Set([issue, pull?.number ?? issue])], n =>
-                Effect.map(provided(readSubject(n)), t => ({ ...t, diff: n === pull?.number ? pull.diff : '' }))
+            : yield* provided(
+                Effect.flatMap(Subjects, s =>
+                  s.handles(ReadSubjectView)
+                    ? runSubjectRequest(ReadSubjectView, issue, { runs })
+                    : Effect.map(readSubject(issue), (t): Rpc.Success<typeof ReadSubjectView> => [t])
+                )
               );
-        return { issues, runs, notes: yield* readEngineErrors(store, data, runs) };
+        return { issues, runs, notes: readEngineErrors(data, runs) };
       }).pipe(Effect.mapError(fail)),
-    say: ({ issue, text }) =>
-      (!tracker || tracker.local
-        ? provided(
-            writeProposal(issue, {
-              kind: 'comment',
-              body: config.format?.({ verb: 'answer', input: { text } }) ?? text,
-            })
-          )
-        : Effect.fail(new TrackerError({ message: 'comment on the tracker; this host does not post there' }))
-      ).pipe(Effect.asVoid, Effect.mapError(fail)),
+    say: ({ issue, text }) => provided(runSubjectRequest(SaySubject, issue, { text })).pipe(Effect.mapError(fail)),
     log: ({ hash }) =>
       store.readLog(hash).pipe(
         Effect.map(text => text ?? null),
@@ -100,7 +89,7 @@ export const makeInstanceHost = (
     ...(config.checks && { checks: config.checks }),
     store,
     tracker: {
-      readEvents: (cursor: string, columns?: readonly string[]) => provided(readSubjectEvents(cursor, columns)),
+      readEvents: (cursor: string) => provided(Effect.flatMap(Subjects, s => s.send(ReadEvents, { cursor }))),
     },
     actions,
   };
@@ -154,4 +143,154 @@ export const runLocalActions = <A, E>(
 ) => {
   const handle = makeActionWebHandler(host);
   return runActions('http://local/', (input, init) => handle(new Request(input, init), 'local'), use);
+};
+
+export const readOn = ({ graph, tracker, dir, ...i }: ServedInstance) => ({
+  ...Struct.pick(i, ['name', 'repo', 'every', 'data']),
+  on: Object.fromEntries(Object.values(graph.workflows).map(w => [w.name, w.on])),
+  ...(graph.commands && { commands: graph.commands }),
+  ...(findRouter(graph) && { router: findRouter(graph)!.name }),
+  branches: readBranchTemplates(graph.workflows),
+  ...(graph.stacks && { stacks: true as const }),
+  tracker: { plugin: tracker, ...(dir !== undefined && { dir }), ...(graph.trust && { trust: graph.trust }) },
+});
+
+const readStore = (i: ServedInstance) => Effect.runSync(Store.pipe(Effect.provide(fileStore(i.data))));
+
+const restoring = new Map<string, Semaphore.Semaphore>();
+
+export const makeRunView = <R extends RunRecord>(i: Pick<ServedInstance, 'name' | 'graph' | 'data'>, run: R) =>
+  Effect.gen(function* () {
+    const w = i.graph.workflows[run.workflow];
+    const branch = formatRunBranch(w, run);
+    const spend = isOnSubject(run) ? yield* readRunSpend(run.id) : undefined;
+    return {
+      ...run,
+      instance: i.name,
+      ...(branch !== undefined && { branch }),
+      ...(w && { steps: w.steps.map(s => s.name) }),
+      ...(spend && { spend }),
+    };
+  }).pipe(Effect.provide(fileStore(i.data)));
+
+const view = <R extends RunRecord>(i: ServedInstance, run: R) => Effect.runPromise(makeRunView(i, run));
+const findInstance = (name: string) => {
+  const i = getServed().find(s => s.name === name);
+  if (!i) throw new Refused({ reason: `the engine does not serve ${name}` });
+  return i;
+};
+const listNamed = (instance?: string) => getServed().filter(i => (instance ?? i.name) === i.name);
+const findRun = async ({ id, instance }: { id: string; instance?: string | undefined }) => {
+  const found = (
+    await Promise.all(listNamed(instance).map(async i => ({ i, run: await Effect.runPromise(readStore(i).get(id)) })))
+  ).flatMap(({ i, run }) => (run ? [{ i, run }] : []));
+  if (found.length > 1)
+    throw new Refused({ reason: `run ${id} is in ${found.map(f => f.i.name).join(' and ')}; name the instance` });
+  if (!found[0]) throw new Refused({ reason: `no run ${id}` });
+  return found[0];
+};
+const drive = async (i: ServedInstance, instruction: Instruction) => {
+  if (i.unready !== undefined && !('source' in instruction && instruction.source.origin === i.tracker))
+    throw new Refused({ reason: `instance ${i.name} is not ready yet: ${i.unready}`, busy: true });
+  const [run] = await i.drive(instruction).catch((e: Error & { busy?: true }) => {
+    throw new Refused({ reason: e.message, ...(e.busy && { busy: e.busy }) });
+  });
+  if (run && isOnSubject(run)) return await view(i, run);
+  throw new Refused({ reason: `${'verb' in instruction ? instruction.verb : instruction.kind} changed no run` });
+};
+const call = (
+  i: ServedInstance,
+  caller: string,
+  c: Omit<VerbCall, 'id' | 'source' | 'at'> & Partial<VerbCall>,
+  actor = caller
+) =>
+  drive(i, {
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    ...c,
+    source: { origin: caller, actor, trusted: true },
+  });
+const readCallTime = (at?: string, key?: string) => {
+  const time = at && new Date(Date.parse(at) || 0).toISOString();
+  if (time && time.slice(0, 19) !== at.slice(0, 19)) throw new Refused({ reason: `${at} is not a real time` });
+  return { ...(time && { at: time }), ...(key && { id: key }) };
+};
+const change = (request: PluginRequest, verb: string) =>
+  makeHandler(request as typeof engine.readRun, async (payload, { caller }) => {
+    const { id, instance, reply, at, actor, key, ...input } = payload as typeof payload & Record<string, string>;
+    const from = { ...(reply && { issue: Number(reply) }), ...readCallTime(at, key) };
+    return call((await findRun({ id, instance })).i, caller, { verb, run: id, ...from, input }, actor) as never;
+  });
+export const engineHandles = {
+  ...makeHandler(engine.readInstances, async () => getServed().map(readOn)),
+  ...makeHandler(engine.startRun, async ({ instance, workflow, subject, at, key, actor, ...input }, { caller }) => {
+    const i = findInstance(instance);
+    const start = { verb: 'start', workflow, issue: Number(subject), input, ...readCallTime(at, key) };
+    return call(i, caller, start, actor);
+  }),
+  ...makeHandler(engine.restoreRuns, async ({ instance, runs }) => {
+    const i = findInstance(instance);
+    const store = readStore(i);
+    const marker = join(i.data, 'restoring');
+    const gate = restoring.get(i.data) ?? restoring.set(i.data, Semaphore.makeUnsafe(1)).get(i.data)!;
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const needed = existsSync(marker) || !(yield* store.listRecords()).length;
+        if (needed && runs) {
+          yield* Effect.promise(() => mkdir(i.data, { recursive: true }).then(() => writeFile(marker, '')));
+          for (const run of runs) if (!(yield* store.getRecord(run.id))) yield* startRun({ ...run, sessions: {} });
+          for (const run of runs)
+            if (!(yield* store.getRecord(run.id)))
+              return yield* new Refused({ reason: `run ${run.id} could not be restored` });
+          yield* Effect.promise(() => rm(marker));
+        }
+        if (!needed || runs) delete i.unready;
+        return { needed: needed && !runs };
+      }).pipe(gate.withPermits(1), Effect.provideService(Store, store))
+    );
+  }),
+  ...change(engine.tellRun, 'answer'),
+  ...change(engine.endSession, 'cancel'),
+  ...change(engine.stopRun, 'stop'),
+  ...change(engine.moveRun, 'move'),
+  ...change(engine.restartRun, 'restart'),
+  ...change(engine.resumeRun, 'resume'),
+  ...change(engine.archiveRun, 'archive'),
+  ...change(engine.unarchiveRun, 'unarchive'),
+  ...makeHandler(engine.readRun, async given => {
+    const { i, run } = await findRun(given);
+    return { run: await view(i, run) };
+  }),
+  ...makeHandler(engine.listCalls, async given => {
+    const { i } = await findRun(given);
+    const trace = await Effect.runPromise(Stream.runCollect(readStore(i).read(given.id)));
+    return trace.flatMap(t => ('call' in t ? [t.call] : []));
+  }),
+  ...makeHandler(engine.writeTrace, async ({ id, instance, ...line }, { caller }) => {
+    if (('events' in line ? line.events : [line]).some(x => Buffer.byteLength(JSON.stringify(x)) > 16_384))
+      throw new Refused({ reason: `trace data from plugin ${caller} is over 16 KiB` });
+    const { i, run } = await findRun({ id, instance });
+    const at = new Date().toISOString();
+    if ('events' in line)
+      return Effect.runPromise(
+        Effect.as(Effect.provideService(writeReceivedEvents(run, line.events), Store, readStore(i)), { at })
+      );
+    const written = 'applied' in line ? line : { plugin: caller, data: line.data };
+    await Effect.runPromise(readStore(i).trace(id, { at, step: run.step, ...written }));
+    return { at };
+  }),
+  ...makeHandler(engine.listRuns, async ({ instance, subject, workflow, live }) =>
+    (
+      await Promise.all(
+        listNamed(instance).map(async i =>
+          Promise.all(
+            (await Effect.runPromise(readStore(i).list(workflow ? { workflow } : {})))
+              .filter(r => subject === undefined || r.subject.id === subject)
+              .filter(r => live === undefined || live !== isRunDone(r))
+              .map(r => view(i, r))
+          )
+        )
+      )
+    ).flat()
+  ),
 };

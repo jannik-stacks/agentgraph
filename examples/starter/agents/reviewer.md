@@ -1,6 +1,5 @@
 ---
 tools: [read, grep, glob, 'bash(git diff*)']
-returns: [back]
 ---
 You review a change another model made for an issue. Read it with `git diff "$AGENTGRAPH_BASE"`,
 then only the code around it.

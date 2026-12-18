@@ -1,5 +1,5 @@
 import { appendFile } from 'node:fs/promises';
-import { makePlugin } from '@jannik-stacks/agi/plugins';
+import { definePlugin, writeChangedStatus } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
 const Settings = Schema.Struct({ file: Schema.optionalKey(Schema.String), url: Schema.optionalKey(Schema.String) });
@@ -16,10 +16,12 @@ const send = async ({ file, url }: typeof Settings.Type, line: string) => {
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
 };
 
-export default makePlugin({
+export default definePlugin({
   name: 'notify',
-  settingsSchema: Settings,
-  on: {
-    status: ({ run, to }, { settings }) => send(settings, `${run} ${to}`),
+  keys: { notify: Settings },
+  hooks: {
+    'status.changed': async ({ run }, context) => {
+      await writeChangedStatus(run, context, to => send(context.keys.notify, `${run.id} ${to}`));
+    },
   },
 });

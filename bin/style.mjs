@@ -8,13 +8,12 @@ export const verbs = new Set(
     ['parse', 'compile', 'format', 'make', 'get', 'find', 'pick', 'split', 'sum', 'is', 'why'],
     ['read', 'write', 'append', 'copy', 'move', 'remove', 'create', 'ensure'],
     ['run', 'start', 'sync', 'wait', 'scan', 'queue', 'propose', 'commit', 'merge', 'use', 'define'],
+    ['poll', 'repeat', 'take'],
   ].flat()
 );
 const exempt = new Set([
   'fileStore',
   'harnessSession',
-  'dockerRunner',
-  'boxRunner',
   'opencode',
   'claude',
   'pi',
@@ -27,14 +26,12 @@ const exempt = new Set([
   'eyes',
   'folder',
   'github',
+  'git',
   'limits',
   'schedule',
   'local',
   'box',
   'some',
-  'tool',
-  'optional',
-  'pollEvery',
 ]);
 const marked = /^\s*UNEXPECTED: /;
 const directive = /^\s*(oxlint-|eslint-|@ts-|@vite-ignore\s*$|\*?\s*@(internal|public)\s*$)/;

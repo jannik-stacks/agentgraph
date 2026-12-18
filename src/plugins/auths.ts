@@ -1,6 +1,6 @@
 import { isSameSecret } from '../hash.ts';
 import { Redacted } from 'effect';
-import { CheckLogin, makeHandler, makePlugin } from '../plugin.ts';
+import { CheckLogin, makeHandler, definePlugin } from '../plugin.ts';
 
 const loginPath = '/auth/login';
 
@@ -16,21 +16,21 @@ const makeSecretCheck = (name: string, variable: string, inUrl: boolean) =>
   });
 
 export const none = () =>
-  makePlugin({
+  definePlugin({
     name: 'none',
-    handles: makeHandler(CheckLogin, async () => ({ kind: 'user' as const, user: 'anyone' })),
+    handlers: makeHandler(CheckLogin, async () => ({ kind: 'user' as const, user: 'anyone' })),
   });
 
 export const token = () =>
-  makePlugin({
+  definePlugin({
     name: 'token',
     env: ['AGENTGRAPH_STUDIO_TOKEN'],
-    handles: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
+    handlers: makeSecretCheck('token', 'AGENTGRAPH_STUDIO_TOKEN', true),
   });
 
 export const password = () =>
-  makePlugin({
+  definePlugin({
     name: 'password',
     env: ['AGENTGRAPH_STUDIO_PASSWORD'],
-    handles: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
+    handlers: makeSecretCheck('password', 'AGENTGRAPH_STUDIO_PASSWORD', false),
   });

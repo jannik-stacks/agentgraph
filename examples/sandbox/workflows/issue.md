@@ -1,7 +1,6 @@
 ---
 on: { issues: { label: agent:ready } }
 branch: agentgraph/{issue}
-concurrency: steer
 steps:
   implement:
     agent: implementor

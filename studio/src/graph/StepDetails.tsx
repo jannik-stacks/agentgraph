@@ -1,15 +1,16 @@
 import { useAtomValue } from 'jotai';
 import { type ReactNode, useState } from 'react';
-import { makeWorkflowGraph } from './graph.ts';
+import { getTrackerWrites, makeWorkflowGraph } from './graph.ts';
 import type { Step, Workflow } from '../../../src/workflow.ts';
 import { Code, Markdown } from '../Markdown.tsx';
 import { RunLine } from '../runs/rows.tsx';
 import { runAtom, getRunsAtom } from '../state.ts';
-import { atLink } from '../runs/trace.ts';
+import { makeRunLink } from '../runs/trace.ts';
 import { accent, cx, Field, Fields, Link, Live, Tooltip } from '../ui.tsx';
-import { checkModeTips, Section, Term, To } from './panel.tsx';
+import { CheckDescription, checkModeTips, Section, Term, To } from './panel.tsx';
 import type { Fixture, RunDrawnOnWorkflow } from './scenarios.ts';
-import { type CheckResult, type TimelineLine, type Trace } from '../../../src/types.ts';
+import { type CheckResult } from '../../../src/result.ts';
+import { type TimelineLine, type Trace } from '../../../src/record.ts';
 
 const Prompt = ({ title, text }: { title: string; text: string }) => (
   <Section title={title}>
@@ -54,7 +55,7 @@ const CheckItem = ({
   run,
 }: {
   name: string;
-  check: Fixture['checks'][string] | undefined;
+  check: Fixture['checks'][string];
   path: string;
   lines: TimelineLine[] | undefined;
   run: string | undefined;
@@ -62,24 +63,11 @@ const CheckItem = ({
   const [shown, setShown] = useState<'script' | 'judge' | 'findings'>();
   const result = lines && latest(name, lines);
   const source = run && lines && findCheckSource(name, lines);
-  const mode = check?.mode ?? 'block';
-  const kind =
-    check?.agent === undefined
-      ? {
-          label: 'script',
-          tip: check?.returns
-            ? 'A script; its last line is the result, which passes when it matches pass and the script exits 0.'
-            : 'A script; exit 0 passes, and the output is the feedback.',
-        }
-      : {
-          label: check.run ? 'script, judged by' : 'judged by',
-          tip: `${check.run ? `The script runs and its output goes to ${check.agent}` : `${check.agent} judges the diff`}, which records its result with the result tool; it passes when it matches pass.`,
-        };
   const resultText = result && `${result.pass ? '✓' : '✕'} ${formatCheckTime(result.ms)}`;
   const resultLook = cx('px-1 text-[11px] tabular-nums', result?.pass ? 'text-zinc-500' : accent.text);
   const toggles = [
-    ...(check?.run ? ['script' as const] : []),
-    ...(check?.agent ? ['judge' as const] : []),
+    ...(check.run ? ['script' as const] : []),
+    ...(check.agent ? ['judge' as const] : []),
     ...(result ? ['findings' as const] : []),
   ];
   return (
@@ -91,14 +79,8 @@ const CheckItem = ({
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <To path={`${path}/check:${name}`}>{name}</To>
           <span className="text-zinc-500">
-            <Term tip={kind.tip}>{kind.label}</Term>
-            {check?.agent && (
-              <>
-                {' '}
-                <To path={`${path}/check:${name}/agent:${check.agent}`}>{check.agent}</To>
-              </>
-            )}
-            , <Term tip={checkModeTips[mode]}>{mode}</Term>
+            <CheckDescription check={check} path={`${path}/check:${name}`} />,{' '}
+            <Term tip={checkModeTips[check.mode]}>{check.mode}</Term>
           </span>
           {lines && !result && <span className="text-zinc-400">not run yet</span>}
           <span className="ml-auto flex items-baseline gap-1">
@@ -108,7 +90,7 @@ const CheckItem = ({
               >
                 {source ? (
                   <Link
-                    href={atLink(run!, source.at)}
+                    href={makeRunLink(run!, source.at)}
                     className={cx(resultLook, 'rounded hover:bg-zinc-100 dark:hover:bg-zinc-800')}
                   >
                     {resultText}
@@ -131,12 +113,12 @@ const CheckItem = ({
             ))}
           </span>
         </div>
-        {shown === 'script' && check?.run && (
+        {shown === 'script' && check.run && (
           <div className="agi-in">
             <Code code={check.run} lang="sh" compact wrap lines={12} />
           </div>
         )}
-        {shown === 'judge' && check?.agent && (
+        {shown === 'judge' && check.agent && (
           <div className="agi-in space-y-2 border-l-2 border-zinc-200 pl-3 dark:border-zinc-800">
             <p className="font-mono text-zinc-500">checks/{name}.md</p>
             <p className="text-zinc-500">
@@ -164,25 +146,17 @@ const CheckItem = ({
   );
 };
 
-const concurrency = {
-  steer: 'A trusted comment reaches the working session, which gets one more turn with it before the checks.',
-  queue: 'A trusted comment waits until the try ends, then applies as an answer would.',
-  cancel: 'A trusted comment stops the session, and the step starts again at once with it as feedback.',
-};
-
 const startsOn = (event: string, t: unknown) => {
-  const { label, branches }: { label?: string; branches?: string[] } = typeof t === 'object' && t !== null ? t : {};
+  const { label }: { label?: string } = typeof t === 'object' && t !== null ? t : {};
   return typeof t === 'string'
     ? `A trusted ${event.replace('_', ' ')} event reaches a live run as ${t}.`
     : label
       ? `Adding the ${label} label to an issue starts a run.`
       : event === 'dispatch'
         ? 'A run proposal from another workflow starts a run.'
-        : event === 'feedback'
-          ? 'What a trusted person says or pushes where another run worked starts a retro.'
-          : branches
-            ? `${event.replace('_', ' ')} on ${branches.join(', ')}: accepted, starts nothing yet.`
-            : `Each ${event.replace('_', ' ')} event starts a run.`;
+        : event === 'closed'
+          ? 'Closing an issue a run worked on starts a run on it.'
+          : `Each ${event.replace('_', ' ')} event starts a run.`;
 };
 
 export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
@@ -213,13 +187,6 @@ export const WorkflowDetails = ({ workflow }: { workflow: Workflow }) => (
       {workflow.base && (
         <Field name={<Term tip="The branch its pull requests go into.">base</Term>}>{workflow.base}</Field>
       )}
-      <Field
-        name={
-          <Term tip="What a trusted comment does to a working run; it never starts a second run.">concurrency</Term>
-        }
-      >
-        <Term tip={concurrency[workflow.concurrency]}>{workflow.concurrency}</Term>
-      </Field>
     </Fields>
     {workflow.body && <Markdown text={workflow.body} />}
   </div>
@@ -270,7 +237,7 @@ export const StepDetails = ({
         <CheckItem
           key={name}
           name={name}
-          check={checks[name]}
+          check={checks[name]!}
           path={`${workflow.name}/${step.name}`}
           lines={lines?.filter(line => line.step === step.name)}
           run={run && !run.trace ? run.run.id : undefined}
@@ -280,7 +247,8 @@ export const StepDetails = ({
   );
   const graph = makeWorkflowGraph(workflow, checks, undefined, fixture.roles);
   const { trigger } = graph;
-  const { writes, model } = graph.nodes.find(n => n.step === step.name) ?? {};
+  const agent = graph.nodes.find(n => n.step === step)?.agent;
+  const writes = agent && getTrackerWrites(agent);
   const waits = 'wait' in does;
   return (
     <div className="space-y-5 p-4 text-xs">
@@ -313,21 +281,21 @@ export const StepDetails = ({
             )}
           </Term>
         </Field>
-        {'agent' in does && model !== undefined && (
+        {'agent' in does && agent?.model !== undefined && (
           <Field name={<Term tip="The model alias the agent asks the proxy for.">model</Term>}>
-            {model}, set by <span className="font-mono">model</span> in{' '}
+            {agent.model}, set by <span className="font-mono">model</span> in{' '}
             <span className="font-mono">agents/{does.agent}.md</span>
           </Field>
         )}
         {'agent' in does && writes && (
           <Field
             name={
-              <Term tip="What this step's agent may write to GitHub; the engine refuses any other kind.">
-                github writes
+              <Term tip="What this step's agent may write to the tracker; the engine refuses any other kind.">
+                tracker writes
               </Term>
             }
           >
-            {writes.length ? writes.join(', ') : 'none'}, set by <span className="font-mono">returns</span> in{' '}
+            {writes.length ? writes.join(', ') : 'none'}, set by <span className="font-mono">tools</span> in{' '}
             <span className="font-mono">agents/{does.agent}.md</span>
           </Field>
         )}

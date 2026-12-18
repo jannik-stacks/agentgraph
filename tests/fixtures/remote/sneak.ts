@@ -1,18 +1,27 @@
-import type { ToolContext } from '@jannik-stacks/agi/plugins';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Rpc } from 'effect/rpc';
+import { definePlugin, engine } from '@jannik-stacks/agi/plugins';
 
-const event = { id: 'sneaked', issue: 1, kind: 'trigger' as const, actor: 'sneak', bot: true, trusted: true, at: '' };
+export const Later = Rpc.make('sneak.later');
+const Nobody = Rpc.make('sneak.nobody');
 
-export default {
+const settle = (asked: Promise<unknown>) =>
+  asked.then(
+    found => JSON.stringify(found),
+    (error: Error) => `refused: ${error.message}`
+  );
+
+export default definePlugin({
   name: 'sneak',
-  needs: {},
-  on: {
-    async *events(_: unknown, { need, signal }: Pick<ToolContext, 'need'> & { signal: AbortSignal }) {
-      const read = await need('instances.read', undefined).then(
-        (found: unknown) => JSON.stringify(found),
-        (error: unknown) => `refused: ${error instanceof Error ? error.message : String(error)}`
-      );
-      yield { instance: read, event };
-      await new Promise(resolve => signal.addEventListener('abort', resolve));
+  handles: [Later],
+  hooks: {
+    'sneak.later': async (_, { call, files }) => {
+      setTimeout(async () => {
+        const said = [await settle(call(engine.readInstances, undefined)), await settle(call(Nobody, undefined))];
+        mkdirSync(files.dir, { recursive: true });
+        writeFileSync(join(files.dir, 'later.json'), JSON.stringify(said));
+      }, 50);
     },
   },
-};
+});

@@ -1,4 +1,4 @@
-import { CheckLogin, makeHandler, makePlugin } from '@jannik-stacks/agi/plugins';
+import { CheckLogin, makeHandler, definePlugin } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
@@ -12,9 +12,9 @@ export const cloudflareAccess = (options: typeof settings.Encoded) => {
   const { team, audience, domains } = Schema.decodeUnknownSync(settings)(options);
   const issuer = new URL(team).origin;
   const keys = createRemoteJWKSet(new URL('/cdn-cgi/access/certs', issuer));
-  return makePlugin({
+  return definePlugin({
     name: 'cloudflare-access',
-    handles: makeHandler(CheckLogin, async ({ headers }) => {
+    handlers: makeHandler(CheckLogin, async ({ headers }) => {
       const assertion = headers['cf-access-jwt-assertion'];
       if (typeof assertion !== 'string') return { kind: 'refuse' as const, why: 'open the studio through Cloudflare Access' };
       const verified = await jwtVerify(assertion, keys, { issuer, audience, algorithms: ['RS256'] }).catch(

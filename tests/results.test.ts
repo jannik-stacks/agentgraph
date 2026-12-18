@@ -6,7 +6,7 @@ import { Schema } from 'effect';
 import { findCheckFields, ResultSheet } from '../src/results.ts';
 import { formatResultValue, type RunResults, splitRunsByAxis, getFieldSummary } from '../studio/src/results/result.ts';
 import { makeRun, tmp, makeIssueSubject } from './kit.ts';
-import { type CheckEntry, type RunRecord } from '../src/types.ts';
+import { type CheckEntry, type RunRecord } from '../src/record.ts';
 
 const run = (key: string, at: string, usd: number, pass = true, dead?: string): RunResults => ({
   key,
@@ -121,7 +121,6 @@ describe('results', () => {
             workflow: 'issue',
             status,
             started: '2026-10-01T00:00:00Z',
-            meta: { engine: { origin: { plugin: 'bench', version: 'v1', job: 'smoke', input: { arm: 'candidate' } } } },
             versions: { engine: 'v1-dirty', image: 'sha256:0123456789abcdef', harnesses: { pi: '1.1.0' } },
           })
         )
@@ -148,10 +147,7 @@ describe('results', () => {
     });
     expect(runs[0]!.results.humans).toMatchObject({ empty: true, value: { coverage: 'missing', comments: 0 } });
     expect(Schema.decodeUnknownSync(ResultSheet)({ fields, runs })).toEqual({ fields, runs });
-    expect(runs[0]).toMatchObject({
-      axes: { plugin: 'bench', job: 'smoke' },
-      meta: { engine: { origin: { plugin: 'bench' } } },
-    });
+    expect(runs[0]).not.toHaveProperty('meta');
     expect(runs.map(r => r.axes)).toEqual([
       expect.objectContaining({ engine: 'v1-dirty', image: '0123456789ab', harnesses: 'pi@1.1.0' }),
       expect.objectContaining({ engine: 'written', harnesses: 'pi@1.1.0' }),
@@ -163,7 +159,6 @@ describe('results', () => {
 
 describe('result sheets', () => {
   it.each([
-    { fields: [], runs: [{ ...run('a', 'now', 1), meta: { tool: { note: '<script>text</script>' } } }] },
     {
       fields: [],
       runs: [
@@ -173,7 +168,7 @@ describe('result sheets', () => {
         },
       ],
     },
-  ])('round trips public measurements and owner metadata %#', sheet => {
+  ])('round trips public measurements %#', sheet => {
     expect(Schema.decodeUnknownSync(ResultSheet)(sheet)).toEqual(sheet);
   });
 
@@ -183,7 +178,6 @@ describe('result sheets', () => {
     { fields: [], runs: [{ ...run('a', 'now', 1), href: '/results\n' }] },
     { fields: [], runs: [{ ...run('a', 'now', 1), href: '//evil.example' }] },
     { fields: [], runs: [{ ...run('a', 'now', 1), href: String.raw`/\evil.example` }] },
-    { fields: [], runs: [{ ...run('a', 'now', 1), meta: { tool: 'x'.repeat(8192) } }] },
     {
       fields: [],
       runs: [{ ...run('a', 'now', 1), results: { cost: { at: 'now', pass: true, value: { usd: Infinity } } } }],

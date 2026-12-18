@@ -1,35 +1,24 @@
 import { Schema } from 'effect';
 import { Move } from '../event.ts';
-import { makePlugin, type Trigger } from '../plugin.ts';
-
-const Names = Schema.mutable(Schema.Array(Schema.String));
+import { definePlugin } from '../plugin.ts';
 
 export const IssueTrigger = Schema.NullOr(
   Schema.Struct({
     label: Schema.optionalKey(Schema.String),
     column: Schema.optionalKey(Schema.String),
     project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]+\/\d+$/, { message: 'owner/number' }))),
-    branches: Schema.optionalKey(Names),
   })
 );
 
-const moveOn = (kind: string, usual: Move): Trigger<Move> => ({
-  settingsSchema: Move,
-  move: (m, move) => (m.kind === kind ? (move ?? usual) : undefined),
-});
+const moveTrigger = { at: ['on'] as const, schema: Move };
 
-export const reviewTriggers = {
-  approved: {
-    settingsSchema: Move,
-    move: (m, move) =>
-      m.kind === 'approved'
-        ? (move ?? 'pass')
-        : m.label === 'approved' && m.kind === 'label' && !move
-          ? 'pass'
-          : undefined,
-  } satisfies Trigger<Move>,
-  changes_requested: moveOn('changes_requested', 'back'),
-  merged: moveOn('merged', 'pass'),
+export const reviewTriggers = { approved: moveTrigger, changes_requested: moveTrigger, merged: moveTrigger };
+
+export const findTriggerProjects = (on: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {}) => {
+  const named = Object.values(on).flatMap(keys =>
+    Schema.is(IssueTrigger)(keys.issues) && keys.issues?.column !== undefined ? [keys.issues.project] : []
+  );
+  return named.length ? named.filter(project => project !== undefined) : undefined;
 };
 
 const Issues = IssueTrigger.check(
@@ -37,36 +26,14 @@ const Issues = IssueTrigger.check(
 );
 
 export const defaults = () =>
-  makePlugin({
+  definePlugin({
     name: 'defaults',
-    triggers: {
-      issues: {
-        settingsSchema: Issues,
-        columns: t => (t?.column === undefined ? undefined : t.project === undefined ? [] : [t.project]),
-        match: (m, t) =>
-          ((m.kind === 'label' || m.kind === 'reopened') && t?.label !== undefined && m.label === t.label) ||
-          (m.kind === 'column' &&
-            t?.column !== undefined &&
-            m.column?.name === t.column &&
-            (t.project === undefined || t.project === m.column.project))
-            ? { verb: 'start', input: {} }
-            : m.kind === 'unlabel' && t?.label !== undefined && m.label === t.label
-              ? {
-                  verb: 'stop',
-                  input: { why: `the ${t.label} label was removed` },
-                }
-              : undefined,
-      },
-      pull_request: { settingsSchema: IssueTrigger },
-      issue_comment: { settingsSchema: IssueTrigger },
-      comment: {
-        settingsSchema: Move,
-        move: (m, move) => (m.kind === 'comment' ? (move ?? (m.call && 'answer')) : undefined),
-      },
-      dispatch: { settingsSchema: Schema.Null },
-      feedback: {
-        settingsSchema: Schema.NullOr(Schema.Struct({ restarts: Schema.optionalKey(Schema.Boolean) })),
-      },
-      conflict: { settingsSchema: Schema.Null },
+    keys: {
+      issues: { at: ['on'], schema: Issues },
+      pull_request: { at: ['on'], schema: IssueTrigger },
+      issue_comment: { at: ['on'], schema: IssueTrigger },
+      comment: { at: ['on'], schema: Move },
+      dispatch: { at: ['on'], schema: Schema.Null },
+      conflict: { at: ['on'], schema: Schema.Null },
     },
   });

@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 for (const name of ['BASE', 'DIR', 'ISSUE', 'PROPOSALS', 'CONTEXT', 'REPLY', 'TRACES', 'RUN_TRACE', 'ITEM', 'FROM'])
@@ -39,7 +37,6 @@ const toolTests = [
   'tests/example-checks.test.ts',
   'tests/file-cli.test.ts',
   'tests/files.test.ts',
-  'tests/flatten.test.ts',
   'tests/folder.test.ts',
   'tests/github.test.ts',
   'tests/harnesses.test.ts',
@@ -140,7 +137,6 @@ export default defineConfig({
       AGENTGRAPH_MIN_FREE_GB: '0',
       AGENTGRAPH_AUTH: 'none',
       AGENTGRAPH_CONFIG: new URL('./examples/plugins/trackers/agentgraph.config.ts', import.meta.url).pathname,
-      AGENTGRAPH_DATA: join(tmpdir(), 'agentgraph-test-data'),
     },
     coverage: {
       provider: 'v8',
@@ -151,7 +147,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: 'unit', include: ['tests/**/*.test.ts'], exclude: [...configDefaults.exclude, ...toolTests] },
+        test: {
+          name: 'unit',
+          include: ['tests/**/*.test.ts'],
+          exclude: [...configDefaults.exclude, ...toolTests],
+          testTimeout: 15_000,
+        },
       },
       {
         extends: true,

@@ -2,7 +2,6 @@ import { createHmac } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Redacted, Result, Schema } from 'effect';
 import { isSameSecret } from '../hash.ts';
-import type { WatchContext } from '../plugin.ts';
 
 const maxBytes = 1_048_576;
 
@@ -40,7 +39,10 @@ export const startGithubWebhook = async (
     secret,
     timeoutMs = 10_000,
   }: { port: number; host?: string | undefined; secret: Redacted.Redacted; timeoutMs?: number },
-  { readInstances, log }: Pick<WatchContext, 'readInstances' | 'log'>,
+  {
+    readInstances,
+    log,
+  }: { readInstances: () => Promise<readonly { name: string; repo: string }[]>; log: (line: string) => void },
   { poke, readAppLogin }: { poke: (instance: string) => void; readAppLogin: () => Promise<string> }
 ) => {
   const server = createServer(

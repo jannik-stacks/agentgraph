@@ -7,7 +7,7 @@ import {
   pin,
   unpin,
 } from '../src/plugins/runners/disk.ts';
-import { removeOrphanedVolumes } from '../src/plugins/runners/env.ts';
+import { removeOrphans } from '../src/plugins/runners/env.ts';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -42,7 +42,7 @@ if (command === 'list') {
   for (const i of kept) console.log(row(i));
 } else if (command === 'pin' && name && globs.length) pin(name, globs, Number(values.days));
 else if (command === 'unpin' && name) unpin(name);
-else if (command === 'sweep') console.log(`removed ${await removeOrphanedVolumes()} dependency volumes`);
+else if (command === 'sweep') console.log(`removed ${await removeOrphans()} leftover containers, networks and volumes`);
 else {
   console.error(
     'usage: node bin/env.ts (list | collect [--cap 60g] [--root <dir>]... [--dry-run] | pin <name> <glob>... [--days 14] | unpin <name> | sweep)'

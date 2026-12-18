@@ -1,13 +1,14 @@
 import { useAtom, useAtomValue } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
 import { useEffect, useMemo, useRef } from 'react';
-import { dataParam, queryParam, runAtom } from '../state.ts';
+import { dataParam, makeQueryParamAtom, runAtom } from '../state.ts';
 import { NotFound } from '../NotFound.tsx';
 import { Live } from '../ui.tsx';
 import { Rows, runRow } from './rows.tsx';
-import { type ServedRun, lineAt } from './trace.ts';
+import type { ServedRun } from '../../../src/actions.ts';
+import { findLineAt } from './trace.ts';
 
-const atParam = queryParam('at');
+const atParam = makeQueryParamAtom('at');
 const expandAtom = atomWithStorage('agentgraph.expandSessions', true, undefined, { getOnInit: true });
 
 export const RunPage = ({ id }: { id: string }) => {
@@ -22,7 +23,7 @@ export const RunPage = ({ id }: { id: string }) => {
 const OpenedRun = ({ r }: { r: ServedRun }) => {
   const [expand, setExpand] = useAtom(expandAtom);
   const at = useAtomValue(atParam);
-  const target = useMemo(() => lineAt(r.trace ?? [], at), [r, at]);
+  const target = useMemo(() => findLineAt(r.trace ?? [], at), [r, at]);
   const end = useRef<HTMLDivElement>(null);
   const following = expand && r.run.status === 'running' && !target;
   useEffect(() => {

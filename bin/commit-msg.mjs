@@ -8,10 +8,10 @@ const message = readFileSync(process.argv[2], 'utf8')
   .filter(line => !line.startsWith('#'))
   .join('\n')
   .trim();
-const proposals = join(mkdtempSync(join(tmpdir(), 'agentgraph-msg-')), 'proposals.json');
-writeFileSync(proposals, JSON.stringify([{ kind: 'push', branch: 'HEAD', message }]));
+const drafts = join(mkdtempSync(join(tmpdir(), 'agentgraph-msg-')), 'drafts.json');
+writeFileSync(drafts, JSON.stringify([{ plugin: 'git', draft: { kind: 'push', branch: 'HEAD', message } }]));
 const scripts = join(import.meta.dirname, '..', 'examples', 'agentgraph', 'scripts');
-const env = { ...process.env, AGENTGRAPH_PROPOSALS: proposals, AGENTGRAPH_BASE: '' };
+const env = { ...process.env, AGENTGRAPH_DRAFTS: drafts, AGENTGRAPH_BASE: '' };
 const failed = ['pr-text.mjs', 'hygiene.mjs'].filter(
   script => spawnSync('node', [join(scripts, script)], { env, stdio: 'inherit' }).status !== 0
 );

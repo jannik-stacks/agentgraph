@@ -12,7 +12,7 @@
 | `/cache` | Package downloads and installed toolchains when the cache is enabled. |
 | `/graph` | Read-only graph for setup and scripts that receive `AGENTGRAPH_DIR`. |
 
-The engine manages git mirrors, checkouts and publishing. The runner executes commands. Local command containers use the host user's non-root ID, a read-only root, no Linux capabilities and a 512-process limit. Sessions get model credentials and bearers for selected tools. Step limits apply to sessions, scripts and checks. An aside uses its target step's limits. <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/run/execute.ts#openSession src/run/aside.ts#runAside src/mirror.ts#makeSandbox -->
+The git plugin manages the mirror, checkouts and saved work, the tracker publishes, and the runner executes commands. Local command containers use the host user's non-root ID, a read-only root, no Linux capabilities and a 512-process limit. Sessions get model credentials and bearers for selected tools. Step limits apply to sessions, scripts and checks. An aside uses its target step's limits. <!-- code: src/sandbox.ts#sandboxPaths src/plugins/runners/docker.ts#dockerArgs src/run/execute.ts#openSession src/run/aside.ts#runAside src/plugins/git.ts#makeGitCalls -->
 
 ### Runners
 
@@ -21,7 +21,7 @@ The engine manages git mirrors, checkouts and publishing. The runner executes co
 | `local()` | Prepares Docker networks and the stock image. Runs each command in a temporary container and uses host mounts for input and output. |
 | `box()` | Sends commands over HTTP to `AGENTGRAPH_SANDBOX_URL`. Synchronizes checkout files and harness homes. The box shares writable `/input` across sessions in that checkout. |
 
-Select a runner with `--runner` or `AGENTGRAPH_RUNNER`. Graph checks and loops reject a box graph that requests a custom image, a memory or CPU limit, or a plugin tool. The box leaves `/output` on the remote host. Use the fenced reply for proposals or the result call for a check. [Runner plugins](plugins.md#runners). <!-- code: src/plugins/runners.ts#local src/plugins/runners.ts#box src/plugins/runners/remote.ts#whyBoxRefused src/plugins/runners/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses -->
+Select a runner with `--runner` or `AGENTGRAPH_RUNNER`. Graph checks and loops reject a box graph that requests a custom image or a memory or CPU limit. The box leaves `/output` on the remote host and cannot reach the tool endpoint. So its prompt lists the selected tools, and the agent ends its reply with a fenced `tools` block holding a JSON array of `{ "tool", "input" }` calls. When the session ends, the box runner makes those calls on the endpoint in order. A refused call goes back to the agent with the try's other problems. A run step's script prints the same block. A runner offers this with `replay` on its checkout. <!-- code: src/plugins/runners/replay.ts#makeBlockReplay src/runner.ts#Replay --> [Runner plugins](plugins.md#runners). <!-- code: src/plugins/runners.ts#local src/plugins/runners.ts#box src/plugins/runners/remote.ts#whyBoxRefused src/plugins/runners/remote.ts#makeBoxRunner src/services.ts#whyRunnerRefuses -->
 
 ## The network
 
@@ -30,7 +30,7 @@ Select a runner with `--runner` or `AGENTGRAPH_RUNNER`. Graph checks and loops r
 | `network: egress` | `agentgraph-sandbox` | Model proxy, optional Ollama relay, HTTPS allowlist and selected host tools |
 | `network: models` | `agentgraph-models` | Model proxy and selected host tools |
 
-Sessions and per-checkout setup use the graph's network. Shell steps and script checks run without network access. Environment builds use the Docker bridge. Failed setup retries once and then parks the run on an engine error. <!-- code: src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/env.ts#createSandboxSetup src/run/checkout.ts#runSetup src/run/steps.ts#runSteps -->
+Sessions and per-checkout setup use the graph's network. Shell steps and script checks run without network access. A shell step with tools reaches only its tool relay. Environment builds use the Docker bridge. Failed setup retries once and then parks the run on an engine error. <!-- code: src/plugins/runners/docker.ts#dockerArgs src/plugins/runners/env.ts#createSandboxSetup src/run/checkout.ts#runSetup src/run/steps.ts#runSteps -->
 
 The [base HTTPS allowlist](../infra/local/egress/allowlist) includes GitHub downloads, npm and model login endpoints. Extend the local proxy with one host expression per line in `egress/allowlist` under the data root. Reload the proxy after editing. The Compose stack calls it `agentgraph-egress-1`. The engine calls it `agentgraph-egress`. The box uses the base list. <!-- code: infra/local/egress/start.sh src/plugins/runners/docker.ts#ensureDockerHost examples/deploy/cloudflare/worker.ts -->
 
@@ -40,13 +40,13 @@ docker exec agentgraph-egress-1 sh /etc/tinyproxy/start.sh reload
 
 ## Environments
 
-The local runner caches ignored dependency directories. It starts from the base commit's manifests and lockfiles, and tries the full tree if setup needs more files. Checkouts write to private overlays. Setup that reads `AGENTGRAPH_DIR` runs in each checkout. A workflow made entirely of read-only agent steps skips setup and environment preparation. Its checks must work with the image alone. <!-- code: src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/docker.ts#dockerRunner src/run/steps.ts#runSteps -->
+The local runner caches ignored dependency directories. It starts from the base commit's manifests and lockfiles, and tries the full tree if setup needs more files. Checkouts write to private overlays. Setup that reads `AGENTGRAPH_DIR` runs in each checkout. A workflow made entirely of read-only agent steps skips setup and environment preparation. Its checks must work with the image alone. <!-- code: src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/docker.ts#makeDockerRunner src/run/steps.ts#runSteps -->
 
 `AGENTGRAPH_STATE` defaults to `~/.cache/agentgraph`. It holds build locks and owner heartbeats. Hosts that share Docker volumes need access to the same state. <!-- code: src/owner.ts#readStateDir src/owner.ts#waitForLock -->
 
 ### Toolchains
 
-The `/cache` volume depends on the repository, image ID and toolchain commands. Trusted builds write under a lock. Untrusted builds and builds that overlap an active checkout use private layers. A toolchain install error fails the build. `AGENTGRAPH_CACHE_VOLUME` sets the volume prefix. An empty value disables these caches and environments. <!-- code: src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/env.ts#createSandboxSetup src/plugins/runners/docker.ts#dockerRunner src/services.ts#readSettings -->
+The `/cache` volume depends on the repository, image ID and toolchain commands. Trusted builds write under a lock. Untrusted builds and builds that overlap an active checkout use private layers. A toolchain install error fails the build. `AGENTGRAPH_CACHE_VOLUME` sets the volume prefix. An empty value disables these caches and environments. <!-- code: src/plugins/runners/env.ts#readSandboxSetup src/plugins/runners/env.ts#createSandboxSetup src/plugins/runners/docker.ts#makeDockerRunner src/services.ts#readSettings -->
 
 ### Disk
 
@@ -58,7 +58,7 @@ node bin/env.ts unpin <name>
 node bin/env.ts sweep
 ```
 
-Collection removes the least recently used caches first. It protects pins, live holds and layers that retained environments need. `AGENTGRAPH_ENV_CAP` defaults to 60g and `AGENTGRAPH_ENV_HOLD_HOURS` to two hours. Sweep removes dead processes' orphaned volumes. <!-- code: bin/env.ts src/plugins/runners/disk.ts#removeStaleCaches src/plugins/runners/env.ts#removeOrphanedVolumes -->
+Collection removes the least recently used caches first. It protects pins, live holds and layers that retained environments need. `AGENTGRAPH_ENV_CAP` defaults to 60g and `AGENTGRAPH_ENV_HOLD_HOURS` to two hours. Sweep removes the tool relays, tool networks and volumes that dead processes left behind. <!-- code: bin/env.ts src/plugins/runners/disk.ts#removeStaleCaches src/plugins/runners/env.ts#removeOrphans -->
 
 When free space falls below `AGENTGRAPH_MIN_FREE_GB` (default 40), local collection uses references from the instance or case and protects the current image. If space stays low, work continues with a warning. `AGENTGRAPH_DISK_LOW=block` waits for space. A minimum of zero disables the check. When the free space probe in the image fails, the check logs it and uses the host's free space, or treats space as low under `block`. <!-- code: src/plugins/runners/disk.ts#ensureFreeDisk -->
 
@@ -118,8 +118,8 @@ The harness receives its proxy key through its environment, such as `AGENTGRAPH_
 
 ## Secrets on the host
 
-`AGENTGRAPH_APP_KEY`, `AGENTGRAPH_PROXY_KEYS`, model credentials listed in `AGENTGRAPH_SESSION_ENV` and plugin-declared environment names accept a `_FILE` source. Host subprocesses receive selected system, TLS and Docker settings. Bench holds keys in memory. <!-- code: src/main.ts#readEngineEnv src/plugin.ts#readPluginEnv src/git.ts#makeHostEnv bin/bench.ts#readBenchKeys -->
+`AGENTGRAPH_PROXY_KEYS`, model credentials listed in `AGENTGRAPH_SESSION_ENV` and plugin-declared environment names accept a `_FILE` source, as do the GitHub plugin's own App settings. Host subprocesses receive selected system, TLS and Docker settings. Bench holds keys in memory. <!-- code: src/main.ts#readEngineEnv src/read.ts#readPluginEnv src/git.ts#makeHostEnv bin/bench.ts#readBenchKeys -->
 
-Selected tools use authenticated Streamable HTTP. `AGENTGRAPH_TOOL_SECRET` holds the session bearer. File uploads use it with `AGENTGRAPH_TOOL_URL`. The local runner opens a relay for the session and closes it afterwards. The engine redacts known credentials and common secret patterns before it stores session output. <!-- code: src/tools.ts#startTools infra/local/sandbox/file.ts#runFile src/plugins/runners/docker.ts#dockerRunner src/context.ts#formatRedactedText -->
+Selected tools use authenticated Streamable HTTP. `AGENTGRAPH_TOOL_SECRET` holds the session bearer. File uploads use it with `AGENTGRAPH_TOOL_URL`. The local runner opens a relay for the session and closes it afterwards. The engine redacts known credentials and common secret patterns before it stores session output. <!-- code: src/tools.ts#startTools infra/local/sandbox/file.ts#runFile src/plugins/runners/docker.ts#makeDockerRunner src/context.ts#formatRedactedText -->
 
 Studio's dev server allows files under `studio/`, `src/`, `bench/` and the root `node_modules/`. It denies environment files, keys, certificates, npm credentials and Git internals. Run `node bin/leak-probe.ts` to locate secret copies without printing values. It exits 1 for a finding or 3 for an incomplete scan. `PROBE_PATHS`, `PROBE_STUDIO` and `PROBE_CANARY` configure it. <!-- code: studio/vite.config.ts#allow studio/vite.config.ts#deny bin/leak-probe.ts -->

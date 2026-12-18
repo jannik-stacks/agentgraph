@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { Effect, Exit, Layer, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/sync.ts';
+import { syncIssue, type DriveFork } from '../src/run/sync.ts';
 import { readSubject } from '../src/subjects.ts';
 import { findIssueNumbers } from '../examples/plugins/trackers/folder.ts';
 import { Session } from '../src/session.ts';
@@ -12,11 +12,12 @@ import type { Graph } from '../src/folder.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { makeTestGraph, reply, result, start, stop, wrote } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
-import { graph, w, world, push, pull, judged, services, readChecks, say, comment } from './world.ts';
+import { graph, w, world, push, pull, judged, services, readChecks, say, comment, syncWithStarts } from './world.ts';
 import { runStepChecks } from '../src/run/check.ts';
 
 import { parked, moved, behind, rebases, merging } from './base-moved-fixtures.ts';
-import { type SessionEvent, type SessionSpec, type Trace } from '../src/types.ts';
+import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
+import { type Trace } from '../src/record.ts';
 const readJudgeSessions = (data: string) =>
   readChecks(data, 'run-7').flatMap(e =>
     e.log
@@ -31,6 +32,14 @@ const readJudgeSessions = (data: string) =>
       : []
   );
 
+const makeJudgeGraph: typeof makeTestGraph = (...args) => {
+  const graph = makeTestGraph(...args);
+  return {
+    ...graph,
+    agents: Object.fromEntries(Object.entries(graph.agents).map(([name, agent]) => [name, { ...agent, tools: [] }])),
+  };
+};
+
 describe('a base that moved', () => {
   const said = (where: ReturnType<typeof world>) =>
     findIssueNumbers(where.tracker)
@@ -39,7 +48,17 @@ describe('a base that moved', () => {
   it('judges after the script checks pass when the step names a judged check, and only then', async () => {
     const where = await moved('other.txt');
     const { specs, run } = services(where, [judged]);
-    await run(syncIssue(merging({ checks: ['types', 'claims'] })));
+    const drives: Parameters<DriveFork>[1][] = [];
+    await run(
+      syncIssue(merging({ checks: ['types', 'claims'] }), {
+        fork: (_, drive) =>
+          Effect.sync(() => {
+            drives.push(drive);
+          }),
+      })
+    );
+    expect([drives.length, specs.length, behind(where)]).toEqual([1, 0, '1']);
+    await run(drives[0]!);
     expect(specs).toHaveLength(1);
     const [stored] = await run(Effect.flatMap(Store, s => s.list()));
     expect(stored).toMatchObject({ step: 'merge', status: 'waiting' });
@@ -198,7 +217,7 @@ describe('a base that moved', () => {
     const line = { id: 'r1', author: 'morgan', body: '/agent why hello?', at, path: 'hello.txt', line: 1 };
     say(where, { ...comment(8, 'morgan', true, '/agent why hello?', at), comment: line });
     const { run } = services(where, [[start('f'), reply({ kind: 'comment', body: 'Asked for.' })]]);
-    await run(syncIssue(graph));
+    await syncWithStarts(where, run, graph);
     const mover = join(where.root, 'mover');
     git(where.root, 'clone', '-q', where.origin, mover);
     writeFileSync(join(mover, 'hello.txt'), 'upstream\n');
@@ -287,12 +306,12 @@ describe('a base that moved', () => {
 });
 
 describe('runStepChecks', () => {
-  it('lets a check read the pending proposals from AGENTGRAPH_PROPOSALS', async () => {
+  it('lets a check read the drafts of the attempt from AGENTGRAPH_DRAFTS', async () => {
     const where = world();
     const dir = join(where.root, 'work');
     mkdirSync(dir);
     mkdirSync(join(where.root, 'input'));
-    const small = makeTestGraph('graph', { types: { run: 'cat "$AGENTGRAPH_PROPOSALS"; exit 1' } });
+    const small = makeTestGraph('graph', { types: { run: 'cat "$AGENTGRAPH_DRAFTS"; exit 1' } });
     const step = small.workflows.issue!.steps.find(s => s.checks.includes('types'))!;
     const { run } = services(where, []);
     const left = {
@@ -305,10 +324,11 @@ describe('runStepChecks', () => {
       git: { GIT_DIR: where.origin, GIT_WORK_TREE: dir },
       input: join(where.root, 'input'),
       proposals: [push, pull],
+      drafts: [{ plugin: 'folder', draft: pull }],
     };
     const { outcome } = await run(runStepChecks(step, left, small));
     const findings = outcome.kind === 'failed' ? outcome.checks[0]!.findings : undefined;
-    expect(JSON.parse(findings!)).toEqual([push, pull]);
+    expect(JSON.parse(findings!)).toEqual([{ plugin: 'folder', draft: pull }]);
   });
 
   it('passes a check whose each command finds no items as empty, saying it judged nothing', async () => {
@@ -485,7 +505,6 @@ describe('runStepChecks', () => {
       harness,
       model,
       tools: [],
-      returns: [],
     });
     const check = (name: string, judge: string) => ({
       name,
@@ -544,7 +563,7 @@ describe('runStepChecks', () => {
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
     const seen = join(where.root, 'seen.md');
-    const small = makeTestGraph('kit', {
+    const small = makeJudgeGraph('kit', {
       types: { run: `cp "$AGENTGRAPH_CONTEXT" ${seen}` },
       claims: { agent: 'claim-checker' },
     });
@@ -583,7 +602,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const kit = makeTestGraph('kit', {
+    const kit = makeJudgeGraph('kit', {
       types: { run: 'echo x.ts:1 error; exit 1' },
       claims: { agent: 'claim-checker' },
     });
@@ -621,7 +640,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const small = makeTestGraph('kit', { claims: { each: 'echo a; echo b', agent: 'claim-checker' } });
+    const small = makeJudgeGraph('kit', { claims: { each: 'echo a; echo b', agent: 'claim-checker' } });
     const step = { name: 'implement', does: { agent: 'claim-checker' }, checks: ['claims'], tries: 3 };
     const judgedItems: string[] = [];
     const judges = Layer.succeed(Session, {
@@ -672,7 +691,7 @@ describe('runStepChecks', () => {
     mkdirSync(join(where.root, 'input'));
     git(dir, 'init', '-q');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
-    const small = makeTestGraph('kit', { claims: { agent: 'claim-checker' } });
+    const small = makeJudgeGraph('kit', { claims: { agent: 'claim-checker' } });
     const step = { name: 'implement', does: { agent: 'claim-checker' }, checks: ['claims'], tries: 3 };
     const specs: SessionSpec[] = [];
     const judges = Layer.succeed(Session, {
@@ -729,7 +748,6 @@ describe('runStepChecks', () => {
         body: 'critic',
         harness: 'claude',
         tools: [],
-        returns: [],
       };
       const graph = {
         ...base,

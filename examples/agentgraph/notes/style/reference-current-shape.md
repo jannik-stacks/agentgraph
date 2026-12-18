@@ -11,11 +11,11 @@ and the graphs get updated in the same change.
 Bad:
 
 ```md
-`returns` replaces the old `can` field and lists what an agent may return.
+`tools` replaces the old `returns` field and lists what an agent may call.
 ```
 
 Good:
 
 ```md
-`returns` lists what an agent may return.
+`tools` lists what an agent may call.
 ```

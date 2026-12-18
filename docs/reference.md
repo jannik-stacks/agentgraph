@@ -24,16 +24,15 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | `setup`, `toolchain` | Optional shell commands for dependencies and tool installs. [Environments](sandbox.md#environments) |
 | `image`, `network` | Command image and network policy. Defaults are `agentgraph-sandbox:local` and `egress`. The other network policy is `models`. |
 | `stacks` | Use a parent's open pull request as a base. Defaults to false. [Stacks](proposals.md#stacks-on-and-depends-on) |
-| `milestone` | Limit new work to issues in this milestone. Omit to include all milestones. |
-| `commands` | Map a verb or comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands-and-gestures) |
-| `status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
+| `commands` | Map a verb, `archive`, `unarchive` or a comment workflow name to true, false or a list of logins. [Commands](workflows.md#commands-and-gestures) |
+| `plugins.github.status`, `plugins.folder.status` | Map issue statuses to display names, or use false to turn off display. [Issue status](workflows.md#status-on-the-issue) |
 | `plugins` | Settings for plugins in the config list. [Plugin keys](plugins.md#settings) |
 | `limits-max` | Highest `usd-per-run` and `minutes` that the `limits` plugin accepts from keys and labels. Without it, `usd-per-run` has no ceiling and `minutes` stops at `limits.minutes`. [Limits on an issue](workflows.md#limits-on-an-issue) |
 | `limits.memory`, `limits.cpus` | Docker command limits. Memory accepts `6m` through `64g` and defaults to `4g`. CPUs accept 0.01 through 64 and default to 1.5. |
 | `limits.minutes` | Positive command timeout in minutes. Defaults to 30. |
 | `limits.parallel`, `limits.sessions` | Positive command and session slot counts. Each defaults to 2. [Scheduling](workflows.md#order-and-limits) |
 
-<!-- code: src/folder.ts#GraphSettings src/folder.ts#Limits src/types.ts#CommandLimits src/plugins/runners/docker.ts#limits src/types.ts#sandboxImage -->
+<!-- code: src/plugins/status.ts#StatusSettings src/schemas.ts#GraphSettings src/schemas.ts#Limits src/exec.ts#CommandLimits src/plugins/runners/docker.ts#limits src/exec.ts#sandboxImage -->
 
 ## Workflows
 
@@ -41,8 +40,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | --- | --- |
 | `on` | Required plugin key or map of keys and settings. [Run starts](workflows.md#run-starts) and [review events](workflows.md#review-events) |
 | `branch`, `base` | Branch templates can use `{issue}` and `{parent}`. Omit `branch` for a detached checkout. Omit `base` for the instance or repository base. |
-| `concurrency` | How to deliver comments during work. One of `steer` (default), `queue` or `cancel`. |
-| `steps`, `agent` | Ordered step map. Without it, the workflow body prompts one step named after the file. Set its agent if the graph has more than one. |
+| `steps` | Ordered step map. Without it, the workflow body prompts one step named after the file, run by the graph's only agent. |
 | `checks` | End checks. Each uses mode `info` or `warn`. |
 | `plugins` | Plugin values for this workflow. |
 
@@ -53,7 +51,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 | Field | Meaning and default |
 | --- | --- |
 | `agent`, `run`, `wait` | Choose exactly one. Name an agent, give a shell command or set `wait: human`. |
-| `returns`, `reads` | A script can grant proposal kinds (default `[run]`) and read `traces`. An agent takes these fields from its role. |
+| `tools` | Plugin tools a `run` step may call with `agi tool`. An agent lists its tools in its file. |
 | `skill` | An agent uses the named skill or a skill matching the step name. |
 | `needs` | Earlier steps whose replies this step receives, one `## What the <step> step reported` section each, in `needs` order. It must include the step before it or equal that step's `needs`. Adjacent steps with the same `needs` run together. |
 | `checks`, `tries` | Check names and attempt count. A step with checks gets three tries. Other steps and waits get one. A wait inherits the script-only checks of its `back` step unless it lists its own. |
@@ -66,7 +64,7 @@ Select a directory with `--dir`, `AGENTGRAPH_DIR` or the instance's `graph` fiel
 
 ## Agents
 
-An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list. `returns` defaults to `[comment]`. Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/types.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
+An agent's body supplies its system prompt. Set `harness` and `model` to choose how it runs. A forced harness takes precedence. Otherwise an agent without a harness uses the first configured harness in provider order. `tools` defaults to an empty list. A plugin tool is named with its plugin, as in `github.openPr`, or by its own name when only one plugin offers it. The plugin tools an agent lists are what it may write; see [proposals](proposals.md#kinds). Use `reads: traces` with a file-reading tool to inspect run history. [Harnesses](sandbox.md#harnesses) <!-- code: src/schemas.ts#Agent src/folder.ts#compile src/harnesses.ts#readHarnessFile -->
 
 ### Sessions
 
@@ -88,8 +86,8 @@ If a resume fails before the harness starts, the engine can retry once with the 
 | `reads` | Set to `traces` to read stored runs. |
 | `returns`, `pass` | Describe the result and its passing values. The default result requires `pass` and allows `why`. An `info` check omits the pass condition. |
 
-Both schema roots accept `type: object`, `properties` and `required`. Fields can use `type`, `enum`, `const` and `description`. Objects use `properties` and `required`, arrays use `items`, and numeric fields use `minimum` and `maximum`. A numeric display `unit` can be `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/types.ts#Check src/types.ts#ResultRoot src/result.ts#ResultType src/result.ts#findMismatch -->
+Both schema roots accept `type: object`, `properties` and `required`. Fields can use `type`, `enum`, `const` and `description`. Objects use `properties` and `required`, arrays use `items`, and numeric fields use `minimum` and `maximum`. A numeric display `unit` can be `usd`, `minutes`, `seconds`, `tokens` or `share`. <!-- code: src/schemas.ts#Check src/schemas.ts#ResultRoot src/result.ts#ResultType src/result.ts#findMismatch -->
 
 ## Skills
 
-Use `skills/<name>.md` or `skills/<name>/SKILL.md`. The body gives instructions. Optional `description` names their purpose. Optional `uses` lists other skills to append in order. The loader reads only those two frontmatter fields. <!-- code: src/folder.ts#SkillFile src/folder.ts#compile -->
+Use `skills/<name>.md` or `skills/<name>/SKILL.md`. The body gives instructions. Optional `description` names their purpose. Optional `uses` lists other skills to append in order. The loader reads only those two frontmatter fields. <!-- code: src/schemas.ts#SkillFile src/folder.ts#compile -->

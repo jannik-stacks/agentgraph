@@ -33,7 +33,7 @@ export const createStudioServer = async (include: string[] = []) => {
       root: studioDir,
       cacheDir: mkdtempSync(join(tmpdir(), 'agentgraph-vite-')),
       optimizeDeps: { noDiscovery: true, include },
-      server: { port: 0, strictPort: false, warmup: { clientFiles: [] } },
+      server: { port: 0, strictPort: false, warmup: { clientFiles: [] }, watch: { usePolling: true } },
       logLevel: 'silent',
     })
   );

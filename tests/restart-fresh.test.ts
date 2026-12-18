@@ -2,13 +2,12 @@ import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
 import { findSubjects } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
-import { world, push, pull, services, pullRequest } from './world.ts';
+import { world, push, pull, services, pullRequest, syncWithStarts } from './world.ts';
 import { small, issue } from './tick-fixtures.ts';
 
 const fresh = { ...push, branch: 'agentgraph/7-2' };
@@ -32,9 +31,10 @@ describe('restart after a closed pull request', () => {
     await run(Effect.flatMap(Store, s => s.put(first)));
     where.human('/agent:restart', '2026-10-17T00:00:00.000Z');
 
-    const [second] = await run(syncIssue(unchecked));
+    await syncWithStarts(where, run, unchecked);
 
     const runs = await run(Effect.flatMap(Store, s => s.list({ subject: makeIssueSubject(7) })));
+    const second = runs.find(r => r.id !== 'run-7');
     const pulls = await run(findSubjects({}));
     expect(runs.map(r => [r.id, r.checkout?.branch]).toSorted()).toEqual([
       [second!.id, 'agentgraph/7-2'],
@@ -50,5 +50,6 @@ describe('restart after a closed pull request', () => {
     ]);
     expect(specs[0]!.prompt).toContain('Pull request #8 from agentgraph/7 was closed without merging');
     expect(specs[0]!.prompt).toContain('Work on the branch agentgraph/7-2');
+    expect(specs[0]!.prompt.replaceAll(where.root, '<root>')).toMatchSnapshot();
   });
 });

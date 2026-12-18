@@ -1,3 +1,4 @@
+import { readPlugins } from '../src/plugin.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, verify } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -5,8 +6,11 @@ import { join } from 'node:path';
 import { ConfigProvider, Deferred, Effect, Fiber, Layer, Logger, Redacted, Result } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect, it, vi } from 'vitest';
-import type { Proposal } from '../src/proposal.ts';
+import type { Proposal } from '../src/plugins/proposal.ts';
+import { findTriggerProjects } from '../src/plugins/defaults.ts';
 import { github, makeGitAuth, makeGithub } from '../src/plugins/github.ts';
+import git from '../src/plugins/git.ts';
+import type { RequestHost } from '../src/define.ts';
 import { makeSubject, type Subject } from '../src/event.ts';
 import {
   findSubjects,
@@ -14,16 +18,22 @@ import {
   writeSubject,
   runSubjectRequest,
   Subjects,
-  FindWrite,
-  SetHeader,
-  SetStatus,
-  SubjectReadData,
-  SubjectWriteData,
+  TrackerError,
 } from '../src/subjects.ts';
+import { findIssueStatus, readIssueStatus, SetHeader, SetStatus } from '../src/plugins/status.ts';
+import { FindWrite } from '../src/plugins/subjects/catalog.ts';
 import type { SubjectBinding } from '../src/plugins/subjects.ts';
-import { makeProductionLayers, settings } from '../src/services.ts';
-import { tmp } from './kit.ts';
-import { type Checkout, TrackerError } from '../src/types.ts';
+import { makeProductionLayers, makeTrackerSetup, readConfiguredPlugins, settings } from '../src/services.ts';
+import { runInstruction } from '../src/run/instruction.ts';
+import { syncIssue } from '../src/run/sync.ts';
+import { answerAfterRestart, questionGraph, questionTurns, resultTurns } from './tracker-restart-fixtures.ts';
+import { fakeCall, makeRun, tmp } from './kit.ts';
+import { makeDrivePool, syncTracker } from '../src/run/pool.ts';
+import { runSteps } from '../src/run/steps.ts';
+import { Store } from '../src/store.ts';
+import { world, graph, w, fresh, services, driveStored } from './world.ts';
+import { makeCliCall, start, reply as sessionReply } from './fixtures.ts';
+import { type Checkout } from '../src/types.ts';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -73,26 +83,208 @@ const fake = (routes: Record<string, Route>) => {
   return { fetch, calls };
 };
 
+describe('startup label discovery', () => {
+  it('searches all trigger labels together and reads the latest labelers across pages', async () => {
+    const at = '2020-01-01T00:00:00Z';
+    const labeled = (id: number, label: string, actor = 'alice') => ({
+      id,
+      event: 'labeled',
+      actor: { login: actor },
+      created_at: at,
+      label: { name: label },
+    });
+    const f = fake({
+      'GET /search/issues': () => ({
+        body: { items: [{ number: 7, state: 'open', labels: ['go', 'other'] }] },
+        headers: { link: '<https://api.github.com/search/issues?page=2>; rel="next"' },
+      }),
+      'GET /search/issues?page=2': {
+        items: [
+          { number: 8, state: 'open', labels: ['other'] },
+          { number: 9, state: 'closed', labels: ['go'] },
+          { number: 10, state: 'open', labels: ['go'], pull_request: {} },
+          { number: 11, state: 'open', labels: [] },
+        ],
+      },
+      'GET /repos/o/r/issues/7/events': () => ({
+        body: [labeled(1, 'go'), labeled(2, 'other')],
+        headers: { link: '<https://api.github.com/repos/o/r/issues/7/events?page=2>; rel="next"' },
+      }),
+      'GET /repos/o/r/issues/7/events?page=2': [labeled(3, 'go', 'outsider')],
+      'GET /repos/o/r/issues/8/events': [{ ...labeled(4, 'other'), event: 'unlabeled' }],
+      'GET /repos/o/r/collaborators/outsider/permission': { permission: 'read' },
+    });
+    const events = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+        first: { issues: { label: 'go' } },
+        second: { issues: { label: 'other' } },
+        duplicate: { issues: { label: 'go' } },
+        ignored: { issue_comment: { label: 'comment' } },
+      })
+    );
+    expect(events.map(({ id, actor, trusted, label, at }) => ({ id, actor, trusted, label, at }))).toEqual([
+      { id: 'event-3', actor: 'outsider', trusted: false, label: 'go', at },
+      { id: 'event-2', actor: 'alice', trusted: true, label: 'other', at },
+    ]);
+    expect(
+      new URL(f.calls.find(c => c.path.startsWith('/search/issues?'))!.path, 'https://api.github.com').searchParams.get(
+        'q'
+      )
+    ).toBe('repo:o/r is:issue is:open label:"go","other"');
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/issues/7/events?per_page=100',
+      '/repos/o/r/issues/8/events?per_page=100',
+      '/repos/o/r/issues/7/events?page=2',
+    ]);
+  });
+
+  it('keeps completed startup histories when another issue fails and discovery retries', async () => {
+    let failed = false;
+    const listed = [7, 8, 9, 10, 11].map(number => ({ number, state: 'open', labels: ['go'] }));
+    const f = fake({
+      'GET /search/issues': { items: listed },
+      'GET *': (_body: Body, _headers: Headers, path: string) =>
+        path.endsWith('/11/events') && !failed
+          ? ((failed = true), { status: 422, body: { message: 'try again' } })
+          : {
+              body: [
+                {
+                  id: Number(path.split('/').at(-2)),
+                  event: 'labeled',
+                  actor: { login: 'alice' },
+                  created_at: '2020-01-01T00:00:00Z',
+                  label: { name: 'go' },
+                },
+              ],
+            },
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const on = { issue: { issues: { label: 'go' } } };
+    const first = await Effect.runPromise(Effect.result(reads.readStarts(on)));
+    const events = await Effect.runPromise(reads.readStarts(on));
+    expect(first._tag).toBe('Failure');
+    expect(events.map(e => e.id)).toEqual(['event-7', 'event-8', 'event-9', 'event-10', 'event-11']);
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path))).toHaveLength(6);
+    expect(f.calls.filter(c => /issues\/7\/events/.test(c.path))).toHaveLength(1);
+    expect(f.calls.filter(c => /issues\/11\/events/.test(c.path))).toHaveLength(2);
+  });
+
+  it.each([403, 429])('bounds discovery rate limit waits without delaying normal reads: %s', async status => {
+    const f = fake({
+      'GET /search/issues': () => ({ status, headers: { 'retry-after': '3600' }, body: { message: 'rate limit' } }),
+      'GET /repos/o/r/issues/comments': [],
+      'GET /repos/o/r/pulls/comments': [],
+      'GET /repos/o/r/issues/events': [],
+      'GET /repos/o/r/pulls': [],
+    });
+    const github = makeGithub(app, { fetch: f.fetch });
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const discovery = yield* Effect.forkChild(
+          github.reads.readStarts({ issue: { issues: { label: 'go' } } }).pipe(Effect.result)
+        );
+        yield* TestClock.adjust('30 seconds');
+        expect(discovery.pollUnsafe()).toBeDefined();
+        const result = yield* Fiber.join(discovery);
+        const normal = yield* Effect.forkChild(github.reads.readEvents('2026-10-16T00:00:00Z'));
+        yield* TestClock.adjust('0 seconds');
+        expect(normal.pollUnsafe()).toBeDefined();
+        const events = yield* Fiber.join(normal);
+        return { result, events };
+      }).pipe(Effect.provide(TestClock.layer()))
+    );
+    expect(result).toEqual({
+      result: expect.objectContaining({
+        _tag: 'Failure',
+        failure: expect.objectContaining({ message: 'startup label discovery timed out' }),
+      }),
+      events: [],
+    });
+    expect(f.calls.filter(c => c.path.startsWith('/search/issues'))).toHaveLength(1);
+  });
+
+  it('finishes 60 startup histories even when their work exceeds five seconds', async () => {
+    const f = fake({
+      'GET /search/issues': {
+        items: Array.from({ length: 60 }, (_, i) => ({ number: i + 1, state: 'open', labels: ['go'] })),
+      },
+      'GET *': () => ({ body: [] }),
+    });
+    const fetch = async (url: string, init?: RequestInit) => {
+      if (/issues\/\d+\/events/.test(url)) await new Promise(resolve => setTimeout(resolve, 1000));
+      return f.fetch(url, init);
+    };
+    vi.useFakeTimers();
+    try {
+      const discovery = Effect.runPromise(
+        makeGithub(app, { fetch }).reads.readStarts({ issue: { issues: { label: 'go' } } })
+      );
+      const result = discovery.then(
+        () => undefined,
+        error => error
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await result).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(f.calls.filter(c => /issues\/\d+\/events/.test(c.path))).toHaveLength(60);
+  });
+
+  it('does not search without issue trigger labels', async () => {
+    const f = fake({});
+    const events = await Effect.runPromise(
+      makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+        comments: { issue_comment: { label: 'go' } },
+        board: { issues: { column: 'Ready' } },
+      })
+    );
+    expect([events, f.calls]).toEqual([[], []]);
+  });
+
+  it.each([{ total_count: 1001 }, { incomplete_results: true }])(
+    'refuses incomplete startup discovery: %j',
+    async result => {
+      const f = fake({ 'GET /search/issues': { items: [], ...result } });
+      await expect(
+        Effect.runPromise(
+          makeGithub(app, { fetch: f.fetch }).reads.readStarts({
+            issue: { issues: { label: 'go' } },
+          })
+        )
+      ).rejects.toThrow('startup label search is incomplete');
+    }
+  );
+});
+
 const board = (
   projectV2: unknown = {
     id: 'project-3',
     field: { id: 'field-status', options: [{ id: 'opt-review', name: 'In Review' }] },
   }
 ) => ({ data: { repository: { issue: { id: 'issue-7' } }, repositoryOwner: { projectV2 } } });
+const sentGit: string[] = [];
+const callGit = ((request: { _tag: string }, input: unknown) => {
+  sentGit.push(request._tag);
+  return git.handles![request._tag]!.hook(input, { signal: new AbortController().signal } as never);
+}) as RequestHost['call'];
+
 const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
-  const handlers: Record<string, (payload: never, binding: SubjectBinding) => Effect.Effect<unknown, TrackerError>> = {
+  const handlers: Record<
+    string,
+    (payload: never, binding: SubjectBinding & Pick<RequestHost, 'call'>) => Effect.Effect<unknown, TrackerError>
+  > = {
     'subject.write': github.writes.write,
     'subject.findWrite': github.writes.findWrite,
     'subject.setStatus': github.writes.setStatus,
     'subject.setHeader': github.writes.setHeader,
-    'subject.readData': (_, { subject }) => github.reads.readData(Number(subject.id)),
-    'subject.writeData': github.writes.writeData,
   };
   const send = (request: { _tag: string }, payload: unknown, subject?: Subject, operation?: string) =>
     Effect.flatMap(currentRunLinkRef, link =>
       handlers[request._tag]!(payload as never, {
         subject: subject ?? makeSubject({ plugin: 'github' }, 0),
         operation: operation ?? link?.operation ?? randomUUID(),
+        call: callGit,
       })
     );
   return Subjects.of({
@@ -100,8 +292,6 @@ const makeGithubSubjects = (github: ReturnType<typeof makeGithub>) => {
     handles: request => request._tag in handlers,
     read: () => Effect.die('unused'),
     find: () => Effect.die('unused'),
-    events: () => Effect.die('unused'),
-    base: Effect.die('unused'),
     tracker: { plugin: 'github' },
   });
 };
@@ -138,28 +328,32 @@ const fork = { repo: 'me/r', token: () => Effect.succeed('fork') };
 const asUser = () => Effect.succeed('user');
 const hidden: Route = () => ({ status: 403, body: { message: 'Must have push access' } });
 
+const withEnv = async <A>(vars: Record<string, string>, read: () => Promise<A>) => {
+  for (const [name, value] of Object.entries(vars)) vi.stubEnv(name, value);
+  try {
+    return await read();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+};
+
 const readForkToken = (token: string) =>
-  github().handles!['checkout.token']!.hook(undefined, {
-    repo: 'o/r',
-    env: {
-      AGENTGRAPH_APP_ID: Redacted.make(app.id),
-      AGENTGRAPH_APP_KEY: app.key,
-      AGENTGRAPH_FORK: Redacted.make('me/r'),
-      AGENTGRAPH_PROJECT_TOKEN: Redacted.make(token),
+  withEnv(
+    {
+      AGENTGRAPH_APP_ID: app.id,
+      AGENTGRAPH_APP_KEY: privateKey,
+      AGENTGRAPH_FORK: 'me/r',
+      AGENTGRAPH_PROJECT_TOKEN: token,
     },
-  } as never);
+    () => github().handles!['checkout.token']!.hook(undefined, { repo: 'o/r', env: {} } as never)
+  );
 
 const readForkTracker = (forkName: string) =>
-  github()
-    .handles!['tracker.read']!.hook(undefined, {
-      repo: 'o/r',
-      env: {
-        AGENTGRAPH_APP_ID: Redacted.make(app.id),
-        AGENTGRAPH_APP_KEY: app.key,
-        ...(forkName && { AGENTGRAPH_FORK: Redacted.make(forkName) }),
-      },
-    } as never)
-    .catch((e: Error) => e.message);
+  withEnv({ AGENTGRAPH_APP_ID: app.id, AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_FORK: forkName }, () =>
+    github()
+      .handles!['tracker.read']!.hook(undefined, { repo: 'o/r', env: {}, files: { dir: tmp('github-fork') } } as never)
+      .catch((e: Error) => e.message)
+  );
 
 const issue = (n: number, more: object = {}) => ({
   id: 1000 + n,
@@ -176,6 +370,7 @@ const issue = (n: number, more: object = {}) => ({
 });
 const pull = (n: number, more: object = {}) => ({
   number: n,
+  updated_at: '2026-10-16T11:00:00Z',
   head: { ref: `agentgraph/${n}`, sha: `head${n}`, repo: { full_name: 'o/r' } },
   base: { ref: 'main' },
   ...more,
@@ -189,6 +384,59 @@ const comment = (id: number, login: string, association: string, body: string, m
   html_url: `https://github.com/o/r/issues/7#issuecomment-${id}`,
   issue_url: 'https://api.github.com/repos/o/r/issues/7',
   ...more,
+});
+
+it('delivers one GitHub result after the engine restarts at a human question', async () => {
+  const where = world();
+  const posted: ReturnType<typeof comment>[] = [];
+  const f = fake({
+    'GET /repos/o/r': { default_branch: 'main' },
+    'GET /repos/o/r/issues': [issue(7)],
+    'GET /repos/o/r/issues/7': issue(7),
+    'GET /repos/o/r/issues/7/comments': () => ({ body: posted }),
+    'GET /repos/o/r/issues/7/events': [],
+    'POST /repos/o/r/issues/7/labels': [],
+    'GET /repos/o/r/pulls': [],
+    'PATCH /repos/o/r/issues/7': {},
+    'POST /repos/o/r/issues/7/comments': ({ body }: Body) => {
+      const row = comment(posted.length + 1, 'helper[bot]', 'NONE', body!);
+      posted.push(row);
+      return { body: row };
+    },
+  });
+  vi.stubGlobal('fetch', f.fetch);
+  try {
+    await withEnv({ AGENTGRAPH_APP_KEY: privateKey, AGENTGRAPH_APP_ID: app.id }, async () => {
+      const setup = await makeTrackerSetup({
+        repo: 'o/r',
+        studio: '',
+        data: where.data,
+        pluginEnv: {},
+        config: '',
+        trackerDir: '',
+      });
+      const graph = {
+        ...questionGraph,
+        repo: app.repo,
+        registry: await readPlugins([github(), git]),
+        agents: {
+          ...questionGraph.agents,
+          reviewer: { ...questionGraph.agents.reviewer!, tools: ['workflow.ask', 'github.comment'] },
+        },
+      };
+      const boot = (turns: ReturnType<typeof questionTurns>) => services({ ...where, subjects: setup.layer() }, turns);
+      const first = boot(questionTurns());
+      await first.run(runInstruction(graph, makeCliCall('start', { workflow: 'issue', issue: 7 })));
+      await first.run(syncIssue(graph, { issue: 7, marked: true }));
+      const { waiting, prompts, settled } = await answerAfterRestart(graph, 7, first, () => boot(resultTurns()));
+      expect(waiting).toMatchObject([{ status: 'waiting', reason: 'Which color?' }]);
+      expect(prompts).toEqual([expect.stringContaining('Use blue.')]);
+      expect(settled).toMatchObject([{ status: 'done' }]);
+      expect(posted.filter(row => row.body.startsWith('Selected blue.'))).toHaveLength(1);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 const restCommit = (sha: string, login: string) => ({
@@ -364,6 +612,115 @@ describe('githubTracker', () => {
     }
   );
 
+  it.each([false, true])('reads a subject once per pass across 400 concurrent consumers, pull: %s', async isPull => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7, isPull ? { pull_request: {} } : {}),
+      'GET /repos/o/r/issues/7/comments': [],
+      'GET /repos/o/r/issues/7/events': [],
+      'GET /repos/o/r/pulls/7': pull(7),
+      'GET /repos/o/r/pulls/7/comments': [],
+      'GET /repos/o/r/pulls/7/reviews': [],
+      'GET /repos/o/r/pulls/7/commits': [],
+      'GET /repos/o/r/commits/head7/check-runs': { check_runs: [] },
+      'GET /repos/o/r/commits/head7/status': { statuses: [] },
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const read = () => Effect.runPromise(reads.issue(7));
+    const found = await reads.pass(async () => {
+      const all = await Promise.all(Array.from({ length: 399 }, read));
+      return [...all, await read()];
+    });
+    const history = () => f.calls.filter(c => /\/(issues\/7|pulls\/7|commits\/head7)([/?]|$)/.test(c.path)).length;
+    expect(history()).toBe(isPull ? 10 : 4);
+    expect(new Set(found).size).toBe(1);
+    await reads.pass(read);
+    expect(history()).toBe(isPull ? 20 : 8);
+    await read();
+    expect(history()).toBe(isPull ? 30 : 12);
+  });
+
+  it.each([false, true])('reads status summaries once per pass without histories, pull: %s', async isPull => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7, isPull ? { pull_request: {} } : {}),
+      'GET /repos/o/r/pulls/7': pull(7),
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const found = await reads.pass(() =>
+      Promise.all(Array.from({ length: 20 }, () => Effect.runPromise(reads.issue(7, false))))
+    );
+    expect(found[0]).toMatchObject({ number: 7, events: [], ...(isPull && { pull: { branch: 'agentgraph/7' } }) });
+    expect(new Set(found).size).toBe(1);
+    expect(f.calls.filter(c => /\/(issues|pulls)\//.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/issues/7',
+      '/repos/o/r/issues/7/parent',
+      ...(isPull ? ['/repos/o/r/pulls/7'] : []),
+    ]);
+  });
+
+  it('resolves a child pull with a parent branch template in status summaries without a checkout', async () => {
+    const f = fake({
+      'GET /repos/o/r/issues/7': issue(7),
+      'GET /repos/o/r/issues/7/parent': issue(3),
+      'GET /repos/o/r/pulls': [
+        { ...issue(8), ...pull(8, { head: { ref: 'agentgraph/3-7', sha: 'head8', repo: { full_name: 'o/r' } } }) },
+      ],
+      'GET /repos/o/r/issues/8': issue(8, { pull_request: {} }),
+      'GET /repos/o/r/pulls/8': pull(8, { head: { ref: 'agentgraph/3-7', sha: 'head8', repo: { full_name: 'o/r' } } }),
+    });
+    const { reads } = makeGithub(app, { fetch: f.fetch });
+    const run = {
+      ...makeRun({ id: 'child', status: 'waiting' }),
+      subject: makeSubject({ plugin: 'github' }, 7),
+      instance: 'app',
+      steps: ['work'],
+    };
+    const status = await readIssueStatus(run, {
+      plugin: 'github',
+      call: fakeCall({
+        readInstances: () => [
+          { name: 'app', repo: 'o/r', every: 1, data: '', on: {}, branches: { issue: 'agentgraph/{parent}-{issue}' } },
+        ],
+        listRuns: () => [run],
+        listCalls: () => [],
+      }),
+      open: () => ({
+        read: reads.issue,
+        find: reads.find,
+        setStatus: () => Effect.void,
+        setHeader: () => Effect.void,
+        write: () => Effect.succeed(undefined),
+      }),
+    });
+    expect(status).toBe('needs-review');
+    expect(f.calls.filter(c => c.path.startsWith('/repos/o/r/pulls')).map(c => c.path)).toEqual([
+      '/repos/o/r/pulls?state=open&head=o%3Aagentgraph%2F3-7&per_page=100',
+      '/repos/o/r/pulls/8',
+    ]);
+  });
+
+  it('fetches reviews and commits only for changed pulls among 20 open pulls', async () => {
+    const cursor = '2026-10-16T09:00:00.000Z';
+    const f = fake({
+      'GET /repos/o/r/issues/comments': [],
+      'GET /repos/o/r/pulls/comments': [],
+      'GET /repos/o/r/issues/events': [],
+      'GET /repos/o/r/pulls?state=open&per_page=100': Array.from({ length: 20 }, (_, n) =>
+        pull(n + 1, { updated_at: n === 0 ? cursor : '2026-10-15T00:00:00.000Z' })
+      ),
+      'GET /repos/o/r/pulls?state=closed&sort=updated&direction=desc&per_page=100': [],
+      'GET /repos/o/r/pulls/1/reviews': [],
+      'GET /repos/o/r/pulls/1/commits': [restCommit('changed', 'alice')],
+      'GET *': [],
+    });
+    const events = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.readEvents(cursor));
+    expect(events.map(e => e.id)).toEqual(['commit-changed']);
+    expect(f.calls.filter(c => /\/pulls\/\d+\/(reviews|commits)/.test(c.path)).map(c => c.path)).toEqual([
+      '/repos/o/r/pulls/1/reviews?per_page=100',
+      '/repos/o/r/pulls/1/commits?per_page=100',
+    ]);
+    expect(f.calls.filter(c => c.path.startsWith('/repos/o/r/') && !c.path.endsWith('/installation'))).toHaveLength(8);
+  });
+
   it('authenticates as the App installation and reuses the token', async () => {
     const f = fake({
       'GET /repos/o/r/issues/7': issue(7),
@@ -384,6 +741,40 @@ describe('githubTracker', () => {
     expect(reads.every(c => c.headers.get('authorization') === 'Bearer tok')).toBe(true);
   });
 
+  it('signs with App B from the instance file while App A is in the shell', async () => {
+    const shell = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const dir = tmp('github-app-pairs');
+    const key = join(dir, 'app.pem');
+    const file = join(dir, 'app.env');
+    writeFileSync(key, privateKey);
+    writeFileSync(file, `AGENTGRAPH_APP_ID=42003\nAGENTGRAPH_APP_KEY_FILE=${key}\n`);
+    const f = fake({});
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    try {
+      await withEnv({ AGENTGRAPH_APP_ID: '42004', AGENTGRAPH_APP_KEY: shell.privateKey }, () =>
+        github().handles!['checkout.token']!.hook(undefined, {
+          repo: 'o/r',
+          env: { AGENTGRAPH_APP_ENV: Redacted.make(file) },
+        } as never)
+      );
+      const jwt = f.calls
+        .find(c => c.path.endsWith('/access_tokens'))!
+        .headers.get('authorization')!
+        .slice(7);
+      const [header, claims, signature] = jwt.split('.') as [string, string, string];
+      expect(JSON.parse(Buffer.from(claims, 'base64url').toString()).iss).toBe('42003');
+      expect(verify('sha256', Buffer.from(`${header}.${claims}`), publicKey, Buffer.from(signature, 'base64url'))).toBe(
+        true
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('keeps tokens and conditional reads across passes, renewed session credentials and setups', async () => {
     let served = 0;
     const f = fake({
@@ -393,6 +784,8 @@ describe('githubTracker', () => {
           : { body: [issue(++served)], headers: { etag: '"v1"' } },
     });
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    vi.stubEnv('AGENTGRAPH_APP_ID', '42001');
+    vi.stubEnv('AGENTGRAPH_APP_KEY', privateKey);
     try {
       const make = makeProductionLayers();
       const configured = await Effect.runPromise(
@@ -402,7 +795,7 @@ describe('githubTracker', () => {
             ConfigProvider.fromEnv({
               env: Object.fromEntries([
                 ['AGENTGRAPH_REPO', app.repo],
-                ['AGENTGRAPH_APP_ID', app.id],
+                ['AGENTGRAPH_APP_ID', '42001'],
                 ['AGENTGRAPH_APP_KEY', privateKey],
                 ['AGENTGRAPH_TRUST', 'alice'],
                 ['AGENTGRAPH_DATA', tmp('github-layers')],
@@ -414,20 +807,80 @@ describe('githubTracker', () => {
         )
       );
       const list = findSubjects({ state: 'open' });
-      const first = await Effect.runPromise(Effect.provide(list, make(configured)));
+      const registry = await readConfiguredPlugins(configured.config);
+      const first = await Effect.runPromise(Effect.provide(list, make(configured, registry)));
       const second = await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }))
+        Effect.provide(list, make({ ...configured, passed: { LOGIN: Redacted.make('renewed') } }, registry))
       );
-      await Effect.runPromise(
-        Effect.provide(list, make({ ...configured, pluginEnv: { ...configured.pluginEnv, AGENTGRAPH_APP_ID: '43' } }))
-      );
-      await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured)));
+      vi.stubEnv('AGENTGRAPH_APP_ID', '42002');
+      await Effect.runPromise(Effect.provide(list, make(configured, registry)));
+      await Effect.runPromise(Effect.provide(list, makeProductionLayers()(configured, registry)));
       expect(second).toEqual(first);
       expect(served).toBe(2);
       expect(f.calls.filter(c => c.path.endsWith('/access_tokens'))).toHaveLength(2);
     } finally {
       spy.mockRestore();
       vi.unstubAllEnvs();
+    }
+  });
+
+  it('interrupts a rate-limited run at shutdown and resumes its stored step after restart', async () => {
+    const where = world();
+    const halted = new AbortController();
+    const limited = Promise.withResolvers<void>();
+    let reads = 0;
+    const f = fake({
+      'GET /repos/o/r/issues': () => {
+        limited.resolve();
+        return ++reads === 1 ? { status: 429, headers: { 'retry-after': '1' }, body: {} } : { body: [] };
+      },
+    });
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => f.fetch(String(url), init));
+    try {
+      await withEnv({ AGENTGRAPH_APP_ID: '99', AGENTGRAPH_APP_KEY: privateKey }, async () => {
+        const setup = await makeTrackerSetup(
+          {
+            repo: app.repo,
+            data: where.data,
+            studio: '',
+            pluginEnv: {},
+            config: join(import.meta.dirname, '../agentgraph.config.ts'),
+            trackerDir: '',
+          },
+          halted.signal
+        );
+        const first = services(where, []);
+        const initial = fresh();
+        const wait = findSubjects({}).pipe(Effect.provide(setup.layer()), Effect.uninterruptible);
+        const pool = makeDrivePool();
+        const drive = driveStored(w, initial, graph).pipe(
+          Effect.updateService(Subjects, subjects => ({
+            ...subjects,
+            read: subject => Effect.andThen(wait, subjects.read(subject)),
+          })),
+          Effect.orDie
+        );
+        try {
+          await first.run(syncTracker(pool, fork => fork(initial.id, drive)));
+          await limited.promise;
+        } finally {
+          const stopped = pool.stop();
+          halted.abort();
+          await stopped;
+        }
+        const stored = await first.run(Effect.flatMap(Store, store => store.get(initial.id)));
+        expect([reads, stored?.status, stored?.step, stored?.tries]).toEqual([
+          1,
+          'running',
+          initial.step,
+          initial.tries,
+        ]);
+        const next = services(where, [[start('resumed'), sessionReply({ kind: 'ask', question: 'Continue?' })]]);
+        expect((await next.run(runSteps(w, stored!, graph))).run.reason).toBe('Continue?');
+      });
+    } finally {
+      halted.abort();
+      spy.mockRestore();
     }
   });
 
@@ -530,6 +983,30 @@ describe('githubTracker', () => {
       )
     );
     expect([counts, warnings.length]).toEqual([[1, 4], 1]);
+  });
+
+  it.each(['', '{"items":'])('retries one transient malformed read body: %j', async text => {
+    const f = fake({ 'GET /repos/o/r/issues': [] });
+    let attempts = 0;
+    const fetch = (url: string, init?: RequestInit) =>
+      new URL(url).pathname === '/repos/o/r/issues' && ++attempts === 1
+        ? Promise.resolve(new Response(text))
+        : f.fetch(url, init);
+    const result = await Effect.runPromise(makeGithub(app, { fetch }).reads.find({}));
+    expect([result, attempts]).toEqual([[], 2]);
+  });
+
+  it('stops after the second malformed read body', async () => {
+    let attempts = 0;
+    const github = makeGithub(app, {
+      token: () => Effect.succeed('tok'),
+      fetch: async () => {
+        attempts++;
+        return new Response('{');
+      },
+    });
+    await expect(Effect.runPromise(github.reads.find({}))).rejects.toThrow('answered with invalid JSON');
+    expect(attempts).toBe(2);
   });
 
   it('holds a pending network retry when another request exhausts the budget', async () => {
@@ -773,11 +1250,37 @@ describe('githubTracker', () => {
       ).pipe(Effect.provide(logger))
     );
     expect([
-      events.map(m => [m.issue, m.actor, m.trusted, m.column?.project, m.column?.name]),
+      events.map(m => [m.issue, m.actor, m.trusted, m.field?.project, m.field?.value]),
       f.calls.filter(c => c.path === '/graphql').length,
       logs.length,
       said.every(word => logs.join('\n').includes(word)),
     ]).toEqual([expected, queries, said.length, true]);
+  });
+
+  it('trusts a card on an outside board that a workflow names, and reads no board when none is named', async () => {
+    const f = fake({
+      'GET *': [],
+      'POST /graphql': (body: Body, headers: Headers) =>
+        columnPages(headers, (body as { variables?: { after?: string | null } }).variables?.after),
+    });
+    const github = makeGithub(app, { fetch: f.fetch }, Effect.succeed('user-token'));
+    const labelled = { issue: { issues: { label: 'agent:ready' } } };
+    const named = { ...labelled, board: { issues: { column: 'Agent Ready', project: 'mallory/2' } } };
+    const cursor = '2026-10-16T00:00:00Z';
+    const [none, events] = await Effect.runPromise(
+      Effect.all([
+        github.reads.readEvents(cursor, findTriggerProjects(labelled)),
+        github.reads.readEvents(cursor, findTriggerProjects(named)),
+      ])
+    );
+    expect([none, events.map(m => [m.actor, m.trusted])]).toEqual([
+      [],
+      [
+        ['o', true],
+        ['mallory', true],
+        ['o', true],
+      ],
+    ]);
   });
 
   const boardReplies = () =>
@@ -914,12 +1417,11 @@ describe('githubTracker', () => {
     ]);
   });
 
-  it('reads the user token of a fork from the instance env, one per instance', async () => {
+  it('reads the user token of a fork from the process env', async () => {
     expect([await readForkToken('alice'), await readForkToken('bob')]).toEqual([
       makeGitAuth('alice'),
       makeGitAuth('bob'),
     ]);
-    expect(github().env).toContain('AGENTGRAPH_PROJECT_TOKEN');
   });
 
   it('does not trust a commit on a fork branch by its author, and sends no field upstream', async () => {
@@ -1442,6 +1944,18 @@ describe('githubTracker', () => {
     expect(dated(read[1])).toEqual(dated(read[0].events));
   });
 
+  it.each([undefined, { 'needs-review': 'review-me' }])(
+    'still labels a merge wait with the configured review label: %j',
+    async names => {
+      const f = fake({ 'POST /repos/o/r/issues/7/labels': [] });
+      const to = findIssueStatus([{ status: 'waiting', step: 'merge', started: 'x' } as never], true)!;
+      await run(f, runSubjectRequest(SetStatus, 7, { to, ...(names && { names }) }));
+      expect(f.calls.find(c => c.method === 'POST' && c.path.endsWith('/labels'))?.body).toEqual({
+        labels: [names?.['needs-review'] ?? 'agent:needs-review'],
+      });
+    }
+  );
+
   it('shows a status by swapping labels, and fails when the repo refuses either half of the swap', async () => {
     const refused = () => ({ status: 422, body: { message: 'Validation Failed' } });
     const status = async (routes: Record<string, Route>) => {
@@ -1587,6 +2101,16 @@ describe('githubTracker', () => {
       ['POST', '/repos/o/r/issues/comments/3/reactions', { content: 'eyes' }],
       ['POST', '/repos/o/r/pulls/comments/5/reactions', { content: 'eyes' }],
     ]);
+  });
+
+  it('still reports a deleted line target as a refused post', async () => {
+    const f = fake({
+      'POST /repos/o/r/pulls/8/comments/5/replies': () => ({ status: 404, body: { message: 'Not Found' } }),
+    });
+    const proposal = { kind: 'comment', body: 'fixed', under: '5' } as const;
+    const applied = await run(f, writeSubject(8, proposal));
+    expect(applied).toMatchObject({ proposal, ok: false, reason: expect.stringContaining('Not Found') });
+    expect(f.calls.some(c => c.path === '/repos/o/r/issues/8/comments')).toBe(false);
   });
 
   it('ends every body it posts for a run with a ⁂ link on its own line and a hidden marker, and drops one the agent wrote', async () => {
@@ -1801,33 +2325,6 @@ describe('githubTracker', () => {
     );
     await run(f, write);
     expect(f.calls.filter(c => c.method === 'PATCH')).toHaveLength(1);
-  });
-
-  it('keeps item data in a hidden section at the end of the body and shows the labels as the github entry', async () => {
-    let body = 'Human text.';
-    const f = fake({
-      'GET /repos/o/r/issues/7': () => ({ body: { ...issue(7, { body }), labels: [{ name: 'agent:usd-per-run:3' }] } }),
-      'GET /repos/o/r/issues/7/comments': [],
-      'GET /repos/o/r/issues/7/events': [],
-      'PATCH /repos/o/r/issues/7': (next: Body) => {
-        body = next.body ?? '';
-        return { body: {} };
-      },
-    });
-    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'bench', value: { case: 'c1', note: 'a -- b' } }));
-    await run(f, runSubjectRequest(SetHeader, 7, { header: '※ done' }));
-    await run(f, runSubjectRequest(SubjectWriteData, 7, { owner: 'budget', value: { usd: 1 } }));
-    const data = await run(f, runSubjectRequest(SubjectReadData, 7, undefined));
-    const shown = await Effect.runPromise(makeGithub(app, { fetch: f.fetch }).reads.issue(7));
-    expect(data).toEqual({
-      bench: { case: 'c1', note: 'a -- b' },
-      budget: { usd: 1 },
-      github: { labels: ['agent:usd-per-run:3'] },
-    });
-    expect(body).toMatch(
-      /^<!-- agentgraph status -->\n※ done\n<!-- end agentgraph status -->\n\nHuman text\.\n\n<!-- agentgraph data \{.*\} -->$/
-    );
-    expect([body.includes('a -- b'), shown.body]).toEqual([false, 'Human text.']);
   });
 
   describe('stacks', () => {
@@ -2098,6 +2595,15 @@ describe('githubTracker', () => {
       expect(f.calls.filter(c => c.path === '/repos/o/r/git/blobs')).toHaveLength(2);
     });
 
+    it('asks the git plugin for the local side of a push', async () => {
+      const { dir, work } = repo();
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      sentGit.length = 0;
+      await pushTo(dataApi(work), work);
+      expect(sentGit).toEqual(['git.readPublished', 'git.writePushTree', 'git.readChanges', 'git.writePublished']);
+      expect(work.published).toBeTruthy();
+    });
+
     it('pushes the branch to the fork and opens the pull request upstream, and sends upstream nothing else', async () => {
       const { dir, work } = repo();
       writeFileSync(join(dir, 'a.txt'), 'two\n');
@@ -2122,8 +2628,7 @@ describe('githubTracker', () => {
           );
           yield* runSubjectRequest(SetStatus, 7, { to: 'done' });
           yield* runSubjectRequest(SetHeader, 7, { header: '※ done' });
-          const data = yield* Effect.result(runSubjectRequest(SubjectWriteData, 7, { owner: 'x', value: 1 }));
-          return { applied, data };
+          return { applied };
         }).pipe(Effect.provide(githubLayer(app, { fetch: f.fetch, token: asUser, fork })))
       );
       const head = f.calls.find(c => c.path === '/repos/me/r/git/refs')!.body!;
@@ -2136,9 +2641,6 @@ describe('githubTracker', () => {
         [false, 'o/r takes only pull requests, no merge'],
         [false, 'o/r takes only pull requests, no issue'],
       ]);
-      expect(Result.isFailure(outcome.data) && outcome.data.failure.message).toBe(
-        'not sent: o/r takes only pull requests'
-      );
       const sent = f.calls.filter(c => c.method !== 'GET');
       expect(sent.map(c => [c.path.split('/').slice(2, 4).join('/'), c.headers.get('authorization')])).toEqual([
         ...sent.slice(0, -1).map(() => ['me/r', 'Bearer fork']),
@@ -2151,6 +2653,20 @@ describe('githubTracker', () => {
         base: 'main',
         body: 'Closes #7',
       });
+    });
+
+    it('records the published head again when a push that landed is retried after its reply was lost', async () => {
+      const { dir, work } = repo();
+      writeFileSync(join(dir, 'a.txt'), 'two\n');
+      const f = dataApi(work);
+      const first = await pushTo(f, work);
+      const lost: Checkout = { ...work };
+      delete lost.published;
+      const retried = await pushTo(f, lost);
+      expect(retried).toMatchObject({ ok: true, url: first.url });
+      expect(lost.published).toBeTruthy();
+      expect(retried.id).toBe(lost.published);
+      expect(f.calls.filter(c => c.path === '/repos/o/r/git/commits')).toHaveLength(1);
     });
 
     it('builds the next push on the last pushed commit, so it is a fast-forward', async () => {

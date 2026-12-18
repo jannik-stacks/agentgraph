@@ -1,5 +1,5 @@
 import { Deferred, Effect, Exit, FiberMap, FiberSet, Scope, type Semaphore } from 'effect';
-import { type Run } from '../types.ts';
+import { type Run } from '../record.ts';
 
 import type { DriveFork } from './sync.ts';
 

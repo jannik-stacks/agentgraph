@@ -23,7 +23,8 @@ import { getListPriceUsd, isModelPriced, readPrices } from '../src/prices.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { Session } from '../src/session.ts';
 import { harnesses, loadShippedGraph } from './fixtures.ts';
-import { type SandboxCommand, type SessionEvent, type SessionSpec, SandboxError } from '../src/types.ts';
+import { type SandboxCommand, SandboxError } from '../src/exec.ts';
+import { type SessionEvent, type SessionSpec } from '../src/schemas.ts';
 
 const sample = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name), 'utf8').split('\n');
 
@@ -64,9 +65,18 @@ const session = (
 ) => {
   const commands: SandboxCommand[] = [];
   const sandbox = Layer.succeed(Sandbox, {
+    readSnapshot: () => Effect.die('unexpected snapshot'),
+    restoreWorkspace: () => Effect.die('unexpected restore'),
+    moveWorkspace: () => Effect.die('unexpected move'),
+    readDiff: () => Effect.die('unexpected diff'),
+    readLog: () => Effect.die('unexpected log'),
+    readSavedWork: () => Effect.die('unexpected saved work'),
     readBranches: () => Effect.die('unexpected branch listing'),
     readHead: () => Effect.die('readHead'),
     removeBranch: () => Effect.die('cleanup'),
+    removeIdleBranches: () => Effect.die('cleanup'),
+    writeGraph: () => Effect.die('unexpected graph save'),
+    saveWorkspace: () => Effect.die('unexpected workspace save'),
     checkout: () => Effect.die('checkout'),
     exec: () => Effect.die('exec'),
     lines: command => {
@@ -722,6 +732,7 @@ describe('claude', () => {
     const { exit } = await session(claude, sample('claude-run.jsonl'), { proxy });
     const got = Exit.isSuccess(exit) ? exit.value : [];
     const final = '`add.js` is buggy: `add` returns `a - b` instead of `a + b`.';
+    const usage = { type: 'usage', model: 'claude-haiku-5-5', unpriced: 'claude-haiku-5-5' };
     expect(got).toEqual([
       expect.objectContaining({
         type: 'start',
@@ -730,6 +741,7 @@ describe('claude', () => {
         provider: 'litellm',
         model: 'haiku',
       }),
+      { ...usage, input: 2 + 3118 + 2165, output: 16, cacheRead: 3118, cacheWrite: 2165 },
       expect.objectContaining({
         type: 'tool',
         id: 'toolu_01',
@@ -738,16 +750,67 @@ describe('claude', () => {
         input: { file_path: '/tmp/x/add.js' },
       }),
       { type: 'text', text: final },
-      {
-        type: 'usage',
-        input: 4 + 8401 + 2340,
-        output: 177,
-        cacheRead: 8401,
-        cacheWrite: 2340,
-        model: 'claude-haiku-5-5',
-        unpriced: 'claude-haiku-5-5',
-      },
+      { ...usage, input: 2 + 5283 + 175, output: 7, cacheRead: 5283, cacheWrite: 175 },
+      { ...usage, input: 0, output: 177 - 16 - 7 },
       { type: 'end', final, ended: 'stop', exit: 0 },
+    ]);
+    const spent = got.flatMap(e => (e.type === 'usage' ? [e] : []));
+    expect(
+      (['input', 'output', 'cacheRead', 'cacheWrite'] as const).map(k => spent.reduce((n, e) => n + (e[k] ?? 0), 0))
+    ).toEqual([4 + 8401 + 2340, 177, 8401, 2340]);
+  });
+
+  it('counts a message split over several lines once and skips an empty remainder', async () => {
+    const lines = [
+      ['msg_1', 'claude-haiku-5-5', 4],
+      ['msg_1', 'claude-haiku-5-5', 4],
+      ['msg_2', 'claude-opus-5-5', 5],
+    ].map(([id, model, output]) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          id,
+          model,
+          content: [{ type: 'text', text: 'a' }],
+          usage: { input_tokens: 2, output_tokens: output, cache_read_input_tokens: 30 },
+        },
+      })
+    );
+    const result = JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      modelUsage: {
+        'claude-haiku-5-5': { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 30 },
+        'claude-opus-5-5': { inputTokens: 2, outputTokens: 5, cacheReadInputTokens: 30 },
+      },
+    });
+    const { events: got } = await events(claude, [...lines, result]);
+    expect(got.filter(e => e.type === 'usage')).toEqual([
+      expect.objectContaining({ input: 32, output: 4, cacheRead: 30, model: 'claude-haiku-5-5' }),
+      expect.objectContaining({ input: 32, output: 5, cacheRead: 30, model: 'claude-opus-5-5' }),
+      expect.objectContaining({ input: 0, output: 5, model: 'claude-haiku-5-5' }),
+    ]);
+  });
+
+  it('adds only the rest of the total when the result names other models than the messages', async () => {
+    const line = JSON.stringify({
+      type: 'assistant',
+      message: {
+        id: 'msg_1',
+        model: 'claude-haiku-5-5-20990101',
+        content: [{ type: 'text', text: 'a' }],
+        usage: { input_tokens: 2, output_tokens: 4, cache_read_input_tokens: 30 },
+      },
+    });
+    const result = JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      modelUsage: { 'claude-haiku-5-5': { inputTokens: 2, outputTokens: 9, cacheReadInputTokens: 30 } },
+    });
+    const { events: got } = await events(claude, [line, result]);
+    expect(got.filter(e => e.type === 'usage')).toEqual([
+      expect.objectContaining({ input: 32, output: 4, cacheRead: 30, model: 'claude-haiku-5-5-20990101' }),
+      expect.objectContaining({ input: 0, output: 5, model: 'claude-haiku-5-5' }),
     ]);
   });
 

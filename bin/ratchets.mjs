@@ -30,7 +30,16 @@ const ratchets = {
     fix: 'test through the public path and drop the export; knip --production reports an export only tests use',
   },
   'tracker-words': {
-    count: () => findHits(readPaths(['src']).filter(engine), /github|pull request|octokit/i),
+    count: () =>
+      findHits(readPaths(['src']).filter(engine), /github|pull request|octokit|\b(board|column|milestone)\b/i),
+    fix: 'move tracker words into the tracker plugin under src/plugins',
+  },
+  'engine-tracker-lines': {
+    count: () => findHits(readPaths(['src']).filter(engine), /issue|pull|comment|label/i),
+    fix: 'move issue, pull request, comment and label handling into the tracker plugin under src/plugins',
+  },
+  'studio-cli-tracker-words': {
+    count: () => findHits(readPaths(['studio/src', 'bin']), /github|pull request|octokit|pull_request|issue_comment/i),
     fix: 'move tracker words into the tracker plugin under src/plugins',
   },
   'engine-lines': {

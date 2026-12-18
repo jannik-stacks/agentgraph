@@ -33,7 +33,7 @@ would fix the cause: name the smaller change. The same goes for a hunk that scan
 already answers it, such as `git ls-files`.
 
 Ask too whether the behaviour the hunk adds already has an owner: a graph skill, `apply` (every write
-to the tracker), an agent's `returns` (what it may propose) or an existing proposal kind. A second path
+to the tracker), an agent's `tools` (what it may propose) or an existing proposal kind. A second path
 beside the owner, such as a direct tracker call next to `apply`, is a fail: name the owner to
 extend. So is a graph rule in `src/`: policy for one graph's workflow (when triage closes, what a task
 should return) written into engine code or a prompt every agent sees, or a reorder of logic every run

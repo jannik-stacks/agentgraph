@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { addedLines, readEnvBaseSha, changedFiles, report } from './changes.mjs';
 
-const formats = new Set(['src/folder.ts', 'src/workflow.ts', 'src/result.ts', 'src/proposal.ts', 'src/settings.ts']);
+const formats = new Set([
+  'src/folder.ts',
+  'src/workflow.ts',
+  'src/result.ts',
+  'src/proposal.ts',
+  'src/plugins/proposal.ts',
+  'src/settings.ts',
+]);
 const declaration = /^export const ([A-Z]\w*)\s*=\s*Schema\b/;
 
 const mentioned = name => {

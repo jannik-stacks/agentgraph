@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { GraphSettings } from './folder.ts';
+import { GraphSettings } from './schemas.ts';
 import { PositiveInt } from './event.ts';
 
 export const InstanceFile = Schema.Struct({
