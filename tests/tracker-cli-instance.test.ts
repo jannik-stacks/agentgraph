@@ -3,16 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlin
 import { delimiter, dirname, join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  findIssueNumbers,
-  mergePull,
-  runLocked,
-  writeClosed,
-  writeComment,
-  writeIssueFile,
-  writePullToRepo,
-  makeFolderLayer,
-} from '../src/plugins/folder.ts';
+import { findIssueNumbers, runLocked, writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { ensureGraph, ensureInstance, ensureBase } from '../src/instance.ts';
 import { formatGraphName, whyGraphUncommitted, writeInstanceProvider } from '../bin/instance.ts';
@@ -27,12 +18,21 @@ import { createLoopLock, findLoopLock, readLoopHolder } from '../src/owner.ts';
 import { type SessionEvent } from '../src/types.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { findSubjects } from '../src/reads.ts';
+import { findSubjects } from '../src/subjects.ts';
 import { harnesses, reply, start, wrote, makeCliCall, readTestSetup, loadShippedGraph } from './fixtures.ts';
 import type { Services } from '../src/run/execute.ts';
 import { findStatus, git, issuePath, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
 
-import { dirs, makeTrackerWorld as world, writeLabels, writeLineComment, writeReview } from './tracker-cli-fixtures.ts';
+import {
+  dirs,
+  makeTrackerWorld as world,
+  mergePull,
+  writeClosed,
+  writeLabels,
+  writeLineComment,
+  writePullToRepo,
+  writeReview,
+} from './tracker-cli-fixtures.ts';
 const runTs = join(import.meta.dirname, '..', 'bin', 'run.ts');
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
 const holdLock = async (dir: string) => {
@@ -642,7 +642,10 @@ export default { name: 'mine', tracker: host => (writeFileSync(host.dir + '.pick
       config,
       `import config from ${JSON.stringify(join(import.meta.dirname, '..', 'agentgraph.config.ts'))};
 import { folder } from ${JSON.stringify(join(import.meta.dirname, '..', 'src', 'plugins', 'folder.ts'))};
-const moved = { name: 'moved', tracker: host => folder().tracker({ ...host, dir: host.dir + '/issues' }) };
+const shipped = folder();
+const read = shipped.handles['tracker.read'];
+const moved = { ...shipped, name: 'moved', handles: { ...shipped.handles, 'tracker.read': { ...read,
+  hook: (payload, host) => read.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) } } };
 export default { ...config, plugins: [...config.plugins, moved] };`
     );
     const file = join(i.dir, 'instance.yaml');

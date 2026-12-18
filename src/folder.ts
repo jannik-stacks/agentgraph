@@ -404,6 +404,18 @@ export const loadGraph = (
       for (const message of harness.check?.({ ...agent, tools: checked }) ?? [])
         problems.push({ path: agent.path, message: `harness: ${harness.name} ${message}` });
     }
+    for (const w of Object.values(parts.workflows))
+      for (const step of w.steps) {
+        const agent = 'agent' in step.does ? agents[step.does.agent] : undefined;
+        const why = !agent?.readonly
+          ? 'give it only tools that read'
+          : agent.session === 'same' && 'drop session: same';
+        if (agent && why && step.beside)
+          problems.push({
+            path: w.path,
+            message: `steps.${step.name}.agent: ${agent.name} runs beside other steps, so ${why}`,
+          });
+      }
     if (registry) compileTriggers(parts.workflows, registry.triggers, problems);
     compileKeys(parts.keys, registry?.keys ?? {}, engineKeys, problems);
     if (problems.length > 0 || !settings || !registry) return yield* new GraphError({ problems });

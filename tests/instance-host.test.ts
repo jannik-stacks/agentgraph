@@ -7,13 +7,13 @@ import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
 import { comments } from '../src/plugins/comments.ts';
-import { makeFolderSetup, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
+import { writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import type { Instance } from '../src/settings.ts';
-import { findSubjects } from '../src/reads.ts';
+import { findSubjects } from '../src/subjects.ts';
 import { makeTestGraph, reply, start, makeCliCall } from './fixtures.ts';
 import { services, world } from './world.ts';
 
@@ -52,10 +52,7 @@ it('reads runs, labels and tracker issues of its one instance and acts through t
   const { data, tracker, issue } = await makeInstance();
   const host = makeInstanceHost(
     { data, format: comments().syntax!.format },
-    {
-      ...makeFolderSetup(tracker),
-      layer: makeFolderLayer(tracker, 'morgan', ['morgan']),
-    }
+    { layer: makeFolderLayer(tracker, 'morgan', ['morgan']), local: true }
   );
   const read = await callLocal(host, client =>
     Effect.all({
@@ -96,10 +93,7 @@ it.each([
 
 it('posts nothing on a tracker that is not local, as agi say', async () => {
   const { data, tracker, issue } = await makeInstance();
-  const host = makeInstanceHost(
-    { data },
-    { layer: makeFolderLayer(tracker), origin: { origin: 'https://github.com/o/r' } }
-  );
+  const host = makeInstanceHost({ data }, { layer: makeFolderLayer(tracker) });
   await expect(callLocal(host, client => client.say({ issue, text: 'hi' }))).rejects.toThrow(
     'this host does not post there'
   );

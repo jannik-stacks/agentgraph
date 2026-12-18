@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
 import { Sandbox } from '../../sandbox.ts';
 import { Store } from '../../store.ts';
-import { findSubjects, readSubject } from '../../reads.ts';
+import { findSubjects, readSubject } from '../../subjects.ts';
 import { type Workflow, formatParagraphs } from '../../workflow.ts';
 import { context } from '../../context.ts';
 import type { Run } from '../../types.ts';

@@ -5,7 +5,7 @@ import { TestClock } from 'effect/testing';
 import { describe, expect, it } from 'vitest';
 import { scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject, Subjects } from '../src/reads.ts';
+import { readSubject, Subjects } from '../src/subjects.ts';
 import { type Event, readIssueNumber } from '../src/event.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';

@@ -1,7 +1,15 @@
 import { Effect, Option, Schema, Stream } from 'effect';
 import { formatEventLine } from '../context.ts';
-import { Tracker, currentRunLinkRef, runWrite, writeSubject } from '../tracker.ts';
-import { findSubjects, readSubject, readSubjectEvents } from '../reads.ts';
+import {
+  findSubjects,
+  FindWrite,
+  readSubject,
+  readSubjectEvents,
+  currentRunLinkRef,
+  runSubjectRequest,
+  Subjects,
+  writeSubject,
+} from '../subjects.ts';
 import { type Event, type VerbCall, isRunOn, makeSubject, readIssueNumber, isSameSubject } from '../event.ts';
 import { PluginMetadata } from '../meta.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
@@ -112,7 +120,7 @@ const readSync = (
     const { issue: only, marked = false, debounce = 0, meta, fork, defer, calls = [] } = options;
     const supplied = yield* parseRunMeta(meta);
     const store = yield* Store;
-    const tracker = yield* Tracker;
+    const { tracker } = yield* Subjects;
     const mine = (r: Pick<Run, 'subject'>) => isRunOn(r, only);
     const all = yield* store.list();
     const runs = all.filter(mine).filter(r => !isRetro(graph, r) || isParked(r));
@@ -363,7 +371,7 @@ const refuseCommand = ({ graph, store, unmove }: SyncState, m: Event, why: strin
     const key = getSha(JSON.stringify(['refuse', issue, m.comment?.id, m.at, m.comment?.body]));
     if (!(yield* Effect.isSuccess(store.lock(`refuse-${key}`)))) return;
     const reply = { kind: 'comment', body } as const;
-    if (yield* runWrite('subject.findWrite', issue, { proposal: reply }, key)) return;
+    if (yield* runSubjectRequest(FindWrite, issue, { proposal: reply }, key)) return;
     yield* Effect.updateService(writeSubject(issue, reply), currentRunLinkRef, () => ({
       run: '',
       step: '',

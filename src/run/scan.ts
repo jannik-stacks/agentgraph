@@ -1,10 +1,10 @@
-import { Cache, Duration, Effect, Option, Semaphore } from 'effect';
+import { Cache, Duration, Effect, Option, Schema, Semaphore } from 'effect';
 import { readInbox, writeInboxAcks } from './inbox.ts';
-import { Tracker, isAgentBranch } from '../tracker.ts';
-import { findSubjects, Subjects } from '../reads.ts';
-import { type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
+import { findSubjects, Subjects } from '../subjects.ts';
+import { Applied, type Event, type Issue, makeSubject, readIssueNumber } from '../event.ts';
 import { type Graph } from '../folder.ts';
 import { Sandbox } from '../sandbox.ts';
+import { isAgentBranch } from '../git.ts';
 import { Store } from '../store.ts';
 import { isRunDone, isTemplateBranch } from '../workflow.ts';
 import { makeEventWithCall } from '../verbs.ts';
@@ -28,7 +28,6 @@ const readIssueScan = (
   poll: { cursor: string; latest: Effect.Effect<Event[], TrackerError> } | undefined = undefined
 ) =>
   Effect.gen(function* () {
-    const tracker = yield* Tracker;
     const subjects = yield* Subjects;
     const [listing, invalidate] = yield* Effect.cachedInvalidateWithTTL(
       subjects.find({ state: 'open' }),
@@ -49,7 +48,6 @@ const readIssueScan = (
           ).toISOString()
         : '');
     const columns = findTriggerColumns(graph);
-    const write = tracker.writes['subject.write'];
     const latest = yield* Effect.cached(poll?.latest ?? subjects.events(cursor, columns));
     const history = cursor && !poll ? yield* Effect.cached(subjects.events('', columns)) : latest;
     const deferred = new Set<number>();
@@ -59,33 +57,24 @@ const readIssueScan = (
         marked: true,
         debounce,
         meta,
-        fork:
-          fork &&
-          ((id, effect) =>
-            fork(id, Effect.provideService(Effect.provideService(effect, Tracker, tracker), Subjects, subjects))),
+        fork: fork && ((id, effect) => fork(id, Effect.provideService(effect, Subjects, subjects))),
         defer: n => deferred.add(n),
       }).pipe(
         Effect.provideService(Subjects, {
           ...subjects,
+          send: (request, payload, subject, operation) =>
+            Effect.tap(subjects.send(request, payload, subject, operation), a =>
+              Schema.is(Applied)(a) &&
+              a.ok &&
+              ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
+                ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
+                : Effect.void
+            ),
           read: subject =>
             subject.plugin === subjects.tracker.plugin ? read(readIssueNumber(subject)) : subjects.read(subject),
           find: filter =>
             Object.keys(filter).join() === 'state' && filter.state === 'open' ? listing : subjects.find(filter),
           events: at => Effect.map(at < cursor ? history : latest, events => events.filter(m => m.at > at)),
-        }),
-        Effect.provideService(Tracker, {
-          ...tracker,
-          writes: {
-            ...tracker.writes,
-            ...(write && {
-              'subject.write': (payload, binding) =>
-                Effect.tap(write(payload, binding), a =>
-                  a.ok && ['issue', 'pull_request', 'merge', 'label', 'push', 'rebase'].includes(a.proposal.kind)
-                    ? Effect.andThen(invalidate, Cache.invalidateAll(closed))
-                    : Effect.void
-                ),
-            }),
-          },
         }),
         Effect.catchTag('TrackerError', e => Effect.as(Effect.logError(`look at #${n}`, e), []))
       );
@@ -94,18 +83,16 @@ const readIssueScan = (
 
 export const scanIssuesAndRunningRuns = (
   graph: Graph,
-  debounce = 0,
   meta?: Run['meta'],
   fork?: DriveFork,
   gates = new Map<number, Semaphore.Semaphore>()
 ): Effect.Effect<Run[], TrackerError | StoreError, Services> =>
   Effect.gen(function* () {
-    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, debounce, fork);
+    const { all, listed, latest, fetched, look } = yield* readIssueScan(graph, 0, fork);
     const runs = all.filter(r => !isRunDone(r) || r.pendingChecks);
     const from = pickNewest(...all.map(r => r.started));
     const open = listed.filter(t => !t.pull && isInScope(graph, t));
-    const recent =
-      from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from) - debounce);
+    const recent = from === undefined ? [] : (yield* latest).filter(m => Date.parse(m.at) > Date.parse(from));
     const requested = recent.filter(m => makeEventWithCall(graph, m).call !== undefined).map(m => m.issue);
     const ended = Object.values(graph.workflows)
       .filter(w => w.on.feedback)
@@ -161,7 +148,7 @@ export const scanInbox = (
   graph: Graph,
   data: string,
   fork: DriveFork | undefined,
-  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[4]>
+  gates: NonNullable<Parameters<typeof scanIssuesAndRunningRuns>[3]>
 ) =>
   Effect.gen(function* () {
     const { pending } = readInbox(data);

@@ -18,8 +18,7 @@ import {
   pickVerbTarget,
 } from '../verbs.ts';
 import { type IssueWithPull, getEvents } from '../context.ts';
-import { type Tracker, writeSubject } from '../tracker.ts';
-import { findSubjects, readSubject, Subjects } from '../reads.ts';
+import { findSubjects, readSubject, Subjects, writeSubject } from '../subjects.ts';
 import { Store } from '../store.ts';
 import { type KeyLocation, readClaim, readKey } from '../keys.ts';
 import { makeDispatch } from '../dispatch.ts';
@@ -55,10 +54,10 @@ export const readIssueWithPull = (
   w: Workflow,
   run: Run,
   graph: Graph
-): Effect.Effect<IssueWithPull, TrackerError | StoreError, Tracker | Store | Subjects> =>
+): Effect.Effect<IssueWithPull, TrackerError | StoreError, Store | Subjects> =>
   Effect.gen(function* () {
     const n = readIssueNumber(run.subject);
-    const issue = yield* readSubject(n);
+    const issue = yield* readSubject(run.subject);
     const pull = issue.pull
       ? undefined
       : w.branch === undefined
@@ -163,7 +162,7 @@ const readHooks = (graph: Graph) =>
   Effect.gen(function* () {
     const subjects = yield* Subjects;
     const host = yield* Effect.orDie(readPluginHost(graph.registry.env));
-    const runPromise = Effect.runPromiseWith(yield* Effect.context<Tracker | Store>());
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<Subjects | Store>());
     const write = (run: Run, issue: number, proposal: Proposal) =>
       Effect.gen(function* () {
         const applied = yield* writeSubject(issue, proposal);
@@ -173,28 +172,26 @@ const readHooks = (graph: Graph) =>
         Effect.tapErrorTag('TrackerError', e => Effect.logWarning(`${proposal.kind} for run ${run.id}`, e)),
         Effect.catchTag('TrackerError', e => Effect.succeed({ proposal, ok: false, reason: e.message }))
       );
-    const open =
-      (run: Run, signal: AbortSignal, bound: readonly number[], own: Graph['registry']['hooks'][number]) =>
-      (plugin: string) => ({
-        ...(plugin === own.plugin ? own.context : graph.registry.contexts[plugin]!)(host),
-        prices: host.prices,
-        signal,
-        repo: graph.repo,
-        tracker: subjects.tracker,
-        meta: { read: () => run.meta?.[plugin] },
-        key: readKey(graph.keys, plugin, run),
-        data: makeItemData(graph, plugin, readIssueNumber(run.subject), runPromise),
-        claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
-          graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
-        write: async (issue: number, proposal: Proposal) =>
-          [readIssueNumber(run.subject), ...bound].includes(issue)
-            ? runPromise(write(run, issue, proposal))
-            : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
-      });
+    const open = (run: Run, signal: AbortSignal, bound: readonly number[]) => (plugin: string) => ({
+      ...graph.registry.contexts[plugin]!(host),
+      prices: host.prices,
+      signal,
+      repo: graph.repo,
+      tracker: subjects.tracker,
+      meta: { read: () => run.meta?.[plugin] },
+      key: readKey(graph.keys, plugin, run),
+      data: makeItemData(graph, plugin, readIssueNumber(run.subject), runPromise),
+      claim: async (at: KeyLocation, name: string, key: string, step?: string) =>
+        graph.registry.keys[at]?.[key]?.plugin === plugin ? readClaim(graph.keys, at, name, key, step) : undefined,
+      write: async (issue: number, proposal: Proposal) =>
+        [readIssueNumber(run.subject), ...bound].includes(issue)
+          ? runPromise(write(run, issue, proposal))
+          : { proposal, ok: false, reason: `issue ${issue} is outside this call` },
+    });
     return graph.registry.hooks.map(hook => ({
       ...hook,
       context: (run: Run, signal: AbortSignal, bound: readonly number[], input: unknown) =>
-        makeDispatch(graph.registry, open(run, signal, bound, hook))(hook.plugin, {
+        makeDispatch(graph.registry, open(run, signal, bound))(hook.plugin, {
           caller: 'engine',
           subject: run.subject,
           operation: getSha(JSON.stringify([run.id, run.step, run.tries, run.rounds, hook.plugin, input])),

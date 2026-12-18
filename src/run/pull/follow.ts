@@ -11,9 +11,8 @@ import {
 } from '../../workflow.ts';
 import type { Graph } from '../../folder.ts';
 import { Store } from '../../store.ts';
-import { findBranchPull, writeSubject } from '../../tracker.ts';
-import { findSubjects, readSubject } from '../../reads.ts';
-import { type Issue, type Applied, readIssueNumber } from '../../event.ts';
+import { findSubjects, readSubject, writeSubject } from '../../subjects.ts';
+import { findBranchPull, type Issue, type Applied, readIssueNumber } from '../../event.ts';
 import type { Proposal } from '../../proposal.ts';
 import { context, getEvents, formatSqueezed } from '../../context.ts';
 import { readIssueWithPull, writeReceivedEvents } from '../events.ts';
@@ -80,8 +79,8 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
       : { branch: stacked.branch, sha: on.pull.head, pull: stacked.pull };
     const named = formatRunBranch(w, given, issues);
     const tipSha =
-      findBranchPull(issues, named)?.pull.head ??
       (named && (yield* sandbox.readHead(named).pipe(Effect.orElseSucceed(() => undefined)))) ??
+      findBranchPull(issues, named)?.pull.head ??
       '';
     if (!(yield* Effect.isSuccess(store.lock(given.id)))) return;
     const run = (yield* store.get(given.id)) ?? given;
@@ -93,6 +92,7 @@ export const runFollow = (w: Workflow, given: Run, issues: Issue[], graph: Graph
     if (!landed && !unprompted && base.sha === to.sha && (base.tip ?? '') === tipSha) return;
     const branch = formatRunBranch(w, run, [yield* readSubject(run.subject)])!;
     const work = yield* sandbox.checkout(to.branch, branch);
+    if ((work.head ?? '') !== tipSha) return;
     const last = base.from ?? base.sha;
     const fork = (a: string, b: string) => readGit(work.git, ['merge-base', a, b]);
     const common = work.head && (yield* fork(work.head, to.sha));

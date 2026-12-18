@@ -32,7 +32,7 @@ Run these commands in the target repository. Review the copied graph before star
 
 The folder tracker exports the pull request branch into your repository and leaves the working tree and index alone. It skips automatic export if you moved, deleted or checked out the branch. Use `export --as` to choose another branch. Use `--read-only` to save an instance that writes no repository refs and `export --patch` to retrieve a change. <!-- code: src/plugins/folder.ts#writePullToRepo src/instance.ts#ensureInstance -->
 
-`merge` advances the instance base and closes the issue associated with the branch. Merge the exported branch into your own checkout separately. The initial base follows the checkout branch, then the remote default for a detached HEAD, then `main`. Use `--base` for one command. When the two bases diverge, the CLI prints the commit to merge. <!-- code: src/plugins/folder.ts#mergePull src/instance.ts#ensureBase bin/run.ts -->
+`merge` advances the instance base and closes the issue associated with the branch. Merge the exported branch into your own checkout separately. The initial base follows the checkout branch, then the remote default for a detached HEAD, then `main`. Use `--base` for one command. When the two bases diverge, the CLI prints the commit to merge. <!-- code: src/plugins/pulls.ts#mergePull src/instance.ts#ensureBase bin/run.ts -->
 
 ## Named instances and settings
 

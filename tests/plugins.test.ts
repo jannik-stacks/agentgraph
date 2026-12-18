@@ -122,9 +122,11 @@ it('loads the tracker example, which wraps a built-in by its package path, under
       `
 import { readPlugins } from ${JSON.stringify(pluginModule)};
 const { myFolder } = await import(${JSON.stringify(example)});
-const { trackers, watches } = await readPlugins([myFolder()]);
-const { github } = await import('@jannik-stacks/agi/trackers');
-console.log(trackers['my-folder']({ repo: '', studio: '', data: '/unused', env: {}, dir: '/t' }).origin.origin, github().name, Object.keys(watches));
+const { github, ReadTracker } = await import('@jannik-stacks/agi/trackers');
+const { openRequests, watches } = await readPlugins([myFolder()]);
+const tracker = { plugin: 'my-folder', dir: '/t' };
+const read = await openRequests('engine', { data: '/unused', env: {}, tracker }).need('tracker.read', undefined, ReadTracker);
+console.log(read.origin, github().name, Object.keys(watches));
 `,
     ],
     { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } }
@@ -339,11 +341,9 @@ exports.cjsTool = require('ai').tool;
   it('gives each plugin the env it declares, shared or not', async () => {
     const host = { data: '/unused', env: { AGENTGRAPH_X: 'secret' } };
     const loaded = await readPlugins([hook('a', ['AGENTGRAPH_X']), hook('b', ['AGENTGRAPH_X']), hook('c')]);
-    expect(loaded.hooks.map(h => Redacted.value(h.context(host).env.AGENTGRAPH_X ?? Redacted.make('')))).toEqual([
-      'secret',
-      'secret',
-      '',
-    ]);
+    expect(
+      loaded.hooks.map(h => Redacted.value(loaded.contexts[h.plugin]!(host).env.AGENTGRAPH_X ?? Redacted.make('')))
+    ).toEqual(['secret', 'secret', '']);
     expect(loaded.env).toEqual({ a: ['AGENTGRAPH_X'], b: ['AGENTGRAPH_X'], c: [] });
   });
 

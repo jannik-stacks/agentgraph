@@ -1,8 +1,11 @@
 import type { Subject, VerbCall } from '../src/event.ts';
 import { comments } from '../src/plugins/comments.ts';
 import { eyes, folder, github, limits } from '../src/plugins/index.ts';
-import { makePluginFiles, readPlugins } from '../src/plugin.ts';
-import { Subjects } from '../src/reads.ts';
+import { makePluginFiles, type PluginHost, readPlugins } from '../src/plugin.ts';
+import { Subjects } from '../src/subjects.ts';
+import type { Rpc } from 'effect/rpc';
+import type { PluginRequest } from '../src/requests.ts';
+import { type TrackerError, type Check, type SessionEvent } from '../src/types.ts';
 import { Effect, Layer } from 'effect';
 import { makeKeyClaims, type KeyClaim } from '../src/keys.ts';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,19 +14,20 @@ import { parse } from 'yaml';
 import settings from '../agentgraph.config.ts';
 import { compileWorkflows, compileTriggers, loadGraph, type Graph } from '../src/folder.ts';
 import { readInstanceEnv } from '../src/main.ts';
-import type { Tracker, TrackerSetup } from '../src/tracker.ts';
+import type { makeTrackerSetup } from '../src/services.ts';
 import type { Result } from '../src/result.ts';
 import type { Problem } from '../src/workflow.ts';
 import { commit, git, tmp } from './kit.ts';
-import { type Check, type SessionEvent } from '../src/types.ts';
 
 export const { harnesses } = settings;
 
 export const readTestSetup = async (
   defaults: Record<string, string> = {},
-  instance?: Parameters<typeof readInstanceEnv>[0],
-  tracker: Partial<TrackerSetup<Tracker | Subjects>> = {}
-) => ({ ...(await readInstanceEnv(instance, {}, defaults)), tracker: tracker as TrackerSetup<Tracker | Subjects> });
+  instance?: Parameters<typeof readInstanceEnv>[0]
+) => ({
+  ...(await readInstanceEnv(instance, {}, defaults)),
+  tracker: {} as Awaited<ReturnType<typeof makeTrackerSetup>>,
+});
 
 export const plant = (dir: string, admin?: string) => {
   const evil = tmp('evil');
@@ -113,15 +117,29 @@ const doc = <T>(name: string, fields: T) => ({ ...fields, name, path: `${name}.m
 export const claimKey = (plugin: string, schema: KeyClaim['schema']) =>
   makeKeyClaims((['settings', 'workflow', 'step'] as const).map(at => ({ plugin, at, key: plugin, schema })));
 
-export const makeTestHook = (plugin: { name: string; on?: object }): Graph['registry']['hooks'][number] => ({
-  plugin: plugin.name,
-  context: h => ({ settings: undefined, env: {}, files: makePluginFiles(h.data, plugin.name), log: () => {} }),
-  ...plugin.on,
+export const addTestHook = (
+  graph: Graph,
+  plugin: { name: string; on?: object },
+  keep: (hook: Graph['registry']['hooks'][number]) => boolean = () => true
+): Graph => ({
+  ...graph,
+  registry: {
+    ...graph.registry,
+    hooks: [{ plugin: plugin.name, ...plugin.on }, ...graph.registry.hooks.filter(keep)],
+    contexts: {
+      ...graph.registry.contexts,
+      [plugin.name]: (h: PluginHost) => ({
+        settings: undefined,
+        env: {},
+        files: makePluginFiles(h.data, plugin.name),
+        log: () => {},
+      }),
+    },
+  },
 });
 
 const sharedHost = { data: tmp('plugins'), env: {} };
 const shared = await readPlugins([eyes(), limits()]);
-const hooks = shared.hooks.map(h => ({ ...h, context: () => h.context(sharedHost) }));
 
 export const withLimits = (graph: Graph, key: Record<string, number>, max: Record<string, number> = {}): Graph => ({
   ...graph,
@@ -154,13 +172,14 @@ export const makeTestGraph = (graph: string, checks: Record<string, Omit<Check, 
     registry: {
       handlers: new Map(),
       needs: new Map(),
-      contexts: {},
+      contexts: Object.fromEntries(
+        Object.entries(shared.contexts).map(([name, context]) => [name, () => context(sharedHost)])
+      ),
       tools: {},
       pages: {},
-      hooks,
+      hooks: shared.hooks,
       keys: shared.keys,
       data: { folder: folder().data!, github: github().data! },
-      trackers: {},
       syntaxes: [comments().syntax!],
       triggers: builtinTriggers,
       watches: {},
@@ -320,3 +339,20 @@ export const spySubjects = (
       })
     )
   );
+
+export const wrapRequest =
+  <R extends PluginRequest>(
+    request: R,
+    wrap: (
+      payload: Rpc.Payload<R>,
+      subject: Subject | undefined,
+      send: Effect.Effect<Rpc.Success<R>, TrackerError>
+    ) => Effect.Effect<Rpc.Success<R>, TrackerError>
+  ) =>
+  (s: Subjects['Service']): Subjects['Service'] => ({
+    ...s,
+    send: (sent, payload, subject, operation) =>
+      sent._tag === request._tag
+        ? (wrap(payload as never, subject, s.send(sent, payload, subject, operation) as never) as never)
+        : s.send(sent, payload, subject, operation),
+  });

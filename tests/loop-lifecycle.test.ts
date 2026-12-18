@@ -33,9 +33,12 @@ const makeLoops = async (names: string[], shared = false) => {
     config,
     `import { writeFileSync } from 'node:fs';
 import config from ${JSON.stringify(join(import.meta.dirname, '../agentgraph.config.ts'))};
+import { dirname } from 'node:path';
 import { folder } from ${JSON.stringify(new URL('../src/trackers.ts', import.meta.url).href)};
-const ready = { name: 'ready', tracker: host => { const setup = folder().tracker(host); return { ...setup,
-layer: (trust, as) => { writeFileSync(\`\${host.data}.ready\`, 'ready'); return setup.layer(trust, as); } }; } };
+const shipped = folder();
+const handles = Object.fromEntries(Object.entries(shipped.handles ?? {}).map(([tag, entry]) => [tag, tag === 'tracker.read' ? entry : { ...entry,
+  hook: (payload, host) => { writeFileSync(\`\${dirname(dirname(host.files.dir))}.ready\`, 'ready'); return entry.hook(payload, host); } }]));
+const ready = { ...shipped, name: 'ready', handles };
 export default { ...config, plugins: [...config.plugins, ready] };
 `
   );

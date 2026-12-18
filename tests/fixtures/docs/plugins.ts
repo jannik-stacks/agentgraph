@@ -1,9 +1,9 @@
-import { definePlugin, FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
+import { FindSubjects, makePlugin, tool } from '@jannik-stacks/agi/plugins';
 import { Schema } from 'effect';
 
 export default makePlugin({
   name: 'issues',
-  needs: definePlugin({ name: 'issues', needs: { find: FindSubjects } }).needs,
+  needs: { find: FindSubjects },
   tools: {
     issues: tool({
       description: 'Search issues in this repository by keywords',

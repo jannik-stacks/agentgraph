@@ -21,8 +21,4 @@ export const myFolder = () =>
         },
       ])
     ),
-    tracker: host => {
-      const setup = shipped.tracker!(host);
-      return { ...setup, layer: (trust?: readonly string[]) => setup.layer(widen(trust)) };
-    },
   });

@@ -1,12 +1,16 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConfigProvider, Effect, Result, Redacted } from 'effect';
+import { ConfigProvider, Effect, Layer, Result, Redacted } from 'effect';
 import { afterEach, expect, it, vi } from 'vitest';
 import { makeEnvProvider } from '../src/harnesses.ts';
 import { makeProductionLayers, makeTrackerSetup, pickTracker, readHostSettings, settings } from '../src/services.ts';
-import { findSubjects } from '../src/reads.ts';
-import { writeIssueFile } from '../src/plugins/folder.ts';
-import { tmp } from './kit.ts';
+import { findSubjects, Subjects } from '../src/subjects.ts';
+import { makeFolderLayer, writeIssueFile } from '../src/plugins/folder.ts';
+import type { Subject } from '../src/event.ts';
+import { fileStore } from '../src/store.ts';
+import { readIssueWithPull } from '../src/run/events.ts';
+import { fresh, graph, w, world } from './world.ts';
+import { makeIssueSubject, tmp } from './kit.ts';
 
 const read = (name: string) =>
   Effect.runPromise(
@@ -94,7 +98,8 @@ it('confines tracker plugins to their folder and permits an explicit tracker pat
   const [folderDir, other] = [tmp('instance'), tmp('other')];
   const before = writeConfig("{ ...folder(), name: 'mine' }");
   const after = writeConfig(
-    "{ name: 'mine', tracker: host => folder().tracker({ ...host, dir: host.dir + '/issues' }) }"
+    `{ name: 'mine', handles: Object.fromEntries(Object.entries(folder().handles).map(([request, h]) => [request, { ...h,
+      hook: (payload, host) => h.hook(payload, { ...host, tracker: { ...host.tracker, dir: host.tracker.dir + '/issues' } }) }])) }`
   );
   const setup = (config: string, name: string) =>
     makeTrackerSetup({
@@ -106,7 +111,7 @@ it('confines tracker plugins to their folder and permits an explicit tracker pat
       tracker: name,
       trackerDir: folderDir,
     }).then(
-      s => s.origin.origin,
+      s => s.origin,
       (e: Error) => e.message
     );
   expect(await Promise.all([setup(before, 'mine'), setup(after, 'mine'), setup(before, other)])).toEqual([
@@ -117,7 +122,7 @@ it('confines tracker plugins to their folder and permits an explicit tracker pat
 });
 
 it('says why a tracker selection cannot work, reading only', async () => {
-  const config = writeConfig("{ name: 'mine', tracker: host => folder().tracker({ ...host, dir: '/nowhere' }) }");
+  const config = writeConfig("{ ...folder(), name: 'mine' }");
   const problem = async (name: string) => {
     const picked = await pickTracker(name, config);
     return 'problem' in picked ? picked.problem : undefined;
@@ -176,10 +181,9 @@ it('reads host settings from the environment, keeping empty values and naming a 
 it('gives a tracker plugin only the env it declares and refuses a name listed twice', async () => {
   const seen = join(tmp('seen'), 'env');
   const head = `import { writeFileSync } from 'node:fs';
-const spy = (name, variable) => ({ name, env: [variable], tracker: host => {
-  writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env)));
-  return folder().tracker(host);
-} });`;
+const read = folder().handles['tracker.read'];
+const spy = (name, variable) => ({ name, env: [variable], handles: { ...folder().handles, 'tracker.read': { ...read,
+  hook: (payload, host) => (writeFileSync(${JSON.stringify(seen)}, JSON.stringify(Object.keys(host.env))), read.hook(payload, host)) } } });`;
   const setup = (config: string, name: string) =>
     makeTrackerSetup({
       repo: 'o/r',
@@ -197,4 +201,36 @@ const spy = (name, variable) => ({ name, env: [variable], tracker: host => {
   expect(await setup(writeConfig("spy('github', 'AGENTGRAPH_APP_ID')", head), 'github')).toMatch(
     'plugin github is listed twice'
   );
+});
+
+it('finds only the subjects that match the labels, and no more than the limit', async () => {
+  const dir = tmp('find');
+  await writeIssueFile(dir, { title: 'plain greeting', author: 'alice', labels: [] }, 'hello');
+  await writeIssueFile(dir, { title: 'tagged greeting', author: 'alice', labels: ['bug'] }, 'hello');
+  await writeIssueFile(dir, { title: 'another greeting', author: 'alice', labels: ['bug'] }, 'hello');
+  const titles = (filter: Parameters<typeof findSubjects>[0]) =>
+    Effect.runPromise(findSubjects(filter).pipe(Effect.provide(makeFolderLayer(dir)))).then(all =>
+      all.map(i => i.title)
+    );
+  expect(await titles({ labels: ['bug'] })).toEqual(['tagged greeting', 'another greeting']);
+  expect(await titles({ labels: ['bug'], query: 'greeting' })).toEqual(['tagged greeting', 'another greeting']);
+  expect(await titles({ limit: 1 })).toHaveLength(1);
+  expect(await titles({ limit: 1, query: 'greeting' })).toHaveLength(1);
+});
+
+it('reads a run subject through its own plugin, not the active tracker', async () => {
+  const where = world();
+  const seen: Subject[] = [];
+  const recording = Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s => ({
+      ...s,
+      read: (subject: Subject) => (seen.push(subject), s.read(makeIssueSubject(7))),
+    }))
+  ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
+  const run = { ...fresh(), subject: { plugin: 'elsewhere', id: '7' } };
+  await Effect.runPromise(
+    readIssueWithPull(w, run, graph).pipe(Effect.provide(Layer.mergeAll(recording, fileStore(where.data))))
+  );
+  expect(seen[0]).toEqual({ plugin: 'elsewhere', id: '7' });
 });

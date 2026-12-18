@@ -61,6 +61,12 @@ export const makeStepChips = (node: WorkflowGraph['nodes'][number], hidden: Read
       label: 'answers asides',
       tip: "A plain comment or question here is answered by a fork of the earlier step's session, in your thread; the run keeps waiting.",
     });
+  if (node.beside)
+    chips.push({
+      kind: 'how',
+      label: `with ${node.beside.join(', ')}`,
+      tip: `Runs at the same time as ${node.beside.join(' and ')}, in a fresh session on the same checkout.`,
+    });
   if (node.each !== undefined) {
     const unit = node.each === 'hunks' || node.each === 'files' ? node.each.slice(0, -1) : undefined;
     chips.push({

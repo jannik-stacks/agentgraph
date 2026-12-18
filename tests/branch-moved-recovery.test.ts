@@ -2,14 +2,13 @@ import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Tracker, writeSubject } from '../src/tracker.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { git, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { world, push, pull, services, readTrace, driveStored, fresh, pullRequest } from './world.ts';
@@ -45,7 +44,6 @@ describe('a run branch that moved', () => {
       const next = services(
         where,
         [[start('a'), ...(conflict ? [wrote('hello.txt', 'resolved\n')] : []), reply(push, pull)]],
-        undefined,
         spec => {
           before = readFileSync(join(spec.dir, 'hello.txt'), 'utf8');
           if (!conflict) expect(readFileSync(join(spec.dir, 'other.txt'), 'utf8')).toBe('upstream\n');
@@ -70,22 +68,19 @@ describe('a run branch that moved', () => {
     const where = world();
     let refused = false;
     const tracker = Layer.effect(
-      Tracker,
-      Effect.map(Tracker, f => ({
-        ...f,
-        writes: {
-          ...f.writes,
-          'subject.write': (payload, binding) =>
-            payload.proposal.kind === 'push' && !refused
-              ? Effect.sync(
-                  () => (
-                    (refused = true),
-                    { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
-                  )
+      Subjects,
+      Effect.map(Subjects, s =>
+        wrapRequest(WriteSubject, (payload, _, send) =>
+          payload.proposal.kind === 'push' && !refused
+            ? Effect.sync(
+                () => (
+                  (refused = true),
+                  { proposal: payload.proposal, ok: false, moved: true as const, reason: 'gone' }
                 )
-              : f.writes['subject.write']!(payload, binding),
-        },
-      }))
+              )
+            : send
+        )(s)
+      )
     ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
     const layer = Layer.mergeAll(
       tracker,
@@ -125,7 +120,7 @@ describe('a run branch that moved', () => {
     git(seed, 'push', '-q', where.origin, 'HEAD:main');
     const onto = git(seed, 'rev-parse', 'HEAD');
     let pending = false;
-    const next = services(where, [[start('a'), reply(push, pull)]], undefined, spec => {
+    const next = services(where, [[start('a'), reply(push, pull)]], spec => {
       pending = existsSync(join(spec.dir, 'pending.txt'));
     });
     const done = await next.run(
@@ -173,7 +168,7 @@ describe('a run branch that moved', () => {
       )
     );
     const tip = git(where.origin, 'rev-parse', 'agentgraph/7');
-    const next = services(where, [[start('a'), reply(push, pull)]], undefined, spec => {
+    const next = services(where, [[start('a'), reply(push, pull)]], spec => {
       expect(readFileSync(join(spec.dir, 'other.txt'), 'utf8')).toBe('upstream\n');
       expect(readFileSync(join(spec.dir, 'pending.txt'), 'utf8')).toBe('pending\n');
     });
@@ -272,7 +267,6 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'hello\n'), reply(push, pull)],
         [start('a'), reply({ kind: 'ask', question: 'Cannot publish?' })],
       ],
-      undefined,
       spec => {
         rmSync(join(spec.dir, 'link.txt'), { force: true });
         symlinkSync('README.md', join(spec.dir, 'link.txt'));
@@ -317,7 +311,6 @@ describe('a run branch that moved', () => {
         [start('a'), wrote('hello.txt', 'pending\n'), reply(push, pull)],
         [start('a'), reply(push, pull)],
       ],
-      undefined,
       spec => {
         if (++opened === 1) {
           writeFileSync(join(seed, 'other.txt'), 'human\n');

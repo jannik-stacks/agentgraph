@@ -67,6 +67,22 @@ const checks: CheckEntry[] = [
 const spend = { usd: 0.4 };
 
 describe('transcript', () => {
+  it.each([
+    [{ triage: 'Edit hello.txt' }, 'outcome pass: Edit hello.txt -> implement running'],
+    [
+      { 'review-a': 'finding A', 'review-b': 'finding B' },
+      'outcome pass: review-a: finding A review-b: finding B -> implement running',
+    ],
+  ])('shows what a pass reported: %o', (reported, shown) => {
+    const passed: Trace = {
+      at,
+      step: 'triage',
+      outcome: { kind: 'pass', reported },
+      run: { step: 'implement', status: 'running', tries: 0, rounds: {} },
+    };
+    expect(transcript(makeIssueSubject(21), [{ run, lines: [passed], checks: [], spend }])).toContain(shown);
+  });
+
   it('renders each session with its thinking, tool calls, checks and moves, numbered by trace line', () => {
     const text = transcript(makeIssueSubject(21), [{ run, lines, checks, spend }]);
     expect(text).toContain('### implementor (opencode, smart)\n\nYou fix one issue.');

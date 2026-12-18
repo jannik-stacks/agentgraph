@@ -250,6 +250,16 @@ describe('the agi command', () => {
     ]).toEqual([[], []]);
   });
 
+  it('loads the --config file over AGENTGRAPH_CONFIG', () => {
+    const starter = join(import.meta.dirname, '..', 'examples', 'starter');
+    const ran = spawnSync(process.execPath, [runTs, 'check', '--dir', starter, '--config', 'flag.config.ts'], {
+      cwd: tmp('cli-config'),
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: '', AGENTGRAPH_CONFIG: 'env.config.ts', AGENTGRAPH_DATA: tmp('cli-data') },
+    });
+    expect([ran.stderr.includes('flag.config.ts'), ran.stderr.includes('env.config.ts')]).toEqual([true, false]);
+  });
+
   it.each([
     [[], 0, 'agi <subcommand>'],
     [['--version'], 0, ''],

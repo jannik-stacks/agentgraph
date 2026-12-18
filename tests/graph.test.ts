@@ -36,6 +36,32 @@ describe('makeWorkflowGraph', () => {
     expect(implement!.checks.find(c => c.name === 'safety')!.traces).toBeUndefined();
   });
 
+  it('names the steps each step runs beside, and marks them all current while they run', () => {
+    const { workflows, checks } = fixture('kit');
+    const issue = workflows.issue!;
+    const step = (name: string, more = {}) => ({ name, does: { agent: 'reviewer' }, checks: [], tries: 1, ...more });
+    const flow = {
+      ...issue,
+      steps: [
+        issue.steps[1]!,
+        step('review-a', { reads: ['implement'], beside: ['review-b'] }),
+        step('review-b', { reads: ['implement'], beside: ['review-a'] }),
+        step('triage', { reads: ['review-a', 'review-b'] }),
+      ],
+    };
+    const run = {
+      ...begin(flow, { id: 'r', subject: makeIssueSubject(7), started: '2026-10-16T00:00:00Z' }),
+      step: 'review-b',
+    };
+    const g = makeWorkflowGraph(flow, checks, run);
+    expect(g.nodes.map(n => [n.step, n.beside, n.run?.current])).toEqual([
+      ['implement', undefined, false],
+      ['review-a', ['review-b'], true],
+      ['review-b', ['review-a'], true],
+      ['triage', undefined, false],
+    ]);
+  });
+
   it("lists what each agent step may write to GitHub from its agent's returns, and nothing on other steps", () => {
     const { workflows, checks } = fixture('kit');
     const agents = {

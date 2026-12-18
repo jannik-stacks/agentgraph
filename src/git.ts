@@ -259,3 +259,6 @@ export const readEngineVersions = Effect.gen(function* () {
   const file = yield* Effect.orDie(Config.String('AGENTGRAPH_CONFIG').pipe(Config.withDefault('')));
   return { engine: (engine ??= readEngineVersion()), ...(file && { config: getSha(readFileSync(resolve(file)), 12) }) };
 });
+
+export const branchPrefix = 'agentgraph/';
+export const isAgentBranch = (branch: string) => branch.startsWith(branchPrefix);

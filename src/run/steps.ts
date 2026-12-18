@@ -3,8 +3,7 @@ import { type Workflow, formatTemplate, transition, isRunDone, removeThreads, fo
 import { type Event, type Issue } from '../event.ts';
 import { type Graph, makeRunGraph } from '../folder.ts';
 import { Store } from '../store.ts';
-import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../reads.ts';
-import type { Tracker } from '../tracker.ts';
+import { findSubjects, readCheckoutBase, readSubject, type Subjects } from '../subjects.ts';
 import { makeOutcomeLine } from '../trace.ts';
 import { verbTable } from '../verbs.ts';
 import { getEvents } from '../context.ts';
@@ -155,7 +154,7 @@ export const runSteps = (w: Workflow, run: Run, graph: Graph): Effect.Effect<Run
     const halt = (
       e: SandboxError | SessionStop | TrackerError,
       admitted = false
-    ): Effect.Effect<void, StoreError, Store | Tracker | Subjects> => {
+    ): Effect.Effect<void, StoreError, Store | Subjects> => {
       const why = formatFailure(e);
       if (e._tag === 'SessionStop' && e.reason === 'human')
         return settle({ kind: 'stop', why }, transition(w, current, { kind: 'stop', why: 'Stopped by a person.' }));

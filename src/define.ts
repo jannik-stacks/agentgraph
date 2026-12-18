@@ -4,6 +4,7 @@ import type { Rpc } from 'effect/rpc';
 import type { Applied, Event } from './event.ts';
 import type { KeyLocation } from './keys.ts';
 import type { FieldProposal } from './proposal.ts';
+import type { Checkout } from './types.ts';
 import {
   type Binding,
   type Events,
@@ -51,12 +52,13 @@ export type RequestHost = Omit<RequestContext<unknown, unknown>, 'keys' | 'needs
   need: (request: string, payload: unknown, schema?: PluginRequest, signal?: AbortSignal) => Promise<unknown>;
 } & Partial<{
     repo: string;
-    tracker: { plugin: string; dir?: string; trust?: readonly string[] };
+    tracker: { plugin: string; dir?: string; trust?: readonly string[]; as?: string; studio?: string };
     key: unknown;
     meta: RequestContext<unknown, unknown>['meta'];
     claim: (at: KeyLocation, name: string, key: string, step?: string) => Promise<unknown>;
     write: (issue: number, proposal: typeof FieldProposal.Type) => Promise<typeof Applied.Type>;
     readInstances: () => Promise<Rpc.Success<typeof ReadInstances>>;
+    readCheckout: (lease: string) => Checkout | undefined;
   }>;
 export type RequestHook = (payload: unknown, host: RequestHost) => Promise<unknown>;
 
@@ -108,9 +110,20 @@ export const makeWatch =
     return () => pumped;
   };
 
+type Needs = Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }>;
+
+const readNeeds = (needs: Needs) => Record.map(needs, need => ('optional' in need ? need : { request: need }));
+
+export const formatNeeds = (needs: Needs) =>
+  Record.map(readNeeds(needs), ({ request, ...rest }) => ({
+    ...rest,
+    request: request._tag,
+    ...describeRequest(request),
+  }));
+
 export const definePlugin = <
   K extends Record.ReadonlyRecord<string, PluginKey>,
-  N extends Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }>,
+  N extends Needs,
   H extends readonly PluginRequest[] = [],
 >(
   plugin: {
@@ -125,8 +138,7 @@ export const definePlugin = <
   for (const [key, value] of Record.toEntries(own))
     if (key !== name && (Schema.isSchema(value) || value.at.some(at => at === 'workflow' || at === 'step')))
       throw new Error(`plugin ${name}: key ${key} can sit in settings or on only; the key ${name} can sit anywhere`);
-  const listed: Record.ReadonlyRecord<string, PluginRequest | { request: PluginRequest; optional: true }> = needs;
-  const wanted = Record.map(listed, need => ('optional' in need ? need : { request: need }));
+  const wanted = readNeeds(needs);
   const declared = new Map(handles.map(request => [request._tag, request]));
   if (declared.size < handles.length) throw new Error(`plugin ${name} lists a request twice in handles`);
   const given = Record.filter(
@@ -171,11 +183,7 @@ export const definePlugin = <
     ...(claims.length > 0 && { claims }),
     ...(Object.keys(on).length > 0 && { on }),
     ...(on.events && { watch: makeWatch(on.events) }),
-    needs: Record.map(wanted, ({ request, ...rest }) => ({
-      ...rest,
-      request: request._tag,
-      ...describeRequest(request),
-    })),
+    needs: formatNeeds(needs),
     ...(!Record.isEmptyRecord(handlers) && { handles: handlers }),
   };
 };

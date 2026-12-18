@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runInstruction } from '../src/run/instruction.ts';
 import { syncIssue } from '../src/run/sync.ts';
-import { readSubject } from '../src/reads.ts';
+import { readSubject } from '../src/subjects.ts';
 import { findRunsWaitingOnPeople, formatNextSteps } from '../src/status.ts';
 import { Store } from '../src/store.ts';
 import { begin } from '../src/workflow.ts';
@@ -180,6 +180,22 @@ describe('an answer to an issue with a parked work run', () => {
     );
     const started = (await run(Effect.flatMap(Store, store => store.list()))).filter(r => r.workflow === 'router');
     expect([answered, started]).toEqual([[['Use hello.txt.'], ...runs.slice(1).map(() => [])], []]);
+  });
+
+  it('queues the answer on the work run while another driver holds it', async () => {
+    const where = world();
+    const { run } = services(where, []);
+    await run(Effect.flatMap(Store, store => store.put(issueRun)));
+    await run(
+      Effect.gen(function* () {
+        yield* Effect.flatMap(Store, store => store.lock(issueRun.id));
+        return yield* Effect.result(
+          runInstruction(routed, makeCliCall('answer', { issue: 7, input: { text: 'Use hello.txt.' } }))
+        );
+      }).pipe(Effect.scoped)
+    );
+    const queued = readTrace(where.data, issueRun.id).flatMap(t => ('call' in t ? [t.call.input.text] : []));
+    expect(queued).toEqual(['Use hello.txt.']);
   });
 });
 

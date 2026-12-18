@@ -1,18 +1,18 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
+import type { Rpc } from 'effect/rpc';
 import { afterEach } from 'vitest';
-import { findSubjects, readSubject } from '../src/reads.ts';
-import { writeSubject, type TrackerSetup } from '../src/tracker.ts';
 import {
-  folderTracker,
-  makeFolderSetup,
-  mergePull,
-  writeClosed,
-  writeComment,
-  writeIssueFile,
-  makeFolderLayer,
-} from '../src/plugins/folder.ts';
+  findSubjects,
+  readSubject,
+  runSubjectRequest,
+  SubjectClose,
+  type Subjects,
+  writeSubject,
+} from '../src/subjects.ts';
+import { mergePull as mergeEnginePull, PullExport, PullReview, runPullRequest } from '../src/plugins/pulls.ts';
+import { writeComment, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Instance } from '../src/settings.ts';
 import { formatIssueList, formatIssueTimeline } from '../bin/status.ts';
 import { type Instruction } from '../src/run/instruction.ts';
@@ -24,15 +24,30 @@ import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
 import { seeded, readTestSetup } from './fixtures.ts';
 import { git, issuePath } from './kit.ts';
-import { type SessionEvent, SandboxError } from '../src/types.ts';
+import { type SessionEvent, SandboxError, type TrackerError } from '../src/types.ts';
 
 const sandboxGraph = join(import.meta.dirname, '..', 'examples', 'sandbox');
+
+const runOn = <A>(i: Pick<Instance, 'tracker' | 'owner'>, effect: Effect.Effect<A, TrackerError, Subjects>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(makeFolderLayer(i.tracker, i.owner))));
 
 const writePullEvent = (
   i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
   n: number,
-  event: Parameters<NonNullable<TrackerSetup['writePullEvent']>>[2]
-) => makeFolderSetup(i.tracker).writePullEvent!(i as Instance, n, event);
+  review: Pick<Rpc.Payload<typeof PullReview>, 'kind' | 'comment'>
+) => runOn(i, runPullRequest(PullReview, i.data, n, review));
+
+export const writeClosed = (dir: string, as: string, n: number) =>
+  runOn({ tracker: dir, owner: as }, runSubjectRequest(SubjectClose, n, {}));
+
+export const mergePull = (i: Pick<Instance, 'tracker' | 'owner' | 'data'>, n: number) =>
+  runOn(i, mergeEnginePull(i.data, n));
+
+export const writePullToRepo = (
+  i: Instance,
+  n: number,
+  to: Pick<Rpc.Payload<typeof PullExport>, 'as' | 'patch' | 'auto'> = {}
+) => runOn(i, runPullRequest(PullExport, i.data, n, { checkout: i.checkout, ...to }));
 
 export const writeLineComment = (
   i: Pick<Instance, 'tracker' | 'owner' | 'data'>,
@@ -52,7 +67,7 @@ export const writeReview = (
 ) => writePullEvent(i, n, { kind: verdict, comment: { body: text } });
 
 export const writeLabels = (dir: string, as: string, n: number, add: string[]) =>
-  Effect.runPromise(writeSubject(n, { kind: 'label', add, remove: [] }).pipe(Effect.provide(folderTracker(dir, as))));
+  Effect.runPromise(writeSubject(n, { kind: 'label', add, remove: [] }).pipe(Effect.provide(makeFolderLayer(dir, as))));
 
 export const dirs: string[] = [];
 afterEach(() => {
@@ -90,7 +105,7 @@ export const makeTrackerWorld = () => {
       }
       case 'label':
         await Effect.runPromise(
-          writeSubject(n, { kind: 'label', add: [args[1]!] }).pipe(Effect.provide(folderTracker(dir, as)))
+          writeSubject(n, { kind: 'label', add: [args[1]!] }).pipe(Effect.provide(makeFolderLayer(dir, as)))
         );
         return '';
       case 'comment': {

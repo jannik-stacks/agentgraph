@@ -1,6 +1,6 @@
 import { formatSpend } from './trace.ts';
 import { makeStudioRunUrl, type Event, type Issue, type IssueStatus, type Subject } from './event.ts';
-import { formatFailedTryFeedback, formatParagraphs } from './workflow.ts';
+import { formatFailedTryFeedback, formatParagraphs, formatReportedText } from './workflow.ts';
 import { isCommand, unmarkedNote } from './verbs.ts';
 import { formatReason, type CheckEntry, type Run, type NewsCursor, type Trace } from './types.ts';
 
@@ -276,7 +276,7 @@ const entry = (t: Trace): string | undefined => {
             ? o.question
             : 'text' in o
               ? o.text
-              : '';
+              : formatReportedText(o.reported);
     return `outcome ${o.kind}${why ? `: ${clip(why, 300)}` : ''} -> ${t.run.step} ${t.run.status}`;
   }
   if (!('sessionEvent' in t)) return;

@@ -6,15 +6,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { dockerSandbox } from './docker-fixtures.ts';
 import { syncIssue } from '../src/run/sync.ts';
 import { harnessSession } from '../src/harnesses.ts';
-import { Tracker, writeSubject } from '../src/tracker.ts';
 import { Sandbox } from '../src/sandbox.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { begin, transition } from '../src/workflow.ts';
 import { getEventOutcome, makeEventWithCall } from '../src/verbs.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { readSubject, readSubjectEvents } from '../src/reads.ts';
-import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote } from './fixtures.ts';
+import { readSubject, readSubjectEvents, writeSubject, Subjects, WriteSubject } from '../src/subjects.ts';
+import { builtinTriggers, fakeDocker, harnesses, makeTestGraph, reply, start, wrote, wrapRequest } from './fixtures.ts';
 import { folder, makeFolderLayer } from '../src/plugins/folder.ts';
 import { findStatus, git, issuePath, tmp, writePlugin, writeIssueAt, makeIssueSubject } from './kit.ts';
 import { startTime } from './setup/global.ts';
@@ -44,7 +43,7 @@ const registry = { registry: { triggers: builtinTriggers } };
 const writeStatusHook = (name: string, body: string) =>
   writePlugin(
     name,
-    `import { definePlugin, FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: definePlugin({ name: '${name}', needs: { find: optional(FindSubjects) } }).needs, on: { status: async (change, ctx) => { ${body} } } });\n`
+    `import { FindSubjects, makePlugin, optional } from '@jannik-stacks/agi/plugins';\nexport default makePlugin({ name: '${name}', needs: { find: optional(FindSubjects) }, on: { status: async (change, ctx) => { ${body} } } });\n`
   );
 
 describe('drive', () => {
@@ -233,7 +232,7 @@ describe('drive', () => {
   it('does not remove a replacement lock when its walk closes', async () => {
     const where = world();
     const lock = join(where.data, '.locks', 'run-7.lock');
-    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]], undefined, () => {
+    const { run } = services(where, [[start('a'), reply({ kind: 'ask', question: 'Continue?' })]], () => {
       writeFileSync(lock, 'replacement');
     });
     await run(runSteps(w, fresh(), graph));
@@ -251,23 +250,21 @@ describe('drive', () => {
     const fields: unknown[] = [];
     const registry = await readPlugins([folder(), a, b]);
     const asked = await run(
-      Effect.flatMap(Tracker, f =>
+      Effect.flatMap(Subjects, s =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
-          Effect.provideService(Tracker, {
-            ...f,
-            writes: {
-              ...f.writes,
-              'subject.write': (payload, binding) =>
-                payload.proposal.kind === 'field'
-                  ? Effect.sync(
-                      () => (
-                        fields.push([Number(binding.subject.id), payload.proposal]),
-                        { proposal: payload.proposal, ok: true }
-                      )
+          Effect.provideService(
+            Subjects,
+            wrapRequest(WriteSubject, (payload, subject, send) =>
+              payload.proposal.kind === 'field'
+                ? Effect.sync(
+                    () => (
+                      fields.push([Number(subject?.id), payload.proposal]),
+                      { proposal: payload.proposal, ok: true }
                     )
-                  : f.writes['subject.write']!(payload, binding),
-            },
-          })
+                  )
+                : send
+            )(s)
+          )
         )
       )
     );
@@ -290,23 +287,21 @@ describe('drive', () => {
     const settings = { board: { project: 'acme/3', fields: { Status: { 'needs-answer': 'Stuck' } } } };
     const registry = await readPlugins([board(), github()], settings);
     await run(
-      Effect.flatMap(Tracker, f =>
+      Effect.flatMap(Subjects, s =>
         runSteps(w, fresh(), { ...graph, registry }).pipe(
-          Effect.provideService(Tracker, {
-            ...f,
-            writes: {
-              ...f.writes,
-              'subject.write': (payload, binding) =>
-                payload.proposal.kind === 'field'
-                  ? Effect.sync(
-                      () => (
-                        fields.push([Number(binding.subject.id), payload.proposal]),
-                        { proposal: payload.proposal, ok: true }
-                      )
+          Effect.provideService(
+            Subjects,
+            wrapRequest(WriteSubject, (payload, subject, send) =>
+              payload.proposal.kind === 'field'
+                ? Effect.sync(
+                    () => (
+                      fields.push([Number(subject?.id), payload.proposal]),
+                      { proposal: payload.proposal, ok: true }
                     )
-                  : f.writes['subject.write']!(payload, binding),
-            },
-          })
+                  )
+                : send
+            )(s)
+          )
         )
       )
     );
@@ -393,10 +388,7 @@ describe('drive', () => {
       checks: {
         ...graph.checks,
         types: { ...graph.checks.types!, run: 'grep -q second input.txt' },
-        claims: {
-          ...graph.checks.claims!,
-          each: 'cp input.txt generated.txt; echo generated.txt',
-        },
+        claims: { ...graph.checks.claims!, each: 'cp input.txt generated.txt; echo generated.txt' },
       },
     };
     const flow = { ...w, steps: [w.steps.find(s => s.name === 'implement')!] };
@@ -539,9 +531,7 @@ describe('drive', () => {
       trusted: true,
       at: '2026-10-18T00:00:00.000Z',
     } as const;
-    expect(transition(w, waiting, getEventOutcome(registry, w, waiting, merged)!)).toMatchObject({
-      status: 'done',
-    });
+    expect(transition(w, waiting, getEventOutcome(registry, w, waiting, merged)!)).toMatchObject({ status: 'done' });
   });
 
   it('starts a fresh agent anew every try and keeps a same agent and judge in one session per run', async () => {
@@ -597,10 +587,7 @@ describe('drive', () => {
       [start('r'), reply({ kind: 'comment', body: 'One.' })],
       [start('r'), reply({ kind: 'comment', body: 'Two.' })],
     ]);
-    const fan = {
-      ...w,
-      steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 2' }],
-    };
+    const fan = { ...w, steps: [{ name: 'review', does: { agent: 'reviewer' }, checks: [], tries: 1, each: 'seq 2' }] };
     const same = {
       ...graph,
       agents: { ...graph.agents, reviewer: { ...graph.agents.reviewer!, session: 'same' as const } },
@@ -671,23 +658,72 @@ describe('drive', () => {
     expect(configured.limits).toMatchObject({ memory: '6g', cpus: 2 });
   });
 
-  it.each([undefined, true])('carries a framed screenshot reply only when enabled: %s', async carry => {
-    const where = world();
-    const screenshots = { name: 'screenshots', does: { agent: 'reviewer' }, checks: [], tries: 1, carry };
-    const describe = { name: 'describe', does: { agent: 'reviewer' }, checks: [], tries: 1 };
-    const flow = { ...w, steps: [screenshots, describe, w.steps.at(-1)!] };
-    const table =
-      '| Page / region | Theme / width | Before | After |\n| --- | --- | --- | --- |\n| Home | dark desktop | ![before](https://images.example/before.png) | ![after](https://images.example/after.png) |';
-    const { specs, run } = services(where, [
-      [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
-      [start('d1'), reply()],
-    ]);
-    const done = await run(runSteps(flow, begin(flow, fresh()), graph));
+  it.each([undefined, ['screenshots']])(
+    'passes a framed screenshot reply only to a step that reads it: %s',
+    async reads => {
+      const where = world();
+      const screenshots = { name: 'screenshots', does: { agent: 'reviewer' }, checks: [], tries: 1 };
+      const describe = { name: 'describe', does: { agent: 'reviewer' }, checks: [], tries: 1, ...(reads && { reads }) };
+      const flow = { ...w, steps: [screenshots, describe, w.steps.at(-1)!] };
+      const table =
+        '| Page / region | Theme / width | Before | After |\n| --- | --- | --- | --- |\n| Home | dark desktop | ![before](https://images.example/before.png) | ![after](https://images.example/after.png) |';
+      const { specs, run } = services(where, [
+        [start('s1'), { type: 'end', final: table + '\n\n```agentgraph\n[]\n```', ended: 'stop', exit: 0 }],
+        [start('d1'), reply()],
+      ]);
+      const done = await run(runSteps(flow, begin(flow, fresh()), graph));
+      expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
+      expect(specs[1]!.prompt.includes(table)).toBe(reads !== undefined);
+      expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(reads !== undefined);
+      expect(specs[1]!.prompt).not.toContain('```agentgraph');
+      expect(git(where.origin, 'ls-tree', '-r', 'refs/agentgraph/runs/run-7')).not.toContain('.screenshots');
+    }
+  );
+
+  const ended = (text: string) => [
+    start(text),
+    { type: 'end' as const, final: `${text}\n\n\`\`\`agentgraph\n[]\n\`\`\``, ended: 'stop' as const, exit: 0 },
+  ];
+
+  it('runs two reviews together, each in its own step, and hands both reports to the triage', async () => {
+    const step = (name: string, more = {}) => ({ name, does: { agent: 'reviewer' }, checks: [], tries: 1, ...more });
+    const flow = {
+      ...w,
+      steps: [
+        step('review-a', { reads: [], beside: ['review-b'] }),
+        step('review-b', { reads: [], beside: ['review-a'] }),
+        step('triage', { reads: ['review-a', 'review-b'] }),
+        w.steps.at(-1)!,
+      ],
+    };
+    const replay = async (r: Run) => {
+      const where = world();
+      const { specs, run } = services(where, [ended('finding A'), ended('finding B'), [start('t'), reply()]]);
+      const done = await run(runSteps(flow, r, graph));
+      return { where, specs, done, trace: readTrace(where.data, 'run-7') };
+    };
+    const { specs, done, trace } = await replay(begin(flow, fresh()));
     expect(done).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(specs[1]!.prompt.includes(table)).toBe(carry === true);
-    expect(specs[1]!.prompt.includes(`## What the screenshots step reported\n\n${table}`)).toBe(carry === true);
-    expect(specs[1]!.prompt).not.toContain('```agentgraph');
-    expect(git(where.origin, 'ls-tree', '-r', 'refs/agentgraph/runs/run-7')).not.toContain('.screenshots');
+    const prompts = trace.flatMap((t, i) => ('prompt' in t ? [[t.step, i] as const] : []));
+    const ends = trace.flatMap((t, i) => ('sessionEvent' in t && t.sessionEvent.type === 'end' ? [i] : []));
+    const said = Object.fromEntries(
+      trace.flatMap(t =>
+        'sessionEvent' in t && t.sessionEvent.type === 'end' ? [[t.step, t.sessionEvent.final.split('\n')[0]]] : []
+      )
+    );
+    expect(prompts.map(([name]) => name).toSorted()).toEqual(['review-a', 'review-b', 'triage']);
+    expect(Math.max(prompts[0]![1], prompts[1]![1])).toBeLessThan(Math.min(...ends));
+    expect([said['review-a'], said['review-b']].toSorted()).toEqual(['finding A', 'finding B']);
+    expect([specs[0]!.prompt, specs[1]!.prompt].join('\n')).not.toMatch(/finding [AB]/);
+    expect(specs[2]!.prompt).toContain(
+      `## What the review-a step reported\n\n${said['review-a']}\n\n## What the review-b step reported\n\n${said['review-b']}`
+    );
+    const restarted = await replay(begin(flow, fresh(), flow.steps[1]));
+    expect(restarted.trace.flatMap(t => ('prompt' in t ? [t.step] : [])).toSorted()).toEqual([
+      'review-a',
+      'review-b',
+      'triage',
+    ]);
   });
 
   it('lets a later step rewrite the title and body of the open pull request', async () => {
@@ -702,10 +738,7 @@ describe('drive', () => {
       [start('d1'), reply({ ...pull, title: 'feat: greet', body: 'Adds `hello.txt`.' })],
     ]);
     expect(await run(runSteps(describing, fresh(), graph))).toMatchObject({ step: 'merge', status: 'waiting' });
-    expect(await run(readSubject(8))).toMatchObject({
-      title: 'feat: greet',
-      body: 'Adds `hello.txt`.',
-    });
+    expect(await run(readSubject(8))).toMatchObject({ title: 'feat: greet', body: 'Adds `hello.txt`.' });
     await run(writeSubject(7, { ...pull, title: 'feat: greet', body: 'Rewritten.' }));
     expect(readFileSync(issuePath(where.tracker, 8), 'utf8')).toMatch(
       /\n<!-- agentgraph status -->\n> ※ Waiting for review at merge, [^]*<!-- end agentgraph status -->\n\nRewritten\.\n$/
@@ -832,7 +865,6 @@ describe('drive', () => {
         [start('i1'), wrote('secret.txt', 'key\n'), reply(push, pull)],
         judged,
       ],
-      undefined,
       undefined,
       to => to === 'stopped' && refusals-- > 0
     );
@@ -976,17 +1008,11 @@ describe('drive', () => {
       'The image ghcr.io/x/sandbox:1 is missing on the runner host. Run `docker pull ghcr.io/x/sandbox:1` there.';
     const missing = Layer.effect(
       Sandbox,
-      Effect.map(Sandbox, s => ({
-        ...s,
-        checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })),
-      }))
+      Effect.map(Sandbox, s => ({ ...s, checkout: () => Effect.fail(new SandboxError({ reason: 'host', detail })) }))
     ).pipe(Layer.provide(hostSandbox(where.origin)));
     const layer = Layer.mergeAll(makeFolderLayer(where.tracker), fileStore(where.data), missing, replaySession([]));
     const parked = await Effect.runPromise(runSteps(w, fresh(), graph).pipe(Effect.provide(layer)));
-    expect(parked).toMatchObject({
-      status: 'waiting',
-      waiting: { on: 'engine', error: 'SandboxError' },
-    });
+    expect(parked).toMatchObject({ status: 'waiting', waiting: { on: 'engine', error: 'SandboxError' } });
     expect(readTrace(where.data, 'run-7').filter(t => 'outcome' in t)).toHaveLength(1);
   });
 

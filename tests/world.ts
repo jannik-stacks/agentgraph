@@ -2,8 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigProvider, Effect, Layer } from 'effect';
 import { onTestFinished } from 'vitest';
-import { Tracker } from '../src/tracker.ts';
-import { folderTracker, makeFolderSubjects } from '../src/plugins/folder.ts';
+import { makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Event, IssueStatus, RunLink } from '../src/event.ts';
 import type { Proposal } from '../src/proposal.ts';
 import { Sandbox } from '../src/sandbox.ts';
@@ -13,8 +12,8 @@ import type { Graph } from '../src/folder.ts';
 import { begin } from '../src/workflow.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, result, seeded, start } from './fixtures.ts';
-import type { Subjects } from '../src/reads.ts';
+import { makeTestGraph, result, seeded, start, wrapRequest } from './fixtures.ts';
+import { SetStatus, Subjects, WriteSubject } from '../src/subjects.ts';
 import { runSteps } from '../src/run/steps.ts';
 import { appendIssueAt, issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 import {
@@ -78,7 +77,6 @@ export const judged: SessionEvent[] = [
 export const services = (
   where: ReturnType<typeof world>,
   turns: SessionEvent[][],
-  slug?: string,
   opened: (spec: SessionSpec) => unknown = () => undefined,
   refuse: (status: IssueStatus) => boolean = () => false
 ) => {
@@ -100,29 +98,26 @@ export const services = (
     }))
   ).pipe(Layer.provide(hostSandbox(where.origin, where.data)));
   const named = Layer.effect(
-    Tracker,
-    Effect.map(Tracker, f => ({
-      ...f,
-      ...(slug && { slug: Effect.succeed(slug) }),
-      writes: {
-        ...f.writes,
-        'subject.write': (payload, binding) =>
+    Subjects,
+    Effect.map(Subjects, s =>
+      [
+        wrapRequest(WriteSubject, (payload, _, send) =>
           Effect.andThen(
             Effect.andThen(
               Effect.yieldNow,
               Effect.sync(() => marks.push([payload.proposal.kind, payload.link]))
             ),
-            f.writes['subject.write']!(payload, binding)
-          ),
-        'subject.setStatus': (payload, binding) =>
-          refuse(payload.to)
-            ? Effect.fail(new TrackerError({ message: 'refused' }))
-            : f.writes['subject.setStatus']!(payload, binding),
-      },
-    }))
-  ).pipe(Layer.provide(folderTracker(where.tracker)));
-  const layer = Layer.mergeAll(named, makeFolderSubjects(where.tracker), fileStore(where.data), sandbox, recording);
-  const run = <A, E>(effect: Effect.Effect<A, E, Tracker | Subjects | Store | Session | Sandbox>) =>
+            send
+          )
+        ),
+        wrapRequest(SetStatus, (payload, _, send) =>
+          refuse(payload.to) ? Effect.fail(new TrackerError({ message: 'refused' })) : send
+        ),
+      ].reduce((service, wrap) => wrap(service), s)
+    )
+  ).pipe(Layer.provide(makeFolderLayer(where.tracker)));
+  const layer = Layer.mergeAll(named, fileStore(where.data), sandbox, recording);
+  const run = <A, E>(effect: Effect.Effect<A, E, Subjects | Store | Session | Sandbox>) =>
     Effect.runPromise(
       effect.pipe(
         Effect.provide(layer),

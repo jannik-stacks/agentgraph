@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Effect } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { findBranchPull, type Tracker, writeSubject } from '../src/tracker.ts';
 import { folder, writeIssueFile, makeFolderLayer } from '../src/plugins/folder.ts';
 import type { Issue } from '../src/event.ts';
 import { isTemplateBranch } from '../src/workflow.ts';
+import { findBranchPull } from '../src/event.ts';
 import { waitForLock } from '../src/owner.ts';
-import { findSubjects, readSubject } from '../src/reads.ts';
+import { findSubjects, readSubject, writeSubject, type Subjects } from '../src/subjects.ts';
 import { makeTestContext, tmp } from './kit.ts';
 
 const readOpenNumbers = (dir: string) =>
@@ -38,7 +38,7 @@ describe('folder tracker', () => {
   it('turns label edits in the frontmatter into events by the author, a removal into an unlabel, and adopts an old timeline quietly', async () => {
     const dir = tmp('tracker-label-sync');
     await writeIssueFile(dir, { title: 'Grow', author: 'alice', labels: ['agent:ready'] }, 'body');
-    const events = (...work: (() => Effect.Effect<unknown, unknown, Tracker>)[]) =>
+    const events = (...work: (() => Effect.Effect<unknown, unknown, Subjects>)[]) =>
       Effect.runPromise(
         Effect.andThen(
           Effect.forEach(work, f => f()),

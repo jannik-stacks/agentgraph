@@ -3,19 +3,18 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, FiberMap, Layer, Stream } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { readSubjectEvents } from '../src/reads.ts';
+import { readSubjectEvents, Subjects, WriteSubject } from '../src/subjects.ts';
 import { syncTracker, makeDrivePool } from '../src/run/pool.ts';
 import { scanInbox, scanIssuesAndRunningRuns } from '../src/run/scan.ts';
 import { appendInboxEvents, readInbox } from '../src/run/inbox.ts';
 import { pickNewest } from '../src/run/events.ts';
 import { makeSlots, slotRankRef, slotsRef, waitForSlot } from '../src/run/execute.ts';
 import { runSteps } from '../src/run/steps.ts';
-import { Tracker } from '../src/tracker.ts';
 import { Session } from '../src/session.ts';
 import { fileStore, Store } from '../src/store.ts';
 import { hostSandbox } from './doubles/sandbox.ts';
 import { replaySession } from './doubles/session.ts';
-import { makeTestGraph, reply, start, spySubjects } from './fixtures.ts';
+import { makeTestGraph, reply, start, spySubjects, wrapRequest } from './fixtures.ts';
 import { makeFolderLayer } from '../src/plugins/folder.ts';
 import { issuePath, write, writeIssueAt, makeIssueSubject } from './kit.ts';
 import type { Graph } from '../src/folder.ts';
@@ -57,31 +56,30 @@ const setup = (sessions: number, holdSweep = false) => {
   let listings = 0;
   const cursors: string[] = [];
   const { promise: holding, resolve: hold } = Promise.withResolvers<void>();
-  const tracker = Layer.mergeAll(
-    Layer.effect(
-      Tracker,
-      Effect.map(Tracker, t => ({
-        ...t,
-        writes: {
-          ...t.writes,
-          'subject.write': (payload, binding) =>
-            Effect.gen(function* () {
-              if (Number(binding.subject.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
-                hold();
-                yield* Effect.promise(() => sweepHeld);
-              }
-              return yield* t.writes['subject.write']!(payload, binding);
-            }),
-        },
-      }))
+  const tracker = Layer.effect(
+    Subjects,
+    Effect.map(Subjects, s =>
+      wrapRequest(WriteSubject, (payload, subject, send) =>
+        Effect.gen(function* () {
+          if (Number(subject?.id) === 7 && holdSweep && payload.proposal.kind === 'react') {
+            hold();
+            yield* Effect.promise(() => sweepHeld);
+          }
+          return yield* send;
+        })
+      )(s)
+    )
+  ).pipe(
+    Layer.provideMerge(
+      spySubjects((tag, subject, payload) => {
+        if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
+          cursors.push(String(payload.cursor));
+        if (tag === 'subjects.find') listings++;
+        if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
+      })
     ),
-    spySubjects((tag, subject, payload) => {
-      if (tag === 'subjects.events' && typeof payload === 'object' && payload && 'cursor' in payload)
-        cursors.push(String(payload.cursor));
-      if (tag === 'subjects.find') listings++;
-      if (tag === 'subject.read' && subject) looked.push(Number(subject.id));
-    })
-  ).pipe(Layer.provideMerge(makeFolderLayer(where.tracker)));
+    Layer.provideMerge(makeFolderLayer(where.tracker))
+  );
   let reads = 0;
   const store = Layer.effect(
     Store,
@@ -99,7 +97,7 @@ const setup = (sessions: number, holdSweep = false) => {
   const slots = { sessions: makeSlots(), parallel: makeSlots() };
   const pass = (g: Graph = graph) =>
     Effect.runPromise(
-      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, 0, undefined, fork, drives.gates)).pipe(
+      syncTracker(drives, fork => scanIssuesAndRunningRuns(g, undefined, fork, drives.gates)).pipe(
         Effect.provide(layer),
         Effect.provideService(slotsRef, slots)
       )
@@ -439,11 +437,8 @@ describe('loop drives', () => {
 
   it('hears a stop posted during a foreground scan before applying the session reply', async () => {
     const where = world();
-    const engine = services(
-      where,
-      [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]],
-      undefined,
-      () => where.human('/agent:stop', '2026-10-16T00:02:00.000Z')
+    const engine = services(where, [[start('foreground'), reply({ kind: 'ask', question: 'Late question' })]], () =>
+      where.human('/agent:stop', '2026-10-16T00:02:00.000Z')
     );
     const [run] = await engine.run(scanIssuesAndRunningRuns({ ...small, workflows: { issue: flow } }));
     expect(run?.status).toBe('stopped');

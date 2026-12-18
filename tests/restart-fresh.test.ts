@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
 import { Store } from '../src/store.ts';
-import { findSubjects } from '../src/reads.ts';
+import { findSubjects } from '../src/subjects.ts';
 import { begin } from '../src/workflow.ts';
 import { reply, start, wrote } from './fixtures.ts';
 import { git, issuePath, makeIssueSubject } from './kit.ts';
