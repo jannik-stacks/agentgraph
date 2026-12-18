@@ -134,8 +134,7 @@ export function pickVerbTarget(
   const picked = picks.find(w => w.name === call.workflow);
   if (call.workflow !== undefined && !picked)
     return { why: `${call.workflow} is not a comment workflow. Use one of ${picks.map(w => w.name).join(', ')}.` };
-  const gesture = m.source ? undefined : findSyntax(graph, m)?.syntax.gesture;
-  const offered = Object.keys(verbTable).filter(v => v !== 'wait' && !gesture?.(v));
+  const offered = Object.keys(verbTable).filter(v => v !== 'wait');
   if (!isVerb(call.verb) || !offered.includes(call.verb))
     return { why: `${call.verb} is not a verb. Use ${offered.join(', ')} or a workflow name.` };
   const verb = call.verb;
@@ -191,7 +190,8 @@ export function pickEventMove(graph: Triggers, w: Workflow, run: Run, m: Event, 
   const usable = (move?: Move) => ((move === 'pass' || move === 'back') && !human ? undefined : move);
   const triggers = Object.entries(graph.registry.triggers);
   const listed = triggers.map(([key, t]) => (!m.bot && Object.hasOwn(w.on, key) ? t.move?.(m, w.on[key]) : undefined));
-  const remark = human && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
+  const answerable = human || (run.status === 'waiting' && !run.waiting);
+  const remark = answerable && m.kind === 'comment' && isRemark(m) ? ('answer' as const) : undefined;
   return [hooked, ...listed, ...triggers.map(([, t]) => t.move?.(m)), remark].map(usable).find(Boolean);
 }
 

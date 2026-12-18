@@ -26,7 +26,7 @@ import {
   TrackerError,
 } from '../src/types.ts';
 
-export const replyHint = 'Reply `/agent` and your answer, or close the issue to end the run.';
+export const replyHint = 'To answer, reply `/agent` and your answer. To end the run, reply `/agent:stop`.';
 export const graph = makeTestGraph('kit', {
   types: { run: '! grep -q TODO hello.txt' },
   safety: { run: '! test -e secret.txt' },

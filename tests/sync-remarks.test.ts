@@ -1556,4 +1556,38 @@ describe('a plain comment on the pull request of a run', () => {
     await run(syncIssue(bare, { issue: 7, marked: true }));
     expect([specs.map(s => s.prompt.includes(asked)), readBodies(where, 7)]).toEqual([[true], [answer.body]]);
   });
+
+  it('keeps an ended run marked as having pending comments while its aside runs', async () => {
+    const { where } = await ended();
+    say(where, inline(asked, '2026-10-16T00:05:00.000Z'));
+    const marks: unknown[] = [];
+    const later = services(where, [[start('g'), reply(answer)]], () =>
+      marks.push(JSON.parse(readFileSync(join(where.data, 'run-7', 'run.json'), 'utf8')).pendingComments)
+    );
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(marks).toEqual([true]);
+  });
+
+  it('keeps a comment said while a step ran for later when the step then asks a question', async () => {
+    const { where, run } = setup([start('f'), reply({ kind: 'ask', question: 'Which file?' })]);
+    pullRequest(where);
+    const begun = begin(flow, { id: 'run-7', subject: makeIssueSubject(7), started: '2026-10-16T00:00:01.000Z' });
+    const asking = await run(
+      Effect.updateService(runSteps(flow, begun, merging), Session, s => ({
+        open: (spec: Parameters<typeof s.open>[0]) => (
+          say(where, comment(7, 'morgan', true, asked, '2026-10-16T00:00:05.000Z')),
+          s.open(spec)
+        ),
+      }))
+    );
+    expect(asking).toMatchObject({ status: 'waiting', reason: 'Which file?' });
+    const later = services(where, [[start('g'), reply(answer)]]);
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    expect([later.specs.length, readPendingKeys(where)]).toEqual([0, ['7:2026-10-16T00:00:05.000Z']]);
+    vi.setSystemTime(Date.parse('2026-10-16T00:11:00.000Z'));
+    say(where, comment(7, 'morgan', true, 'hello.txt', '2026-10-16T00:10:30.000Z'));
+    await later.run(syncIssue(merging, { issue: 7, marked: true }));
+    expect(later.specs.map(s => s.prompt.includes('hello.txt'))).toEqual([true]);
+    expect(readPendingKeys(where)).toEqual(['7:2026-10-16T00:00:05.000Z']);
+  });
 });

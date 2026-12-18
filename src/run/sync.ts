@@ -188,6 +188,7 @@ const readSync = (
       );
     if (only !== undefined && young(only)) defer?.(only);
     const touched: Run[] = [];
+    const delivered = new Set<string>();
     const isOwnedBy = (run: Run, m: Event) => {
       const on = origin.get(m) ?? m.issue;
       if (isRunOn(run, on) && !isRemark(m)) return true;
@@ -237,7 +238,12 @@ const readSync = (
         const call = calls.find(c => c.id === m.id);
         return call ? queueVerbCall(run, call, supplied.meta) : Effect.void;
       },
-      deliver: (run: Run, ms: readonly Event[]) => runHooks(graph, run, 'delivery', { events: ms.map(unmove) }),
+      deliver: (run: Run, ms: readonly Event[]) =>
+        Effect.suspend(() => {
+          const given = ms.map(unmove).filter(m => !delivered.has(formatEventKey(m.issue, m)));
+          for (const m of given) delivered.add(formatEventKey(m.issue, m));
+          return given.length ? runHooks(graph, run, 'delivery', { events: given }) : Effect.succeed(run);
+        }),
       current: (r: Run) => touched.find(t => t.id === r.id) ?? r,
       record: (run: Run, outcome: Outcome, next: Run) =>
         Effect.gen(function* () {
@@ -342,7 +348,9 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
           yield* writeReceivedEvents(run, events.filter(m => isRunOn(run, m.issue)).map(unmove), undefined, trace);
           if (!w || young(n)) return;
           const step = w.steps.find(s => s.name === run.step);
-          const waits = run.status === 'waiting' && (isParked(run) || (step !== undefined && isHumanWaitStep(step)));
+          const human = step !== undefined && isHumanWaitStep(step);
+          const waits = run.status === 'waiting' && (isParked(run) || !run.waiting || human);
+          const question = trace.findLast(t => 'outcome' in t && t.outcome.kind === 'ask')?.at;
           const pending = readPending(run, trace);
           const comments = waits ? yield* readBatch(s, run, pending) : [];
           const fresh = [
@@ -355,7 +363,11 @@ const deliverEventsToWaitingRuns = (s: SyncState) =>
                 !used.has(m)
             ),
             ...comments.map(m => (m.issue === n ? m : s.moveTo(m, n))),
-          ].filter(m => !isParked(run) || m.at > (findLastMove(trace) ?? at));
+          ].filter(m =>
+            isParked(run)
+              ? m.at > (findLastMove(trace) ?? at)
+              : human || !isRemark(m) || (m.comment?.at ?? m.at) > (question ?? at)
+          );
           const moves = yield* readHookMoves(graph, w, run, fresh, trace);
           const taken = (m: Event, lined: Event[] = []) => {
             const o = pickEventOutcome(graph, w, run, { runs: s.runs, ...moves }, m, lined);
@@ -427,15 +439,17 @@ const answerEndedRuns = (s: SyncState) =>
           const flag = (left: boolean) =>
             Effect.gen(function* () {
               const { pendingComments, ...rest } = (yield* store.get(run.id)) ?? run;
-              if (left !== !!pendingComments) yield* store.put({ ...rest, ...(left && { pendingComments: true }) });
+              const next: Run = { ...rest, ...(left && { pendingComments: true }) };
+              if (left !== !!pendingComments) yield* store.put(next);
+              return next;
             });
-          yield* flag(pending.length > 0);
+          const marked = yield* flag(pending.length > 0);
           if (pending.length && (s.young(n) || pulls.some(t => s.young(t.number)))) return s.defer?.(n);
           const comments = yield* readBatch(s, run, pending);
           const on = comments.findLast(m => m.issue !== n)?.issue;
           const near = pulls.filter(t => t.number === (on ?? t.number));
           const pr = findBranchPull(near, branch);
-          yield* runAsideOn(s, w, run, pending, comments, pr, (r, given) =>
+          yield* runAsideOn(s, w, marked, pending, comments, pr, (r, given) =>
             Effect.succeed({ ...r, replyTo: s.findReplyThreads(given) })
           );
           yield* flag(readPending(run, yield* Stream.runCollect(store.read(run.id))).length > 0);
@@ -645,8 +659,10 @@ const startFeedbackRuns = (s: SyncState) =>
               `## How the runs ended\n\n${ended.map(r => `${r.id}: ${formatSettled(r)}`).join('\n\n')}`,
           ]),
         };
-        if (yield* startRun(begun, r => Effect.as(writeReceivedEvents(r, fresh.map(s.unmove), r.started), r)))
-          touched.push(begun);
+        const run = yield* startRun(begun, r =>
+          Effect.andThen(writeReceivedEvents(r, fresh.map(s.unmove), r.started), s.deliver(r, fresh))
+        );
+        if (run) touched.push(run);
       }
     }
   });

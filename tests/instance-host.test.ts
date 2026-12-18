@@ -6,7 +6,7 @@ import { Effect, Stream } from 'effect';
 import { afterEach, expect, it } from 'vitest';
 import { runActions } from '../src/actions.ts';
 import { makeActionWebHandler, makeInstanceHost, runLocalActions } from '../src/engine.ts';
-import { comments } from '../src/plugins/comments.ts';
+import { comments } from '../examples/plugins/comments.ts';
 import { writeIssueFile, makeFolderLayer } from '../examples/plugins/trackers/folder.ts';
 
 import { runInstruction } from '../src/run/instruction.ts';

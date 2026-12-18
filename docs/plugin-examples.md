@@ -45,3 +45,15 @@ export default { ...config, plugins: [...config.plugins, dryRun] };
 ## Open list
 
 [open-list](../examples/plugins/open-list.ts) adds the CLI verb `open-list`, which prints the open issues of the instance's tracker as `#<n> <title>` lines. The plugin has only a name and a `cli` map, and the verb reads issues with `findSubjects` through the layer `host.layer()` returns, so it works with any tracker. List it in the host config, since the CLI reads its verbs from that list. <!-- code: examples/plugins/open-list.ts tests/example-open-list.test.ts -->
+
+## Comments
+
+[comments](../examples/plugins/comments.ts) reads `/agent` and `@agent` commands in trusted comments, outside quoted lines and fenced code. It has only a `syntax`: `match` turns a comment into a call and `format` writes a call back as a comment for the engine's hints. The [folder tracker config](../examples/plugins/trackers/agentgraph.config.ts) lists it in the host config.
+
+| Comment                                                         | Call                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------- |
+| `/agent <text>`                                                 | `answer` with the text, or start the first comment workflow. |
+| `/agent:<verb>[:<step>] [text]`                                 | The verb, such as `stop`, `cancel`, `restart` or `resume`. |
+| `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | The answer or verb for a comment workflow.            |
+
+<!-- code: examples/plugins/comments.ts#comments examples/plugins/trackers/agentgraph.config.ts tests/example-comments.test.ts -->

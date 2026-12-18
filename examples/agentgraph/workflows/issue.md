@@ -46,6 +46,6 @@ steps:
   review: { wait: human, back: implement }
 ---
 
-A maintainer says `/agent` on an issue about the engine, the studio or the dashboard. The
-triager replies with a brief. The implementor works on `agentgraph/<issue>` until every check passes. A
-human reviews and merges.
+A maintainer adds the `agent:ready` label to an issue about the engine, the studio or the dashboard.
+The triager replies with a brief. The implementor works on `agentgraph/<issue>` until every check
+passes. A human reviews and merges.
