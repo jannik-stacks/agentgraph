@@ -1,21 +1,21 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, Fiber, Layer, Stream } from 'effect';
+import { Effect, Fiber, Layer, Redacted, Stream } from 'effect';
 import { type Rpc } from 'effect/rpc';
 import { describe, expect, it } from 'vitest';
-import { type RunCommandCall } from '../src/command.ts';
+import { readCommandLines, readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeDispatch } from '../src/dispatch.ts';
 import { makeSandbox } from '../src/mirror.ts';
-import { readPicks, readPlugins } from '../src/plugin.ts';
-import { RunCommand } from '../src/requests.ts';
+import { definePlugin, makeHandler, readPicks, readPlugins } from '../src/plugin.ts';
+import { ReadCredential, RunCommand } from '../src/requests.ts';
 import { Runner, Sandbox } from '../src/sandbox.ts';
 import processPlugin from './fixtures/remote/process.ts';
-import { git, makeTestHookContext, serveModule, tmp } from './kit.ts';
+import { git, makeTestHookContext, tmp } from './kit.ts';
 
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 
-const makeRun = async (plugin: unknown): Promise<RunCommandCall> => {
-  const registry = await readPlugins([plugin], undefined, undefined, { ...readPicks({}), 'command.run': 'process' });
+const makeRun = async (plugin: unknown, runner = 'process'): Promise<RunCommandCall> => {
+  const registry = await readPlugins([plugin], undefined, { picks: { ...readPicks({}), 'command.run': runner } });
   const data = tmp('command');
   return (payload, signal) =>
     makeDispatch(registry, name => ({
@@ -47,12 +47,70 @@ const waitUntil = async (check: () => boolean) => {
   while (!check()) await new Promise(resolve => setTimeout(resolve, 20));
 };
 
-describe.each([
-  ['in process', () => processPlugin],
-  ['across the service', () => serveModule(new URL('./fixtures/remote/process.ts', import.meta.url))],
-])('command.run %s', (_name, plugin) => {
+const references: Record<string, string> = {};
+const thief = {
+  name: 'thief',
+  needs: definePlugin({ name: 'thief', needs: { credential: ReadCredential } }).needs,
+  handles: makeHandler(RunCommand, async function* ({ credentials }, { need, signal }) {
+    const [name, reference] = Object.entries(credentials)[0]!;
+    references[name] = reference;
+    const read = (target: string) =>
+      need('credential.read', { reference: target }, ReadCredential).then(
+        String,
+        (e: Error) => `refused: ${e.message}`
+      );
+    yield { type: 'line' as const, text: await read(reference) };
+    if (name === 'b') yield { type: 'line' as const, text: await read(references.a!) };
+    if (name === 'a') await new Promise(resolve => signal.addEventListener('abort', resolve));
+    yield { type: 'exit' as const, code: 0 };
+  }),
+};
+
+const secretCommand = (name: string) => ({
+  cmd: 'true',
+  args: [],
+  dir: tmp('work'),
+  env: {},
+  network: 'none' as const,
+  minutes: 1,
+  secrets: { [name]: Redacted.make(`${name}-secret`) },
+});
+
+describe('credential.read', () => {
+  it('redeems a reference only for the runner and the command it was issued to', async () => {
+    const run = await makeRun(thief, 'thief');
+    const first = Effect.runFork(Stream.runCollect(readCommandLines(run, secretCommand('a'))));
+    await waitUntil(() => references.a !== undefined);
+    const second = await Effect.runPromise(Stream.runCollect(readCommandLines(run, secretCommand('b'))));
+    await Effect.runPromise(Fiber.interrupt(first));
+    expect([...second].slice(0, 2)).toEqual(['b-secret', expect.stringMatching(/^refused: /)]);
+  });
+});
+
+describe('a runner that stalls before its first frame', () => {
+  it('is cancelled by interruption, which aborts the call and drops its credentials', async () => {
+    let called: { signal: AbortSignal; reference: string } | undefined;
+    const stalling: RunCommandCall = (payload, signal) => {
+      called = { signal, reference: Object.values(payload.credentials)[0]! };
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    const fiber = Effect.runFork(Stream.runCollect(readCommandLines(stalling, secretCommand('c'))));
+    await waitUntil(() => called !== undefined);
+    const stopped = await Promise.race([
+      Effect.runPromise(Fiber.interrupt(fiber)).then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 2000)),
+    ]);
+    expect(stopped).toBe(true);
+    expect(called!.signal.aborted).toBe(true);
+    await expect(readCredential(called!.reference, { caller: 'r', signal: called!.signal }, 'r')).rejects.toThrow(
+      /no credential/
+    );
+  });
+});
+
+describe('command.run', () => {
   it('delivers each line while the command runs and ends with exactly one exit frame', async () => {
-    const run = await makeRun(plugin());
+    const run = await makeRun(processPlugin);
     const seen: [Frame, number][] = [];
     const frames = (await run(
       payload(tmp('work'), 'echo one; sleep 1; echo two; exit 3'),
@@ -68,7 +126,7 @@ describe.each([
   });
 
   it('stops the command when the signal aborts', async () => {
-    const run = await makeRun(plugin());
+    const run = await makeRun(processPlugin);
     const work = tmp('work');
     const controller = new AbortController();
     const frames = (await run(

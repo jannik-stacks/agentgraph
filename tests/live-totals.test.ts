@@ -15,7 +15,8 @@ import { readPlugins } from '../src/plugin.ts';
 import { readInbox } from '../src/run/inbox.ts';
 import { scanInbox } from '../src/run/scan.ts';
 import { makeWatchHost } from '../src/run/watch.ts';
-import { issuePath, serveModule, writeIssueAt, makeIssueSubject } from './kit.ts';
+import overrun from './fixtures/remote/overrun.ts';
+import { issuePath, writeIssueAt, makeIssueSubject } from './kit.ts';
 
 const usage = (usd: number): SessionEvent => ({ type: 'usage', input: 1, output: 1, usd });
 const tool = (id: string): SessionEvent => ({ type: 'tool', id, name: 'bash', input: {}, ok: true, output: '' });
@@ -170,9 +171,9 @@ describe('a session over its live limit', { timeout: 60_000 }, () => {
     expect(calls.slice(0, 3)).toEqual([0, 0, 0.6]);
   });
 
-  it('starts a workflow when a served plugin answers the crossing with a trigger event', async () => {
+  it('starts a workflow when a plugin answers the crossing with a trigger event', async () => {
     const where = world();
-    const registry = await readPlugins([serveModule(new URL('./fixtures/remote/overrun.ts', import.meta.url))]);
+    const registry = await readPlugins([overrun]);
     const followup = { ...w, name: 'followup', on: { overrun: { issue: 8 } } };
     writeIssueAt(
       issuePath(where.tracker, 8),

@@ -1,4 +1,5 @@
 import { parseJson, readDirEntriesOrEmpty, readDirOrEmpty, readJsonlRows } from '../../read.ts';
+import { dockerRunArgs } from '../../types.ts';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { makeHostEnv } from '../../git.ts';
@@ -25,7 +26,6 @@ import {
   parseSetupVolumeKey,
   DockerLabels,
   parseDockerLabels,
-  dockerRunArgs,
   getEnvUseDir,
 } from './env.ts';
 import { isLockedByOtherProcess, readStateDir } from '../../owner.ts';

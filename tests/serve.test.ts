@@ -1,0 +1,389 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Effect, Schema } from 'effect';
+import { Rpc } from 'effect/rpc';
+import { afterAll, describe, expect, it } from 'vitest';
+import { getSha } from '../src/hash.ts';
+import { type GraphKeys, readKey, splitKeys } from '../src/keys.ts';
+import { definePlugin, readPlugins, Refused } from '../src/plugin.ts';
+import { schedule } from '../src/plugins/index.ts';
+import { makeReadHandlers } from '../src/plugins/subjects.ts';
+import { Exit, Pid } from './fixtures/remote/crash.ts';
+import { Look } from './fixtures/remote/finder.ts';
+import { First } from './fixtures/remote/relay.ts';
+import { makeDockerArgs, makeProcessArgs } from '../src/serve.ts';
+import echo from './fixtures/remote/echo.ts';
+import { Bind, Count, Wait } from './fixtures/remote/wire.ts';
+import { tmp, write } from './kit.ts';
+
+const dir = new URL('./fixtures/remote/', import.meta.url).pathname;
+const saved = process.env.AGENTGRAPH_DATA;
+const data = tmp('serve');
+process.env.AGENTGRAPH_DATA = data;
+afterAll(() => {
+  process.env.AGENTGRAPH_DATA = saved;
+});
+
+const connect = (list: unknown[] = [echo], settings: Record<string, unknown> = { echo: { key: 'k' } }) =>
+  readPlugins(
+    list,
+    { ...settings, './wire.ts': { greeting: 'hi', container: true } },
+    { dir, launch: makeProcessArgs }
+  );
+
+const makeTracker = (name: string, number: number) => ({
+  name,
+  handles: makeReadHandlers({
+    read: () => Effect.die('unused'),
+    find: () => Effect.succeed([{ number, title: '', body: '', state: 'open', labels: [], author: name, url: '' }]),
+    events: () => Effect.succeed([]),
+    base: () => Effect.succeed('main'),
+  }),
+});
+const readMarker = async (path: string, text = 'true') => {
+  for (let i = 0; i < 100 && !(existsSync(path) && readFileSync(path, 'utf8') === text); i++) await sleep(50);
+  return readFileSync(path, 'utf8');
+};
+
+describe('a plugin listed with container', () => {
+  it('streams items while the served handler runs and stops it on abort', async () => {
+    const registry = await connect();
+    const controller = new AbortController();
+    const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
+    const items = (await host.need('wire.count', { from: 3 }, Count)) as AsyncIterable<number>;
+    const iterator = items[Symbol.asyncIterator]();
+    expect(await iterator.next()).toEqual({ done: false, value: 3 });
+    controller.abort();
+    await iterator.return?.();
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+  });
+
+  it('interrupts a served handler that answers once when the call aborts', async () => {
+    const registry = await connect();
+    const controller = new AbortController();
+    const host = registry.openRequests('engine', { data, env: {} }, controller.signal);
+    const waited = host.need('wire.wait', { marker: 'waited' }, Wait).catch((e: unknown) => e);
+    await readMarker(join(data, 'plugins', 'wire', 'waited'), 'started');
+    controller.abort();
+    await waited;
+    expect(await readMarker(join(data, 'plugins', 'wire', 'waited'))).toBe('true');
+  });
+
+  it('carries a declared error back as its class', async () => {
+    const registry = await connect();
+    const host = registry.openRequests('engine', { data, env: {} });
+    const failed = await host.need('wire.bind', { caller: 'engine', refuse: true }, Bind).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(Refused);
+    expect((failed as Refused).reason).toBe('wire refuses engine');
+  });
+
+  it('binds caller and operation on the engine side, also for the needs it calls back', async () => {
+    const registry = await connect();
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('wire.bind', { caller: 'forged' }, Bind)).toEqual({
+      caller: 'engine',
+      operation: getSha(JSON.stringify(['engine', 'wire.bind', { caller: 'forged' }])),
+      said: 'wire',
+    });
+  });
+
+  it('answers needs only through the engine, which checks them again', async () => {
+    const registry = await connect([], {});
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'nobody' });
+    const forged = { ...registry.openRequests('wire', { data, env: {} }), handled: ['echo.say'] };
+    await expect(registry.handlers.get('wire.bind')!.handle({ caller: 'engine' }, forged)).rejects.toThrow(
+      /echo.say, which no listed plugin handles/
+    );
+  });
+
+  it('routes the reads a served plugin needs to the subject plugin, else to the tracker plugin', async () => {
+    const registry = await readPlugins(
+      [makeTracker('alpha', 1), makeTracker('beta', 2)],
+      { './finder.ts': { container: true }, './boxed.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const look = (plugin: string, subject?: { plugin: string; id: string }) =>
+      registry
+        .openRequests('engine', { data, env: {}, repo: 'o/r', tracker: { plugin } }, undefined, subject)
+        .need('finder.look', { query: 'q' }, Look);
+    expect(await look('beta')).toEqual(['2 by beta']);
+    expect(await look('beta', { plugin: 'alpha', id: '1' })).toEqual(['1 by alpha']);
+    expect(await look('boxed')).toEqual(['3 by boxed for o/r']);
+  });
+
+  it('compares the digests it reads at connect with the listed handlers', async () => {
+    const other = definePlugin({
+      name: 'echo',
+      handles: [Rpc.make('echo.say', { payload: { text: Schema.Number } })],
+      hooks: { 'echo.say': async () => undefined },
+    });
+    await expect(connect([other], {})).rejects.toThrow(/wire needs echo.say with another schema/);
+  });
+
+  it('pumps a served events stream into deliveries and stops it', async () => {
+    const registry = await readPlugins([], { './ticker.ts': { container: true } }, { dir, launch: makeProcessArgs });
+    const delivered = Promise.withResolvers<unknown>();
+    const stop = await registry.watches.ticker!({
+      data,
+      env: {},
+      readInstances: async () => [],
+      deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
+    });
+    expect(await delivered.promise).toMatchObject({ instance: 'a', events: [{ id: 'tick', issue: 7 }] });
+    await stop();
+    expect(await readMarker(join(data, 'plugins', 'ticker', 'stopped'))).toBe('true');
+  });
+
+  it('lets a served watch read instances only when it lists instances.read, through the engine', async () => {
+    const registry = await readPlugins(
+      [],
+      { './lister.ts': { container: true }, './sneak.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const watchOnce = async (name: string) => {
+      const delivered = Promise.withResolvers<{ instance: string }>();
+      const stop = await registry.watches[name]!({
+        data,
+        env: {},
+        readInstances: async () => [{ name: 'main', on: {} }] as never,
+        deliver: async delivery => (delivered.resolve(delivery), { added: 1, dropped: 0 }),
+      });
+      const { instance } = await delivered.promise;
+      await stop();
+      return instance;
+    };
+    expect(await watchOnce('lister')).toBe('main');
+    expect(await watchOnce('sneak')).toMatch(/^refused: .*instances\.read/);
+  });
+
+  it('gives a served plugin a streaming need it can read and cancel across the wire', async () => {
+    rmSync(join(data, 'plugins', 'wire', 'stopped'), { force: true });
+    const registry = await readPlugins(
+      [],
+      { './wire.ts': { greeting: 'hi', container: true }, './relay.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+  });
+
+  it('aborts an in-process need when a served plugin ends its stream', async () => {
+    mkdirSync(join(data, 'plugins', 'wire'), { recursive: true });
+    rmSync(join(data, 'plugins', 'wire', 'stopped'), { force: true });
+    const registry = await readPlugins(
+      [],
+      { './wire.ts': { greeting: 'hi' }, './relay.ts': { container: true } },
+      { dir, launch: makeProcessArgs }
+    );
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('relay.first', { from: 5 }, First)).toEqual([5]);
+    expect(await readMarker(join(data, 'plugins', 'wire', 'stopped'))).toBe('true');
+  });
+
+  it('runs a shipped plugin by its bare name', async () => {
+    const registry = await readPlugins([schedule()], { schedule: { container: true } }, { launch: makeProcessArgs });
+    expect(Object.keys(registry.watches)).toEqual(['schedule']);
+  });
+
+  it('refuses a key that is no listed name, ./path or npm: package', async () => {
+    await expect(readPlugins([], { '../wire.ts': {} })).rejects.toThrow(
+      'plugins.../wire.ts: name a listed plugin, a ./path or an npm: package'
+    );
+  });
+
+  it('imports a ./path plugin in process without container', async () => {
+    const registry = await readPlugins([echo], { echo: { key: 'k' }, './wire.ts': { greeting: 'hi' } }, { dir });
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
+  });
+
+  it('reads the settings key of a plugin keyed by its path under its name', () => {
+    const keys: GraphKeys = [];
+    splitKeys(
+      keys,
+      { at: 'settings', name: '', path: 'settings.yaml' },
+      { plugins: { './plugins/limits.ts': { container: true, minutes: 5 } } },
+      { settings: [], workflow: [], step: [], agent: [], check: [] }
+    );
+    expect(readKey(keys, 'limits', {})).toEqual({ minutes: 5 });
+  });
+
+  it('refuses a path plugin that serves a name other than its file name', async () => {
+    const own = tmp('misnamed');
+    write(own, {
+      'misnamed.ts':
+        "import { definePlugin } from '@jannik-stacks/agi/plugins';\nexport default definePlugin({ name: 'other' });\n",
+    });
+    await expect(readPlugins([], { './misnamed.ts': {} }, { dir: own })).rejects.toThrow(
+      'plugins../misnamed.ts: serves a plugin named other'
+    );
+  });
+
+  it('refuses a plugin that needs command.run, served or in process, but not a runner that handles it', async () => {
+    const refused = await Promise.all(
+      [{ './runs.ts': { container: true } }, { './runs.ts': {} }].map(settings =>
+        readPlugins([], settings, { dir, launch: makeProcessArgs }).catch((e: Error) => e.message)
+      )
+    );
+    expect(refused).toEqual(Array(2).fill('plugin runs needs command.run; only the engine runs commands'));
+    await expect(
+      readPlugins([], { './process.ts': { container: true } }, { dir, launch: makeProcessArgs })
+    ).resolves.toMatchObject({
+      offered: { 'command.run': ['process'] },
+    });
+  });
+
+  it('keeps container out of the plugin key blocks', () => {
+    const keys: GraphKeys = [];
+    splitKeys(
+      keys,
+      { at: 'settings', name: '', path: 'settings.yaml' },
+      { plugins: { limits: { container: true, minutes: 5 } } },
+      {
+        settings: [],
+        workflow: [],
+        step: [],
+        agent: [],
+        check: [],
+      }
+    );
+    expect(keys[0]!.blocks).toEqual({ plugins: { limits: { minutes: 5 } } });
+  });
+
+  it('answers a GET on the engine socket with 405 and keeps serving', async () => {
+    const seen = join(tmp('secret'), 'seen');
+    const launchCapturing = ({ serve, module }: { serve: string; module: string }) => [
+      'sh',
+      '-c',
+      `printf '%s %s' "$AGENTGRAPH_PLUGIN_SECRET" "$AGENTGRAPH_PLUGIN_SOCKETS" > ${seen}; exec "$0" "$@"`,
+      process.execPath,
+      serve,
+      module,
+    ];
+    const registry = await readPlugins(
+      [echo],
+      { echo: { key: 'k' }, './wire.ts': { greeting: 'hi', container: true } },
+      {
+        dir,
+        launch: launchCapturing,
+      }
+    );
+    const [secret, sockets] = readFileSync(seen, 'utf8').split(' ');
+    const status = await new Promise<number | undefined>((resolve, reject) =>
+      request(
+        { socketPath: join(sockets!, 'engine.sock'), method: 'GET', headers: { authorization: `Bearer ${secret}` } },
+        response => resolve(response.resume().statusCode)
+      )
+        .on('error', reject)
+        .end()
+    );
+    expect(status).toBe(405);
+    const host = registry.openRequests('engine', { data, env: {} });
+    expect(await host.need('wire.bind', { caller: 'engine' }, Bind)).toMatchObject({ said: 'wire' });
+  });
+
+  it('lets the engine exit while a served plugin is loaded', () => {
+    const script = `import { readPlugins } from '${new URL('../src/plugin.ts', import.meta.url).pathname}';
+import { makeProcessArgs } from '${new URL('../src/serve.ts', import.meta.url).pathname}';
+await readPlugins([], { './wire.ts': { greeting: 'hi', container: true } }, { dir: '${dir}', launch: makeProcessArgs });`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, AGENTGRAPH_DATA: data },
+      timeout: 10_000,
+    });
+    expect(run.status).toBe(0);
+  });
+
+  it('starts a crashed plugin again and removes its sockets', async () => {
+    const sockets = join(data, 'sockets');
+    mkdirSync(sockets, { recursive: true });
+    const before = new Set(readdirSync(sockets));
+    const open = async () =>
+      (await readPlugins([], { './crash.ts': { container: true } }, { dir, launch: makeProcessArgs })).openRequests(
+        'engine',
+        { data, env: {} }
+      );
+    const first = await open();
+    const pid = await first.need('crash.pid', undefined, Pid);
+    const own = join(
+      sockets,
+      readdirSync(sockets).find(name => !before.has(name))!
+    );
+    await first.need('crash.exit', undefined, Exit).catch(() => {});
+    for (let i = 0; i < 100 && existsSync(own); i++) await sleep(50);
+    expect(existsSync(own)).toBe(false);
+    expect(await (await open()).need('crash.pid', undefined, Pid)).not.toBe(pid);
+  });
+
+  it('reports the last error a plugin prints before it exits', async () => {
+    await expect(
+      readPlugins([], { './noisy.ts': { container: true } }, { dir, launch: makeProcessArgs })
+    ).rejects.toThrow('the plugin failed to load');
+  });
+
+  it('serves nothing without a secret', () => {
+    const served = spawnSync(
+      process.execPath,
+      [new URL('../src/serve.ts', import.meta.url).pathname, `${dir}wire.ts`],
+      {
+        env: { PATH: process.env.PATH ?? '' },
+        encoding: 'utf8',
+      }
+    );
+    expect(served.status).not.toBe(0);
+    expect(served.stderr).toContain('set AGENTGRAPH_PLUGIN_SECRET');
+  });
+});
+
+describe('the docker launch', () => {
+  it('runs the plugin read only, without network unless set, with the sockets and files mounted', () => {
+    const launch = { module: '/src/p/x.ts', serve: '/engine/src/serve.ts', files: '/d/plugins/x', sockets: '/d/s/1' };
+    const argv = makeDockerArgs({ ...launch, container: { mem_limit: '256m', environment: ['TOKEN'] } });
+    expect(argv.slice(0, 2)).toEqual(['docker', 'run']);
+    expect(argv.join(' ')).toContain('--read-only');
+    expect(argv.join(' ')).toContain('--network none --memory 256m');
+    expect(argv.join(' ')).toContain('--volume /d/plugins/x:/d/plugins/x --volume /d/s/1:/d/s/1');
+    expect(argv.join(' ')).toContain('--volume /src/p:/src/p:ro');
+    expect(argv.join(' ')).toContain('--env AGENTGRAPH_PLUGIN_SECRET');
+    expect(argv.join(' ')).toContain('--env TOKEN');
+    expect(argv.slice(-4)).toEqual(['agentgraph-sandbox:local', 'node', '/engine/src/serve.ts', '/src/p/x.ts']);
+    expect(makeDockerArgs({ ...launch, container: { network_mode: 'bridge', image: 'own' } })).toEqual(
+      expect.arrayContaining(['bridge', 'own'])
+    );
+  });
+
+  it('mounts only the runtime, its package file and the node_modules it resolves from', () => {
+    const volumes = (serve: string, module: string) =>
+      makeDockerArgs({ module, serve, files: '/d/f', sockets: '/d/s', container: {} }).flatMap((arg, i, argv) =>
+        argv[i - 1] === '--volume' ? [arg.replace(/:.*/, '')] : []
+      );
+    const home = tmp('npm-layout');
+    const app = join(home, 'app');
+    const engine = join(app, 'node_modules/@jannik-stacks/agi');
+    write(home, {
+      'node_modules/far/package.json': '{}',
+      'app/.env': 'SECRET=1',
+      'app/node_modules/effect/package.json': '{}',
+      'app/plugins/limits.ts': '',
+    });
+    const npm = () => volumes(join(engine, 'dist/serve.mjs'), join(app, 'plugins/limits.ts'));
+    const runtime = ['/d/f', '/d/s', join(engine, 'dist'), join(engine, 'package.json'), join(app, 'plugins')];
+    expect(npm()).toEqual([...runtime, join(app, 'node_modules')]);
+    write(engine, { 'node_modules/own/package.json': '{}' });
+    expect(npm()).toEqual([...runtime, join(engine, 'node_modules'), join(app, 'node_modules')]);
+    const repo = join(home, 'repo');
+    write(home, { 'repo/node_modules/effect/package.json': '{}', 'repo/.env': 'SECRET=1' });
+    expect(volumes(join(repo, 'src/serve.ts'), join(repo, 'src/plugins/limits.ts'))).toEqual([
+      '/d/f',
+      '/d/s',
+      join(repo, 'src'),
+      join(repo, 'package.json'),
+      join(repo, 'src/plugins'),
+      join(repo, 'node_modules'),
+    ]);
+  });
+});

@@ -20,13 +20,13 @@ The starter workflow accepts a label or a comment. The implementor has three att
 
 ## Run starts
 
-| Key in `on` | Plugin | What starts work |
-| --- | --- | --- |
-| `issues` | `defaults` | A trusted label addition or entry into a board column. Removing the trigger label stops the run. |
-| `issue_comment` | `comments` | A trusted comment containing `/agent` or `@agent` outside quoted lines and fenced code. An edited comment can answer a run but cannot start one. |
-| `schedule` | `schedule` | The plugin delivers a due time for a named workflow and issue. |
-| `dispatch` | `defaults` | A step proposes a child run. |
-| `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow. |
+| Key in `on`            | Plugin     | What starts work                                                                                                                                 |
+| ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `issues`               | `defaults` | A trusted label addition or entry into a board column. Removing the trigger label stops the run.                                                 |
+| `issue_comment`        | `comments` | A trusted comment containing `/agent` or `@agent` outside quoted lines and fenced code. An edited comment can answer a run but cannot start one. |
+| `schedule`             | `schedule` | The plugin delivers a due time for a named workflow and issue.                                                                                   |
+| `dispatch`             | `defaults` | A step proposes a child run.                                                                                                                     |
+| `feedback`, `conflict` | `defaults` | The engine starts a retro or a conflict workflow.                                                                                                |
 
 An unclaimed `on` key fails graph load. For keys in `src/shipped.json`, the error names the plugins to list in `agentgraph.config.ts`. The first matching workflow in file order takes the event. The shipped `pull_request` key and `branches` field have no start rule. <!-- code: src/folder.ts#markdown src/folder.ts#compileTriggers src/shipped.json src/plugins/defaults.ts#defaults src/plugins/comments.ts#comments src/verbs.ts#findTriggerCalls src/run/sync.ts#startTriggeredRuns -->
 
@@ -38,7 +38,7 @@ A watch delivers a trigger event with `kind: "trigger"`, an issue number and `tr
 on: { schedule: { every: 30m, issue: 7 } }
 ```
 
-Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The manifest checks for a positive issue number and a string. The service parses the time expression when its watch runs. <!-- code: src/plugins/schedule.json src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
+Use a positive whole number followed by `s`, `m`, `h` or `d`, or set `cron: '0 3 * * *'` for 03:00 UTC. Both forms name an issue that someone has already opened. The key schema checks for a positive issue number and a string. The plugin parses the time expression when its watch runs. <!-- code: src/plugins/schedule.ts#Schedule src/plugins/schedule.ts#findNextSlot tests/schedule.test.ts -->
 
 The watch delivers the latest due slot since it started or last delivered. A fresh slot can start another run on the same issue after a run ends. A live work run holds the issue. Restarting the watch skips slots before startup. <!-- code: src/plugins/schedule.ts src/run/sync.ts#startTriggeredRuns -->
 
@@ -54,11 +54,11 @@ The GitHub tracker requires write access and excludes bot accounts. An explicit 
 
 ## Commands
 
-| Comment | Effect |
-| --- | --- |
-| `/agent <text>` | Answer the run, or start the first comment workflow. |
-| `/agent:stop [why]`, `/agent:cancel` | End the run, or interrupt work and wait for an answer. |
-| `/agent:restart[:<step>]` | Start again, optionally from a named step. |
+| Comment                                                         | Effect                                                          |
+| --------------------------------------------------------------- | --------------------------------------------------------------- |
+| `/agent <text>`                                                 | Answer the run, or start the first comment workflow.            |
+| `/agent:stop [why]`, `/agent:cancel`                            | End the run, or interrupt work and wait for an answer.          |
+| `/agent:restart[:<step>]`                                       | Start again, optionally from a named step.                      |
 | `/agent:<workflow> [text]`, `/agent:<workflow>:<verb>[:<step>]` | Select a comment workflow and send the answer or command to it. |
 
 The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart`, `resume` and the session hook's `wait`. A comment can name a workflow only if it declares `issue_comment`. Graph `commands` settings can restrict named workflows and verbs such as `restart`. Restart carries earlier answers into the new run and can reuse the branch. A closed, unmerged pull request gets a replacement branch. [CLI verbs](cli.md#verbs) <!-- code: src/verbs.ts#pickVerbTarget src/verbs.ts#verbTable src/plugins/comments.ts#comments src/run/pull/closed.ts#readOwnBranch src/run/sync.ts#startWorkflowRun -->
@@ -69,11 +69,11 @@ The engine reserves verb names for `start`, `answer`, `stop`, `cancel`, `restart
 on: { issues: { label: ready }, comment: answer, changes_requested: answer, merged: none }
 ```
 
-| Key | Owner | Default move when the workflow omits the key |
-| --- | --- | --- |
+| Key                  | Owner                                         | Default move when the workflow omits the key                                  |
+| -------------------- | --------------------------------------------- | ----------------------------------------------------------------------------- |
 | `approved`, `merged` | `github` and `folder` share these definitions | `pass` at a human wait. Adding the `approved` label also passes a human wait. |
-| `changes_requested` | `github` and `folder` | `back` at a human wait with a return step. |
-| `comment` | `comments` | `answer` for a marked comment. |
+| `changes_requested`  | `github` and `folder`                         | `back` at a human wait with a return step.                                    |
+| `comment`            | `comments`                                    | `answer` for a marked comment.                                                |
 
 The first claimant owns a shared trigger. The registry accepts a duplicate only when its schema and all three optional functions match by identity. <!-- code: src/plugin.ts#readPlugins -->
 

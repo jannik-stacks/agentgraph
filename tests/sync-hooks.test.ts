@@ -4,7 +4,6 @@ import { defaults } from '../src/plugins/defaults.ts';
 import { eyes } from '../src/plugins/index.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { ConfigProvider, Effect } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { syncIssue } from '../src/run/sync.ts';
@@ -14,7 +13,7 @@ import { type EventHook, readPlugins } from '../src/plugin.ts';
 import { Store } from '../src/store.ts';
 import { mention as mentionPlugin } from './fixtures/triggers/mention.ts';
 import { reply, start } from './fixtures.ts';
-import { git, issuePath, makeTestHookContext, serveModule, tmp, writeIssueAt, makeIssueSubject } from './kit.ts';
+import { git, issuePath, makeTestHookContext, tmp, writeIssueAt, writePlugin, makeIssueSubject } from './kit.ts';
 import { world, services, say, comment, makeTestEvent, readTrace } from './world.ts';
 import { merging, waiting } from './tick-fixtures.ts';
 
@@ -138,18 +137,13 @@ export default makePlugin<typeof settings.Type>({
   },
 });
 `;
-const mention = () => serveModule(new URL('./fixtures/triggers/mention.ts', import.meta.url));
-const importPlugins = (dir: string, files: Record<string, string>) =>
-  Object.entries(files).map(([name, text]) => {
-    writeFileSync(join(dir, `${name}.ts`), text);
-    return serveModule(pathToFileURL(join(dir, `${name}.ts`)));
-  });
+const importPlugins = (files: Record<string, string>) =>
+  Promise.all(Object.entries(files).map(([name, text]) => writePlugin(name, text)));
 
 const hooked = async (files: Record<string, string>) => {
   const dir = tmp('hook-plugins');
   const log = join(dir, 'log');
-  const loaded = importPlugins(
-    dir,
+  const loaded = await importPlugins(
     Object.fromEntries(Object.entries(files).map(([name, body]) => [name, source(name, body)]))
   );
   const calls = () =>
@@ -177,7 +171,7 @@ describe('syncIssue with an on.event hook', () => {
   it('wakes on the mention plugin, stays on none, and asks it once for each event', async () => {
     const graph = {
       ...merging,
-      registry: await readPlugins([comments(), mention()], { mention: { words: ['@kit-bot'] } }),
+      registry: await readPlugins([comments(), mentionPlugin()], { mention: { words: ['@kit-bot'] } }),
     };
     const where = open();
     say(where, comment(8, 'morgan', true, 'thanks all', at(4)));
@@ -421,7 +415,7 @@ export default makePlugin<typeof settings.Type>({
     const dir = tmp('delivery-plugins');
     const log = join(dir, 'log');
     const registry = await readPlugins(
-      [...shipped, ...importPlugins(dir, files)],
+      [...shipped, ...(await importPlugins(files))],
       Object.fromEntries(Object.keys(files).map(name => [name, { log }]))
     );
     const graph = { ...all, dir, registry };

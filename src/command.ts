@@ -7,21 +7,26 @@ import { type CommandExit, type SandboxCommand, SandboxError } from './types.ts'
 type Frame = Rpc.SuccessChunk<typeof RunCommand>;
 export type RunCommandCall = (payload: Rpc.Payload<typeof RunCommand>, signal: AbortSignal) => Promise<unknown>;
 
-const held = new Map<string, Redacted.Redacted>();
+const held = new Map<string, { value: Redacted.Redacted; signal: AbortSignal }>();
 
-export const readCredential = async (reference: string) => {
-  const value = held.get(reference);
-  if (!value) throw new Refused({ reason: `no credential ${reference} is held for a running command` });
-  return Redacted.value(value);
+export const readCredential = async (
+  reference: string,
+  host: { caller: string; signal: AbortSignal },
+  runner?: string
+) => {
+  const found = held.get(reference);
+  if (!found || found.signal !== host.signal || host.caller !== runner)
+    throw new Refused({ reason: `no credential ${reference} is held for a command of plugin ${host.caller}` });
+  return Redacted.value(found.value);
 };
 
-const holdCredentials = (secrets: SandboxCommand['secrets'] = {}) =>
+const holdCredentials = (signal: AbortSignal, secrets: SandboxCommand['secrets'] = {}) =>
   Effect.acquireRelease(
     Effect.sync(() =>
       Object.fromEntries(
         Object.entries(secrets).map(([name, value]) => {
           const reference = randomUUID();
-          held.set(reference, value);
+          held.set(reference, { value, signal });
           return [name, reference];
         })
       )
@@ -35,8 +40,8 @@ const infra = (e: unknown) =>
 export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const credentials = yield* holdCredentials(c.secrets);
       const controller = new AbortController();
+      const credentials = yield* holdCredentials(controller.signal, c.secrets);
       const payload = {
         argv: [c.cmd, ...c.args] as const,
         workspace: { work: c.dir, ...Struct.pick(c, ['home', 'graph', 'input', 'output']) },
@@ -45,16 +50,16 @@ export const readCommandLines = (run: RunCommandCall, c: SandboxCommand) =>
         credentials,
         timeoutMs: c.minutes * 60_000,
       };
-      const frames = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async () => ((await run(payload, controller.signal)) as AsyncIterable<Frame>)[Symbol.asyncIterator](),
-          catch: infra,
-        }),
-        frames =>
-          Effect.promise(async () => {
-            controller.abort();
-            await frames.return?.();
-          })
+      yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()));
+      const frames = yield* Effect.tryPromise({
+        try: async () => ((await run(payload, controller.signal)) as AsyncIterable<Frame>)[Symbol.asyncIterator](),
+        catch: infra,
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          controller.abort();
+          await frames.return?.();
+        })
       );
       let exited = false;
       return Stream.fromAsyncIterable({ [Symbol.asyncIterator]: () => frames }, infra).pipe(

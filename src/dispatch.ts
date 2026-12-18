@@ -1,17 +1,19 @@
 import { Record } from 'effect';
 import type { RequestHook, RequestHost } from './define.ts';
 import { getSha } from './hash.ts';
-import type { PluginManifest } from './remote-plugin.ts';
+import type { PluginDescription } from './serve.ts';
 import { routed } from './reads.ts';
-import { type Binding, runRequest } from './requests.ts';
+import { type Binding, RunCommand, runRequest } from './requests.ts';
 
 type RequestHandler = { plugin: string; request: string; digest: string; handle: RequestHook };
 type HandlerTable = { handlers: ReadonlyMap<string, RequestHandler>; needs: ReadonlyMap<string, readonly string[]> };
 
 export const makeHandlers = (
-  plugins: readonly (Pick<PluginManifest, 'name' | 'needs'> & {
+  plugins: readonly {
+    name: string;
+    needs?: typeof PluginDescription.Type.needs;
     handles: Record.ReadonlyRecord<string, { digest: string; hook: RequestHook }>;
-  })[]
+  }[]
 ): HandlerTable => {
   const handlers = new Map<string, RequestHandler>();
   for (const { name, handles } of plugins)
@@ -26,6 +28,8 @@ export const makeHandlers = (
   for (const { name, needs: wanted = {} } of plugins) {
     const handled: string[] = [];
     for (const { request, optional, digest } of Record.values(wanted)) {
+      if (request === RunCommand._tag)
+        throw new Error(`plugin ${name} needs ${request}; only the engine runs commands`);
       const found = [...handlers.values()].filter(handler => handler.request === request);
       if (!found.length && !optional)
         throw new Error(`plugin ${name} needs ${request}, which no listed plugin handles`);
@@ -43,19 +47,19 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
   { handlers, needs }: HandlerTable,
   open: (plugin: string, binding: Binding) => O
 ) => {
-  const host = (plugin: string, binding: Binding): O & RequestHost => {
+  const host = (plugin: string, binding: Binding & { signal?: AbortSignal }): O & RequestHost => {
     const subject = binding.subject && Object.freeze({ ...binding.subject });
-    const handled = plugin === 'engine' ? [...handlers.values()].map(h => h.request) : (needs.get(plugin) ?? []);
+    const allowed = new Set(plugin === 'engine' ? [...handlers.values()].map(h => h.request) : needs.get(plugin));
     const self: O & RequestHost = {
       ...open(plugin, binding),
       ...binding,
       subject,
-      handled,
-      need: (request, payload, schema) => {
+      handled: [...allowed],
+      need: (request, payload, schema, signal = self.signal) => {
         const handler = handlers.get(
           routed.has(request) ? `${subject?.plugin ?? self.tracker?.plugin}/${request}` : request
         );
-        if (!handled.includes(request) || !handler)
+        if (!allowed.has(request) || !handler)
           return Promise.reject(
             new Error(
               `plugin ${plugin} calls ${request}, which ${handler ? 'it does not list in needs' : 'no listed plugin handles'}`
@@ -68,7 +72,7 @@ export const makeDispatch = <O extends Omit<RequestHost, 'handled' | 'need' | ke
           payload,
           encoded => {
             const operation = getSha(JSON.stringify([binding.operation, request, encoded]));
-            const next = { caller: plugin, subject, operation };
+            const next = { caller: plugin, subject, operation, signal };
             return handler.handle(
               encoded,
               handler.plugin === 'engine' ? { ...self, ...next } : host(handler.plugin, next)

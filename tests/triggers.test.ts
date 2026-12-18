@@ -124,8 +124,19 @@ describe('plugin triggers', () => {
 
   it('names in src/shipped.json every on key a shipped plugin claims', () => {
     const claims: Record<string, string[]> = {};
-    for (const p of [github(), folder(), comments(), defaults(), schedule()])
-      for (const key of Object.keys(p.triggers ?? {})) (claims[key] ??= []).push(p.name);
+    const shipped: { name: string; triggers?: object; claims?: readonly { at: string; key: string }[] }[] = [
+      github(),
+      folder(),
+      comments(),
+      defaults(),
+      schedule(),
+    ];
+    for (const p of shipped)
+      for (const key of [
+        ...Object.keys(p.triggers ?? {}),
+        ...(p.claims ?? []).flatMap(c => (c.at === 'on' ? [c.key] : [])),
+      ])
+        (claims[key] ??= []).push(p.name);
     expect(claims).toEqual(shippedClaims);
   });
 

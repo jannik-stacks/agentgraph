@@ -3,17 +3,16 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { findIssueDir } from '../src/plugins/folder.ts';
-import { Layer, Schema } from 'effect';
+import { Layer } from 'effect';
 import { readCredential, type RunCommandCall } from '../src/command.ts';
 import { makeSandbox } from '../src/mirror.ts';
 import { RunCommand, runRequest } from '../src/requests.ts';
-import { type HookContext, type PluginContext, makeRemotePlugin } from '../src/plugin.ts';
+import type { HookContext, PluginContext } from '../src/plugin.ts';
 import { local } from '../src/plugins/runners.ts';
 import { makeSharedRunner } from '../src/plugins/runners/serve.ts';
 import type { Runner } from '../src/sandbox.ts';
-import type { PluginManifest } from '../src/remote-plugin.ts';
 import type { RunRecord } from '../src/types.ts';
 
 export const makeTestContext = <S = undefined>(settings?: S): PluginContext<S> => ({
@@ -28,7 +27,8 @@ export const runInProcess: RunCommandCall = (payload, signal) =>
     local().handles!['command.run']!.hook(encoded, {
       ...makeTestHookContext(),
       signal,
-      need: async (_, asked) => readCredential((asked as { reference: string }).reference),
+      need: async (_, asked) =>
+        readCredential((asked as { reference: string }).reference, { caller: 'local', signal }, 'local'),
     })
   );
 
@@ -149,26 +149,10 @@ export const runScript = (
   return { ok: result.status === 0, out: `${result.stdout}${result.stderr}`.trim() };
 };
 
-const service = fileURLToPath(new URL('../src/plugin-service.ts', import.meta.url));
+export const importPlugin = async (module: URL): Promise<unknown> => (await import(module.href)).default;
 
-export const readManifest = (module: URL): unknown =>
-  JSON.parse(
-    execFileSync(process.execPath, [service, fileURLToPath(module), '--manifest'], { encoding: 'utf8', env: {} })
-  );
-
-export const serveModule = (module: URL) => makeRemotePlugin({ manifest: readManifest(module), spawn: module });
-
-export const makeRemotePluginSource = (name: string, source: string) => {
+export const writePlugin = (name: string, source: string) => {
   const file = join(tmp(`plugin-${name}`), `${name}.ts`);
   writeFileSync(file, source);
-  return serveModule(pathToFileURL(file));
+  return importPlugin(pathToFileURL(file));
 };
-
-export const serveManifest = (name: string, parts: Partial<PluginManifest> = {}) =>
-  makeRemotePlugin({
-    manifest: { name, env: [], tools: {}, hooks: [], ...parts },
-    spawn: new URL('file:///unused/plugin.ts'),
-  });
-
-export const makeSettingsDocument = (schema: Schema.Top) =>
-  Schema.toJsonSchemaDocument(schema, { onExcessProperty: 'error' }) as NonNullable<PluginManifest['settings']>;

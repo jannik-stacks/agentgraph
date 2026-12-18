@@ -30,6 +30,7 @@ const exempt = new Set([
   'folder',
   'github',
   'limits',
+  'schedule',
   'local',
   'box',
   'some',

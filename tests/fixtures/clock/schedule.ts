@@ -1,6 +1,6 @@
 import { registerHooks } from 'node:module';
-import { Schema } from 'effect';
-import { tool } from '@jannik-stacks/agi/plugins';
+import { makeHandler } from '../../../src/plugin.ts';
+import { Advance } from './advance.ts';
 
 let now = Date.parse('2026-01-01T00:00:00.000Z');
 const timers = new Set<{ at: number; run: () => unknown }>();
@@ -40,16 +40,11 @@ const advance = async (ms: number) => {
     next = [...timers].toSorted((a, b) => a.at - b.at)[0];
   }
   now = end;
-  return new Date(now).toISOString();
 };
 
-export default () => ({
+export default {
   ...schedule,
-  tools: {
-    advance: tool({
-      description: 'Moves the fake clock forward.',
-      inputSchema: Schema.Struct({ minutes: Schema.Number }),
-      execute: ({ minutes }) => advance(minutes * 60_000),
-    }),
-  },
-});
+  handles: makeHandler(Advance, async ({ minutes }) => {
+    await advance(minutes * 60_000);
+  }),
+};
